@@ -8,5 +8,7 @@ public interface SpaceJoinCodeRepository extends JpaRepository<SpaceJoinCode, Lo
 
     Optional<SpaceJoinCode> findByCode(String code);
 
+    boolean existsBySpaceId(Long spaceId);
+
     void deleteBySpaceId(Long spaceId);
 }

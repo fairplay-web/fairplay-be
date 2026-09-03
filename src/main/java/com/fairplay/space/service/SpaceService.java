@@ -57,12 +57,33 @@ public class SpaceService {
     public SpaceJoinCode createJoinCode(
             Long managerId,
             Long spaceId,
-            LocalDateTime expiresAt
+            Long expirationMinutes
+    ) {
+        Space space = getSpace(spaceId);
+        validateManager(space, managerId);
+
+        if (spaceJoinCodeRepository.existsBySpaceId(spaceId)) {
+            throw new IllegalArgumentException("이미 발급된 참여 코드가 있습니다.");
+        }
+
+        return saveJoinCode(spaceId, expirationMinutes);
+    }
+
+    public SpaceJoinCode rotateJoinCode(
+            Long managerId,
+            Long spaceId,
+            Long expirationMinutes
     ) {
         Space space = getSpace(spaceId);
         validateManager(space, managerId);
 
         spaceJoinCodeRepository.deleteBySpaceId(spaceId);
+
+        return saveJoinCode(spaceId, expirationMinutes);
+    }
+
+    private SpaceJoinCode saveJoinCode(Long spaceId, Long expirationMinutes) {
+        LocalDateTime expiresAt = LocalDateTime.now().plusMinutes(expirationMinutes);
 
         SpaceJoinCode joinCode = new SpaceJoinCode(
                 spaceId,

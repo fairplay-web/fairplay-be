@@ -1,10 +1,13 @@
 package com.fairplay.space.controller;
 
+import com.fairplay.space.dto.request.CreateSpaceJoinCodeRequest;
 import com.fairplay.space.dto.request.CreateSpaceRequest;
 import com.fairplay.space.dto.request.JoinSpaceRequest;
 import com.fairplay.space.dto.response.CreateSpaceResponse;
+import com.fairplay.space.dto.response.SpaceJoinCodeResponse;
 import com.fairplay.space.dto.response.SpaceMembershipResponse;
 import com.fairplay.space.entity.Space;
+import com.fairplay.space.entity.SpaceJoinCode;
 import com.fairplay.space.service.SpaceService;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -12,6 +15,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -51,6 +55,37 @@ public class SpaceController {
         spaceService.joinSpace(userId, request.code());
 
         return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/{spaceId}/join-code")
+    public ResponseEntity<SpaceJoinCodeResponse> createJoinCode(
+            @RequestHeader("X-USER-ID") Long managerId,
+            @PathVariable Long spaceId,
+            @Valid @RequestBody CreateSpaceJoinCodeRequest request
+    ) {
+        SpaceJoinCode joinCode = spaceService.createJoinCode(
+                managerId,
+                spaceId,
+                request.expirationMinutes()
+        );
+
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(SpaceJoinCodeResponse.from(joinCode));
+    }
+
+    @PostMapping("/{spaceId}/join-code/rotate")
+    public ResponseEntity<SpaceJoinCodeResponse> rotateJoinCode(
+            @RequestHeader("X-USER-ID") Long managerId,
+            @PathVariable Long spaceId,
+            @Valid @RequestBody CreateSpaceJoinCodeRequest request
+    ) {
+        SpaceJoinCode joinCode = spaceService.rotateJoinCode(
+                managerId,
+                spaceId,
+                request.expirationMinutes()
+        );
+
+        return ResponseEntity.ok(SpaceJoinCodeResponse.from(joinCode));
     }
 
     @GetMapping
