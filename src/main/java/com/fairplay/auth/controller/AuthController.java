@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import java.util.List;
+import lombok.RequiredArgsConstructor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContext;
@@ -19,19 +20,12 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@RequiredArgsConstructor
 public class AuthController {
     private final GoogleOAuthClient google;
     private final AuthService auth;
     private final SessionAuthenticationStrategy sessionStrategy;
     private final SecurityContextRepository contextRepository;
-
-    public AuthController(GoogleOAuthClient google, AuthService auth,
-            SessionAuthenticationStrategy sessionStrategy, SecurityContextRepository contextRepository) {
-        this.google = google;
-        this.auth = auth;
-        this.sessionStrategy = sessionStrategy;
-        this.contextRepository = contextRepository;
-    }
 
     @PostMapping("/auth/google")
     public UserResponse google(@Valid @RequestBody GoogleLoginRequest body,

@@ -2,18 +2,16 @@ package com.fairplay.auth.oauth;
 
 import java.util.List;
 import java.util.Set;
+import lombok.RequiredArgsConstructor;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
 import org.springframework.security.oauth2.jwt.Jwt;
 
+@RequiredArgsConstructor
 public class GoogleClaimsValidator implements OAuth2TokenValidator<Jwt> {
     private static final Set<String> ISSUERS = Set.of("accounts.google.com", "https://accounts.google.com");
     private final String clientId;
-
-    public GoogleClaimsValidator(String clientId) {
-        this.clientId = clientId;
-    }
 
     @Override
     public OAuth2TokenValidatorResult validate(Jwt token) {

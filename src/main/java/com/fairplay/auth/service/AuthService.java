@@ -4,16 +4,14 @@ import com.fairplay.auth.dto.UserResponse;
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.repository.UserRepository;
 import java.util.UUID;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
+@RequiredArgsConstructor
 public class AuthService {
     private final UserRepository users;
-
-    public AuthService(UserRepository users) {
-        this.users = users;
-    }
 
     @Transactional
     public UserResponse login(GoogleIdentity identity) {

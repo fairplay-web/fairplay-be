@@ -7,17 +7,15 @@ import com.fairplay.auth.repository.UserRepository;
 import jakarta.servlet.http.HttpServletRequest;
 import java.security.Principal;
 import java.util.UUID;
+import lombok.RequiredArgsConstructor;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@RequiredArgsConstructor
 public class CurrentUserController {
     private final UserRepository users;
-
-    public CurrentUserController(UserRepository users) {
-        this.users = users;
-    }
 
     @GetMapping("/auth/csrf")
     public CsrfResponse csrf(CsrfToken csrfToken) {

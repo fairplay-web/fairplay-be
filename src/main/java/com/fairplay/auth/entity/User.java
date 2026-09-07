@@ -6,9 +6,14 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.UUID;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
 
 @Entity
 @Table(name = "users")
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class User {
     @Id
     private UUID id;
@@ -31,14 +36,4 @@ public class User {
     @Column(nullable = false)
     private Instant lastLoginAt;
 
-    protected User() {
-    }
-
-    public UUID getId() { return id; }
-    public String getGoogleSubject() { return googleSubject; }
-    public String getEmail() { return email; }
-    public String getName() { return name; }
-    public Instant getCreatedAt() { return createdAt; }
-    public Instant getUpdatedAt() { return updatedAt; }
-    public Instant getLastLoginAt() { return lastLoginAt; }
 }
