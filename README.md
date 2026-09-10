@@ -60,7 +60,7 @@ Google Identity Services의 **팝업 authorization code 방식**을 사용합니
 - 사용자 필드: `id`, `googleSubject`, `email`, `name`, `createdAt`, `updatedAt`, `lastLoginAt`
 - `googleSubject`는 이메일과 별개인 고유 문자열입니다. 같은 계정은 이메일이 바뀌어도 같은 사용자로 유지됩니다.
 - 프로필 이미지와 Google access/refresh token은 저장하거나 API 응답에 포함하지 않습니다.
-- 세션에는 로컬 사용자 ID와 권한을 저장합니다. `/me`는 DB에서 최신 프로필을 조회합니다.
+- 세션에는 로컬 사용자 ID와 권한을 저장합니다. `/api/me`는 DB에서 최신 프로필을 조회합니다.
 - 로그아웃은 현재 세션만 종료합니다. Google 계정 자체의 로그아웃이나 연결 해제는 수행하지 않습니다.
 
 ## 환경 설정
@@ -92,13 +92,13 @@ Google Identity Services의 **팝업 authorization code 방식**을 사용합니
 4. 백엔드에 클라이언트 ID·비밀키를 설정하고 프론트엔드에는 클라이언트 ID만 전달합니다.
 5. `GOOGLE_REDIRECT_URI`는 팝업을 실행하는 프론트엔드 origin과 맞춥니다. 예: `https://app.example.com`.
 
-이 구현은 `ux_mode: 'popup'` 전용입니다. `postmessage`나 백엔드의 `/auth/google` 주소를 redirect URI로 사용하지 않습니다.
+이 구현은 `ux_mode: 'popup'` 전용입니다. `postmessage`나 백엔드의 `/api/auth/google` 주소를 redirect URI로 사용하지 않습니다.
 Google의 [팝업 코드 교환 안내](https://developers.google.com/identity/oauth2/web/guides/use-code-model)에 따라 호출 페이지의 origin을 사용합니다.
 리다이렉트 UX를 도입하려면 callback 및 OAuth state 검증을 별도로 설계해야 합니다.
 
 ## API
 
-### `GET /auth/csrf`
+### `GET /api/auth/csrf`
 
 비로그인 상태에서도 호출할 수 있습니다. 세션 쿠키와 CSRF 토큰을 발급하며 응답은 캐시하지 않습니다.
 
@@ -112,7 +112,7 @@ Google의 [팝업 코드 교환 안내](https://developers.google.com/identity/o
 로그인·로그아웃 요청에 반환된 이름의 헤더로 토큰을 전송합니다.
 **로그인 성공 후에는 기존 토큰이 폐기되므로 다시 발급받아야 합니다.** 로그아웃 후 다음 로그인 전에도 새로 발급받습니다.
 
-### `POST /auth/google`
+### `POST /api/auth/google`
 
 `Content-Type: application/json`, 세션 쿠키 및 CSRF 헤더가 필요합니다.
 
@@ -120,7 +120,7 @@ Google의 [팝업 코드 교환 안내](https://developers.google.com/identity/o
 { "code": "google-authorization-code" }
 ```
 
-성공 시 `200 OK`와 새 세션 쿠키를 반환합니다. 아래 사용자 응답은 `/me`와 동일합니다.
+성공 시 `200 OK`와 새 세션 쿠키를 반환합니다. 아래 사용자 응답은 `/api/me`와 동일합니다.
 
 ```json
 {
@@ -130,12 +130,12 @@ Google의 [팝업 코드 교환 안내](https://developers.google.com/identity/o
 }
 ```
 
-### `POST /auth/logout`
+### `POST /api/auth/logout`
 
 세션 쿠키 및 CSRF 헤더를 전송합니다. 성공 시 본문 없는 `204 No Content`를 반환하고 쿠키를 제거합니다.
-이미 비로그인 상태여도 `/auth/csrf`에서 받은 유효한 토큰을 보내면 `204`를 반환합니다.
+이미 비로그인 상태여도 `/api/auth/csrf`에서 받은 유효한 토큰을 보내면 `204`를 반환합니다.
 
-### `GET /me`
+### `GET /api/me`
 
 세션 쿠키를 전송하면 사용자 정보를 반환합니다. 로그인하지 않았거나 세션이 만료되면 `401`을 반환합니다.
 
@@ -164,7 +164,7 @@ Google 클라이언트 라이브러리 `https://accounts.google.com/gsi/client`�
 모든 API 요청에 `credentials: 'include'`를 지정해야 쿠키가 전달됩니다.
 
 ```javascript
-const API = 'http://localhost:8080';
+const API = 'http://localhost:8080/api';
 let csrf;
 
 async function api(path, options = {}) {
