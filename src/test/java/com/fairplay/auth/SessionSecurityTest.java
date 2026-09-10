@@ -23,14 +23,14 @@ class SessionSecurityTest extends PostgresIntegrationTest {
 
     @Test
     void anonymousMeReturnsJsonWithoutRedirect() throws Exception {
-        mvc.perform(get("/me")).andExpect(status().isUnauthorized())
+        mvc.perform(get("/api/me")).andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
                 .andExpect(header().doesNotExist("Location"));
     }
 
     @Test
     void csrfCreatesHttpOnlySessionAndPermitsAnonymousLogout() throws Exception {
-        MvcResult result = mvc.perform(get("/auth/csrf")).andExpect(status().isOk())
+        MvcResult result = mvc.perform(get("/api/auth/csrf")).andExpect(status().isOk())
                 .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
                 .andReturn();
         Cookie cookie = result.getResponse().getCookie("FAIRPLAY_SESSION");
@@ -39,7 +39,7 @@ class SessionSecurityTest extends PostgresIntegrationTest {
         assertThat(cookie.getPath()).isEqualTo("/");
         assertThat(cookie.getAttribute("SameSite")).isEqualToIgnoringCase("Lax");
         JsonNode csrf = mapper.readTree(result.getResponse().getContentAsString());
-        mvc.perform(post("/auth/logout").cookie(cookie)
+        mvc.perform(post("/api/auth/logout").cookie(cookie)
                         .header(csrf.get("headerName").asText(), csrf.get("token").asText()))
                 .andExpect(status().isNoContent())
                 .andExpect(cookie().maxAge("FAIRPLAY_SESSION", 0));
@@ -47,7 +47,7 @@ class SessionSecurityTest extends PostgresIntegrationTest {
 
     @Test
     void rejectsMissingCsrfForLoginAndLogout() throws Exception {
-        for (String endpoint : new String[]{"/auth/google", "/auth/logout"}) {
+        for (String endpoint : new String[]{"/api/auth/google", "/api/auth/logout"}) {
             mvc.perform(post(endpoint)).andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.code").value("INVALID_CSRF_TOKEN"));
         }
@@ -55,13 +55,13 @@ class SessionSecurityTest extends PostgresIntegrationTest {
 
     @Test
     void corsAllowsOnlyConfiguredOrigin() throws Exception {
-        mvc.perform(options("/auth/google").header("Origin", "http://localhost:3000")
+        mvc.perform(options("/api/auth/google").header("Origin", "http://localhost:3000")
                         .header("Access-Control-Request-Method", "POST")
                         .header("Access-Control-Request-Headers", "content-type,x-csrf-token"))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:3000"))
                 .andExpect(header().string("Access-Control-Allow-Credentials", "true"));
-        mvc.perform(options("/auth/google").header("Origin", "https://evil.example")
+        mvc.perform(options("/api/auth/google").header("Origin", "https://evil.example")
                         .header("Access-Control-Request-Method", "POST"))
                 .andExpect(status().isForbidden())
                 .andExpect(header().doesNotExist("Access-Control-Allow-Origin"));

@@ -65,17 +65,17 @@ class GoogleAuthIntegrationTest extends PostgresIntegrationTest {
         assertThat(users.count()).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT principal_name FROM spring_session WHERE principal_name IS NOT NULL", String.class))
                 .isEqualTo(user.get("id").asText());
-        mvc.perform(get("/me").cookie(authenticated)).andExpect(status().isOk())
+        mvc.perform(get("/api/me").cookie(authenticated)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(user.get("id").asText()));
-        mvc.perform(get("/me").cookie(before.cookie())).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/me").cookie(before.cookie())).andExpect(status().isUnauthorized());
 
         // The pre-login CSRF token must no longer authorize state-changing requests.
-        mvc.perform(post("/auth/logout").cookie(authenticated).header("X-CSRF-TOKEN", before.token()))
+        mvc.perform(post("/api/auth/logout").cookie(authenticated).header("X-CSRF-TOKEN", before.token()))
                 .andExpect(status().isForbidden());
         Csrf after = csrf(authenticated);
-        mvc.perform(post("/auth/logout").cookie(authenticated).header("X-CSRF-TOKEN", after.token()))
+        mvc.perform(post("/api/auth/logout").cookie(authenticated).header("X-CSRF-TOKEN", after.token()))
                 .andExpect(status().isNoContent()).andExpect(cookie().maxAge("FAIRPLAY_SESSION", 0));
-        mvc.perform(get("/me").cookie(authenticated)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/me").cookie(authenticated)).andExpect(status().isUnauthorized());
         assertThat(jdbc.queryForObject("SELECT count(*) FROM spring_session WHERE principal_name IS NOT NULL", Long.class))
                 .isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM spring_session_attributes", Long.class)).isZero();
@@ -90,7 +90,7 @@ class GoogleAuthIntegrationTest extends PostgresIntegrationTest {
         login(csrf(null));
         assertThat(users.count()).isEqualTo(1);
         assertThat(users.findByGoogleSubject("subject-1").orElseThrow().getId()).isEqualTo(id);
-        mvc.perform(get("/me").cookie(first)).andExpect(status().isOk())
+        mvc.perform(get("/api/me").cookie(first)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.email").value("changed@example.com"))
                 .andExpect(jsonPath("$.name").value("변경된 이름"));
     }
@@ -120,7 +120,7 @@ class GoogleAuthIntegrationTest extends PostgresIntegrationTest {
         Cookie cookie = login(csrf(null)).getResponse().getCookie("FAIRPLAY_SESSION");
         assertThat(jdbc.queryForObject("SELECT max_inactive_interval FROM spring_session", Integer.class)).isEqualTo(1800);
         jdbc.update("UPDATE spring_session SET last_access_time = 0, expiry_time = 0");
-        mvc.perform(get("/me").cookie(cookie)).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/me").cookie(cookie)).andExpect(status().isUnauthorized());
         sessions.cleanUpExpiredSessions();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM spring_session", Long.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM spring_session_attributes", Long.class)).isZero();
@@ -130,7 +130,7 @@ class GoogleAuthIntegrationTest extends PostgresIntegrationTest {
     void deletedUserCannotUseExistingSession() throws Exception {
         Cookie cookie = login(csrf(null)).getResponse().getCookie("FAIRPLAY_SESSION");
         users.deleteAll();
-        mvc.perform(get("/me").cookie(cookie)).andExpect(status().isUnauthorized())
+        mvc.perform(get("/api/me").cookie(cookie)).andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
     }
 
@@ -139,18 +139,18 @@ class GoogleAuthIntegrationTest extends PostgresIntegrationTest {
         when(google.authenticate("bad-code")).thenThrow(
                 new AuthException(HttpStatus.UNAUTHORIZED, "GOOGLE_AUTH_FAILED", "Google 로그인을 다시 시도해주세요."));
         Csrf csrf = csrf(null);
-        mvc.perform(post("/auth/google").cookie(csrf.cookie()).header("X-CSRF-TOKEN", csrf.token())
+        mvc.perform(post("/api/auth/google").cookie(csrf.cookie()).header("X-CSRF-TOKEN", csrf.token())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"bad-code\"}"))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("GOOGLE_AUTH_FAILED"));
         assertThat(users.count()).isZero();
-        mvc.perform(get("/me").cookie(csrf.cookie())).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/me").cookie(csrf.cookie())).andExpect(status().isUnauthorized());
     }
 
     @Test
     void invalidRequestDoesNotCallGoogle() throws Exception {
         Csrf csrf = csrf(null);
         for (String body : List.of("{}", "{\"code\":\" \"}", "{invalid-json")) {
-            mvc.perform(post("/auth/google").cookie(csrf.cookie()).header("X-CSRF-TOKEN", csrf.token())
+            mvc.perform(post("/api/auth/google").cookie(csrf.cookie()).header("X-CSRF-TOKEN", csrf.token())
                             .contentType(MediaType.APPLICATION_JSON).content(body))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
@@ -158,13 +158,13 @@ class GoogleAuthIntegrationTest extends PostgresIntegrationTest {
     }
 
     private MvcResult login(Csrf csrf) throws Exception {
-        return mvc.perform(post("/auth/google").cookie(csrf.cookie()).header("X-CSRF-TOKEN", csrf.token())
+        return mvc.perform(post("/api/auth/google").cookie(csrf.cookie()).header("X-CSRF-TOKEN", csrf.token())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"valid-code\"}"))
                 .andExpect(status().isOk()).andReturn();
     }
 
     private Csrf csrf(Cookie cookie) throws Exception {
-        var request = get("/auth/csrf");
+        var request = get("/api/auth/csrf");
         if (cookie != null) {
             request.cookie(cookie);
         }

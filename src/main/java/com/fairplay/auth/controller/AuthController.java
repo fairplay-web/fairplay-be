@@ -17,9 +17,11 @@ import org.springframework.security.web.authentication.session.SessionAuthentica
 import org.springframework.security.web.context.SecurityContextRepository;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
+@RequestMapping("/api/auth")
 @RequiredArgsConstructor
 public class AuthController {
     private final GoogleOAuthClient google;
@@ -27,7 +29,7 @@ public class AuthController {
     private final SessionAuthenticationStrategy sessionStrategy;
     private final SecurityContextRepository contextRepository;
 
-    @PostMapping("/auth/google")
+    @PostMapping("/google")
     public UserResponse google(@Valid @RequestBody GoogleLoginRequest body,
                                HttpServletRequest request, HttpServletResponse response) {
         UserResponse user = auth.login(google.authenticate(body.code()));
