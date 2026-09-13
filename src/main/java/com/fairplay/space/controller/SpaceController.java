@@ -10,7 +10,9 @@ import com.fairplay.space.entity.Space;
 import com.fairplay.space.entity.SpaceJoinCode;
 import com.fairplay.space.service.SpaceService;
 import jakarta.validation.Valid;
+import java.security.Principal;
 import java.util.List;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -18,7 +20,6 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -31,11 +32,11 @@ public class SpaceController {
 
     @PostMapping
     public ResponseEntity<CreateSpaceResponse> createSpace(
-            @RequestHeader("X-USER-ID") Long managerId,
+            Principal principal,
             @Valid @RequestBody CreateSpaceRequest request
     ) {
         Space space = spaceService.createSpace(
-                managerId,
+                currentUserId(principal),
                 request.name(),
                 request.description(),
                 request.startAt(),
@@ -49,22 +50,22 @@ public class SpaceController {
 
     @PostMapping("/join")
     public ResponseEntity<Void> joinSpace(
-            @RequestHeader("X-USER-ID") Long userId,
+            Principal principal,
             @Valid @RequestBody JoinSpaceRequest request
     ) {
-        spaceService.joinSpace(userId, request.code());
+        spaceService.joinSpace(currentUserId(principal), request.code());
 
         return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/{spaceId}/join-code")
     public ResponseEntity<SpaceJoinCodeResponse> createJoinCode(
-            @RequestHeader("X-USER-ID") Long managerId,
+            Principal principal,
             @PathVariable Long spaceId,
             @Valid @RequestBody CreateSpaceJoinCodeRequest request
     ) {
         SpaceJoinCode joinCode = spaceService.createJoinCode(
-                managerId,
+                currentUserId(principal),
                 spaceId,
                 request.expirationMinutes()
         );
@@ -75,12 +76,12 @@ public class SpaceController {
 
     @PostMapping("/{spaceId}/join-code/rotate")
     public ResponseEntity<SpaceJoinCodeResponse> rotateJoinCode(
-            @RequestHeader("X-USER-ID") Long managerId,
+            Principal principal,
             @PathVariable Long spaceId,
             @Valid @RequestBody CreateSpaceJoinCodeRequest request
     ) {
         SpaceJoinCode joinCode = spaceService.rotateJoinCode(
-                managerId,
+                currentUserId(principal),
                 spaceId,
                 request.expirationMinutes()
         );
@@ -90,13 +91,17 @@ public class SpaceController {
 
     @GetMapping
     public ResponseEntity<List<SpaceMembershipResponse>> getMySpaces(
-            @RequestHeader("X-USER-ID") Long userId
+            Principal principal
     ) {
-        List<SpaceMembershipResponse> response = spaceService.getMySpaceMemberships(userId)
+        List<SpaceMembershipResponse> response = spaceService.getMySpaceMemberships(currentUserId(principal))
                 .stream()
                 .map(SpaceMembershipResponse::from)
                 .toList();
 
         return ResponseEntity.ok(response);
+    }
+
+    private UUID currentUserId(Principal principal) {
+        return UUID.fromString(principal.getName());
     }
 }

@@ -25,7 +25,7 @@ public class SpaceService {
     private final SpaceMembershipRepository spaceMembershipRepository;
 
     public Space createSpace(
-            Long managerId,
+            UUID managerId,
             String name,
             String description,
             LocalDateTime startAt,
@@ -55,7 +55,7 @@ public class SpaceService {
     }
 
     public SpaceJoinCode createJoinCode(
-            Long managerId,
+            UUID managerId,
             Long spaceId,
             Long expirationMinutes
     ) {
@@ -70,7 +70,7 @@ public class SpaceService {
     }
 
     public SpaceJoinCode rotateJoinCode(
-            Long managerId,
+            UUID managerId,
             Long spaceId,
             Long expirationMinutes
     ) {
@@ -94,7 +94,7 @@ public class SpaceService {
         return spaceJoinCodeRepository.save(joinCode);
     }
 
-    public void joinSpace(Long userId, String code) {
+    public void joinSpace(UUID userId, String code) {
         SpaceJoinCode joinCode = spaceJoinCodeRepository.findByCode(code)
                 .orElseThrow(() -> new IllegalArgumentException("유효하지 않은 참여 코드입니다."));
 
@@ -116,7 +116,7 @@ public class SpaceService {
     }
 
     @Transactional(readOnly = true)
-    public List<SpaceMembership> getMySpaceMemberships(Long userId) {
+    public List<SpaceMembership> getMySpaceMemberships(UUID userId) {
         return spaceMembershipRepository.findByUserId(userId);
     }
 
@@ -125,7 +125,7 @@ public class SpaceService {
                 .orElseThrow(() -> new IllegalArgumentException("스페이스를 찾을 수 없습니다."));
     }
 
-    private void validateManager(Space space, Long managerId) {
+    private void validateManager(Space space, UUID managerId) {
         if (!space.getManagerId().equals(managerId)) {
             throw new IllegalArgumentException("스페이스 관리자만 참여 코드를 발급할 수 있습니다.");
         }

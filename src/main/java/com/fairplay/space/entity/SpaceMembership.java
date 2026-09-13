@@ -10,6 +10,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import java.time.LocalDateTime;
+import java.util.UUID;
 import lombok.Getter;
 
 @Getter
@@ -33,7 +34,7 @@ public class SpaceMembership {
     private Long spaceId;
 
     @Column(name = "user_id", nullable = false)
-    private Long userId;
+    private UUID userId;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
@@ -45,7 +46,7 @@ public class SpaceMembership {
     protected SpaceMembership() {
     }
 
-    public SpaceMembership(Long spaceId, Long userId, SpaceMemberRole role) {
+    public SpaceMembership(Long spaceId, UUID userId, SpaceMemberRole role) {
         this.spaceId = spaceId;
         this.userId = userId;
         this.role = role;
