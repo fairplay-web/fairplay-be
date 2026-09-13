@@ -87,6 +87,26 @@ public class TeamService {
         return application;
     }
 
+    public Team assignDeputy(UUID leaderId, Long teamId, UUID deputyId) {
+        Team team = getTeam(teamId);
+
+        if (!team.getLeaderId().equals(leaderId)) {
+            throw new IllegalArgumentException("팀리더만 부리더를 지정할 수 있습니다.");
+        }
+
+        if (team.getLeaderId().equals(deputyId)) {
+            throw new IllegalArgumentException("팀리더는 부리더로 지정할 수 없습니다.");
+        }
+
+        if (!teamMembershipRepository.existsByTeamIdAndUserIdAndStatus(
+                teamId, deputyId, TeamMembershipStatus.APPROVED)) {
+            throw new IllegalArgumentException("승인된 같은 팀원만 부리더로 지정할 수 있습니다.");
+        }
+
+        team.assignDeputy(deputyId);
+        return team;
+    }
+
     private Team getTeam(Long teamId) {
         return teamRepository.findById(teamId)
                 .orElseThrow(() -> new IllegalArgumentException("팀을 찾을 수 없습니다."));
