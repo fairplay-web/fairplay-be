@@ -29,23 +29,17 @@ IDE 또는 운영체제의 환경 변수가 있으면 `.env`보다 우선합니�
 
 ## 테스트
 
-Java 17과 실행 중인 Docker가 있으면 Testcontainers가 테스트용 PostgreSQL을 생성합니다.
+Java 17과 별도 로컬 PostgreSQL 테스트 DB가 필요합니다. 테스트는 Docker를 사용하지 않습니다.
 Google 서버 호출은 대체하며 실제 Google 계정이나 클라이언트 비밀키는 필요하지 않습니다.
 
 ```bash
-./gradlew test
-./gradlew build
-```
-
-Docker 대신 별도의 PostgreSQL 테스트 DB를 사용할 수도 있습니다.
-**테스트가 사용자·세션 데이터를 삭제하므로 반드시 테스트 전용 DB를 지정하세요.**
-
-```bash
-FAIRPLAY_TEST_DB_URL=jdbc:postgresql://localhost:5432/fairplay_auth_test \
+FAIRPLAY_TEST_DB_URL=jdbc:postgresql://localhost:5432/fairplay_test \
 FAIRPLAY_TEST_DB_USERNAME=fairplay_test \
 FAIRPLAY_TEST_DB_PASSWORD=test-password \
-./gradlew build
+./gradlew test
 ```
+
+테스트가 사용자·세션 데이터를 삭제하므로 반드시 개발 DB와 분리된 테스트 전용 DB를 지정하세요.
 
 테스트는 Flyway 마이그레이션, Google ID 토큰의 실제 RSA 서명 검증, 동시 가입, 세션 교체·만료·로그아웃, CSRF 및 CORS를 확인합니다.
 실제 Google 팝업 로그인은 아래 설정 후 프론트엔드에서 별도로 확인해야 합니다.
