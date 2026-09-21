@@ -49,7 +49,7 @@ class SpaceAuthenticationIntegrationTest extends PostgresIntegrationTest {
 
     @Test
     void spaceApisRequireAnAuthenticatedSession() throws Exception {
-        mvc.perform(post("/spaces").with(csrf())
+        mvc.perform(post("/api/spaces").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(createSpaceRequest()))
                 .andExpect(status().isUnauthorized());
     }
@@ -62,11 +62,11 @@ class SpaceAuthenticationIntegrationTest extends PostgresIntegrationTest {
         long spaceId = createSpace(managerId);
         String code = issueJoinCode(managerId, spaceId);
 
-        mvc.perform(post("/spaces/join").with(authenticated(memberId)).with(csrf())
+        mvc.perform(post("/api/spaces/join").with(authenticated(memberId)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"" + code + "\"}"))
                 .andExpect(status().isNoContent());
 
-        mvc.perform(get("/spaces").with(authenticated(memberId)))
+        mvc.perform(get("/api/spaces").with(authenticated(memberId)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].spaceId").value(spaceId))
                 .andExpect(jsonPath("$[0].role").value("USER"));
@@ -80,14 +80,14 @@ class SpaceAuthenticationIntegrationTest extends PostgresIntegrationTest {
     }
 
     private long createSpace(UUID managerId) throws Exception {
-        String response = mvc.perform(post("/spaces").with(authenticated(managerId)).with(csrf())
+        String response = mvc.perform(post("/api/spaces").with(authenticated(managerId)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(createSpaceRequest()))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         return mapper.readTree(response).get("id").asLong();
     }
 
     private String issueJoinCode(UUID managerId, long spaceId) throws Exception {
-        String response = mvc.perform(post("/spaces/{spaceId}/join-code", spaceId)
+        String response = mvc.perform(post("/api/spaces/{spaceId}/join-code", spaceId)
                         .with(authenticated(managerId)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expirationMinutes\":60}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
