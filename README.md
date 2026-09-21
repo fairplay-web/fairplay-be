@@ -16,12 +16,11 @@ Fairplay 서비스의 Spring Boot 백엔드 프로젝트입니다.
 ## 실행 방법
 
 PostgreSQL에 애플리케이션 전용 DB와 사용자를 생성한 후 `.env.example`을 참고해 환경변수를 설정합니다.
-Spring Boot는 `.env`를 자동으로 읽지 않습니다. IDE 실행 설정에 등록하거나, 직접 작성한 `.env`를 아래처럼 불러옵니다.
+애플리케이션은 실행 디렉터리의 `.env`를 properties 형식으로 읽습니다.
+IDE의 작업 디렉터리를 `fairplay-be`로 설정하고, `.env`에는 따옴표나 `export` 없이 `KEY=value` 형식으로 입력하세요.
+IDE 또는 운영체제의 환경 변수가 있으면 `.env`보다 우선합니다. 설정 변경 후에는 백엔드를 재시작하세요.
 
 ```bash
-set -a
-source .env
-set +a
 ./gradlew bootRun
 ```
 
@@ -72,8 +71,8 @@ Google Identity Services의 **팝업 authorization code 방식**을 사용합니
 | `DB_PASSWORD` | DB 비밀번호 | 필수 |
 | `GOOGLE_CLIENT_ID` | 웹 애플리케이션 OAuth 클라이언트 ID | 필수 |
 | `GOOGLE_CLIENT_SECRET` | Google 클라이언트 비밀키, 백엔드에서만 사용 | 필수 |
-| `FRONTEND_ORIGIN` | 쿠키를 포함한 CORS 요청을 허용할 정확한 origin | `http://localhost:3000` |
-| `GOOGLE_REDIRECT_URI` | 팝업을 실행한 페이지의 origin | `http://localhost:3000` |
+| `FRONTEND_ORIGIN` | 쿠키를 포함한 CORS 요청을 허용할 정확한 origin | `http://localhost:5173` |
+| `GOOGLE_REDIRECT_URI` | 팝업을 실행한 페이지의 origin | `http://localhost:5173` |
 | `SESSION_TIMEOUT` | 미사용 세션 만료 시간 | `30m` |
 | `SESSION_COOKIE_SECURE` | HTTPS에서만 쿠키 전송 | `true` |
 | `SESSION_COOKIE_SAME_SITE` | 세션 쿠키 SameSite | `lax` |
@@ -88,7 +87,7 @@ Google Identity Services의 **팝업 authorization code 방식**을 사용합니
 
 1. Google Cloud 프로젝트에서 OAuth 동의 화면과 테스트 사용자를 설정합니다.
 2. **웹 애플리케이션** 유형의 OAuth 클라이언트를 생성합니다.
-3. 승인된 JavaScript 원본에 프론트엔드 origin을 등록합니다. 로컬 예시는 `http://localhost:3000`입니다.
+3. 승인된 JavaScript 원본에 프론트엔드 origin을 등록합니다. 로컬 예시는 `http://localhost:5173`입니다.
 4. 백엔드에 클라이언트 ID·비밀키를 설정하고 프론트엔드에는 클라이언트 ID만 전달합니다.
 5. `GOOGLE_REDIRECT_URI`는 팝업을 실행하는 프론트엔드 origin과 맞춥니다. 예: `https://app.example.com`.
 
