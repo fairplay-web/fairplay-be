@@ -65,7 +65,7 @@ Google Identity Services의 **팝업 authorization code 방식**을 사용합니
 | `DB_PASSWORD` | DB 비밀번호 | 필수 |
 | `GOOGLE_CLIENT_ID` | 웹 애플리케이션 OAuth 클라이언트 ID | 필수 |
 | `GOOGLE_CLIENT_SECRET` | Google 클라이언트 비밀키, 백엔드에서만 사용 | 필수 |
-| `FRONTEND_ORIGIN` | 쿠키를 포함한 CORS 요청을 허용할 정확한 origin | `http://localhost:5173` |
+| `FRONTEND_ORIGIN` | 쿠키를 포함한 CORS 요청을 허용할 정확한 origin. `https://fairplay-fe.vercel.app`은 이 설정과 함께 항상 허용 | `http://localhost:5173` |
 | `GOOGLE_REDIRECT_URI` | 팝업을 실행한 페이지의 origin | `http://localhost:5173` |
 | `SESSION_TIMEOUT` | 미사용 세션 만료 시간 | `30m` |
 | `SESSION_COOKIE_SECURE` | HTTPS에서만 쿠키 전송 | `true` |
