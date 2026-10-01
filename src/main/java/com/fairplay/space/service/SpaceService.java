@@ -5,6 +5,7 @@ import com.fairplay.space.entity.SpaceJoinCode;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
 import com.fairplay.space.entity.SpaceStatus;
+import com.fairplay.space.exception.SpaceException;
 import com.fairplay.space.repository.SpaceJoinCodeRepository;
 import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.space.repository.SpaceRepository;
@@ -82,6 +83,23 @@ public class SpaceService {
         return saveJoinCode(spaceId, expirationMinutes);
     }
 
+    @Transactional(readOnly = true)
+    public SpaceJoinCode getActiveJoinCode(UUID userId, Long spaceId) {
+        getExistingSpace(spaceId);
+        validateManagerMembership(spaceId, userId);
+
+        return spaceJoinCodeRepository
+                .findFirstBySpaceIdAndExpiresAtAfterOrderByCreatedAtDesc(spaceId, LocalDateTime.now())
+                .orElseThrow(SpaceException::joinCodeNotFound);
+    }
+
+    public void revokeJoinCode(UUID userId, Long spaceId) {
+        getExistingSpace(spaceId);
+        validateManagerMembership(spaceId, userId);
+
+        spaceJoinCodeRepository.deleteBySpaceId(spaceId);
+    }
+
     private SpaceJoinCode saveJoinCode(Long spaceId, Long expirationMinutes) {
         LocalDateTime expiresAt = LocalDateTime.now().plusMinutes(expirationMinutes);
 
@@ -123,6 +141,18 @@ public class SpaceService {
     private Space getSpace(Long spaceId) {
         return spaceRepository.findById(spaceId)
                 .orElseThrow(() -> new IllegalArgumentException("스페이스를 찾을 수 없습니다."));
+    }
+
+    private Space getExistingSpace(Long spaceId) {
+        return spaceRepository.findById(spaceId)
+                .orElseThrow(SpaceException::spaceNotFound);
+    }
+
+    private void validateManagerMembership(Long spaceId, UUID userId) {
+        if (!spaceMembershipRepository.existsBySpaceIdAndUserIdAndRole(
+                spaceId, userId, SpaceMemberRole.MANAGER)) {
+            throw SpaceException.forbidden();
+        }
     }
 
     private void validateManager(Space space, UUID managerId) {

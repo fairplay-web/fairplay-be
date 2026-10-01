@@ -4,6 +4,7 @@ import com.fairplay.space.dto.request.CreateSpaceJoinCodeRequest;
 import com.fairplay.space.dto.request.CreateSpaceRequest;
 import com.fairplay.space.dto.request.JoinSpaceRequest;
 import com.fairplay.space.dto.response.CreateSpaceResponse;
+import com.fairplay.space.dto.response.JoinCodeLookupResponse;
 import com.fairplay.space.dto.response.SpaceJoinCodeResponse;
 import com.fairplay.space.dto.response.SpaceMembershipResponse;
 import com.fairplay.space.entity.Space;
@@ -87,6 +88,26 @@ public class SpaceController {
         );
 
         return ResponseEntity.ok(SpaceJoinCodeResponse.from(joinCode));
+    }
+
+    @GetMapping("/{spaceId}/join-code")
+    public ResponseEntity<JoinCodeLookupResponse> getJoinCode(
+            Principal principal,
+            @PathVariable Long spaceId
+    ) {
+        SpaceJoinCode joinCode = spaceService.getActiveJoinCode(currentUserId(principal), spaceId);
+
+        return ResponseEntity.ok(JoinCodeLookupResponse.from(joinCode));
+    }
+
+    @PostMapping("/{spaceId}/join-code/revoke")
+    public ResponseEntity<Void> revokeJoinCode(
+            Principal principal,
+            @PathVariable Long spaceId
+    ) {
+        spaceService.revokeJoinCode(currentUserId(principal), spaceId);
+
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping
