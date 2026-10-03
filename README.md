@@ -310,7 +310,7 @@ Google 응답은 테스트에서 대체하며 실제 계정 로그인과 운영 
 | 경로 | 권한·응답 |
 | --- | --- |
 | `GET /api/tasks/{taskId}` | 해당 팀 APPROVED, 200 TaskDetailResponse |
-| `PATCH /api/tasks/{taskId}` | 상세·배분: 리더/부리더, 상태: 현재 담당자, 200 TaskResponse |
+| `PATCH /api/tasks/{taskId}` | 상세·배분: 리더/부리더 또는 현재 담당자, 상태: 현재 담당자, 200 TaskResponse |
 | `DELETE /api/tasks/{taskId}?expectedVersion=0` | 리더/부리더, 204 |
 | `PATCH /api/tasks/{taskId}/completion-reviewer` | 리더만, 200 `{taskId,reviewerId,version}` |
 
@@ -318,8 +318,12 @@ Google 응답은 테스트에서 대체하며 실제 계정 로그인과 운영 
 
 - 수정과 대체 승인자 지정의 JSON에는 `expectedVersion`(필수, 0 이상)이 필요합니다.
   삭제에는 같은 값을 **쿼리**로 보냅니다. 오래된 값은 409 `VERSION_CONFLICT`입니다.
-- 변경 전 담당 배분으로 상태 변경 권한을 검사합니다. 상세·상태를 섞은 요청은 두 권한을 모두 충족해야 합니다.
+- 승인된 현재 담당자는 제목·설명·가중치·마감일·담당자·배분율을 모두 수정할 수 있습니다.
+  리더/부리더는 비담당자여도 상세·배분을 수정할 수 있지만 상태 변경은 현재 담당자만 가능합니다.
+- 변경 전 담당 배분으로 상세·상태 변경 권한을 검사합니다. 상세·상태를 섞은 요청은 두 권한을 모두 충족해야 합니다.
   리더가 요청 본문에서 자신을 새 담당자로 넣는 방식으로 상태 변경 권한을 얻을 수 없습니다.
+  일반 담당자가 자신을 배분에서 제외하면 저장 후 상세·배분·상태 수정 권한을 잃습니다.
+  클라이언트는 저장 전 이 권한 상실을 안내하고, 성공 후 담당 배분과 팀 역할로 편집 화면을 갱신해야 합니다.
 - TODO/IN_PROGRESS만 수정·삭제·대체 지정할 수 있습니다. PENDING_APPROVAL/DONE은 409 `TASK_LOCKED`이며,
   일반 PATCH에서 두 상태를 직접 요청하면 400 `INVALID_TASK_STATUS`입니다.
 - 생략한 필드는 유지합니다. 보낸 title/description/weight/dueAt/status/assignees의 명시적 null은 400입니다.
