@@ -76,14 +76,21 @@ class TaskHttpIntegrationTest extends PostgresIntegrationTest {
                 "{\"expectedVersion\":0,\"status\":\"IN_PROGRESS\"}", 200);
         assertThat(active.get("canRequestCompletion").asBoolean()).isTrue();
         assertThat(active.get("completionBlockReason").isNull()).isTrue();
-        assertThat(member.request("PATCH", "/api/tasks/" + taskId,
-                "{\"expectedVersion\":1,\"title\":\"팀원 수정\"}", 403).get("code").asText()).isEqualTo("FORBIDDEN");
+        JsonNode assigneeEdit = member.request("PATCH", "/api/tasks/" + taskId, """
+                {"expectedVersion":1,"title":"담당자 수정","description":"범위 조정","weight":5,
+                 "dueAt":"2026-10-20T00:00:00Z","assignees":[{"userId":"%s","allocationPercent":100}]}
+                """.formatted(memberUser.get("id").asText()), 200);
+        assertThat(assigneeEdit.get("version").asLong()).isEqualTo(2);
+        assertThat(assigneeEdit.get("title").asText()).isEqualTo("담당자 수정");
+        assertThat(assigneeEdit.get("description").asText()).isEqualTo("범위 조정");
+        assertThat(assigneeEdit.get("weight").asInt()).isEqualTo(5);
+        assertThat(assigneeEdit.get("dueAt").asText()).isEqualTo("2026-10-20T00:00:00Z");
         JsonNode edited = leader.request("PATCH", "/api/tasks/" + taskId,
-                "{\"expectedVersion\":1,\"title\":\"리더 수정\"}", 200);
-        assertThat(edited.get("version").asLong()).isEqualTo(2);
+                "{\"expectedVersion\":2,\"title\":\"리더 수정\"}", 200);
+        assertThat(edited.get("version").asLong()).isEqualTo(3);
         assertThat(edited.get("completionBlockReason").asText()).isEqualTo("NOT_ASSIGNEE");
         assertThat(member.request("PATCH", "/api/tasks/" + taskId,
-                "{\"expectedVersion\":1,\"status\":\"TODO\"}", 409).get("code").asText()).isEqualTo("VERSION_CONFLICT");
+                "{\"expectedVersion\":2,\"status\":\"TODO\"}", 409).get("code").asText()).isEqualTo("VERSION_CONFLICT");
         assertThat(member.request("GET", "/api/tasks/" + taskId, null, 200).get("task").get("title").asText()).isEqualTo("리더 수정");
         assertThat(member.request("GET", "/api/teams/" + team + "/tasks", null, 200).size()).isEqualTo(1);
 
@@ -95,8 +102,8 @@ class TaskHttpIntegrationTest extends PostgresIntegrationTest {
                 "{\"reviewerId\":\"" + memberUser.get("id").asText() + "\",\"expectedVersion\":0}", 409)
                 .get("code").asText()).isEqualTo("REVIEWER_UNAVAILABLE");
         leader.request("DELETE", "/api/tasks/" + full.get("id").asText() + "?expectedVersion=0", null, 204);
-        member.request("DELETE", "/api/tasks/" + taskId + "?expectedVersion=2", null, 403);
-        leader.request("DELETE", "/api/tasks/" + taskId + "?expectedVersion=2", null, 204);
+        member.request("DELETE", "/api/tasks/" + taskId + "?expectedVersion=3", null, 403);
+        leader.request("DELETE", "/api/tasks/" + taskId + "?expectedVersion=3", null, 204);
         member.request("GET", "/api/tasks/" + taskId, null, 404);
         assertThat(member.request("GET", "/api/teams/" + team + "/tasks", null, 200)).isEmpty();
         leader.request("POST", "/api/auth/logout", "{}", 204);

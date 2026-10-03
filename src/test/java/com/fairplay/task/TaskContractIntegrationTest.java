@@ -80,20 +80,71 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("리더·부리더만 상세 수정하며 현재 담당자만 상태를 변경한다")
+    @DisplayName("리더·부리더·현재 담당자는 상세를 수정하고 현재 담당자만 상태를 변경한다")
     void separatesDetailsAndStatusPermissions() throws Exception {
         Fixture f = fixture();
         TaskResponse task = create(f, f.member());
-        change(f.member(), task.id(), "{\"expectedVersion\":0,\"title\":\"변경\"}")
+        change(f.reviewer(), task.id(), "{\"expectedVersion\":0,\"title\":\"비담당 팀원 수정\"}")
                 .andExpect(status().isForbidden());
-        change(f.leader(), task.id(), "{\"expectedVersion\":0,\"status\":\"IN_PROGRESS\"}")
-                .andExpect(status().isForbidden());
-        change(f.member(), task.id(), "{\"expectedVersion\":0,\"status\":\"IN_PROGRESS\"}")
+        change(f.member(), task.id(), "{\"expectedVersion\":0,\"title\":\"담당자 수정\"}")
                 .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(1));
-        change(f.deputy(), task.id(), "{\"expectedVersion\":1,\"title\":\"부리더 수정\"}")
+        change(f.leader(), task.id(), "{\"expectedVersion\":1,\"status\":\"IN_PROGRESS\"}")
+                .andExpect(status().isForbidden());
+        change(f.member(), task.id(), "{\"expectedVersion\":1,\"status\":\"IN_PROGRESS\"}")
                 .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(2));
-        change(f.leader(), task.id(), "{\"expectedVersion\":2,\"weight\":8}")
+        change(f.deputy(), task.id(), "{\"expectedVersion\":2,\"title\":\"부리더 수정\"}")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(3));
+        change(f.leader(), task.id(), "{\"expectedVersion\":3,\"weight\":8}")
                 .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("일반 담당자는 모든 작업 필드·상태·배분을 수정하고 자신을 제외하면 이후 수정 권한을 잃는다")
+    void assigneeEditsAllFieldsAndLosesAccessAfterSelfRemoval() throws Exception {
+        Fixture f = fixture();
+        TaskResponse task = create(f, f.member());
+        when(clock.instant()).thenReturn(NOW.plusSeconds(60));
+        change(f.member(), task.id(), """
+                {"expectedVersion":0,"title":"담당자 수정","description":"범위 변경","weight":5,
+                 "dueAt":"2026-10-20T18:00:00+09:00","status":"IN_PROGRESS",
+                 "assignees":[{"userId":"%s","allocationPercent":100}]}
+                """.formatted(f.reviewer())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.title").value("담당자 수정"))
+                .andExpect(jsonPath("$.description").value("범위 변경"))
+                .andExpect(jsonPath("$.weight").value(5))
+                .andExpect(jsonPath("$.dueAt").value("2026-10-20T09:00:00Z"))
+                .andExpect(jsonPath("$.status").value("IN_PROGRESS"))
+                .andExpect(jsonPath("$.assignees[0].userId").value(f.reviewer().toString()))
+                .andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.lastActivityAt").value("2026-10-03T12:01:00Z"))
+                .andExpect(jsonPath("$.completionBlockReason").value("NOT_ASSIGNEE"));
+        for (String field : List.of("\"title\":\"재수정\"", "\"status\":\"TODO\"",
+                "\"assignees\":[{\"userId\":\"" + f.member() + "\",\"allocationPercent\":100}]")) {
+            change(f.member(), task.id(), "{\"expectedVersion\":1," + field + "}")
+                    .andExpect(status().isForbidden());
+        }
+        String audit = jdbc.queryForObject("SELECT after_json::text FROM activity_logs WHERE action='TASK_UPDATED' AND target_id=?",
+                String.class, task.id());
+        assertThat(audit).contains("title", "description", "weight", "dueAt", "assignees", "status");
+        assertThat(jdbc.queryForObject("SELECT actor_id FROM activity_logs WHERE action='TASK_UPDATED' AND target_id=?",
+                UUID.class, task.id())).isEqualTo(f.member());
+        change(f.reviewer(), task.id(), "{\"expectedVersion\":1,\"title\":\"새 담당자 수정\"}")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(2));
+    }
+
+    @Test
+    @DisplayName("일반 담당자의 배분 변경도 대체 승인자를 재검증하고 현재 비담당 기본 승인자로 안내한다")
+    void assigneeReassignmentRevalidatesReviewer() {
+        Fixture f = fixture();
+        TaskResponse task = create(f, f.leader(), f.deputy(), f.member());
+        tasks.assignCompletionReviewer(f.leader(), task.id(), f.reviewer(), 0L);
+        TaskResponse changed = tasks.updateTask(f.member(), task.id(), new UpdateTaskRequest(1L, null, null, null, null,
+                TaskStatus.IN_PROGRESS, List.of(new TaskAssigneeRequest(f.member(), 50),
+                new TaskAssigneeRequest(f.reviewer(), 50))));
+        assertThat(changed.completionReviewerId()).isNull();
+        assertThat(changed.canRequestCompletion()).isTrue();
+        assertThat(changed.version()).isEqualTo(2);
+        assertThat(taskLogCount(task.id())).isEqualTo(2);
     }
 
     @Test
@@ -164,12 +215,14 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("직접 승인 상태 변경은 거절하고 승인 대기·완료 작업은 수정·삭제·승인자 지정에서 잠긴다")
     void locksApprovalStates() throws Exception {
         Fixture f = fixture();
-        TaskResponse task = create(f, f.leader());
+        TaskResponse task = create(f, f.leader(), f.member());
         for (String state : List.of("PENDING_APPROVAL", "DONE")) {
             change(f.leader(), task.id(), "{\"expectedVersion\":0,\"status\":\"" + state + "\"}")
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_TASK_STATUS"));
             jdbc.update("UPDATE tasks SET status = ? WHERE id = ?", state, task.id());
             change(f.leader(), task.id(), "{\"expectedVersion\":0,\"title\":\"수정\"}")
+                    .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_LOCKED"));
+            change(f.member(), task.id(), "{\"expectedVersion\":0,\"title\":\"담당자 수정\"}")
                     .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_LOCKED"));
             remove(f.leader(), task.id(), "0").andExpect(status().isConflict())
                     .andExpect(jsonPath("$.code").value("TASK_LOCKED"));
