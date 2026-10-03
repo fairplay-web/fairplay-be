@@ -454,6 +454,54 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
+    @DisplayName("동시 부리더 변경의 감사 기록은 앞선 변경 결과를 다음 변경 이전 값으로 보존한다")
+    void concurrentDeputyChangesPreserveAuditChain() throws Exception {
+        Fixture f = fixture();
+        TeamMembership application = teams.apply(f.applicant(), f.team().getId());
+        teams.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.APPROVED);
+        UUID other = user("other-deputy");
+        memberships.save(new SpaceMembership(f.space().getId(), other, SpaceMemberRole.USER));
+        TeamMembership second = teams.apply(other, f.team().getId());
+        teams.decideApplication(f.leader(), second.getId(), TeamMembershipStatus.APPROVED);
+
+        assertThat(race(() -> teams.assignDeputy(f.leader(), f.team().getId(), f.applicant()),
+                () -> teams.assignDeputy(f.leader(), f.team().getId(), other)))
+                .containsExactly("OK", "OK");
+
+        var logs = jdbc.queryForList("""
+                SELECT before_json->>'deputyId' AS previous, after_json->>'deputyId' AS current
+                FROM activity_logs WHERE action = 'TEAM_DEPUTY_ASSIGNED' AND target_id = ? ORDER BY id
+                """, f.team().getId());
+        assertThat(logs).hasSize(2);
+        assertThat(logs.get(0).get("previous")).isNull();
+        assertThat(logs.get(1).get("previous")).isEqualTo(logs.get(0).get("current"));
+        assertThat(jdbc.queryForObject("SELECT deputy_id::text FROM teams WHERE id = ?", String.class,
+                f.team().getId())).isEqualTo(logs.get(1).get("current"));
+    }
+
+    @Test
+    @DisplayName("부리더 변경은 스페이스 잠금을 기다리지 않는다")
+    void deputyChangeDoesNotWaitForSpaceLock() {
+        Fixture f = fixture();
+        TeamMembership application = teams.apply(f.applicant(), f.team().getId());
+        teams.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.APPROVED);
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+                spaceRepository.findByIdForUpdate(f.space().getId()).orElseThrow();
+                var change = executor.submit(() -> teams.assignDeputy(f.leader(), f.team().getId(), f.applicant()));
+                try {
+                    assertThat(change.get(5, TimeUnit.SECONDS).getDeputyId()).isEqualTo(f.applicant());
+                } catch (Exception exception) {
+                    throw new IllegalStateException("부리더 변경이 스페이스 잠금을 기다리면 안 됩니다", exception);
+                }
+            });
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
     @DisplayName("동시 팀 생성은 같은 사용자의 승인 소속을 하나만 만든다")
     void concurrentTeamCreation() throws Exception {
         UUID manager = user("manager");

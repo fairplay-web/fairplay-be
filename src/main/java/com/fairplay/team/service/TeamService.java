@@ -106,8 +106,7 @@ public class TeamService {
     }
 
     public Team assignDeputy(UUID leaderId, Long teamId, UUID deputyId) {
-        lockTeamSpace(teamId);
-        Team team = getTeam(teamId);
+        Team team = teamRepository.findByIdForUpdate(teamId).orElseThrow(TeamException::teamNotFound);
         access.requireTeamLeader(team, leaderId);
         if (team.getLeaderId().equals(deputyId)
                 || !teamMembershipRepository.existsByTeamIdAndUserIdAndStatus(teamId, deputyId, TeamMembershipStatus.APPROVED)) {
@@ -133,10 +132,11 @@ public class TeamService {
         boolean canApply = building == TeamBuildingStatus.OPEN
                 && (membership == null || membership == TeamMembershipStatus.REJECTED)
                 && !hasApprovedTeam(space.getId(), userId);
+        long approvedMemberCount = teamMembershipRepository.countByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED);
         return new TeamDetailResponse(team.getId(), team.getSpaceId(), team.getName(), team.getLeaderId(),
                 team.getDeputyId(), team.getCreatedAt(), membership,
-                teamMembershipRepository.countByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED),
-                building, canApply, membership == TeamMembershipStatus.APPROVED);
+                approvedMemberCount, building, canApply,
+                membership == TeamMembershipStatus.APPROVED && approvedMemberCount >= 2);
     }
 
     @Transactional(readOnly = true)

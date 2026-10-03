@@ -1,10 +1,44 @@
 package com.fairplay.task.repository;
 
 import com.fairplay.task.entity.Task;
+import jakarta.persistence.LockModeType;
+import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface TaskRepository extends JpaRepository<Task, Long> {
+    List<Task> findByTeamIdOrderByCreatedAtDescIdDesc(Long teamId);
 
-    List<Task> findByTeamIdOrderByCreatedAtDesc(Long teamId);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select t from Task t where t.id = :id")
+    Optional<Task> findByIdForUpdate(@Param("id") Long id);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = """
+            UPDATE tasks SET title = :title, description = :description, weight = :weight,
+                due_at = :dueAt, status = :status, completion_reviewer_id = :reviewerId,
+                updated_at = :now, last_activity_at = :lastActivityAt, version = version + 1
+            WHERE id = :id AND version = :expectedVersion
+            """, nativeQuery = true)
+    int updateTask(@Param("id") Long id, @Param("title") String title, @Param("description") String description,
+                   @Param("weight") int weight, @Param("dueAt") OffsetDateTime dueAt,
+                   @Param("status") String status, @Param("reviewerId") UUID reviewerId,
+                   @Param("now") OffsetDateTime now, @Param("lastActivityAt") OffsetDateTime lastActivityAt,
+                   @Param("expectedVersion") Long expectedVersion);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = """
+            UPDATE tasks SET completion_reviewer_id = :reviewerId, updated_at = :now,
+                last_activity_at = :lastActivityAt, version = version + 1
+            WHERE id = :id AND version = :expectedVersion
+            """, nativeQuery = true)
+    int assignCompletionReviewer(@Param("id") Long id, @Param("reviewerId") UUID reviewerId,
+                                  @Param("now") OffsetDateTime now, @Param("lastActivityAt") OffsetDateTime lastActivityAt,
+                                  @Param("expectedVersion") Long expectedVersion);
 }

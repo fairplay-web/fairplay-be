@@ -6,6 +6,7 @@ import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
@@ -20,7 +21,8 @@ public class ApiExceptionHandler {
     }
 
     @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class,
-            MethodArgumentTypeMismatchException.class, HandlerMethodValidationException.class})
+            MethodArgumentTypeMismatchException.class, HandlerMethodValidationException.class,
+            MissingServletRequestParameterException.class})
     ResponseEntity<ApiError> handleInvalidRequest(Exception exception) {
         return ResponseEntity.badRequest().body(new ApiError("INVALID_REQUEST", "요청 형식을 확인해주세요."));
     }

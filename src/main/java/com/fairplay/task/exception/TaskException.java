@@ -4,6 +4,24 @@ import com.fairplay.common.api.ApiException;
 import org.springframework.http.HttpStatus;
 
 public class TaskException extends ApiException {
+    public static TaskException insufficientTeamMembers() {
+        return new TaskException(HttpStatus.CONFLICT, "INSUFFICIENT_TEAM_MEMBERS",
+                "승인된 팀원이 2명 이상이어야 작업을 생성할 수 있습니다.");
+    }
+
+    public static TaskException versionConflict() {
+        return new TaskException(HttpStatus.CONFLICT, "VERSION_CONFLICT", "최신 작업 정보를 조회한 후 다시 시도해주세요.");
+    }
+
+    public static TaskException locked() {
+        return new TaskException(HttpStatus.CONFLICT, "TASK_LOCKED", "승인 대기 중이거나 완료된 작업은 변경할 수 없습니다.");
+    }
+
+    public static TaskException invalidReviewer() {
+        return new TaskException(HttpStatus.BAD_REQUEST, "INVALID_REVIEWER",
+                "같은 팀의 승인된 비담당자를 선택해주세요. 전원 담당이면 리더 또는 부리더를 선택할 수 있습니다.");
+    }
+
     private TaskException(HttpStatus status, String code, String message) {
         super(status, code, message);
     }
