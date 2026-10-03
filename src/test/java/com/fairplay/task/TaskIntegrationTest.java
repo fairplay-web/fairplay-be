@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.DisplayName;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -55,6 +56,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamMembershipRepository teamMembershipRepository;
 
     @Test
+    @DisplayName("승인 팀원이 생성·조회하고 담당 리더가 상세·상태·배분을 수정한다")
     void approvedTeamMemberCanCreateViewAndUpdateTask() throws Exception {
         TeamFixture fixture = createTeamFixture();
 
@@ -70,10 +72,11 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$[0].assignees[1].allocationPercent").value(40));
 
         mvc.perform(patch("/api/tasks/{taskId}", taskId)
-                        .with(authenticated(fixture.memberId())).with(csrf())
+                        .with(authenticated(fixture.leaderId())).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
+                                  "expectedVersion": 0,
                                   "weight": 5,
                                   "status": "IN_PROGRESS",
                                   "assignees": [{"userId": "%s", "allocationPercent": 100}]
@@ -91,6 +94,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
+    @DisplayName("스페이스 회원이라도 승인 팀원이 아니면 작업 조회·생성이 금지된다")
     void nonTeamMemberCannotReadOrCreateTasks() throws Exception {
         TeamFixture fixture = createTeamFixture();
         UUID spaceOnlyMember = createUser("space-only");
@@ -111,6 +115,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
+    @DisplayName("작업 생성은 허용 가중치와 총배분 100을 검증한다")
     void taskCreationValidatesWeightAndAssigneeAllocation() throws Exception {
         TeamFixture fixture = createTeamFixture();
 
@@ -138,6 +143,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
+    @DisplayName("작업 API는 인증을 요구하고 승인 상태 직접 변경을 금지한다")
     void taskApisRequireAnAuthenticatedSessionAndDoNotAllowApprovalStates() throws Exception {
         TeamFixture fixture = createTeamFixture();
 
@@ -151,18 +157,19 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
         mvc.perform(patch("/api/tasks/{taskId}", taskId)
                         .with(authenticated(fixture.leaderId())).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"status\":\"PENDING_APPROVAL\"}"))
+                        .content("{\"expectedVersion\":0,\"status\":\"PENDING_APPROVAL\"}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_TASK_STATUS"));
     }
 
     @Test
+    @DisplayName("부분 수정은 생략 필드를 보존하고 빈 문자열과 빈 요청을 거절한다")
     void partialStringAndDueDateUpdateRetainsOtherFieldsAndRejectsBlankStrings() throws Exception {
         TeamFixture fixture = createTeamFixture();
         long task = createTask(fixture.leaderId(), fixture.team().getId(), assignments(fixture.leaderId(), 100));
         mvc.perform(patch("/api/tasks/" + task).with(authenticated(fixture.leaderId())).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"title\":\"수정한 제목\",\"dueAt\":\"2026-10-10T18:00:00+09:00\"}"))
+                        .content("{\"expectedVersion\":0,\"title\":\"수정한 제목\",\"dueAt\":\"2026-10-10T18:00:00+09:00\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.title").value("수정한 제목"))
                 .andExpect(jsonPath("$.description").value("팀 작업 API를 구현합니다."))
                 .andExpect(jsonPath("$.dueAt").value("2026-10-10T09:00:00Z"))
@@ -170,15 +177,16 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.updatedAt", org.hamcrest.Matchers.endsWith("Z")));
         for (String field : List.of("title", "description")) {
             mvc.perform(patch("/api/tasks/" + task).with(authenticated(fixture.leaderId())).with(csrf())
-                            .contentType(MediaType.APPLICATION_JSON).content("{\"" + field + "\":\"   \"}"))
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1,\"" + field + "\":\"   \"}"))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
         mvc.perform(patch("/api/tasks/" + task).with(authenticated(fixture.leaderId())).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1}"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("TASK_UPDATE_REQUIRED"));
     }
 
     @Test
+    @DisplayName("null 담당자와 없는 작업을 공통 오류로 처리한다")
     void nullAssigneeIsRejectedAndMissingTaskReturnsJsonNotFound() throws Exception {
         TeamFixture fixture = createTeamFixture();
         var request = mapper.readTree(createTaskBody(assignments(fixture.leaderId(), 100)));
@@ -188,7 +196,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                         .content(mapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         mvc.perform(patch("/api/tasks/999999").with(authenticated(fixture.leaderId())).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"수정\"}"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,\"title\":\"수정\"}"))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TASK_NOT_FOUND"));
     }
 
