@@ -303,7 +303,10 @@ Google 응답은 테스트에서 대체하며 실제 계정 로그인과 운영 
 
 기존 생성·보드·수정 응답에 `lastActivityAt`, `completionReviewerId`,
 `canRequestCompletion`, `completionBlockReason`을 추가했습니다.
-작업 생성은 팀빌딩 기간과 무관하고, 1인 팀·전원 담당 배분도 허용합니다.
+작업 생성은 리더를 포함한 APPROVED 팀원이 2명 이상일 때만 허용합니다. PENDING/REJECTED 인원은 제외하며,
+2명 미만이면 409 `INSUFFICIENT_TEAM_MEMBERS`를 반환하고 작업·배분을 저장하지 않습니다.
+팀 상세의 `canCreateTask`도 호출자가 APPROVED이고 승인 팀원이 2명 이상일 때만 true입니다.
+작업 생성은 팀빌딩 기간과 무관하며, 담당자는 1명이어도 되고 전원 담당 배분도 허용합니다.
 보드는 createdAt DESC, id DESC로 안정 정렬하며 담당자 목록을 일괄 조회합니다.
 스페이스 MANAGER 역할만으로 팀 작업에 접근할 수 없습니다.
 
