@@ -233,9 +233,66 @@ async function loadMe() {
 - 작업 PATCH에서 생략한 필드는 유지하고, 입력한 제목·설명은 빈 문자열을 허용하지 않습니다.
   담당자 교체는 기존 배분을 삭제한 후 새 배분을 저장하며 하나의 트랜잭션으로 처리합니다.
 
-팀빌딩 기간과 구성 동결, PUBLIC/PRIVATE 제거, 목표 스페이스 목록·상세 DTO,
-작업 역할별 수정·expectedVersion 계약·상세/삭제, 산출물 등은 후속 단계입니다.
+스페이스·팀의 후속 계약은 아래 2단계에 구현했습니다. 작업 역할별 수정·expectedVersion 계약·상세/삭제,
+산출물과 평가 회차의 첫 MID 구성 동결 연동은 후속 단계입니다.
 PUT·DELETE의 CORS 허용이 해당 업무 API 구현을 의미하지는 않습니다.
 
 통합 테스트는 각 테스트 전후에 테스트 DB의 스페이스·팀·작업·사용자·세션 데이터를 정리합니다.
 V6→V7 이전 테스트는 별도 스키마에서 UTC와 America/New_York 연결을 사용해 값과 null 보존을 확인합니다.
+## 스페이스·팀 계약 — 2단계
+
+신규 경로는 다음과 같습니다. 읽기 요청은 사용자 세션, 기간 변경은 해당 MANAGER의 세션과 CSRF 토큰이 필요합니다.
+
+| 경로 | 권한 |
+| --- | --- |
+| `GET /api/spaces/{spaceId}` | 스페이스 회원 |
+| `PATCH /api/spaces/{spaceId}/team-building-period` | 스페이스 MANAGER |
+| `GET /api/teams/{teamId}` | 해당 스페이스 회원 |
+| `GET /api/teams/{teamId}/members` | 해당 팀 APPROVED 또는 스페이스 MANAGER |
+| `GET /api/teams/{teamId}/applications?status=PENDING` | 해당 팀리더, PENDING/APPROVED/REJECTED 필터 |
+
+- 스페이스 생성 요청·응답과 DB의 `status=PUBLIC/PRIVATE`를 제거했습니다.
+  생성 요청의 `teamBuildingOpensAt`/`teamBuildingClosesAt`은 둘 다 지정하거나 둘 다 생략합니다.
+  프로젝트 시작 전 팀빌딩도 허용합니다. 응답에는 기간 상태·가입 잠금 시각·버전·생성/수정 시각이 포함됩니다.
+- 내 스페이스 목록은 이름·설명·기간·역할·가입 시각을 포함하며 joinedAt DESC, spaceId DESC로 정렬합니다.
+  팀 목록은 createdAt DESC, id DESC, 신청 목록은 requestedAt DESC, id DESC입니다.
+- 팀빌딩은 시작 시각 포함·종료 시각 제외입니다. 미설정은 `TEAM_BUILDING_NOT_CONFIGURED`,
+  시작 전/종료 후는 `TEAM_BUILDING_CLOSED`, 잠금 상태는 `MEMBERSHIP_LOCKED`(각 409)입니다.
+  생성·신청·승인은 같은 스페이스 행 잠금 뒤 현재 시각과 승인 소속을 검사합니다.
+- 종료 후 PENDING을 보존하고 거절을 허용합니다. 기간 연장 후 기존 PENDING을 승인할 수 있습니다.
+  REJECTED 재신청은 같은 행을 PENDING으로 바꾸고 requestedAt을 갱신하며 decidedAt을 비웁니다.
+- 기간 변경은 required `expectedVersion`(0 이상), 시작 < 종료, 종료 > 현재를 검사합니다.
+  nullable 기간 제거는 제공하지 않습니다. 버전과 updatedAt 변경 및 감사 기록을 같은 트랜잭션으로 저장합니다.
+- 코드 발급·재발급·조회는 `{spaceId,code,createdAt,expiresAt}`로 통일했습니다.
+  가입은 기존 204에서 **200 `{spaceId,role,joinedAt}`**으로 변경했습니다.
+  입력은 대문자 16진수 8자리이며 공백 제거·자동 대문자 변환을 하지 않습니다.
+- 스페이스당 현재 코드 하나를 DB 제약으로 보장합니다. 발급·재발급·철회·가입은 같은 스페이스 잠금으로 처리하고,
+  가입은 잠금을 얻은 뒤 코드를 다시 조회합니다. 전역 코드 충돌은 트랜잭션을 중단하지 않는 INSERT로 재생성합니다.
+  철회는 완전삭제·반복 204이며 철회 이력과 코드 원문 감사 기록을 남기지 않습니다.
+- 팀 상세의 canApply/canCreateTask와 신청 목록의 canApprove는 화면 안내입니다. 변경 API에서 권한·기간·소속을 다시 검사합니다.
+  팀원·신청 목록에는 이메일·Google subject를 포함하지 않습니다. MANAGER가 팀리더의 신청 목록·승인 권한을 대신 받지 않습니다.
+- 감사 로그는 기간 변경·팀 신청 결정·부리더 지정의 변경 필드와 식별자만 저장합니다. 기록 실패 시 업무 변경도 롤백합니다.
+  일반 작업/회차/리포트 감사 기록과 180일 자동 정리는 운영 구현 단계에 남아 있습니다.
+
+### 기존 데이터 이전과 후속 연동
+
+V8은 기존 팀·회원·신청을 유지하고 기존 스페이스의 팀빌딩 기간은 미설정으로 둡니다.
+기존 팀도 신규 가입을 받으려면 MANAGER가 먼저 기간을 설정해야 합니다.
+생성 시각은 생성자의 가입 시각 → 최초 회원 가입 시각 → 마이그레이션 시각 순으로 보정하며
+과거의 정확한 수정 시각은 없으므로 updatedAt은 보정된 createdAt으로 시작합니다.
+기존 스페이스에 여러 코드가 있으면 createdAt DESC, id DESC의 최신 하나만 남기고 나머지를 완전삭제합니다.
+
+첫 MID OPEN의 membershipLockedAt 설정·space version 증가·최소 2명 검증 및
+DRAFT MID 일정과 팀빌딩 기간의 충돌 검사는 **평가 회차 도메인 구현 단계**에 연결합니다.
+현재는 저장된 membershipLockedAt에 따른 변경 차단까지 구현했습니다.
+부리더 변경 후 기존 PENDING 완료 요청의 reviewerId 유지·적격성 재검증은 완료 승인 단계에서 연결합니다.
+외부 ERD 변경·운영 DB 이전·EC2 배포는 이번 작업에 포함하지 않습니다.
+
+### 검증
+
+Docker 없이 별도 로컬 PostgreSQL에서 전체 테스트와 bootJar를 실행합니다.
+SpaceTeamBuildingIntegrationTest는 고정 시각의 기간 경계·권한·재신청·감사 롤백·동시 발급/가입/승인을,
+SpaceTeamContractMigrationTest는 V7→V8의 데이터 보존·최신 코드 선택·새 제약을 검증합니다.
+SpaceTeamHttpIntegrationTest는 실제 HTTP 서버에서 쿠키·CSRF·PostgreSQL 세션을 이용한
+스페이스 생성·참여 → 팀 신청·승인·부리더 지정 → 신규 조회·기간 변경 → 코드 철회·로그아웃 흐름을 확인합니다.
+Google 응답은 테스트에서 대체하며 실제 계정 로그인과 운영 배포 성공을 의미하지 않습니다.
