@@ -133,10 +133,11 @@ public class TeamService {
         boolean canApply = building == TeamBuildingStatus.OPEN
                 && (membership == null || membership == TeamMembershipStatus.REJECTED)
                 && !hasApprovedTeam(space.getId(), userId);
+        long approvedMemberCount = teamMembershipRepository.countByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED);
         return new TeamDetailResponse(team.getId(), team.getSpaceId(), team.getName(), team.getLeaderId(),
                 team.getDeputyId(), team.getCreatedAt(), membership,
-                teamMembershipRepository.countByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED),
-                building, canApply, membership == TeamMembershipStatus.APPROVED);
+                approvedMemberCount, building, canApply,
+                membership == TeamMembershipStatus.APPROVED && approvedMemberCount >= 2);
     }
 
     @Transactional(readOnly = true)

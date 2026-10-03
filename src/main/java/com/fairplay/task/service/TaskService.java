@@ -80,6 +80,7 @@ public class TaskService {
         lockSpaceForTeam(teamId);
         TeamContext context = teamContext(teamId);
         access.requireApprovedTeamMember(teamId, userId);
+        if (context.approved().size() < 2) throw TaskException.insufficientTeamMembers();
         validateWeight(request.weight());
         validateAssignees(context, request.assignees());
         Task task = tasks.save(new Task(teamId, request.title(), request.description(), request.weight(),

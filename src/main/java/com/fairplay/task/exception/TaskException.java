@@ -4,6 +4,11 @@ import com.fairplay.common.api.ApiException;
 import org.springframework.http.HttpStatus;
 
 public class TaskException extends ApiException {
+    public static TaskException insufficientTeamMembers() {
+        return new TaskException(HttpStatus.CONFLICT, "INSUFFICIENT_TEAM_MEMBERS",
+                "승인된 팀원이 2명 이상이어야 작업을 생성할 수 있습니다.");
+    }
+
     public static TaskException versionConflict() {
         return new TaskException(HttpStatus.CONFLICT, "VERSION_CONFLICT", "최신 작업 정보를 조회한 후 다시 시도해주세요.");
     }
