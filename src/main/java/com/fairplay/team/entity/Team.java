@@ -7,7 +7,6 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.UUID;
 import lombok.Getter;
 
@@ -38,11 +37,11 @@ public class Team {
     protected Team() {
     }
 
-    public Team(Long spaceId, String name, UUID leaderId) {
+    public Team(Long spaceId, String name, UUID leaderId, OffsetDateTime now) {
         this.spaceId = spaceId;
         this.name = name;
         this.leaderId = leaderId;
-        this.createdAt = OffsetDateTime.now(ZoneOffset.UTC);
+        this.createdAt = now;
     }
 
     public void assignDeputy(UUID deputyId) {

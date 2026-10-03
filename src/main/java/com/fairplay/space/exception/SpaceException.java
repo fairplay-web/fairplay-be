@@ -4,6 +4,22 @@ import com.fairplay.common.api.ApiException;
 import org.springframework.http.HttpStatus;
 
 public class SpaceException extends ApiException {
+    public static SpaceException teamBuildingNotConfigured() {
+        return new SpaceException(HttpStatus.CONFLICT, "TEAM_BUILDING_NOT_CONFIGURED", "팀빌딩 기간이 설정되지 않았습니다.");
+    }
+
+    public static SpaceException teamBuildingClosed() {
+        return new SpaceException(HttpStatus.CONFLICT, "TEAM_BUILDING_CLOSED", "팀빌딩 기간에만 팀을 생성하거나 가입할 수 있습니다.");
+    }
+
+    public static SpaceException membershipLocked() {
+        return new SpaceException(HttpStatus.CONFLICT, "MEMBERSHIP_LOCKED", "스페이스의 팀 구성이 동결되었습니다.");
+    }
+
+    public static SpaceException versionConflict() {
+        return new SpaceException(HttpStatus.CONFLICT, "VERSION_CONFLICT", "최신 스페이스 정보를 조회한 후 다시 시도해주세요.");
+    }
+
     private SpaceException(HttpStatus status, String code, String message) {
         super(status, code, message);
     }

@@ -6,7 +6,6 @@ import com.fairplay.auth.service.AuthService;
 import com.fairplay.space.entity.Space;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
-import com.fairplay.space.entity.SpaceStatus;
 import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.space.service.SpaceService;
 import com.fairplay.support.PostgresIntegrationTest;
@@ -201,9 +200,11 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                 "캡스톤 스페이스",
                 "설명",
                 OffsetDateTime.of(2026, 9, 1, 9, 0, 0, 0, ZoneOffset.ofHours(9)),
-                OffsetDateTime.of(2026, 12, 20, 18, 0, 0, 0, ZoneOffset.ofHours(9)),
-                SpaceStatus.PRIVATE
+                OffsetDateTime.of(2026, 12, 20, 18, 0, 0, 0, ZoneOffset.ofHours(9))
         );
+        spaceService.updateTeamBuildingPeriod(leaderId, space.getId(),
+                OffsetDateTime.now(ZoneOffset.UTC).minusDays(1),
+                OffsetDateTime.now(ZoneOffset.UTC).plusDays(1), 0L);
         spaceMembershipRepository.save(new SpaceMembership(space.getId(), memberId, SpaceMemberRole.USER));
         Team team = teamService.createTeam(leaderId, space.getId(), "공정한 팀");
         teamMembershipRepository.save(new TeamMembership(

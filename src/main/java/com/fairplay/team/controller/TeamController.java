@@ -4,6 +4,8 @@ import com.fairplay.auth.security.CurrentUser;
 import com.fairplay.team.dto.request.AssignDeputyRequest;
 import com.fairplay.team.dto.request.CreateTeamRequest;
 import com.fairplay.team.dto.response.TeamResponse;
+import com.fairplay.team.dto.response.TeamDetailResponse;
+import com.fairplay.team.dto.response.TeamMemberResponse;
 import com.fairplay.team.service.TeamService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
@@ -26,6 +28,20 @@ import org.springframework.web.bind.annotation.RestController;
 public class TeamController {
 
     private final TeamService teamService;
+
+    @GetMapping("/teams/{teamId}")
+    public ResponseEntity<TeamDetailResponse> getTeam(
+            Principal principal, @Positive @PathVariable Long teamId
+    ) {
+        return ResponseEntity.ok(teamService.getTeamDetail(CurrentUser.id(principal), teamId));
+    }
+
+    @GetMapping("/teams/{teamId}/members")
+    public ResponseEntity<List<TeamMemberResponse>> getMembers(
+            Principal principal, @Positive @PathVariable Long teamId
+    ) {
+        return ResponseEntity.ok(teamService.getMembers(CurrentUser.id(principal), teamId));
+    }
 
     @GetMapping("/spaces/{spaceId}/teams")
     public ResponseEntity<List<TeamResponse>> getTeams(

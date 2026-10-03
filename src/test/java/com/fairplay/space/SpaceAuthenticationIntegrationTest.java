@@ -54,7 +54,7 @@ class SpaceAuthenticationIntegrationTest extends PostgresIntegrationTest {
 
         mvc.perform(post("/api/spaces/join").with(authenticated(memberId)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"" + code + "\"}"))
-                .andExpect(status().isNoContent());
+                .andExpect(status().isOk());
 
         mvc.perform(get("/api/spaces").with(authenticated(memberId)))
                 .andExpect(status().isOk())
@@ -96,8 +96,7 @@ class SpaceAuthenticationIntegrationTest extends PostgresIntegrationTest {
                   "name": "캡스톤 프로젝트",
                   "description": "설명",
                   "startAt": "2026-09-01T09:00:00+09:00",
-                  "endAt": "2026-12-20T18:00:00+09:00",
-                  "status": "PRIVATE"
+                  "endAt": "2026-12-20T18:00:00+09:00"
                 }
                 """;
     }

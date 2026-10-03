@@ -5,7 +5,6 @@ import com.fairplay.auth.service.AuthService;
 import com.fairplay.space.entity.Space;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
-import com.fairplay.space.entity.SpaceStatus;
 import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.space.service.SpaceService;
 import com.fairplay.support.PostgresIntegrationTest;
@@ -15,6 +14,7 @@ import com.fairplay.team.service.TeamService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -63,7 +63,7 @@ class ApiContractIntegrationTest extends PostgresIntegrationTest {
             mvc.perform(post("/api/spaces").with(as(user)).with(csrf())
                             .contentType(MediaType.APPLICATION_JSON)
                             .content("{\"name\":\"공간\",\"startAt\":" + value
-                                    + ",\"endAt\":\"2026-10-04T00:00:00Z\",\"status\":\"PRIVATE\"}"))
+                                    + ",\"endAt\":\"2026-10-04T00:00:00Z\"}"))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM spaces", Long.class)).isZero();
@@ -122,10 +122,10 @@ class ApiContractIntegrationTest extends PostgresIntegrationTest {
         UUID member = user("member");
         Space space = space(manager);
         String code = spaces.createJoinCode(manager, space.getId(), 60L).getCode();
-        join(member, "MISSING0", 400, "INVALID_JOIN_CODE");
+        join(member, "00000000", 400, "INVALID_JOIN_CODE");
         mvc.perform(post("/api/spaces/join").with(as(member)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"" + code + "\"}"))
-                .andExpect(status().isNoContent());
+                .andExpect(status().isOk());
         join(member, code, 409, "ALREADY_SPACE_MEMBER");
         jdbc.update("UPDATE space_join_codes SET expires_at = NOW() WHERE space_id = ?", space.getId());
         join(user("other"), code, 409, "JOIN_CODE_EXPIRED");
@@ -202,7 +202,7 @@ class ApiContractIntegrationTest extends PostgresIntegrationTest {
 
     private String spaceBody(String name, String start, String end) {
         return "{\"name\":\"" + name + "\",\"description\":null,\"startAt\":\"" + start
-                + "\",\"endAt\":\"" + end + "\",\"status\":\"PRIVATE\"}";
+                + "\",\"endAt\":\"" + end + "\"}";
     }
 
     private UUID user(String subject) {
@@ -210,8 +210,11 @@ class ApiContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     private Space space(UUID manager) {
-        return spaces.createSpace(manager, "공간", null, OffsetDateTime.parse("2026-10-03T00:00:00Z"),
-                OffsetDateTime.parse("2026-10-04T00:00:00Z"), SpaceStatus.PRIVATE);
+        Space space = spaces.createSpace(manager, "공간", null, OffsetDateTime.parse("2026-10-03T00:00:00Z"),
+                OffsetDateTime.parse("2026-10-04T00:00:00Z"));
+        spaces.updateTeamBuildingPeriod(manager, space.getId(), OffsetDateTime.now(ZoneOffset.UTC).minusDays(1),
+                OffsetDateTime.now(ZoneOffset.UTC).plusDays(1), 0L);
+        return space;
     }
 
     private RequestPostProcessor as(UUID user) {
