@@ -71,6 +71,7 @@ Google Identity Services의 **팝업 authorization code 방식**을 사용합니
 | `SESSION_COOKIE_SECURE` | HTTPS에서만 쿠키 전송 | `true` |
 | `SESSION_COOKIE_SAME_SITE` | 세션 쿠키 SameSite | `lax` |
 | `SERVER_PORT` | API 서버 포트 | `8080` |
+| `DELIVERABLE_STORAGE_ROOT` | 산출물 비공개 저장 디렉터리. 운영에서는 전용 EBS 절대 경로 지정 | `./var/deliverables` |
 
 로컬 HTTP 개발에서는 `SESSION_COOKIE_SECURE=false`로 설정합니다. 운영에서는 HTTPS와 `true`를 사용합니다.
 프론트엔드와 API가 서로 다른 사이트라면 `SameSite=none`과 `Secure=true`가 필요하며, 브라우저의 제3자 쿠키 제한을 고려해야 합니다.
@@ -398,3 +399,13 @@ TaskContractMigrationTest는 V8→V9의 기존 데이터 보존·활동 시각 �
 TaskHttpIntegrationTest는 실제 HTTP 서버에서 쿠키·CSRF와 PostgreSQL 세션으로 가입 → 작업 생성 →
 담당자 상태 변경 → 권한 오류/버전 충돌 → 상세/보드 → 완전삭제 → 로그아웃을 확인합니다.
 Google 응답은 테스트에서 대체합니다. 실제 Google 계정 로그인·운영 서버 실행 검증과는 구분합니다.
+
+## 산출물 파일 저장
+
+상세 API·권한·운영 계약은 [산출물 도메인 계약](https://app.notion.com/p/3e921f76795a810a8c7adcde4213e4d6)에 정리합니다.
+파일은 공개 정적 경로 밖에 저장하며 인증 다운로드 API로만 제공합니다. 운영에서는 `DELIVERABLE_STORAGE_ROOT`를 애플리케이션 실행 계정이 읽고 쓸 수 있는 전용 EBS 디렉터리로 설정합니다.
+
+파일당 10 MiB·요청 12 MiB·팀 현재 원본 합계 1 GiB를 검사합니다. 이미지 파서 검증은 최대 4천만 픽셀을 허용합니다.
+준비 파일은 저장 전에 `file_cleanup_jobs`에 1시간 예약하고 DB 참조가 확정되면 예약을 제거합니다. 미확정 파일과 교체·삭제 원본은 시작 5초 후부터 1분 주기로 최대 100개씩 정리하며 실패는 1분 뒤 재시도합니다. 성공한 작업 기록은 제거합니다.
+DB와 파일의 일별 백업·7일 보관, 승인 파일 사본과 실제 EC2 배포는 후속 운영/완료 승인 단계입니다.
+PDF 파서는 [Apache PDFBox 3.0.8](https://pdfbox.apache.org/download.html)을 사용하며 [3.0 Loader API](https://pdfbox.apache.org/3.0/migration.html)로 파일을 검사합니다.
