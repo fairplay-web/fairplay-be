@@ -16,6 +16,7 @@ public abstract class PostgresIntegrationTest {
     @BeforeEach
     @AfterEach
     void clearApplicationData() {
+        cleanupJdbc.update("DELETE FROM file_cleanup_jobs");
         cleanupJdbc.update("DELETE FROM activity_logs");
         cleanupJdbc.update("DELETE FROM spaces");
         cleanupJdbc.update("DELETE FROM spring_session");
@@ -25,6 +26,7 @@ public abstract class PostgresIntegrationTest {
     @DynamicPropertySource
     static void databaseProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", () -> EXTERNAL_URL);
+        registry.add("app.deliverables.cleanup-enabled", () -> "false");
         registry.add("spring.datasource.username", () -> System.getenv()
                 .getOrDefault("FAIRPLAY_TEST_DB_USERNAME", "fairplay_test"));
         registry.add("spring.datasource.password", () -> System.getenv()
