@@ -38,12 +38,11 @@ public class SpaceService {
     private final Clock clock;
 
     public Space createSpace(UUID managerId, String name, String description, OffsetDateTime startAt,
-                             OffsetDateTime endAt, OffsetDateTime opensAt, OffsetDateTime closesAt) {
+                             OffsetDateTime endAt) {
         if (!startAt.isBefore(endAt)) throw SpaceException.invalidPeriod();
-        validateTeamBuildingPeriod(opensAt, closesAt);
         OffsetDateTime now = OffsetDateTime.now(clock);
         Space space = spaceRepository.save(new Space(
-                managerId, name, description, startAt, endAt, opensAt, closesAt, now));
+                managerId, name, description, startAt, endAt, now));
         spaceMembershipRepository.save(new SpaceMembership(space.getId(), managerId, SpaceMemberRole.MANAGER, now));
         return space;
     }

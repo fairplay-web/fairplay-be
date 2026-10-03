@@ -43,14 +43,12 @@ public class Space {
     }
 
     public Space(UUID managerId, String name, String description, OffsetDateTime startAt,
-                 OffsetDateTime endAt, OffsetDateTime opensAt, OffsetDateTime closesAt, OffsetDateTime now) {
+                 OffsetDateTime endAt, OffsetDateTime now) {
         this.managerId = managerId;
         this.name = name;
         this.description = description;
         this.startAt = startAt;
         this.endAt = endAt;
-        this.teamBuildingOpensAt = opensAt;
-        this.teamBuildingClosesAt = closesAt;
         this.createdAt = now;
         this.updatedAt = now;
     }

@@ -45,9 +45,7 @@ public class SpaceController {
                 request.name(),
                 request.description(),
                 request.startAt(),
-                request.endAt(),
-                request.teamBuildingOpensAt(),
-                request.teamBuildingClosesAt()
+                request.endAt()
         );
 
         return ResponseEntity.status(HttpStatus.CREATED)
