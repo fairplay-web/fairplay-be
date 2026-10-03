@@ -6,7 +6,8 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import lombok.Getter;
 
 @Getter
@@ -25,23 +26,22 @@ public class SpaceJoinCode {
     private String code;
 
     @Column(nullable = false)
-    private LocalDateTime createdAt;
+    private OffsetDateTime createdAt;
 
     @Column(nullable = false)
-    private LocalDateTime expiresAt;
+    private OffsetDateTime expiresAt;
 
     protected SpaceJoinCode() {
     }
 
-    public SpaceJoinCode(Long spaceId, String code, LocalDateTime expiresAt) {
+    public SpaceJoinCode(Long spaceId, String code, OffsetDateTime expiresAt) {
         this.spaceId = spaceId;
         this.code = code;
-        this.createdAt = LocalDateTime.now();
+        this.createdAt = OffsetDateTime.now(ZoneOffset.UTC);
         this.expiresAt = expiresAt;
     }
 
     public boolean isExpired() {
-        return LocalDateTime.now().isAfter(expiresAt);
+        return !OffsetDateTime.now(ZoneOffset.UTC).isBefore(expiresAt);
     }
-
 }

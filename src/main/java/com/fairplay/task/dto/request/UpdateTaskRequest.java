@@ -2,18 +2,19 @@ package com.fairplay.task.dto.request;
 
 import com.fairplay.task.entity.TaskStatus;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.List;
 
 public record UpdateTaskRequest(
-        @NotBlank @Size(max = 100) String title,
-        @NotBlank @Size(max = 1000) String description,
+        @Pattern(regexp = "(?s).*\\S.*") @Size(max = 100) String title,
+        @Pattern(regexp = "(?s).*\\S.*") @Size(max = 1000) String description,
         Integer weight,
-        LocalDateTime dueAt,
+        OffsetDateTime dueAt,
         TaskStatus status,
-        @Size(min = 1) List<@Valid TaskAssigneeRequest> assignees
+        @Size(min = 1) List<@NotNull @Valid TaskAssigneeRequest> assignees
 ) {
 
     public boolean hasNoChanges() {

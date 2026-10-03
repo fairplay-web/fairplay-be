@@ -1,7 +1,5 @@
 package com.fairplay.auth;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fairplay.auth.dto.UserResponse;
 import com.fairplay.auth.exception.AuthException;
 import com.fairplay.auth.oauth.GoogleIdentity;
@@ -9,6 +7,8 @@ import com.fairplay.auth.oauth.GoogleOAuthClient;
 import com.fairplay.auth.repository.UserRepository;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.support.PostgresIntegrationTest;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.Cookie;
 import java.util.ArrayList;
 import java.util.List;
@@ -47,8 +47,6 @@ class GoogleAuthIntegrationTest extends PostgresIntegrationTest {
 
     @BeforeEach
     void resetDatabase() {
-        jdbc.update("DELETE FROM spring_session");
-        users.deleteAll();
         when(google.authenticate("valid-code"))
                 .thenReturn(new GoogleIdentity("subject-1", "user@example.com", "사용자"));
     }
@@ -155,6 +153,24 @@ class GoogleAuthIntegrationTest extends PostgresIntegrationTest {
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
         verifyNoInteractions(google);
+    }
+
+    @Test
+    void putAndDeleteUseTheSameSessionCsrfAndCorsContract() throws Exception {
+        Cookie session = login(csrf(null)).getResponse().getCookie("FAIRPLAY_SESSION");
+        Csrf token = csrf(session);
+        for (org.springframework.http.HttpMethod method : List.of(
+                org.springframework.http.HttpMethod.PUT, org.springframework.http.HttpMethod.DELETE)) {
+            mvc.perform(request(method, "/api/me").cookie(session).header("Origin", "http://localhost:3000"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("INVALID_CSRF_TOKEN"));
+            mvc.perform(request(method, "/api/me").cookie(session).header("X-CSRF-TOKEN", token.token())
+                            .header("Origin", "http://localhost:3000"))
+                    // No PUT/DELETE business endpoint is introduced in this phase. Reaching MVC proves the filters allow it.
+                    .andExpect(status().isMethodNotAllowed())
+                    .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:3000"))
+                    .andExpect(header().string("Access-Control-Allow-Credentials", "true"));
+        }
     }
 
     private MvcResult login(Csrf csrf) throws Exception {

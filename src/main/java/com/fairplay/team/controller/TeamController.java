@@ -1,13 +1,14 @@
 package com.fairplay.team.controller;
 
+import com.fairplay.auth.security.CurrentUser;
 import com.fairplay.team.dto.request.AssignDeputyRequest;
 import com.fairplay.team.dto.request.CreateTeamRequest;
 import com.fairplay.team.dto.response.TeamResponse;
 import com.fairplay.team.service.TeamService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Positive;
 import java.security.Principal;
 import java.util.List;
-import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -29,9 +30,9 @@ public class TeamController {
     @GetMapping("/spaces/{spaceId}/teams")
     public ResponseEntity<List<TeamResponse>> getTeams(
             Principal principal,
-            @PathVariable Long spaceId
+            @Positive @PathVariable Long spaceId
     ) {
-        List<TeamResponse> response = teamService.getTeams(currentUserId(principal), spaceId)
+        List<TeamResponse> response = teamService.getTeams(CurrentUser.id(principal), spaceId)
                 .stream()
                 .map(TeamResponse::from)
                 .toList();
@@ -42,11 +43,11 @@ public class TeamController {
     @PostMapping("/spaces/{spaceId}/teams")
     public ResponseEntity<TeamResponse> createTeam(
             Principal principal,
-            @PathVariable Long spaceId,
+            @Positive @PathVariable Long spaceId,
             @Valid @RequestBody CreateTeamRequest request
     ) {
         TeamResponse response = TeamResponse.from(
-                teamService.createTeam(currentUserId(principal), spaceId, request.name())
+                teamService.createTeam(CurrentUser.id(principal), spaceId, request.name())
         );
 
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
@@ -55,17 +56,13 @@ public class TeamController {
     @PatchMapping("/teams/{teamId}/deputy")
     public ResponseEntity<TeamResponse> assignDeputy(
             Principal principal,
-            @PathVariable Long teamId,
+            @Positive @PathVariable Long teamId,
             @Valid @RequestBody AssignDeputyRequest request
     ) {
         TeamResponse response = TeamResponse.from(
-                teamService.assignDeputy(currentUserId(principal), teamId, request.userId())
+                teamService.assignDeputy(CurrentUser.id(principal), teamId, request.userId())
         );
 
         return ResponseEntity.ok(response);
-    }
-
-    private UUID currentUserId(Principal principal) {
-        return UUID.fromString(principal.getName());
     }
 }

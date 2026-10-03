@@ -3,13 +3,14 @@ package com.fairplay.space.dto.request;
 import com.fairplay.space.entity.SpaceStatus;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
-import java.time.LocalDateTime;
+import jakarta.validation.constraints.Size;
+import java.time.OffsetDateTime;
 
 public record CreateSpaceRequest(
-        @NotBlank String name,
-        String description,
-        @NotNull LocalDateTime startAt,
-        @NotNull LocalDateTime endAt,
+        @NotBlank @Size(max = 100) String name,
+        @Size(max = 500) String description,
+        @NotNull OffsetDateTime startAt,
+        @NotNull OffsetDateTime endAt,
         @NotNull SpaceStatus status
 ) {
 }

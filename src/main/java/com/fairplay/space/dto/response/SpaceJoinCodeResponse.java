@@ -1,13 +1,13 @@
 package com.fairplay.space.dto.response;
 
 import com.fairplay.space.entity.SpaceJoinCode;
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 
 public record SpaceJoinCodeResponse(
         Long spaceId,
         String code,
-        LocalDateTime createdAt,
-        LocalDateTime expiresAt
+        OffsetDateTime createdAt,
+        OffsetDateTime expiresAt
 ) {
     public static SpaceJoinCodeResponse from(SpaceJoinCode joinCode) {
         return new SpaceJoinCodeResponse(

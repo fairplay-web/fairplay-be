@@ -4,9 +4,9 @@ import com.fairplay.auth.dto.CsrfResponse;
 import com.fairplay.auth.dto.UserResponse;
 import com.fairplay.auth.exception.AuthException;
 import com.fairplay.auth.repository.UserRepository;
+import com.fairplay.auth.security.CurrentUser;
 import jakarta.servlet.http.HttpServletRequest;
 import java.security.Principal;
-import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -26,7 +26,7 @@ public class CurrentUserController {
 
     @GetMapping("/me")
     public UserResponse me(Principal principal, HttpServletRequest request) {
-        return users.findById(UUID.fromString(principal.getName()))
+        return users.findById(CurrentUser.id(principal))
                 .map(UserResponse::from)
                 .orElseThrow(() -> {
                     request.getSession().invalidate();

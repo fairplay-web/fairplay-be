@@ -1,21 +1,11 @@
 package com.fairplay.task.exception;
 
-import lombok.Getter;
+import com.fairplay.common.api.ApiException;
 import org.springframework.http.HttpStatus;
 
-@Getter
-public class TaskException extends RuntimeException {
-    private final HttpStatus status;
-    private final String code;
-
+public class TaskException extends ApiException {
     private TaskException(HttpStatus status, String code, String message) {
-        super(message);
-        this.status = status;
-        this.code = code;
-    }
-
-    public static TaskException forbidden() {
-        return new TaskException(HttpStatus.FORBIDDEN, "FORBIDDEN", "팀원만 작업을 관리할 수 있습니다.");
+        super(status, code, message);
     }
 
     public static TaskException notFound() {

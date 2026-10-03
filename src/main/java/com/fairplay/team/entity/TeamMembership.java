@@ -9,7 +9,8 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.UUID;
 import lombok.Getter;
 
@@ -44,9 +45,9 @@ public class TeamMembership {
     private TeamMembershipStatus status;
 
     @Column(nullable = false)
-    private LocalDateTime requestedAt;
+    private OffsetDateTime requestedAt;
 
-    private LocalDateTime decidedAt;
+    private OffsetDateTime decidedAt;
 
     protected TeamMembership() {
     }
@@ -56,12 +57,12 @@ public class TeamMembership {
         this.spaceId = spaceId;
         this.userId = userId;
         this.status = status;
-        this.requestedAt = LocalDateTime.now();
+        this.requestedAt = OffsetDateTime.now(ZoneOffset.UTC);
         this.decidedAt = status == TeamMembershipStatus.PENDING ? null : this.requestedAt;
     }
 
     public void decide(TeamMembershipStatus status) {
         this.status = status;
-        this.decidedAt = LocalDateTime.now();
+        this.decidedAt = OffsetDateTime.now(ZoneOffset.UTC);
     }
 }

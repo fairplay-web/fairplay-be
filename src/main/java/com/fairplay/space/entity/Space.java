@@ -8,7 +8,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 import lombok.Getter;
 
@@ -31,10 +31,10 @@ public class Space {
     private String description;
 
     @Column(nullable = false)
-    private LocalDateTime startAt;
+    private OffsetDateTime startAt;
 
     @Column(nullable = false)
-    private LocalDateTime endAt;
+    private OffsetDateTime endAt;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
@@ -47,8 +47,8 @@ public class Space {
             UUID managerId,
             String name,
             String description,
-            LocalDateTime startAt,
-            LocalDateTime endAt,
+            OffsetDateTime startAt,
+            OffsetDateTime endAt,
             SpaceStatus status
     ) {
         this.managerId = managerId;
@@ -58,5 +58,4 @@ public class Space {
         this.endAt = endAt;
         this.status = status;
     }
-
 }

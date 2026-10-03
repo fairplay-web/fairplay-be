@@ -9,7 +9,8 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import lombok.Getter;
 
 @Getter
@@ -34,7 +35,7 @@ public class Task {
     private int weight;
 
     @Column(name = "due_at", nullable = false)
-    private LocalDateTime dueAt;
+    private OffsetDateTime dueAt;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
@@ -45,26 +46,26 @@ public class Task {
     private Long version;
 
     @Column(name = "created_at", nullable = false)
-    private LocalDateTime createdAt;
+    private OffsetDateTime createdAt;
 
     @Column(name = "updated_at", nullable = false)
-    private LocalDateTime updatedAt;
+    private OffsetDateTime updatedAt;
 
     protected Task() {
     }
 
-    public Task(Long teamId, String title, String description, int weight, LocalDateTime dueAt) {
+    public Task(Long teamId, String title, String description, int weight, OffsetDateTime dueAt) {
         this.teamId = teamId;
         this.title = title;
         this.description = description;
         this.weight = weight;
         this.dueAt = dueAt;
         this.status = TaskStatus.TODO;
-        this.createdAt = LocalDateTime.now();
+        this.createdAt = OffsetDateTime.now(ZoneOffset.UTC);
         this.updatedAt = this.createdAt;
     }
 
-    public void update(String title, String description, Integer weight, LocalDateTime dueAt,
+    public void update(String title, String description, Integer weight, OffsetDateTime dueAt,
             TaskStatus status) {
         if (title != null) {
             this.title = title;
@@ -81,6 +82,6 @@ public class Task {
         if (status != null) {
             this.status = status;
         }
-        this.updatedAt = LocalDateTime.now();
+        this.updatedAt = OffsetDateTime.now(ZoneOffset.UTC);
     }
 }

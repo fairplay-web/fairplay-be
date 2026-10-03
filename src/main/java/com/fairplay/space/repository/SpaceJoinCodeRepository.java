@@ -1,7 +1,7 @@
 package com.fairplay.space.repository;
 
 import com.fairplay.space.entity.SpaceJoinCode;
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 
@@ -11,7 +11,7 @@ public interface SpaceJoinCodeRepository extends JpaRepository<SpaceJoinCode, Lo
 
     Optional<SpaceJoinCode> findFirstBySpaceIdAndExpiresAtAfterOrderByCreatedAtDesc(
             Long spaceId,
-            LocalDateTime expiresAt
+            OffsetDateTime expiresAt
     );
 
     boolean existsBySpaceId(Long spaceId);

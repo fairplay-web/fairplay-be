@@ -1,5 +1,6 @@
 package com.fairplay.space.controller;
 
+import com.fairplay.auth.security.CurrentUser;
 import com.fairplay.space.dto.request.CreateSpaceJoinCodeRequest;
 import com.fairplay.space.dto.request.CreateSpaceRequest;
 import com.fairplay.space.dto.request.JoinSpaceRequest;
@@ -11,9 +12,9 @@ import com.fairplay.space.entity.Space;
 import com.fairplay.space.entity.SpaceJoinCode;
 import com.fairplay.space.service.SpaceService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Positive;
 import java.security.Principal;
 import java.util.List;
-import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -37,7 +38,7 @@ public class SpaceController {
             @Valid @RequestBody CreateSpaceRequest request
     ) {
         Space space = spaceService.createSpace(
-                currentUserId(principal),
+                CurrentUser.id(principal),
                 request.name(),
                 request.description(),
                 request.startAt(),
@@ -54,7 +55,7 @@ public class SpaceController {
             Principal principal,
             @Valid @RequestBody JoinSpaceRequest request
     ) {
-        spaceService.joinSpace(currentUserId(principal), request.code());
+        spaceService.joinSpace(CurrentUser.id(principal), request.code());
 
         return ResponseEntity.noContent().build();
     }
@@ -62,11 +63,11 @@ public class SpaceController {
     @PostMapping("/{spaceId}/join-code")
     public ResponseEntity<SpaceJoinCodeResponse> createJoinCode(
             Principal principal,
-            @PathVariable Long spaceId,
+            @Positive @PathVariable Long spaceId,
             @Valid @RequestBody CreateSpaceJoinCodeRequest request
     ) {
         SpaceJoinCode joinCode = spaceService.createJoinCode(
-                currentUserId(principal),
+                CurrentUser.id(principal),
                 spaceId,
                 request.expirationMinutes()
         );
@@ -78,11 +79,11 @@ public class SpaceController {
     @PostMapping("/{spaceId}/join-code/rotate")
     public ResponseEntity<SpaceJoinCodeResponse> rotateJoinCode(
             Principal principal,
-            @PathVariable Long spaceId,
+            @Positive @PathVariable Long spaceId,
             @Valid @RequestBody CreateSpaceJoinCodeRequest request
     ) {
         SpaceJoinCode joinCode = spaceService.rotateJoinCode(
-                currentUserId(principal),
+                CurrentUser.id(principal),
                 spaceId,
                 request.expirationMinutes()
         );
@@ -93,9 +94,9 @@ public class SpaceController {
     @GetMapping("/{spaceId}/join-code")
     public ResponseEntity<JoinCodeLookupResponse> getJoinCode(
             Principal principal,
-            @PathVariable Long spaceId
+            @Positive @PathVariable Long spaceId
     ) {
-        SpaceJoinCode joinCode = spaceService.getActiveJoinCode(currentUserId(principal), spaceId);
+        SpaceJoinCode joinCode = spaceService.getActiveJoinCode(CurrentUser.id(principal), spaceId);
 
         return ResponseEntity.ok(JoinCodeLookupResponse.from(joinCode));
     }
@@ -103,9 +104,9 @@ public class SpaceController {
     @PostMapping("/{spaceId}/join-code/revoke")
     public ResponseEntity<Void> revokeJoinCode(
             Principal principal,
-            @PathVariable Long spaceId
+            @Positive @PathVariable Long spaceId
     ) {
-        spaceService.revokeJoinCode(currentUserId(principal), spaceId);
+        spaceService.revokeJoinCode(CurrentUser.id(principal), spaceId);
 
         return ResponseEntity.noContent().build();
     }
@@ -114,15 +115,11 @@ public class SpaceController {
     public ResponseEntity<List<SpaceMembershipResponse>> getMySpaces(
             Principal principal
     ) {
-        List<SpaceMembershipResponse> response = spaceService.getMySpaceMemberships(currentUserId(principal))
+        List<SpaceMembershipResponse> response = spaceService.getMySpaceMemberships(CurrentUser.id(principal))
                 .stream()
                 .map(SpaceMembershipResponse::from)
                 .toList();
 
         return ResponseEntity.ok(response);
-    }
-
-    private UUID currentUserId(Principal principal) {
-        return UUID.fromString(principal.getName());
     }
 }

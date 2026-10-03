@@ -1,11 +1,12 @@
 package com.fairplay.team.controller;
 
+import com.fairplay.auth.security.CurrentUser;
 import com.fairplay.team.dto.request.UpdateTeamApplicationRequest;
 import com.fairplay.team.dto.response.TeamApplicationResponse;
 import com.fairplay.team.service.TeamService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Positive;
 import java.security.Principal;
-import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -26,10 +27,10 @@ public class TeamApplicationController {
     @PostMapping("/teams/{teamId}/applications")
     public ResponseEntity<TeamApplicationResponse> apply(
             Principal principal,
-            @PathVariable Long teamId
+            @Positive @PathVariable Long teamId
     ) {
         TeamApplicationResponse response = TeamApplicationResponse.from(
-                teamService.apply(currentUserId(principal), teamId)
+                teamService.apply(CurrentUser.id(principal), teamId)
         );
 
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
@@ -38,17 +39,13 @@ public class TeamApplicationController {
     @PatchMapping("/team-applications/{applicationId}")
     public ResponseEntity<TeamApplicationResponse> decide(
             Principal principal,
-            @PathVariable Long applicationId,
+            @Positive @PathVariable Long applicationId,
             @Valid @RequestBody UpdateTeamApplicationRequest request
     ) {
         TeamApplicationResponse response = TeamApplicationResponse.from(
-                teamService.decideApplication(currentUserId(principal), applicationId, request.status())
+                teamService.decideApplication(CurrentUser.id(principal), applicationId, request.status())
         );
 
         return ResponseEntity.ok(response);
-    }
-
-    private UUID currentUserId(Principal principal) {
-        return UUID.fromString(principal.getName());
     }
 }

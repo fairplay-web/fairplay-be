@@ -1,5 +1,6 @@
 package com.fairplay.task.service;
 
+import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.task.dto.request.CreateTaskRequest;
 import com.fairplay.task.dto.request.TaskAssigneeRequest;
 import com.fairplay.task.dto.request.UpdateTaskRequest;
@@ -28,13 +29,14 @@ import org.springframework.transaction.annotation.Transactional;
 public class TaskService {
     private static final Set<Integer> ALLOWED_WEIGHTS = Set.of(1, 2, 3, 5, 8);
 
+    private final MembershipAccess access;
     private final TaskRepository taskRepository;
     private final TaskAssignmentRepository taskAssignmentRepository;
     private final TeamMembershipRepository teamMembershipRepository;
 
     @Transactional(readOnly = true)
     public List<TaskWithAssignments> getTasks(UUID userId, Long teamId) {
-        validateApprovedTeamMember(teamId, userId);
+        access.requireApprovedTeamMember(teamId, userId);
         List<Task> tasks = taskRepository.findByTeamIdOrderByCreatedAtDesc(teamId);
         if (tasks.isEmpty()) {
             return List.of();
@@ -51,7 +53,7 @@ public class TaskService {
     }
 
     public TaskWithAssignments createTask(UUID userId, Long teamId, CreateTaskRequest request) {
-        validateApprovedTeamMember(teamId, userId);
+        access.requireApprovedTeamMember(teamId, userId);
         validateWeight(request.weight());
         validateAssignees(teamId, request.assignees());
 
@@ -62,12 +64,11 @@ public class TaskService {
     }
 
     public TaskWithAssignments updateTask(UUID userId, Long taskId, UpdateTaskRequest request) {
+        Task task = taskRepository.findById(taskId).orElseThrow(TaskException::notFound);
+        access.requireApprovedTeamMember(task.getTeamId(), userId);
         if (request.hasNoChanges()) {
             throw TaskException.noChanges();
         }
-
-        Task task = taskRepository.findById(taskId).orElseThrow(TaskException::notFound);
-        validateApprovedTeamMember(task.getTeamId(), userId);
         if (request.weight() != null) {
             validateWeight(request.weight());
         }
@@ -86,13 +87,6 @@ public class TaskService {
                 : replaceAssignments(taskId, request.assignees());
 
         return new TaskWithAssignments(savedTask, assignments);
-    }
-
-    private void validateApprovedTeamMember(Long teamId, UUID userId) {
-        if (!teamMembershipRepository.existsByTeamIdAndUserIdAndStatus(
-                teamId, userId, TeamMembershipStatus.APPROVED)) {
-            throw TaskException.forbidden();
-        }
     }
 
     private void validateWeight(int weight) {
@@ -120,6 +114,7 @@ public class TaskService {
 
     private List<TaskAssignment> replaceAssignments(Long taskId, List<TaskAssigneeRequest> assignees) {
         taskAssignmentRepository.deleteByTaskId(taskId);
+        taskAssignmentRepository.flush();
         return saveAssignments(taskId, assignees);
     }
 
