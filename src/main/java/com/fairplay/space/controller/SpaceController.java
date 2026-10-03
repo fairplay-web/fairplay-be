@@ -4,8 +4,10 @@ import com.fairplay.auth.security.CurrentUser;
 import com.fairplay.space.dto.request.CreateSpaceJoinCodeRequest;
 import com.fairplay.space.dto.request.CreateSpaceRequest;
 import com.fairplay.space.dto.request.JoinSpaceRequest;
-import com.fairplay.space.dto.response.CreateSpaceResponse;
-import com.fairplay.space.dto.response.JoinCodeLookupResponse;
+import com.fairplay.space.dto.request.UpdateTeamBuildingPeriodRequest;
+import com.fairplay.space.dto.response.SpaceResponse;
+import com.fairplay.space.dto.response.SpaceDetailResponse;
+import com.fairplay.space.dto.response.MySpaceSummaryResponse;
 import com.fairplay.space.dto.response.SpaceJoinCodeResponse;
 import com.fairplay.space.dto.response.SpaceMembershipResponse;
 import com.fairplay.space.entity.Space;
@@ -19,6 +21,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -33,7 +36,7 @@ public class SpaceController {
     private final SpaceService spaceService;
 
     @PostMapping
-    public ResponseEntity<CreateSpaceResponse> createSpace(
+    public ResponseEntity<SpaceResponse> createSpace(
             Principal principal,
             @Valid @RequestBody CreateSpaceRequest request
     ) {
@@ -43,21 +46,21 @@ public class SpaceController {
                 request.description(),
                 request.startAt(),
                 request.endAt(),
-                request.status()
+                request.teamBuildingOpensAt(),
+                request.teamBuildingClosesAt()
         );
 
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(CreateSpaceResponse.from(space));
+                .body(spaceService.toResponse(space));
     }
 
     @PostMapping("/join")
-    public ResponseEntity<Void> joinSpace(
+    public ResponseEntity<SpaceMembershipResponse> joinSpace(
             Principal principal,
             @Valid @RequestBody JoinSpaceRequest request
     ) {
-        spaceService.joinSpace(CurrentUser.id(principal), request.code());
-
-        return ResponseEntity.noContent().build();
+        return ResponseEntity.ok(SpaceMembershipResponse.from(
+                spaceService.joinSpace(CurrentUser.id(principal), request.code())));
     }
 
     @PostMapping("/{spaceId}/join-code")
@@ -92,13 +95,13 @@ public class SpaceController {
     }
 
     @GetMapping("/{spaceId}/join-code")
-    public ResponseEntity<JoinCodeLookupResponse> getJoinCode(
+    public ResponseEntity<SpaceJoinCodeResponse> getJoinCode(
             Principal principal,
             @Positive @PathVariable Long spaceId
     ) {
         SpaceJoinCode joinCode = spaceService.getActiveJoinCode(CurrentUser.id(principal), spaceId);
 
-        return ResponseEntity.ok(JoinCodeLookupResponse.from(joinCode));
+        return ResponseEntity.ok(SpaceJoinCodeResponse.from(joinCode));
     }
 
     @PostMapping("/{spaceId}/join-code/revoke")
@@ -112,14 +115,25 @@ public class SpaceController {
     }
 
     @GetMapping
-    public ResponseEntity<List<SpaceMembershipResponse>> getMySpaces(
+    public ResponseEntity<List<MySpaceSummaryResponse>> getMySpaces(
             Principal principal
     ) {
-        List<SpaceMembershipResponse> response = spaceService.getMySpaceMemberships(CurrentUser.id(principal))
-                .stream()
-                .map(SpaceMembershipResponse::from)
-                .toList();
+        return ResponseEntity.ok(spaceService.getMySpaces(CurrentUser.id(principal)));
+    }
 
-        return ResponseEntity.ok(response);
+    @GetMapping("/{spaceId}")
+    public ResponseEntity<SpaceDetailResponse> getSpace(
+            Principal principal, @Positive @PathVariable Long spaceId
+    ) {
+        return ResponseEntity.ok(spaceService.getSpace(CurrentUser.id(principal), spaceId));
+    }
+
+    @PatchMapping("/{spaceId}/team-building-period")
+    public ResponseEntity<SpaceResponse> updateTeamBuildingPeriod(
+            Principal principal, @Positive @PathVariable Long spaceId,
+            @Valid @RequestBody UpdateTeamBuildingPeriodRequest request
+    ) {
+        return ResponseEntity.ok(spaceService.updateTeamBuildingPeriod(CurrentUser.id(principal), spaceId,
+                request.teamBuildingOpensAt(), request.teamBuildingClosesAt(), request.expectedVersion()));
     }
 }

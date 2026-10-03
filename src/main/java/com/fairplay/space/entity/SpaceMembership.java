@@ -48,9 +48,13 @@ public class SpaceMembership {
     }
 
     public SpaceMembership(Long spaceId, UUID userId, SpaceMemberRole role) {
+        this(spaceId, userId, role, OffsetDateTime.now(ZoneOffset.UTC));
+    }
+
+    public SpaceMembership(Long spaceId, UUID userId, SpaceMemberRole role, OffsetDateTime joinedAt) {
         this.spaceId = spaceId;
         this.userId = userId;
         this.role = role;
-        this.joinedAt = OffsetDateTime.now(ZoneOffset.UTC);
+        this.joinedAt = joinedAt;
     }
 }
