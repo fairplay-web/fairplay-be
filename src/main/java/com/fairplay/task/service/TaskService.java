@@ -83,8 +83,10 @@ public class TaskService {
         if (context.approved().size() < 2) throw TaskException.insufficientTeamMembers();
         validateWeight(request.weight());
         validateAssignees(context, request.assignees());
+        Set<UUID> assigned = request.assignees().stream().map(TaskAssigneeRequest::userId).collect(Collectors.toSet());
+        if (!eligible(request.completionReviewerId(), context, assigned)) throw TaskException.invalidReviewer();
         Task task = tasks.save(new Task(teamId, request.title(), request.description(), request.weight(),
-                request.dueAt(), OffsetDateTime.now(clock)));
+                request.dueAt(), OffsetDateTime.now(clock), request.completionReviewerId()));
         List<TaskAssignment> saved = saveAssignments(task.getId(), request.assignees());
         return response(task, saved, userId, context);
     }
@@ -115,8 +117,9 @@ public class TaskService {
         TaskStatus status = request.getStatus() == null ? task.getStatus() : request.getStatus();
         Set<UUID> proposedIds = request.getAssignees() == null ? assigneeIds(previous)
                 : request.getAssignees().stream().map(TaskAssigneeRequest::userId).collect(Collectors.toSet());
-        UUID reviewer = task.getCompletionReviewerId();
-        if (!eligible(reviewer, context, proposedIds)) reviewer = null;
+        UUID reviewer = request.getCompletionReviewerId() == null
+                ? task.getCompletionReviewerId() : request.getCompletionReviewerId();
+        if (!eligible(reviewer, context, proposedIds)) throw TaskException.invalidReviewer();
         Map<UUID, Integer> proposedAllocation = request.getAssignees() == null ? allocation(previous)
                 : request.getAssignees().stream().collect(Collectors.toMap(
                         TaskAssigneeRequest::userId, TaskAssigneeRequest::allocationPercent));
@@ -139,13 +142,12 @@ public class TaskService {
         LockedTask locked = lockTask(taskId);
         Task task = locked.task();
         TeamContext context = locked.context();
-        access.requireTeamLeader(context.team(), userId);
+        access.requireApprovedTeamMember(task.getTeamId(), userId);
+        List<TaskAssignment> current = taskAssignments(taskId);
+        if (!assigneeIds(current).contains(userId)) requireTeamEditor(context.team(), userId);
         requireVersion(task, expectedVersion);
         requireMutable(task);
-        List<TaskAssignment> current = taskAssignments(taskId);
         Set<UUID> assigned = assigneeIds(current);
-        if (defaultReviewer(context, assigned) != null) throw TaskException.defaultReviewerAvailable();
-        if (context.approved().stream().allMatch(assigned::contains)) throw TaskException.reviewerUnavailable();
         if (!eligible(reviewerId, context, assigned)) throw TaskException.invalidReviewer();
         Map<String, Object> before = snapshot(task, current);
         OffsetDateTime now = OffsetDateTime.now(clock);
@@ -196,24 +198,15 @@ public class TaskService {
         CompletionBlockReason reason = null;
         if (!assigned.contains(userId)) reason = CompletionBlockReason.NOT_ASSIGNEE;
         else if (task.getStatus() != TaskStatus.IN_PROGRESS) reason = CompletionBlockReason.INVALID_TASK_STATE;
-        else if (resolveReviewer(task, context, assigned) == null) reason = CompletionBlockReason.REVIEWER_UNAVAILABLE;
+        else if (!eligible(task.getCompletionReviewerId(), context, assigned)) reason = CompletionBlockReason.REVIEWER_UNAVAILABLE;
+        else if (userId.equals(task.getCompletionReviewerId())) reason = CompletionBlockReason.REVIEWER_IS_REQUESTER;
         return TaskResponse.from(task, current.stream().map(TaskAssigneeResponse::from).toList(), reason);
     }
 
-    private UUID resolveReviewer(Task task, TeamContext context, Set<UUID> assigned) {
-        UUID defaultId = defaultReviewer(context, assigned);
-        if (defaultId != null) return defaultId;
-        return eligible(task.getCompletionReviewerId(), context, assigned) ? task.getCompletionReviewerId() : null;
-    }
-
-    private UUID defaultReviewer(TeamContext context, Set<UUID> assigned) {
-        if (eligible(context.team().getLeaderId(), context, assigned)) return context.team().getLeaderId();
-        if (eligible(context.team().getDeputyId(), context, assigned)) return context.team().getDeputyId();
-        return null;
-    }
-
     private boolean eligible(UUID candidate, TeamContext context, Set<UUID> assigned) {
-        return candidate != null && context.approved().contains(candidate) && !assigned.contains(candidate);
+        if (candidate == null || !context.approved().contains(candidate)) return false;
+        if (!context.approved().equals(assigned)) return !assigned.contains(candidate);
+        return candidate.equals(context.team().getLeaderId()) || candidate.equals(context.team().getDeputyId());
     }
 
     private void requireTeamEditor(Team team, UUID userId) {

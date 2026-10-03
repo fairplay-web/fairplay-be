@@ -59,7 +59,8 @@ public class Task {
     protected Task() {
     }
 
-    public Task(Long teamId, String title, String description, int weight, OffsetDateTime dueAt, OffsetDateTime now) {
+    public Task(Long teamId, String title, String description, int weight, OffsetDateTime dueAt,
+                OffsetDateTime now, UUID completionReviewerId) {
         this.teamId = teamId;
         this.title = title;
         this.description = description;
@@ -69,5 +70,6 @@ public class Task {
         this.createdAt = now;
         this.updatedAt = this.createdAt;
         this.lastActivityAt = now;
+        this.completionReviewerId = completionReviewerId;
     }
 }

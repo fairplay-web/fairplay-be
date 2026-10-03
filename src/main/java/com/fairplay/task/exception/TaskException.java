@@ -18,15 +18,8 @@ public class TaskException extends ApiException {
     }
 
     public static TaskException invalidReviewer() {
-        return new TaskException(HttpStatus.BAD_REQUEST, "INVALID_REVIEWER", "같은 팀의 승인된 비담당자만 지정할 수 있습니다.");
-    }
-
-    public static TaskException defaultReviewerAvailable() {
-        return new TaskException(HttpStatus.CONFLICT, "DEFAULT_REVIEWER_AVAILABLE", "리더 또는 부리더가 검토할 수 있습니다.");
-    }
-
-    public static TaskException reviewerUnavailable() {
-        return new TaskException(HttpStatus.CONFLICT, "REVIEWER_UNAVAILABLE", "검토 가능한 비담당 팀원이 없습니다.");
+        return new TaskException(HttpStatus.BAD_REQUEST, "INVALID_REVIEWER",
+                "같은 팀의 승인된 비담당자를 선택해주세요. 전원 담당이면 리더 또는 부리더를 선택할 수 있습니다.");
     }
 
     private TaskException(HttpStatus status, String code, String message) {
