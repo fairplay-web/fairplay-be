@@ -60,8 +60,19 @@ class TaskHttpIntegrationTest extends PostgresIntegrationTest {
         JsonNode code = leader.request("POST", "/api/spaces/" + space + "/join-code", "{\"expirationMinutes\":60}", 201);
         member.request("POST", "/api/spaces/join", "{\"code\":\"" + code.get("code").asText() + "\"}", 200);
         String team = leader.request("POST", "/api/spaces/" + space + "/teams", "{\"name\":\"작업 팀\"}", 201).get("id").asText();
+        String soloTask = """
+                {"title":"첫 작업","description":"설명","weight":1,"dueAt":"2026-10-10T00:00:00Z",
+                 "assignees":[{"userId":"%s","allocationPercent":100}]}
+                """.formatted(leaderUser.get("id").asText());
+        assertThat(leader.request("GET", "/api/teams/" + team, null, 200).get("canCreateTask").asBoolean()).isFalse();
+        assertThat(leader.request("POST", "/api/teams/" + team + "/tasks", soloTask, 409).get("code").asText())
+                .isEqualTo("INSUFFICIENT_TEAM_MEMBERS");
         String application = member.request("POST", "/api/teams/" + team + "/applications", "{}", 201).get("id").asText();
+        assertThat(leader.request("POST", "/api/teams/" + team + "/tasks", soloTask, 409).get("code").asText())
+                .isEqualTo("INSUFFICIENT_TEAM_MEMBERS");
+        assertThat(leader.request("GET", "/api/teams/" + team + "/tasks", null, 200)).isEmpty();
         leader.request("PATCH", "/api/team-applications/" + application, "{\"status\":\"APPROVED\"}", 200);
+        assertThat(member.request("GET", "/api/teams/" + team, null, 200).get("canCreateTask").asBoolean()).isTrue();
 
         JsonNode task = member.request("POST", "/api/teams/" + team + "/tasks", """
                 {"title":"회원 탈퇴","description":"정책 반영","weight":3,"dueAt":"2026-10-10T18:00:00+09:00",

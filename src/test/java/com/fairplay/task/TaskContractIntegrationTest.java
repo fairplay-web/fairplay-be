@@ -379,15 +379,34 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("1인 팀 작업도 만들 수 있지만 비담당 승인자가 없어 완료 요청 가능 안내는 차단한다")
-    void allowsSoloTaskWithoutReviewer() {
+    @DisplayName("작업 생성은 승인 팀원 2명부터 허용하고 대기·거절 인원은 제외하며 실패 시 작업·배분을 저장하지 않는다")
+    void requiresTwoApprovedMembersBeforeCreatingTask() {
         Fixture f = fixture();
         Team solo = teams.createTeam(f.manager(), f.space().getId(), "1인 팀");
-        TaskResponse task = tasks.createTask(f.manager(), solo.getId(), new CreateTaskRequest("작업", "설명", 1,
-                OffsetDateTime.parse("2026-01-01T00:00:00Z"), List.of(new TaskAssigneeRequest(f.manager(), 100))));
-        TaskResponse active = tasks.updateTask(f.manager(), task.id(), statusChange(0));
-        assertThat(active.canRequestCompletion()).isFalse();
-        assertThat(active.completionBlockReason()).isEqualTo(CompletionBlockReason.REVIEWER_UNAVAILABLE);
+        CreateTaskRequest request = new CreateTaskRequest("작업", "설명", 1,
+                OffsetDateTime.parse("2026-01-01T00:00:00Z"), List.of(new TaskAssigneeRequest(f.manager(), 100)));
+        assertThatThrownBy(() -> tasks.createTask(f.manager(), solo.getId(), request))
+                .isInstanceOf(ApiException.class).extracting("code").isEqualTo("INSUFFICIENT_TEAM_MEMBERS");
+        assertThat(teams.getTeamDetail(f.manager(), solo.getId()).canCreateTask()).isFalse();
+        TeamMembership pending = teams.apply(f.pending(), solo.getId());
+        UUID rejectedUser = user("rejected");
+        spaceMembers.save(new SpaceMembership(f.space().getId(), rejectedUser, SpaceMemberRole.USER));
+        TeamMembership rejected = teams.apply(rejectedUser, solo.getId());
+        teams.decideApplication(f.manager(), rejected.getId(), TeamMembershipStatus.REJECTED);
+        assertThatThrownBy(() -> tasks.createTask(f.manager(), solo.getId(), request))
+                .isInstanceOf(ApiException.class).extracting("code").isEqualTo("INSUFFICIENT_TEAM_MEMBERS");
+        assertThat(teams.getTeamDetail(f.manager(), solo.getId()).approvedMemberCount()).isEqualTo(1);
+        assertThat(teams.getTeamDetail(f.pending(), solo.getId()).canCreateTask()).isFalse();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tasks", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM task_assignments", Long.class)).isZero();
+
+        teams.decideApplication(f.manager(), pending.getId(), TeamMembershipStatus.APPROVED);
+        assertThat(teams.getTeamDetail(f.manager(), solo.getId()).canCreateTask()).isTrue();
+        assertThat(teams.getTeamDetail(f.pending(), solo.getId()).canCreateTask()).isTrue();
+        assertThat(teams.getTeamDetail(rejectedUser, solo.getId()).canCreateTask()).isFalse();
+        assertThat(tasks.createTask(f.manager(), solo.getId(), request).id()).isNotNull();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tasks", Long.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM task_assignments", Long.class)).isEqualTo(1);
     }
 
     @Test
