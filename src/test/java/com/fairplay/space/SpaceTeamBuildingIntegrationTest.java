@@ -104,21 +104,22 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("팀빌딩 기간은 두 시각을 함께 받고 프로젝트 시작 전도 허용한다")
-    void validateCreationPeriods() throws Exception {
+    @DisplayName("생성 후 관리자가 원하는 때 프로젝트 시작 전 팀빌딩 기간을 지정한다")
+    void managerConfiguresPeriodAfterCreation() throws Exception {
         UUID manager = user("manager");
-        for (String fields : List.of(
-                "\"teamBuildingOpensAt\":\"2026-10-03T00:00:00Z\"",
-                "\"teamBuildingClosesAt\":\"2026-10-03T00:00:00Z\"",
-                "\"teamBuildingOpensAt\":\"2026-10-04T00:00:00Z\",\"teamBuildingClosesAt\":\"2026-10-03T00:00:00Z\"")) {
-            mvc.perform(post("/api/spaces").with(as(manager)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"name\":\"공간\",\"startAt\":\"2026-11-01T00:00:00Z\","
-                                    + "\"endAt\":\"2026-12-01T00:00:00Z\"," + fields + "}"))
-                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-        }
-        assertThat(count("spaces")).isZero();
-        Space space = openSpace(manager);
-        assertThat(space.getTeamBuildingOpensAt()).isBefore(space.getStartAt());
+        Space space = spaces.createSpace(manager, "공간", null, NOW.plusDays(30), NOW.plusDays(60));
+        assertThat(space.getTeamBuildingOpensAt()).isNull();
+        assertThat(space.getTeamBuildingClosesAt()).isNull();
+        assertThat(spaces.getSpace(manager, space.getId()).teamBuildingStatus().name()).isEqualTo("NOT_CONFIGURED");
+        assertCode(() -> teams.createTeam(manager, space.getId(), "팀"), "TEAM_BUILDING_NOT_CONFIGURED");
+        mvc.perform(patch("/api/spaces/" + space.getId() + "/team-building-period")
+                        .with(as(manager)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"teamBuildingOpensAt\":\"2026-10-04T12:00:00Z\",\"expectedVersion\":0}"))
+                .andExpect(status().isBadRequest());
+        periodPatch(manager, space.getId(), NOW.plusDays(1), NOW.plusDays(2), 0)
+                .andExpect(status().isOk()).andExpect(jsonPath("$.teamBuildingStatus").value("SCHEDULED"));
+        assertThat(spaceRepository.findById(space.getId()).orElseThrow().getTeamBuildingOpensAt())
+                .isBefore(space.getStartAt());
     }
 
     @Test
@@ -538,8 +539,10 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     }
 
     private Space openSpace(UUID manager) {
-        return spaces.createSpace(manager, "공간", null, NOW.plusDays(30), NOW.plusDays(60),
-                NOW.minusDays(1), NOW.plusDays(1));
+        Space space = spaces.createSpace(manager, "공간", null, NOW.plusDays(30), NOW.plusDays(60));
+        jdbc.update("UPDATE spaces SET team_building_opens_at = ?, team_building_closes_at = ? WHERE id = ?",
+                NOW.minusDays(1), NOW.plusDays(1), space.getId());
+        return spaceRepository.findById(space.getId()).orElseThrow();
     }
 
     private UUID user(String subject) {

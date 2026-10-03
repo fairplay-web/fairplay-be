@@ -210,9 +210,11 @@ class ApiContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     private Space space(UUID manager) {
-        return spaces.createSpace(manager, "공간", null, OffsetDateTime.parse("2026-10-03T00:00:00Z"),
-                OffsetDateTime.parse("2026-10-04T00:00:00Z"), OffsetDateTime.now(ZoneOffset.UTC).minusDays(1),
-                OffsetDateTime.now(ZoneOffset.UTC).plusDays(1));
+        Space space = spaces.createSpace(manager, "공간", null, OffsetDateTime.parse("2026-10-03T00:00:00Z"),
+                OffsetDateTime.parse("2026-10-04T00:00:00Z"));
+        spaces.updateTeamBuildingPeriod(manager, space.getId(), OffsetDateTime.now(ZoneOffset.UTC).minusDays(1),
+                OffsetDateTime.now(ZoneOffset.UTC).plusDays(1), 0L);
+        return space;
     }
 
     private RequestPostProcessor as(UUID user) {

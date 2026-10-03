@@ -93,15 +93,17 @@ class TeamIntegrationTest extends PostgresIntegrationTest {
     }
 
     private Space createSpace(UUID leaderId) {
-        return spaceService.createSpace(
+        Space space = spaceService.createSpace(
                 leaderId,
                 "캡스톤 스페이스",
                 "설명",
                 OffsetDateTime.of(2026, 9, 1, 9, 0, 0, 0, ZoneOffset.ofHours(9)),
-                OffsetDateTime.of(2026, 12, 20, 18, 0, 0, 0, ZoneOffset.ofHours(9)),
-                OffsetDateTime.now(ZoneOffset.UTC).minusDays(1),
-                OffsetDateTime.now(ZoneOffset.UTC).plusDays(1)
+                OffsetDateTime.of(2026, 12, 20, 18, 0, 0, 0, ZoneOffset.ofHours(9))
         );
+        spaceService.updateTeamBuildingPeriod(leaderId, space.getId(),
+                OffsetDateTime.now(ZoneOffset.UTC).minusDays(1),
+                OffsetDateTime.now(ZoneOffset.UTC).plusDays(1), 0L);
+        return space;
     }
 
     private long createTeam(UUID leaderId, long spaceId) throws Exception {

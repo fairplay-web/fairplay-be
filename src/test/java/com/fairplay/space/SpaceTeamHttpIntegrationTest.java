@@ -53,11 +53,13 @@ class SpaceTeamHttpIntegrationTest extends PostgresIntegrationTest {
         JsonNode applicantUser = applicant.login("applicant-code");
 
         JsonNode space = leader.request("POST", "/api/spaces", """
-                {"name":"HTTP 공간","startAt":"2026-11-01T00:00:00Z","endAt":"2026-12-01T00:00:00Z",
-                 "teamBuildingOpensAt":"2026-10-02T00:00:00Z","teamBuildingClosesAt":"2026-10-04T00:00:00Z"}
+                {"name":"HTTP 공간","startAt":"2026-11-01T00:00:00Z","endAt":"2026-12-01T00:00:00Z"}
                 """, 201);
         String spaceId = space.get("id").asText();
         assertThat(space.get("status")).isNull();
+        assertThat(space.get("teamBuildingOpensAt").isNull()).isTrue();
+        assertThat(space.get("teamBuildingClosesAt").isNull()).isTrue();
+        assertThat(space.get("teamBuildingStatus").asText()).isEqualTo("NOT_CONFIGURED");
         JsonNode code = leader.request("POST", "/api/spaces/" + spaceId + "/join-code",
                 "{\"expirationMinutes\":60}", 201);
         assertThat(leader.request("GET", "/api/spaces/" + spaceId + "/join-code", null, 200)).isEqualTo(code);
@@ -67,6 +69,18 @@ class SpaceTeamHttpIntegrationTest extends PostgresIntegrationTest {
         assertThat(applicant.request("GET", "/api/spaces/" + spaceId, null, 200).get("myRole").asText()).isEqualTo("USER");
         assertThat(applicant.request("GET", "/api/spaces", null, 200).get(0).get("name").asText()).isEqualTo("HTTP 공간");
 
+        assertThat(leader.request("POST", "/api/spaces/" + spaceId + "/teams", "{\"name\":\"HTTP 팀\"}", 409)
+                .get("code").asText()).isEqualTo("TEAM_BUILDING_NOT_CONFIGURED");
+        applicant.request("PATCH", "/api/spaces/" + spaceId + "/team-building-period", """
+                {"teamBuildingOpensAt":"2026-10-02T00:00:00Z",
+                 "teamBuildingClosesAt":"2026-10-04T00:00:00Z","expectedVersion":0}
+                """, 403);
+        JsonNode configured = leader.request("PATCH", "/api/spaces/" + spaceId + "/team-building-period", """
+                {"teamBuildingOpensAt":"2026-10-02T00:00:00Z",
+                 "teamBuildingClosesAt":"2026-10-04T00:00:00Z","expectedVersion":0}
+                """, 200);
+        assertThat(configured.get("teamBuildingStatus").asText()).isEqualTo("OPEN");
+        assertThat(configured.get("version").asLong()).isEqualTo(1);
         JsonNode team = leader.request("POST", "/api/spaces/" + spaceId + "/teams", "{\"name\":\"HTTP 팀\"}", 201);
         String teamId = team.get("id").asText();
         JsonNode application = applicant.request("POST", "/api/teams/" + teamId + "/applications", "{}", 201);
@@ -83,9 +97,9 @@ class SpaceTeamHttpIntegrationTest extends PostgresIntegrationTest {
 
         JsonNode updated = leader.request("PATCH", "/api/spaces/" + spaceId + "/team-building-period", """
                 {"teamBuildingOpensAt":"2026-10-02T00:00:00Z",
-                 "teamBuildingClosesAt":"2026-10-05T00:00:00Z","expectedVersion":0}
+                 "teamBuildingClosesAt":"2026-10-05T00:00:00Z","expectedVersion":1}
                 """, 200);
-        assertThat(updated.get("version").asLong()).isEqualTo(1);
+        assertThat(updated.get("version").asLong()).isEqualTo(2);
         JsonNode rotated = leader.request("POST", "/api/spaces/" + spaceId + "/join-code/rotate",
                 "{\"expirationMinutes\":30}", 200);
         assertThat(rotated.get("code")).isNotEqualTo(code.get("code"));
