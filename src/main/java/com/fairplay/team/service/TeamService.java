@@ -106,8 +106,7 @@ public class TeamService {
     }
 
     public Team assignDeputy(UUID leaderId, Long teamId, UUID deputyId) {
-        lockTeamSpace(teamId);
-        Team team = getTeam(teamId);
+        Team team = teamRepository.findByIdForUpdate(teamId).orElseThrow(TeamException::teamNotFound);
         access.requireTeamLeader(team, leaderId);
         if (team.getLeaderId().equals(deputyId)
                 || !teamMembershipRepository.existsByTeamIdAndUserIdAndStatus(teamId, deputyId, TeamMembershipStatus.APPROVED)) {
