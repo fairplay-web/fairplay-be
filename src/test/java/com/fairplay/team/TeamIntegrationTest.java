@@ -1,7 +1,5 @@
 package com.fairplay.team;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.repository.UserRepository;
 import com.fairplay.auth.service.AuthService;
@@ -12,10 +10,12 @@ import com.fairplay.space.entity.SpaceStatus;
 import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.space.service.SpaceService;
 import com.fairplay.support.PostgresIntegrationTest;
-import java.time.LocalDateTime;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -47,17 +47,6 @@ class TeamIntegrationTest extends PostgresIntegrationTest {
     @Autowired AuthService auth;
     @Autowired SpaceService spaceService;
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
-
-    @BeforeEach
-    void resetDatabase() {
-        jdbc.update("DELETE FROM team_memberships");
-        jdbc.update("DELETE FROM teams");
-        jdbc.update("DELETE FROM space_join_codes");
-        jdbc.update("DELETE FROM space_memberships");
-        jdbc.update("DELETE FROM spaces");
-        jdbc.update("DELETE FROM spring_session");
-        users.deleteAll();
-    }
 
     @Test
     void teamApisRequireAnAuthenticatedSession() throws Exception {
@@ -109,8 +98,8 @@ class TeamIntegrationTest extends PostgresIntegrationTest {
                 leaderId,
                 "캡스톤 스페이스",
                 "설명",
-                LocalDateTime.of(2026, 9, 1, 9, 0),
-                LocalDateTime.of(2026, 12, 20, 18, 0),
+                OffsetDateTime.of(2026, 9, 1, 9, 0, 0, 0, ZoneOffset.ofHours(9)),
+                OffsetDateTime.of(2026, 12, 20, 18, 0, 0, 0, ZoneOffset.ofHours(9)),
                 SpaceStatus.PRIVATE
         );
     }

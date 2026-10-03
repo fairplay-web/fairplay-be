@@ -1,8 +1,8 @@
 package com.fairplay.auth;
 
+import com.fairplay.support.PostgresIntegrationTest;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fairplay.support.PostgresIntegrationTest;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,16 +54,23 @@ class SessionSecurityTest extends PostgresIntegrationTest {
     }
 
     @Test
-    void corsAllowsOnlyConfiguredOrigin() throws Exception {
-        mvc.perform(options("/api/auth/google").header("Origin", "http://localhost:3000")
-                        .header("Access-Control-Request-Method", "POST")
-                        .header("Access-Control-Request-Headers", "content-type,x-csrf-token"))
-                .andExpect(status().isOk())
-                .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:3000"))
-                .andExpect(header().string("Access-Control-Allow-Credentials", "true"));
-        mvc.perform(options("/api/auth/google").header("Origin", "https://evil.example")
-                        .header("Access-Control-Request-Method", "POST"))
+    void corsAllowsSupportedMethodsAndOnlyConfiguredOrigins() throws Exception {
+        for (String origin : new String[]{"http://localhost:3000", "https://fairplay-fe.vercel.app"}) {
+            for (String method : new String[]{"GET", "POST", "PATCH", "PUT", "DELETE"}) {
+                mvc.perform(options("/api/me").header("Origin", origin)
+                                .header("Access-Control-Request-Method", method)
+                                .header("Access-Control-Request-Headers", "content-type,x-csrf-token"))
+                        .andExpect(status().isOk())
+                        .andExpect(header().string("Access-Control-Allow-Origin", origin))
+                        .andExpect(header().string("Access-Control-Allow-Credentials", "true"));
+            }
+        }
+        mvc.perform(options("/api/me").header("Origin", "https://evil.example")
+                        .header("Access-Control-Request-Method", "DELETE"))
                 .andExpect(status().isForbidden())
                 .andExpect(header().doesNotExist("Access-Control-Allow-Origin"));
+        mvc.perform(options("/api/me").header("Origin", "http://localhost:3000")
+                        .header("Access-Control-Request-Method", "TRACE"))
+                .andExpect(status().isForbidden());
     }
 }

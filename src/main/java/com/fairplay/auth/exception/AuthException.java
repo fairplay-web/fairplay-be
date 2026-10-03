@@ -1,17 +1,11 @@
 package com.fairplay.auth.exception;
 
-import lombok.Getter;
+import com.fairplay.common.api.ApiException;
 import org.springframework.http.HttpStatus;
 
-@Getter
-public class AuthException extends RuntimeException {
-    private final HttpStatus status;
-    private final String code;
-
+public class AuthException extends ApiException {
     public AuthException(HttpStatus status, String code, String message) {
-        super(message);
-        this.status = status;
-        this.code = code;
+        super(status, code, message);
     }
 
     public static AuthException unauthorized() {

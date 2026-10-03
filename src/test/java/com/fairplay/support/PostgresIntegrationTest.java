@@ -1,10 +1,25 @@
 package com.fairplay.support;
 
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
 public abstract class PostgresIntegrationTest {
     private static final String EXTERNAL_URL = requiredEnvironment("FAIRPLAY_TEST_DB_URL");
+
+    @Autowired
+    private JdbcTemplate cleanupJdbc;
+
+    @BeforeEach
+    @AfterEach
+    void clearApplicationData() {
+        cleanupJdbc.update("DELETE FROM spaces");
+        cleanupJdbc.update("DELETE FROM spring_session");
+        cleanupJdbc.update("DELETE FROM users");
+    }
 
     @DynamicPropertySource
     static void databaseProperties(DynamicPropertyRegistry registry) {
@@ -13,6 +28,7 @@ public abstract class PostgresIntegrationTest {
                 .getOrDefault("FAIRPLAY_TEST_DB_USERNAME", "fairplay_test"));
         registry.add("spring.datasource.password", () -> System.getenv()
                 .getOrDefault("FAIRPLAY_TEST_DB_PASSWORD", ""));
+        registry.add("app.auth.frontend-origin", () -> "http://localhost:3000");
         registry.add("app.google.client-id", () -> "test-client");
         registry.add("app.google.client-secret", () -> "test-secret");
         registry.add("app.google.redirect-uri", () -> "http://localhost:3000");

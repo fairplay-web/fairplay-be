@@ -1,14 +1,13 @@
 package com.fairplay.space;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.repository.UserRepository;
 import com.fairplay.auth.service.AuthService;
-import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.support.PostgresIntegrationTest;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.UUID;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -37,15 +36,6 @@ class SpaceAuthenticationIntegrationTest extends PostgresIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired UserRepository users;
     @Autowired AuthService auth;
-
-    @BeforeEach
-    void resetDatabase() {
-        jdbc.update("DELETE FROM space_join_codes");
-        jdbc.update("DELETE FROM space_memberships");
-        jdbc.update("DELETE FROM spaces");
-        jdbc.update("DELETE FROM spring_session");
-        users.deleteAll();
-    }
 
     @Test
     void spaceApisRequireAnAuthenticatedSession() throws Exception {
@@ -105,8 +95,8 @@ class SpaceAuthenticationIntegrationTest extends PostgresIntegrationTest {
                 {
                   "name": "캡스톤 프로젝트",
                   "description": "설명",
-                  "startAt": "2026-09-01T09:00:00",
-                  "endAt": "2026-12-20T18:00:00",
+                  "startAt": "2026-09-01T09:00:00+09:00",
+                  "endAt": "2026-12-20T18:00:00+09:00",
                   "status": "PRIVATE"
                 }
                 """;

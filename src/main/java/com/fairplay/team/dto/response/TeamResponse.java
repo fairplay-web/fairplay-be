@@ -1,7 +1,7 @@
 package com.fairplay.team.dto.response;
 
 import com.fairplay.team.entity.Team;
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 
 public record TeamResponse(
@@ -10,7 +10,7 @@ public record TeamResponse(
         String name,
         UUID leaderId,
         UUID deputyId,
-        LocalDateTime createdAt
+        OffsetDateTime createdAt
 ) {
     public static TeamResponse from(Team team) {
         return new TeamResponse(

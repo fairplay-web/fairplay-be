@@ -2,14 +2,14 @@ package com.fairplay.space.dto.response;
 
 import com.fairplay.space.entity.Space;
 import com.fairplay.space.entity.SpaceStatus;
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 
 public record CreateSpaceResponse(
         Long id,
         String name,
         String description,
-        LocalDateTime startAt,
-        LocalDateTime endAt,
+        OffsetDateTime startAt,
+        OffsetDateTime endAt,
         SpaceStatus status
 ) {
     public static CreateSpaceResponse from(Space space) {

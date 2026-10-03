@@ -9,7 +9,8 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
-import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.UUID;
 import lombok.Getter;
 
@@ -41,7 +42,7 @@ public class SpaceMembership {
     private SpaceMemberRole role;
 
     @Column(nullable = false)
-    private LocalDateTime joinedAt;
+    private OffsetDateTime joinedAt;
 
     protected SpaceMembership() {
     }
@@ -50,7 +51,6 @@ public class SpaceMembership {
         this.spaceId = spaceId;
         this.userId = userId;
         this.role = role;
-        this.joinedAt = LocalDateTime.now();
+        this.joinedAt = OffsetDateTime.now(ZoneOffset.UTC);
     }
-
 }

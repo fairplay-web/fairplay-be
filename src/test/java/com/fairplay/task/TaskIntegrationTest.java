@@ -1,6 +1,5 @@
 package com.fairplay.task;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.repository.UserRepository;
 import com.fairplay.auth.service.AuthService;
@@ -16,11 +15,12 @@ import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamService;
-import java.time.LocalDateTime;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -54,19 +54,6 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamService teamService;
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
     @Autowired TeamMembershipRepository teamMembershipRepository;
-
-    @BeforeEach
-    void resetDatabase() {
-        jdbc.update("DELETE FROM task_assignments");
-        jdbc.update("DELETE FROM tasks");
-        jdbc.update("DELETE FROM team_memberships");
-        jdbc.update("DELETE FROM teams");
-        jdbc.update("DELETE FROM space_join_codes");
-        jdbc.update("DELETE FROM space_memberships");
-        jdbc.update("DELETE FROM spaces");
-        jdbc.update("DELETE FROM spring_session");
-        users.deleteAll();
-    }
 
     @Test
     void approvedTeamMemberCanCreateViewAndUpdateTask() throws Exception {
@@ -136,7 +123,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                                   "title": "API 구현",
                                   "description": "작업 API 구현",
                                   "weight": 4,
-                                  "dueAt": "2026-10-01T18:00:00",
+                                  "dueAt": "2026-10-01T18:00:00+09:00",
                                   "assignees": [{"userId": "%s", "allocationPercent": 100}]
                                 }
                                 """.formatted(fixture.leaderId())))
@@ -170,6 +157,42 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.code").value("INVALID_TASK_STATUS"));
     }
 
+    @Test
+    void partialStringAndDueDateUpdateRetainsOtherFieldsAndRejectsBlankStrings() throws Exception {
+        TeamFixture fixture = createTeamFixture();
+        long task = createTask(fixture.leaderId(), fixture.team().getId(), assignments(fixture.leaderId(), 100));
+        mvc.perform(patch("/api/tasks/" + task).with(authenticated(fixture.leaderId())).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"title\":\"수정한 제목\",\"dueAt\":\"2026-10-10T18:00:00+09:00\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.title").value("수정한 제목"))
+                .andExpect(jsonPath("$.description").value("팀 작업 API를 구현합니다."))
+                .andExpect(jsonPath("$.dueAt").value("2026-10-10T09:00:00Z"))
+                .andExpect(jsonPath("$.createdAt", org.hamcrest.Matchers.endsWith("Z")))
+                .andExpect(jsonPath("$.updatedAt", org.hamcrest.Matchers.endsWith("Z")));
+        for (String field : List.of("title", "description")) {
+            mvc.perform(patch("/api/tasks/" + task).with(authenticated(fixture.leaderId())).with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"" + field + "\":\"   \"}"))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        }
+        mvc.perform(patch("/api/tasks/" + task).with(authenticated(fixture.leaderId())).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("TASK_UPDATE_REQUIRED"));
+    }
+
+    @Test
+    void nullAssigneeIsRejectedAndMissingTaskReturnsJsonNotFound() throws Exception {
+        TeamFixture fixture = createTeamFixture();
+        var request = mapper.readTree(createTaskBody(assignments(fixture.leaderId(), 100)));
+        ((com.fasterxml.jackson.databind.node.ArrayNode) request.get("assignees")).removeAll().addNull();
+        mvc.perform(post("/api/teams/" + fixture.team().getId() + "/tasks")
+                        .with(authenticated(fixture.leaderId())).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(request)))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        mvc.perform(patch("/api/tasks/999999").with(authenticated(fixture.leaderId())).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"수정\"}"))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TASK_NOT_FOUND"));
+    }
+
     private TeamFixture createTeamFixture() {
         UUID leaderId = createUser("leader");
         UUID memberId = createUser("member");
@@ -177,8 +200,8 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                 leaderId,
                 "캡스톤 스페이스",
                 "설명",
-                LocalDateTime.of(2026, 9, 1, 9, 0),
-                LocalDateTime.of(2026, 12, 20, 18, 0),
+                OffsetDateTime.of(2026, 9, 1, 9, 0, 0, 0, ZoneOffset.ofHours(9)),
+                OffsetDateTime.of(2026, 12, 20, 18, 0, 0, 0, ZoneOffset.ofHours(9)),
                 SpaceStatus.PRIVATE
         );
         spaceMembershipRepository.save(new SpaceMembership(space.getId(), memberId, SpaceMemberRole.USER));
@@ -223,7 +246,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                   "title": "작업 API 구현",
                   "description": "팀 작업 API를 구현합니다.",
                   "weight": 3,
-                  "dueAt": "2026-10-01T18:00:00",
+                  "dueAt": "2026-10-01T18:00:00+09:00",
                   "assignees": [%s]
                 }
                 """.formatted(assignees);
