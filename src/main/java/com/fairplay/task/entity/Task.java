@@ -10,7 +10,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
+import java.util.UUID;
 import lombok.Getter;
 
 @Getter
@@ -51,37 +51,23 @@ public class Task {
     @Column(name = "updated_at", nullable = false)
     private OffsetDateTime updatedAt;
 
+    @Column(nullable = false)
+    private OffsetDateTime lastActivityAt;
+
+    private UUID completionReviewerId;
+
     protected Task() {
     }
 
-    public Task(Long teamId, String title, String description, int weight, OffsetDateTime dueAt) {
+    public Task(Long teamId, String title, String description, int weight, OffsetDateTime dueAt, OffsetDateTime now) {
         this.teamId = teamId;
         this.title = title;
         this.description = description;
         this.weight = weight;
         this.dueAt = dueAt;
         this.status = TaskStatus.TODO;
-        this.createdAt = OffsetDateTime.now(ZoneOffset.UTC);
+        this.createdAt = now;
         this.updatedAt = this.createdAt;
-    }
-
-    public void update(String title, String description, Integer weight, OffsetDateTime dueAt,
-            TaskStatus status) {
-        if (title != null) {
-            this.title = title;
-        }
-        if (description != null) {
-            this.description = description;
-        }
-        if (weight != null) {
-            this.weight = weight;
-        }
-        if (dueAt != null) {
-            this.dueAt = dueAt;
-        }
-        if (status != null) {
-            this.status = status;
-        }
-        this.updatedAt = OffsetDateTime.now(ZoneOffset.UTC);
+        this.lastActivityAt = now;
     }
 }
