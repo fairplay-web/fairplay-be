@@ -94,8 +94,9 @@ public class TaskService {
         TeamContext context = locked.context();
         access.requireApprovedTeamMember(task.getTeamId(), userId);
         List<TaskAssignment> previous = taskAssignments(taskId);
-        if (request.changesDetails()) requireTeamEditor(context.team(), userId);
-        if (request.getStatus() != null && !assigneeIds(previous).contains(userId)) throw ApiException.forbidden();
+        boolean currentAssignee = assigneeIds(previous).contains(userId);
+        if (request.changesDetails() && !currentAssignee) requireTeamEditor(context.team(), userId);
+        if (request.getStatus() != null && !currentAssignee) throw ApiException.forbidden();
         requireVersion(task, request.getExpectedVersion());
         requireMutable(task);
         if (request.hasNoChanges()) throw TaskException.noChanges();
