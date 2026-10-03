@@ -53,16 +53,26 @@ public class TeamMembership {
     }
 
     public TeamMembership(Long teamId, Long spaceId, UUID userId, TeamMembershipStatus status) {
+        this(teamId, spaceId, userId, status, OffsetDateTime.now(ZoneOffset.UTC));
+    }
+
+    public TeamMembership(Long teamId, Long spaceId, UUID userId, TeamMembershipStatus status, OffsetDateTime now) {
         this.teamId = teamId;
         this.spaceId = spaceId;
         this.userId = userId;
         this.status = status;
-        this.requestedAt = OffsetDateTime.now(ZoneOffset.UTC);
+        this.requestedAt = now;
         this.decidedAt = status == TeamMembershipStatus.PENDING ? null : this.requestedAt;
     }
 
-    public void decide(TeamMembershipStatus status) {
+    public void decide(TeamMembershipStatus status, OffsetDateTime now) {
         this.status = status;
-        this.decidedAt = OffsetDateTime.now(ZoneOffset.UTC);
+        this.decidedAt = now;
+    }
+
+    public void reapply(OffsetDateTime now) {
+        this.status = TeamMembershipStatus.PENDING;
+        this.requestedAt = now;
+        this.decidedAt = null;
     }
 }
