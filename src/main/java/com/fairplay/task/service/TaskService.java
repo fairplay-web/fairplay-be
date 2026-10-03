@@ -1,6 +1,8 @@
 package com.fairplay.task.service;
 
 import com.fairplay.activity.service.ActivityLogService;
+import com.fairplay.deliverable.repository.DeliverableRepository;
+import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.task.dto.request.CreateTaskRequest;
@@ -51,6 +53,8 @@ public class TaskService {
     private final TeamRepository teams;
     private final ActivityLogService activityLogs;
     private final Clock clock;
+    private final DeliverableRepository deliverables;
+    private final DeliverableService deliverableService;
 
     @Transactional(readOnly = true)
     public List<TaskResponse> getTasks(UUID userId, Long teamId) {
@@ -70,7 +74,8 @@ public class TaskService {
         Task task = getExistingTask(taskId);
         access.requireApprovedTeamMember(task.getTeamId(), userId);
         return new TaskDetailResponse(response(task, taskAssignments(taskId), userId, teamContext(task.getTeamId())),
-                List.of(), null);
+                deliverables.findByTaskIdOrderByIdAsc(taskId).stream().map(d -> new TaskDetailResponse.DeliverableSummary(
+                        d.getId(), d.getTitle(), d.getCategory().name(), d.getType().name(), d.getVersion())).toList(), null);
     }
 
     public TaskResponse createTask(UUID userId, Long teamId, CreateTaskRequest request) {
@@ -163,7 +168,8 @@ public class TaskService {
         requireTeamEditor(locked.context().team(), userId);
         requireVersion(task, expectedVersion);
         requireMutable(task);
-        // 현재 작업·배분만 존재한다. 산출물 제거·완료 이력 검사는 각 도메인 구현 시 연결한다.
+        // 완료 요청 이력 차단은 해당 도메인 구현 시 연결한다.
+        deliverableService.deleteForTask(task);
         tasks.delete(task);
         tasks.flush();
     }

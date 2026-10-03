@@ -13,6 +13,10 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface TaskRepository extends JpaRepository<Task, Long> {
+    @Modifying(flushAutomatically = true)
+    @Query(value = "UPDATE tasks SET version=version+1, updated_at=:now, last_activity_at=:activity WHERE id=:id", nativeQuery = true)
+    int touchDeliverable(@Param("id") Long id, @Param("now") OffsetDateTime now, @Param("activity") OffsetDateTime activity);
+
     List<Task> findByTeamIdOrderByCreatedAtDescIdDesc(Long teamId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
