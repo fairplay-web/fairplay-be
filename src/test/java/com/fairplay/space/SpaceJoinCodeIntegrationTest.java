@@ -47,8 +47,8 @@ class SpaceJoinCodeIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(code))
                 .andExpect(jsonPath("$.expiresAt").exists())
-                .andExpect(jsonPath("$.spaceId").doesNotExist())
-                .andExpect(jsonPath("$.createdAt").doesNotExist());
+                .andExpect(jsonPath("$.spaceId").value(spaceId))
+                .andExpect(jsonPath("$.createdAt").exists());
     }
 
     @Test
@@ -158,8 +158,7 @@ class SpaceJoinCodeIntegrationTest extends PostgresIntegrationTest {
                   "name": "캡스톤 프로젝트",
                   "description": "설명",
                   "startAt": "2026-09-01T09:00:00+09:00",
-                  "endAt": "2026-12-20T18:00:00+09:00",
-                  "status": "PRIVATE"
+                  "endAt": "2026-12-20T18:00:00+09:00"
                 }
                 """;
     }

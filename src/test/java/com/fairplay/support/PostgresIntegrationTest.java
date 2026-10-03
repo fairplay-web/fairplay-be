@@ -16,6 +16,7 @@ public abstract class PostgresIntegrationTest {
     @BeforeEach
     @AfterEach
     void clearApplicationData() {
+        cleanupJdbc.update("DELETE FROM activity_logs");
         cleanupJdbc.update("DELETE FROM spaces");
         cleanupJdbc.update("DELETE FROM spring_session");
         cleanupJdbc.update("DELETE FROM users");
