@@ -315,11 +315,11 @@ Google 응답은 테스트에서 대체하며 실제 계정 로그인과 운영 
 | `GET /api/tasks/{taskId}` | 해당 팀 APPROVED, 200 TaskDetailResponse |
 | `PATCH /api/tasks/{taskId}` | 상세·배분: 리더/부리더 또는 현재 담당자, 상태: 현재 담당자, 200 TaskResponse |
 | `DELETE /api/tasks/{taskId}?expectedVersion=0` | 리더/부리더, 204 |
-| `PATCH /api/tasks/{taskId}/completion-reviewer` | 리더만, 200 `{taskId,reviewerId,version}` |
+| `PATCH /api/tasks/{taskId}/completion-reviewer` | 리더/부리더 또는 현재 담당자, 200 `{taskId,reviewerId,version}` |
 
 ### 수정·잠금·활동
 
-- 수정과 대체 승인자 지정의 JSON에는 `expectedVersion`(필수, 0 이상)이 필요합니다.
+- 수정과 승인자 변경의 JSON에는 `expectedVersion`(필수, 0 이상)이 필요합니다.
   삭제에는 같은 값을 **쿼리**로 보냅니다. 오래된 값은 409 `VERSION_CONFLICT`입니다.
 - 승인된 현재 담당자는 제목·설명·가중치·마감일·담당자·배분율을 모두 수정할 수 있습니다.
   리더/부리더는 비담당자여도 상세·배분을 수정할 수 있지만 상태 변경은 현재 담당자만 가능합니다.
@@ -327,15 +327,15 @@ Google 응답은 테스트에서 대체하며 실제 계정 로그인과 운영 
   리더가 요청 본문에서 자신을 새 담당자로 넣는 방식으로 상태 변경 권한을 얻을 수 없습니다.
   일반 담당자가 자신을 배분에서 제외하면 저장 후 상세·배분·상태 수정 권한을 잃습니다.
   클라이언트는 저장 전 이 권한 상실을 안내하고, 성공 후 담당 배분과 팀 역할로 편집 화면을 갱신해야 합니다.
-- TODO/IN_PROGRESS만 수정·삭제·대체 지정할 수 있습니다. PENDING_APPROVAL/DONE은 409 `TASK_LOCKED`이며,
+- TODO/IN_PROGRESS만 수정·삭제·승인자 변경을 할 수 있습니다. PENDING_APPROVAL/DONE은 409 `TASK_LOCKED`이며,
   일반 PATCH에서 두 상태를 직접 요청하면 400 `INVALID_TASK_STATUS`입니다.
-- 생략한 필드는 유지합니다. 보낸 title/description/weight/dueAt/status/assignees의 명시적 null은 400입니다.
+- 생략한 필드는 유지합니다. 보낸 title/description/weight/dueAt/status/assignees/completionReviewerId의 명시적 null은 400입니다.
   expectedVersion 외 수정 필드가 없으면 400 `TASK_UPDATE_REQUIRED`입니다.
 - 버전 확인·배분 교체·감사 기록을 한 트랜잭션에서 처리합니다. 같은 값 수정도 version과 updatedAt은 증가/갱신하지만,
-  **lastActivityAt은 실제 내용·상태·배분·대체 승인자 변경에만 갱신**합니다. 조회·배분 순서만 변경·동일 승인자 재지정은 활동으로 세지 않습니다.
+  **lastActivityAt은 실제 내용·상태·배분·승인자 변경에만 갱신**합니다. 조회·배분 순서만 변경·동일 승인자 재지정은 활동으로 세지 않습니다.
 - 역할 변경과의 경합을 막기 위해 스페이스 행 → 작업 행 순서로 잠급니다. 같은 스페이스의 쓰기를 직렬화하는 MVP 방식입니다.
   이후 산출물 변경·완료 요청도 이 순서를 따라야 합니다.
-- 작업 수정/대체 지정은 변경한 필드와 식별자를 activity_logs에 기록합니다. 저장 실패 시 작업·배분·버전도 롤백합니다.
+- 작업 수정/승인자 변경은 변경한 필드와 식별자를 activity_logs에 기록합니다. 저장 실패 시 작업·배분·버전도 롤백합니다.
 
 수정 예시:
 
@@ -343,24 +343,41 @@ Google 응답은 테스트에서 대체하며 실제 계정 로그인과 운영 
 {"expectedVersion":0,"title":"회원 탈퇴 정책 반영"}
 ```
 
-### 완료 가능 안내·대체 승인자
+### 승인자 필수 선택·전원 담당 예외
 
-완료 요청 가능 여부는 호출자가 담당자인지 → IN_PROGRESS인지 → 승인된 비담당 승인자가 있는지 순서로 계산합니다.
-차단 이유는 `NOT_ASSIGNEE`, `INVALID_TASK_STATE`, `REVIEWER_UNAVAILABLE`, 가능하면 null입니다.
-기본 승인자는 비담당 리더 → 비담당 부리더이며, 둘 다 부적격일 때 저장된 비담당 대체 승인자를 사용합니다.
-기본 승인자를 사용할 수 있으면 대체 지정은 409 `DEFAULT_REVIEWER_AVAILABLE`입니다.
-같은 팀 APPROVED 비담당자만 후보로 지정할 수 있고, 부적격 후보는 400 `INVALID_REVIEWER`,
-모든 승인 팀원이 담당자인 경우는 409 `REVIEWER_UNAVAILABLE`입니다.
-배분 변경으로 대체 승인자가 담당자가 되면 저장된 지정을 해제합니다. 부리더 변경 후 안내는 새 역할로 다시 계산합니다.
+생성 요청의 `completionReviewerId`(UUID)는 필수입니다. 비담당 리더 → 비담당 부리더 → 비담당 팀원은
+화면의 추천 순서이며 적격 후보 중 자유롭게 선택할 수 있습니다. 선택한 승인자를 저장하고 자동 재배정하지 않습니다.
+프론트는 기존 팀원 목록의 isLeader/isDeputy와 작성 중 담당 배분으로 후보를 구성해야 합니다. 선택 UI는 후속 연동입니다.
+
+- 승인된 비담당 팀원이 있으면 승인된 비담당자만 선택할 수 있습니다.
+- 모든 APPROVED 팀원이 담당자인 경우에만 담당 리더/부리더도 선택할 수 있습니다. 일반 담당 팀원은 이 예외에 해당하지 않습니다.
+- 리더/부리더 또는 변경 전 현재 담당자는 일반 PATCH의 `completionReviewerId`나 별도 승인자 변경 API로 변경합니다.
+  배분 변경으로 기존 승인자가 부적격해지면 같은 PATCH에 적격 승인자를 함께 보내야 합니다.
+  그렇지 않으면 400 `INVALID_REVIEWER`로 전체 변경을 거절하고 작업·배분·버전·감사 기록을 보존합니다.
+- 완료 가능 안내는 담당자 여부 → IN_PROGRESS 여부 → 선택된 승인자 적격성 → 요청자와 승인자 불일치를 검사합니다.
+  차단 이유는 `NOT_ASSIGNEE`, `INVALID_TASK_STATE`, `REVIEWER_UNAVAILABLE`, `REVIEWER_IS_REQUESTER`, 가능하면 null입니다.
+  전원 담당에서도 선택된 승인자 본인은 완료 요청을 할 수 없으며 다른 담당자가 요청해야 합니다.
+- 팀원 추가 승인이나 부리더 교체로 선택된 승인자가 부적격해지면 안내를 차단합니다. 다음 수정 때 적격 승인자를 선택해야 합니다.
+  실제 완료 요청에서도 같은 검증과 요청자/승인자 분리를 적용하고 PENDING 요청의 승인자를 고정하는 것은 완료 승인 단계의 계약입니다.
+
+생성 예시:
+
+```json
+{"title":"작업","description":"설명","weight":1,"dueAt":"2026-10-10T00:00:00Z",
+ "assignees":[{"userId":"11111111-1111-4111-8111-111111111111","allocationPercent":100}],
+ "completionReviewerId":"22222222-2222-4222-8222-222222222222"}
+```
 
 ### 데이터 이전·후속 도메인
 
 V9은 last_activity_at(TIMESTAMPTZ NOT NULL)과 nullable completion_reviewer_id(users FK)를 추가하고,
 기존 작업의 last_activity_at을 기존 updated_at으로 보정합니다. 작업·배분·기존 version은 보존합니다.
+DB 컬럼은 기존 미지정 작업 보존을 위해 nullable로 유지합니다. 신규 생성·수정은 적격 승인자 필수이며,
+기존 null 작업도 조회·삭제는 유지하지만 수정하려면 completionReviewerId를 함께 지정해야 합니다.
 
 현재 상세 응답은 `{task,deliverableSummary:[],approvalStatus:null}`입니다.
 산출물/완료 요청 테이블이 아직 없으므로 이 두 필드의 실제 조회 연결은 4·5단계입니다.
-완료 가능 안내와 대체 지정은 구현했지만 **실제 완료 요청·승인 API는 아직 제공하지 않습니다**.
+완료 가능 안내와 승인자 선택·변경은 구현했지만 **실제 완료 요청·승인 API는 아직 제공하지 않습니다**.
 
 삭제는 현재 작업과 담당 배분을 완전삭제하며 별도 삭제 이력을 만들지 않습니다.
 산출물·원본 파일 제거/정리 재시도, 완료 요청·AI·리포트 이력의 삭제 방지(`TASK_HISTORY_EXISTS`)는
