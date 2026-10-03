@@ -15,9 +15,6 @@ import org.springframework.data.repository.query.Param;
 public interface TaskRepository extends JpaRepository<Task, Long> {
     List<Task> findByTeamIdOrderByCreatedAtDescIdDesc(Long teamId);
 
-    @Query("select t.teamId from Task t where t.id = :id")
-    Optional<Long> findTeamIdById(@Param("id") Long id);
-
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select t from Task t where t.id = :id")
     Optional<Task> findByIdForUpdate(@Param("id") Long id);

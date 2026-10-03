@@ -3,8 +3,6 @@ package com.fairplay.task.service;
 import com.fairplay.activity.service.ActivityLogService;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.common.api.ApiException;
-import com.fairplay.space.exception.SpaceException;
-import com.fairplay.space.repository.SpaceRepository;
 import com.fairplay.task.dto.request.CreateTaskRequest;
 import com.fairplay.task.dto.request.TaskAssigneeRequest;
 import com.fairplay.task.dto.request.UpdateTaskRequest;
@@ -51,7 +49,6 @@ public class TaskService {
     private final TaskAssignmentRepository assignments;
     private final TeamMembershipRepository memberships;
     private final TeamRepository teams;
-    private final SpaceRepository spaces;
     private final ActivityLogService activityLogs;
     private final Clock clock;
 
@@ -77,7 +74,6 @@ public class TaskService {
     }
 
     public TaskResponse createTask(UUID userId, Long teamId, CreateTaskRequest request) {
-        lockSpaceForTeam(teamId);
         TeamContext context = teamContext(teamId);
         access.requireApprovedTeamMember(teamId, userId);
         if (context.approved().size() < 2) throw TaskException.insufficientTeamMembers();
@@ -173,17 +169,8 @@ public class TaskService {
     }
 
     private LockedTask lockTask(Long taskId) {
-        Long teamId = tasks.findTeamIdById(taskId).orElseThrow(TaskException::notFound);
-        // 팀 역할 변경과 같은 스페이스 잠금을 먼저 획득하고 작업을 잠근다.
-        lockSpaceForTeam(teamId);
-        TeamContext context = teamContext(teamId);
         Task task = tasks.findByIdForUpdate(taskId).orElseThrow(TaskException::notFound);
-        return new LockedTask(task, context);
-    }
-
-    private void lockSpaceForTeam(Long teamId) {
-        Long spaceId = teams.findSpaceIdById(teamId).orElseThrow(TeamException::teamNotFound);
-        spaces.findByIdForUpdate(spaceId).orElseThrow(SpaceException::spaceNotFound);
+        return new LockedTask(task, teamContext(task.getTeamId()));
     }
 
     private TeamContext teamContext(Long teamId) {

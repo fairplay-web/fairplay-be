@@ -7,6 +7,7 @@ import com.fairplay.space.entity.Space;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
 import com.fairplay.space.repository.SpaceMembershipRepository;
+import com.fairplay.space.repository.SpaceRepository;
 import com.fairplay.space.service.SpaceService;
 import com.fairplay.support.PostgresIntegrationTest;
 import com.fairplay.task.dto.request.CreateTaskRequest;
@@ -16,10 +17,12 @@ import com.fairplay.task.dto.response.CompletionBlockReason;
 import com.fairplay.task.dto.response.TaskResponse;
 import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.service.TaskService;
+import com.fairplay.task.repository.TaskRepository;
 import com.fairplay.team.entity.Team;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
+import com.fairplay.team.repository.TeamRepository;
 import com.fairplay.team.service.TeamService;
 import java.time.Clock;
 import java.time.Instant;
@@ -40,7 +43,6 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -48,6 +50,10 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import static org.awaitility.Awaitility.await;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
@@ -72,6 +78,10 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
     @Autowired TaskService tasks;
+    @Autowired TaskRepository taskRepository;
+    @Autowired SpaceRepository spaceRepository;
+    @Autowired TeamRepository teamRepository;
+    @Autowired PlatformTransactionManager transactions;
     @MockitoBean Clock clock;
 
     @BeforeEach
@@ -596,43 +606,100 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("부리더 변경 트랜잭션이 끝난 뒤 이전 부리더의 작업 수정 권한을 다시 확인한다")
-    void rechecksRoleAfterConcurrentDeputyChange() throws Exception {
+    @DisplayName("스페이스와 팀 행이 잠겨 있어도 작업 생성·수정·승인자 변경·삭제는 진행한다")
+    void taskWritesDoNotWaitForSpaceOrTeamLocks() {
+        Fixture f = fixture();
+        var pool = Executors.newSingleThreadExecutor();
+        try {
+            new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+                spaceRepository.findByIdForUpdate(f.space().getId()).orElseThrow();
+                teamRepository.findByIdForUpdate(f.team().getId()).orElseThrow();
+                var writes = pool.submit(() -> {
+                    TaskResponse task = create(f, f.member());
+                    tasks.updateTask(f.deputy(), task.id(), update(0, "수정", f.member()));
+                    tasks.assignCompletionReviewer(f.member(), task.id(), f.reviewer(), 1L);
+                    tasks.deleteTask(f.deputy(), task.id(), 2L);
+                    return jdbc.queryForObject("SELECT COUNT(*) FROM tasks WHERE id=?", Long.class, task.id());
+                });
+                try {
+                    assertThat(writes.get(5, TimeUnit.SECONDS)).isZero();
+                } catch (Exception exception) {
+                    throw new IllegalStateException("작업 쓰기가 스페이스·팀 잠금을 기다리면 안 됩니다", exception);
+                }
+            });
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("같은 스페이스의 다른 작업은 잠긴 작업을 기다리지 않는다")
+    void differentTasksAreNotSerialized() {
+        Fixture f = fixture();
+        TaskResponse first = create(f, f.member());
+        TaskResponse second = create(f, f.member());
+        var pool = Executors.newSingleThreadExecutor();
+        try {
+            new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+                taskRepository.findByIdForUpdate(first.id()).orElseThrow();
+                var edit = pool.submit(() -> tasks.updateTask(f.member(), second.id(), update(0, "다른 작업", f.member())));
+                try {
+                    assertThat(edit.get(5, TimeUnit.SECONDS).version()).isEqualTo(1L);
+                } catch (Exception exception) {
+                    throw new IllegalStateException("다른 작업의 수정이 잠금을 기다리면 안 됩니다", exception);
+                }
+            });
+            assertThat(tasks.getTask(f.leader(), first.id()).task()).isEqualTo(first);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("작업 잠금 대기 후 확정된 최신 부리더 역할로 수정 권한을 검사한다")
+    void rechecksRoleAfterWaitingForTaskLock() throws Exception {
         Fixture f = fixture();
         TaskResponse task = create(f, f.member());
-        CountDownLatch locked = new CountDownLatch(1);
-        CountDownLatch release = new CountDownLatch(1);
-        var pool = Executors.newFixedThreadPool(2);
+        var pool = Executors.newSingleThreadExecutor();
         try {
-            var roleChange = pool.submit(() -> jdbc.execute((ConnectionCallback<Void>) connection -> {
-                connection.setAutoCommit(false);
-                try (var statement = connection.prepareStatement("SELECT id FROM spaces WHERE id=? FOR UPDATE")) {
-                    statement.setLong(1, f.space().getId());
-                    statement.executeQuery().close();
-                }
-                locked.countDown();
-                try {
-                    if (!release.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("잠금 해제 대기 시간 초과");
-                } catch (InterruptedException exception) {
-                    Thread.currentThread().interrupt();
-                    throw new IllegalStateException(exception);
-                }
-                try (var statement = connection.prepareStatement("UPDATE teams SET deputy_id=? WHERE id=?")) {
-                    statement.setObject(1, f.reviewer());
-                    statement.setLong(2, f.team().getId());
-                    statement.executeUpdate();
-                }
-                connection.commit();
-                return null;
-            }));
-            assertThat(locked.await(5, TimeUnit.SECONDS)).isTrue();
-            var edit = pool.submit(() -> outcome(() -> tasks.updateTask(f.deputy(), task.id(), update(0, "구 부리더", f.member()))));
-            release.countDown();
-            roleChange.get(5, TimeUnit.SECONDS);
+            var edit = new TransactionTemplate(transactions).execute(tx -> {
+                taskRepository.findByIdForUpdate(task.id()).orElseThrow();
+                var waiting = pool.submit(() -> outcome(() ->
+                        tasks.updateTask(f.deputy(), task.id(), update(0, "구 부리더", f.member()))));
+                await().atMost(5, TimeUnit.SECONDS).until(() -> jdbc.queryForObject("""
+                        SELECT COUNT(*) FROM pg_stat_activity
+                        WHERE datname = current_database() AND wait_event_type = 'Lock'
+                          AND query LIKE '%tasks%'
+                        """, Long.class) > 0);
+                teams.assignDeputy(f.leader(), f.team().getId(), f.reviewer());
+                return waiting;
+            });
             assertThat(edit.get(5, TimeUnit.SECONDS)).isEqualTo("FORBIDDEN");
             assertThat(tasks.getTask(f.leader(), task.id()).task()).isEqualTo(task);
         } finally {
-            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("확정 전 부리더 변경과 작업 수정은 직렬화하지 않고 권한 확인 시점 기준으로 처리한다")
+    void taskAuthorizationUsesRoleAtValidationTime() {
+        Fixture f = fixture();
+        TaskResponse task = create(f, f.member());
+        var pool = Executors.newSingleThreadExecutor();
+        try {
+            new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+                teams.assignDeputy(f.leader(), f.team().getId(), f.reviewer());
+                var edit = pool.submit(() -> tasks.updateTask(f.deputy(), task.id(), update(0, "검증 시점 부리더", f.member())));
+                try {
+                    assertThat(edit.get(5, TimeUnit.SECONDS).version()).isEqualTo(1L);
+                } catch (Exception exception) {
+                    throw new IllegalStateException("작업 수정은 미확정 역할 변경을 기다리지 않습니다", exception);
+                }
+            });
+            assertThat(outcome(() -> tasks.updateTask(f.deputy(), task.id(), update(1, "권한 상실", f.member()))))
+                    .isEqualTo("FORBIDDEN");
+        } finally {
             pool.shutdownNow();
         }
     }
