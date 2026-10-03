@@ -56,6 +56,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -133,15 +134,15 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("일반 담당자의 배분 변경도 대체 승인자를 재검증하고 현재 비담당 기본 승인자로 안내한다")
+    @DisplayName("일반 담당자는 배분 변경으로 부적격해지는 승인자를 같은 요청에서 교체한다")
     void assigneeReassignmentRevalidatesReviewer() {
         Fixture f = fixture();
         TaskResponse task = create(f, f.leader(), f.deputy(), f.member());
         tasks.assignCompletionReviewer(f.leader(), task.id(), f.reviewer(), 0L);
         TaskResponse changed = tasks.updateTask(f.member(), task.id(), new UpdateTaskRequest(1L, null, null, null, null,
                 TaskStatus.IN_PROGRESS, List.of(new TaskAssigneeRequest(f.member(), 50),
-                new TaskAssigneeRequest(f.reviewer(), 50))));
-        assertThat(changed.completionReviewerId()).isNull();
+                new TaskAssigneeRequest(f.reviewer(), 50)), f.leader()));
+        assertThat(changed.completionReviewerId()).isEqualTo(f.leader());
         assertThat(changed.canRequestCompletion()).isTrue();
         assertThat(changed.version()).isEqualTo(2);
         assertThat(taskLogCount(task.id())).isEqualTo(2);
@@ -181,7 +182,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     void rejectsExplicitNullButAllowsOmission() throws Exception {
         Fixture f = fixture();
         TaskResponse task = create(f, f.leader());
-        for (String field : List.of("title", "description", "weight", "dueAt", "status", "assignees")) {
+        for (String field : List.of("title", "description", "weight", "dueAt", "status", "assignees", "completionReviewerId")) {
             change(f.leader(), task.id(), "{\"expectedVersion\":0,\"" + field + "\":null}")
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
@@ -290,7 +291,8 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = create(f, f.member());
         jdbc.execute("ALTER TABLE activity_logs ADD CONSTRAINT reject_task_update CHECK (action <> 'TASK_UPDATED')");
         try {
-            assertThatThrownBy(() -> tasks.updateTask(f.leader(), task.id(), update(0, "롤백", f.reviewer())))
+            assertThatThrownBy(() -> tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(0L,
+                    "롤백", null, null, null, null, List.of(new TaskAssigneeRequest(f.reviewer(), 100)), f.deputy())))
                     .isInstanceOf(RuntimeException.class);
             assertThat(tasks.getTask(f.leader(), task.id()).task()).isEqualTo(task);
             assertThat(taskLogCount(task.id())).isZero();
@@ -306,11 +308,11 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = create(f, f.member());
         assertThat(task.lastActivityAt()).isEqualTo(task.createdAt());
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
-        TaskResponse noOp = tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(0L, task.title(), null, null, null, null, null));
+        TaskResponse noOp = tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(0L, task.title(), null, null, null, null, null, null));
         assertThat(noOp.version()).isEqualTo(1);
         assertThat(noOp.lastActivityAt()).isEqualTo(task.lastActivityAt());
         assertThat(noOp.updatedAt().toInstant()).isEqualTo(NOW.plusSeconds(60));
-        TaskResponse changed = tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(1L, "새 제목", null, null, null, null, null));
+        TaskResponse changed = tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(1L, "새 제목", null, null, null, null, null, null));
         assertThat(changed.lastActivityAt().toInstant()).isEqualTo(NOW.plusSeconds(60));
         when(clock.instant()).thenReturn(NOW.plusSeconds(120));
         assertThat(tasks.getTask(f.member(), task.id()).task().lastActivityAt()).isEqualTo(changed.lastActivityAt());
@@ -360,7 +362,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("완료 가능 안내는 미담당→상태 부적합→승인자 부재 순서이며 기본 리더와 부리더를 다시 판단한다")
+    @DisplayName("완료 안내는 선택한 승인자로 계산하며 비담당 승인자는 역할 변경 후에도 유지된다")
     void computesCompletionHintsAndReevaluatesDeputy() {
         Fixture f = fixture();
         TaskResponse task = create(f, f.member());
@@ -373,9 +375,85 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         tasks.updateTask(f.member(), leadersTask.id(), statusChange(0));
         assertThat(tasks.getTask(f.member(), leadersTask.id()).task().canRequestCompletion()).isTrue();
         teams.assignDeputy(f.leader(), f.team().getId(), f.member());
-        TaskResponse unavailable = tasks.getTask(f.member(), leadersTask.id()).task();
-        assertThat(unavailable.canRequestCompletion()).isFalse();
-        assertThat(unavailable.completionBlockReason()).isEqualTo(CompletionBlockReason.REVIEWER_UNAVAILABLE);
+        TaskResponse retained = tasks.getTask(f.member(), leadersTask.id()).task();
+        assertThat(retained.canRequestCompletion()).isTrue();
+        assertThat(retained.completionReviewerId()).isEqualTo(f.deputy());
+    }
+
+    @Test
+    @DisplayName("생성 승인자는 필수 UUID이며 승인된 비담당 팀원을 선택하면 리더로 자동 교체하지 않는다")
+    void requiresExplicitReviewerOnCreation() throws Exception {
+        Fixture f = fixture();
+        String base = """
+                {"title":"작업","description":"설명","weight":1,"dueAt":"2026-10-10T00:00:00Z",
+                 "assignees":[{"userId":"%s","allocationPercent":100}]%s}
+                """;
+        for (String field : List.of("", ",\"completionReviewerId\":null", ",\"completionReviewerId\":\"bad\"")) {
+            mvc.perform(post("/api/teams/" + f.team().getId() + "/tasks").with(as(f.member())).with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON).content(base.formatted(f.member(), field)))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        }
+        for (UUID invalid : List.of(f.member(), f.pending(), f.manager(), f.outsider())) {
+            mvc.perform(post("/api/teams/" + f.team().getId() + "/tasks").with(as(f.member())).with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(base.formatted(f.member(), ",\"completionReviewerId\":\"" + invalid + "\"")))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REVIEWER"));
+        }
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tasks", Long.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM task_assignments", Long.class)).isZero();
+        mvc.perform(post("/api/teams/" + f.team().getId() + "/tasks").with(as(f.member())).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(base.formatted(f.member(), ",\"completionReviewerId\":\"" + f.reviewer() + "\"")))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.completionReviewerId").value(f.reviewer().toString()));
+    }
+
+    @Test
+    @DisplayName("전원 담당 예외로 선택된 부리더가 역할을 잃으면 자동 재배정하지 않고 적격 승인자로 교체해야 한다")
+    void revalidatesAllAssignedReviewerAfterRoleChange() {
+        Fixture f = fixture();
+        TaskResponse task = create(f, f.leader(), f.deputy(), f.member(), f.reviewer());
+        tasks.assignCompletionReviewer(f.member(), task.id(), f.deputy(), 0L);
+        tasks.updateTask(f.member(), task.id(), statusChange(1));
+        teams.assignDeputy(f.leader(), f.team().getId(), f.member());
+        TaskResponse invalid = tasks.getTask(f.reviewer(), task.id()).task();
+        assertThat(invalid.completionReviewerId()).isEqualTo(f.deputy());
+        assertThat(invalid.completionBlockReason()).isEqualTo(CompletionBlockReason.REVIEWER_UNAVAILABLE);
+        assertThatThrownBy(() -> tasks.updateTask(f.member(), task.id(),
+                new UpdateTaskRequest(2L, "변경", null, null, null, null, null, null)))
+                .isInstanceOf(ApiException.class).extracting("code").isEqualTo("INVALID_REVIEWER");
+        tasks.assignCompletionReviewer(f.reviewer(), task.id(), f.leader(), 2L);
+        assertThat(tasks.getTask(f.reviewer(), task.id()).task().canRequestCompletion()).isTrue();
+    }
+
+    @Test
+    @DisplayName("전원 담당 이후 새 팀원이 승인되면 담당 리더 예외를 중단하고 비담당 승인자를 다시 선택한다")
+    void revalidatesAllAssignedExceptionAfterNewMemberApproval() {
+        Fixture f = fixture();
+        TaskResponse task = create(f, f.leader(), f.deputy(), f.member(), f.reviewer());
+        tasks.updateTask(f.member(), task.id(), statusChange(0));
+        TeamMembership pending = teamMembers.findByTeamIdAndUserId(f.team().getId(), f.pending()).orElseThrow();
+        teams.decideApplication(f.leader(), pending.getId(), TeamMembershipStatus.APPROVED);
+        TaskResponse changedTeam = tasks.getTask(f.member(), task.id()).task();
+        assertThat(changedTeam.completionReviewerId()).isEqualTo(f.leader());
+        assertThat(changedTeam.completionBlockReason()).isEqualTo(CompletionBlockReason.REVIEWER_UNAVAILABLE);
+        tasks.assignCompletionReviewer(f.member(), task.id(), f.pending(), 1L);
+        assertThat(tasks.getTask(f.member(), task.id()).task().canRequestCompletion()).isTrue();
+    }
+
+    @Test
+    @DisplayName("기존 승인자 미지정 작업은 조회를 보존하고 수정 시 승인자를 함께 지정해야 한다")
+    void legacyTaskNeedsReviewerBeforeNextEdit() throws Exception {
+        Fixture f = fixture();
+        TaskResponse task = create(f, f.member());
+        jdbc.update("UPDATE tasks SET completion_reviewer_id=NULL, status='IN_PROGRESS' WHERE id=?", task.id());
+        TaskResponse legacy = tasks.getTask(f.member(), task.id()).task();
+        assertThat(legacy.completionReviewerId()).isNull();
+        assertThat(legacy.completionBlockReason()).isEqualTo(CompletionBlockReason.REVIEWER_UNAVAILABLE);
+        change(f.member(), task.id(), "{\"expectedVersion\":0,\"title\":\"변경\"}")
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REVIEWER"));
+        change(f.member(), task.id(), "{\"expectedVersion\":0,\"title\":\"변경\",\"completionReviewerId\":\"" + f.reviewer() + "\"}")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.completionReviewerId").value(f.reviewer().toString()))
+                .andExpect(jsonPath("$.canRequestCompletion").value(true));
     }
 
     @Test
@@ -384,7 +462,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         Fixture f = fixture();
         Team solo = teams.createTeam(f.manager(), f.space().getId(), "1인 팀");
         CreateTaskRequest request = new CreateTaskRequest("작업", "설명", 1,
-                OffsetDateTime.parse("2026-01-01T00:00:00Z"), List.of(new TaskAssigneeRequest(f.manager(), 100)));
+                OffsetDateTime.parse("2026-01-01T00:00:00Z"), List.of(new TaskAssigneeRequest(f.manager(), 100)), f.pending());
         assertThatThrownBy(() -> tasks.createTask(f.manager(), solo.getId(), request))
                 .isInstanceOf(ApiException.class).extracting("code").isEqualTo("INSUFFICIENT_TEAM_MEMBERS");
         assertThat(teams.getTeamDetail(f.manager(), solo.getId()).canCreateTask()).isFalse();
@@ -410,36 +488,41 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("리더·부리더 모두 담당자일 때 리더만 승인된 비담당 대체 승인자를 지정한다")
+    @DisplayName("리더·부리더·현재 담당자가 승인자를 변경하고 일반 비담당 팀원은 변경할 수 없다")
     void assignsFallbackAndUnblocksCompletionHint() throws Exception {
         Fixture f = fixture();
         TaskResponse task = create(f, f.leader(), f.deputy());
-        reviewer(f.deputy(), task.id(), f.reviewer(), 0).andExpect(status().isForbidden());
+        reviewer(f.deputy(), task.id(), f.reviewer(), 0).andExpect(status().isOk());
         reviewer(f.member(), task.id(), f.reviewer(), 0).andExpect(status().isForbidden());
-        reviewer(f.leader(), task.id(), f.reviewer(), 0).andExpect(status().isOk())
-                .andExpect(jsonPath("$.taskId").value(task.id())).andExpect(jsonPath("$.version").value(1))
+        reviewer(f.leader(), task.id(), f.reviewer(), 1).andExpect(status().isOk())
+                .andExpect(jsonPath("$.taskId").value(task.id())).andExpect(jsonPath("$.version").value(2))
                 .andExpect(jsonPath("$.reviewerId").value(f.reviewer().toString()));
-        TaskResponse active = tasks.updateTask(f.leader(), task.id(), statusChange(1));
+        TaskResponse active = tasks.updateTask(f.leader(), task.id(), statusChange(2));
         assertThat(active.canRequestCompletion()).isTrue();
         assertThat(active.completionReviewerId()).isEqualTo(f.reviewer());
-        assertThat(taskLogCount(task.id())).isEqualTo(2);
+        assertThat(taskLogCount(task.id())).isEqualTo(3);
     }
 
     @Test
-    @DisplayName("기본 승인자가 있으면 대체 지정할 수 없고 미승인·담당 후보와 모든 팀원이 담당인 경우를 구분한다")
+    @DisplayName("비담당 팀원을 자유롭게 선택하고 전원 담당일 때만 담당 리더·부리더를 허용한다")
     void validatesFallbackAvailabilityAndCandidate() throws Exception {
         Fixture f = fixture();
         TaskResponse memberTask = create(f, f.member());
-        reviewer(f.leader(), memberTask.id(), f.reviewer(), 0).andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("DEFAULT_REVIEWER_AVAILABLE"));
+        reviewer(f.member(), memberTask.id(), f.reviewer(), 0).andExpect(status().isOk());
+        assertThat(tasks.getTask(f.member(), memberTask.id()).task().completionReviewerId()).isEqualTo(f.reviewer());
         TaskResponse leadersTask = create(f, f.leader(), f.deputy());
         for (UUID invalid : List.of(f.leader(), f.deputy(), f.pending(), f.outsider(), f.manager())) {
             reviewer(f.leader(), leadersTask.id(), invalid, 0).andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("INVALID_REVIEWER"));
         }
         TaskResponse allAssigned = create(f, f.leader(), f.deputy(), f.member(), f.reviewer());
-        reviewer(f.leader(), allAssigned.id(), f.reviewer(), 0).andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("REVIEWER_UNAVAILABLE"));
+        reviewer(f.leader(), allAssigned.id(), f.reviewer(), 0).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REVIEWER"));
+        reviewer(f.member(), allAssigned.id(), f.deputy(), 0).andExpect(status().isOk());
+        tasks.updateTask(f.member(), allAssigned.id(), statusChange(1));
+        assertThat(tasks.getTask(f.member(), allAssigned.id()).task().canRequestCompletion()).isTrue();
+        assertThat(tasks.getTask(f.deputy(), allAssigned.id()).task().completionBlockReason())
+                .isEqualTo(CompletionBlockReason.REVIEWER_IS_REQUESTER);
         assertThat(taskLogCount(leadersTask.id())).isZero();
     }
 
@@ -462,20 +545,27 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("대체 승인자가 새 담당자로 배정되면 기존 지정은 해제되고 활동 시각·버전·감사 기록에 반영된다")
-    void reassignmentClearsInvalidFallback() {
+    @DisplayName("배분으로 승인자가 부적격해지면 전체 변경을 거절하고 교체 승인자와 함께 저장하면 원자적으로 반영한다")
+    void reassignmentRequiresValidReviewerAtomically() {
         Fixture f = fixture();
         TaskResponse task = create(f, f.leader(), f.deputy());
         tasks.assignCompletionReviewer(f.leader(), task.id(), f.reviewer(), 0L);
         when(clock.instant()).thenReturn(NOW.plusSeconds(30));
-        TaskResponse changed = tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(1L, null, null, null, null, null,
-                List.of(new TaskAssigneeRequest(f.leader(), 25), new TaskAssigneeRequest(f.deputy(), 25),
-                        new TaskAssigneeRequest(f.reviewer(), 50))));
-        assertThat(changed.completionReviewerId()).isNull();
+        List<TaskAssigneeRequest> assigned = List.of(new TaskAssigneeRequest(f.leader(), 25),
+                new TaskAssigneeRequest(f.deputy(), 25), new TaskAssigneeRequest(f.reviewer(), 50));
+        TaskResponse before = tasks.getTask(f.leader(), task.id()).task();
+        assertThatThrownBy(() -> tasks.updateTask(f.leader(), task.id(),
+                new UpdateTaskRequest(1L, "저장 금지", null, null, null, null, assigned, null)))
+                .isInstanceOf(ApiException.class).extracting("code").isEqualTo("INVALID_REVIEWER");
+        assertThat(tasks.getTask(f.leader(), task.id()).task()).isEqualTo(before);
+        assertThat(taskLogCount(task.id())).isEqualTo(1);
+        TaskResponse changed = tasks.updateTask(f.leader(), task.id(),
+                new UpdateTaskRequest(1L, null, null, null, null, null, assigned, f.member()));
+        assertThat(changed.completionReviewerId()).isEqualTo(f.member());
         assertThat(changed.lastActivityAt().toInstant()).isEqualTo(NOW.plusSeconds(30));
         String after = jdbc.queryForObject("SELECT after_json::text FROM activity_logs WHERE action='TASK_UPDATED' AND target_id=?",
                 String.class, task.id());
-        assertThat(after).contains("\"completionReviewerId\": null", "assignees");
+        assertThat(after).contains(f.member().toString(), "completionReviewerId", "assignees");
     }
 
     @Test
@@ -573,18 +663,20 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     private TaskResponse create(Fixture f, UUID... assignees) {
+        UUID selected = List.of(f.leader(), f.deputy(), f.member(), f.reviewer()).stream()
+                .filter(candidate -> !List.of(assignees).contains(candidate)).findFirst().orElse(f.leader());
         return tasks.createTask(f.leader(), f.team().getId(), new CreateTaskRequest("작업", "설명", 3,
                 OffsetDateTime.parse("2026-01-01T00:00:00Z"), IntStream.range(0, assignees.length)
                 .mapToObj(i -> new TaskAssigneeRequest(assignees[i], i == assignees.length - 1
-                        ? 100 - (assignees.length - 1) * (100 / assignees.length) : 100 / assignees.length)).toList()));
+                        ? 100 - (assignees.length - 1) * (100 / assignees.length) : 100 / assignees.length)).toList(), selected));
     }
 
     private UpdateTaskRequest update(long version, String title, UUID assignee) {
-        return new UpdateTaskRequest(version, title, null, null, null, null, List.of(new TaskAssigneeRequest(assignee, 100)));
+        return new UpdateTaskRequest(version, title, null, null, null, null, List.of(new TaskAssigneeRequest(assignee, 100)), null);
     }
 
     private UpdateTaskRequest statusChange(long version) {
-        return new UpdateTaskRequest(version, null, null, null, null, TaskStatus.IN_PROGRESS, null);
+        return new UpdateTaskRequest(version, null, null, null, null, TaskStatus.IN_PROGRESS, null, null);
     }
 
     private ResultActions change(UUID actor, long task, String body) throws Exception {

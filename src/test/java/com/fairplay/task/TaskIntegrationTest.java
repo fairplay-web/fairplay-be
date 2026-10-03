@@ -109,7 +109,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
         mvc.perform(post("/api/teams/{teamId}/tasks", fixture.team().getId())
                         .with(authenticated(spaceOnlyMember)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(createTaskBody(assignments(fixture.leaderId(), 100))))
+                        .content(createTaskBody(fixture.team().getId(), assignments(fixture.leaderId(), 100))))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
     }
@@ -127,17 +127,18 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                                   "title": "API 구현",
                                   "description": "작업 API 구현",
                                   "weight": 4,
+                                  "completionReviewerId": "%s",
                                   "dueAt": "2026-10-01T18:00:00+09:00",
                                   "assignees": [{"userId": "%s", "allocationPercent": 100}]
                                 }
-                                """.formatted(fixture.leaderId())))
+                                """.formatted(fixture.memberId(), fixture.leaderId())))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_TASK_WEIGHT"));
 
         mvc.perform(post("/api/teams/{teamId}/tasks", fixture.team().getId())
                         .with(authenticated(fixture.leaderId())).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(createTaskBody(assignments(fixture.leaderId(), 70))))
+                        .content(createTaskBody(fixture.team().getId(), assignments(fixture.leaderId(), 70))))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_TASK_ASSIGNEES"));
     }
@@ -149,7 +150,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
 
         mvc.perform(post("/api/teams/{teamId}/tasks", fixture.team().getId()).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(createTaskBody(assignments(fixture.leaderId(), 100))))
+                        .content(createTaskBody(fixture.team().getId(), assignments(fixture.leaderId(), 100))))
                 .andExpect(status().isUnauthorized());
 
         long taskId = createTask(fixture.leaderId(), fixture.team().getId(),
@@ -189,7 +190,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("null 담당자와 없는 작업을 공통 오류로 처리한다")
     void nullAssigneeIsRejectedAndMissingTaskReturnsJsonNotFound() throws Exception {
         TeamFixture fixture = createTeamFixture();
-        var request = mapper.readTree(createTaskBody(assignments(fixture.leaderId(), 100)));
+        var request = mapper.readTree(createTaskBody(fixture.team().getId(), assignments(fixture.leaderId(), 100)));
         ((com.fasterxml.jackson.databind.node.ArrayNode) request.get("assignees")).removeAll().addNull();
         mvc.perform(post("/api/teams/" + fixture.team().getId() + "/tasks")
                         .with(authenticated(fixture.leaderId())).with(csrf()).contentType(MediaType.APPLICATION_JSON)
@@ -228,7 +229,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
         String response = mvc.perform(post("/api/teams/{teamId}/tasks", teamId)
                         .with(authenticated(userId)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(createTaskBody(assignments)))
+                        .content(createTaskBody(teamId, assignments)))
                 .andExpect(status().isCreated())
                 .andReturn()
                 .getResponse()
@@ -245,7 +246,12 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
         return List.of(new Assignment(userId, allocation));
     }
 
-    private String createTaskBody(List<Assignment> assignments) {
+    private String createTaskBody(long teamId, List<Assignment> assignments) {
+        UUID leader = jdbc.queryForObject("SELECT leader_id FROM teams WHERE id=?", UUID.class, teamId);
+        UUID reviewer = teamMembershipRepository.findByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED).stream()
+                .map(TeamMembership::getUserId)
+                .filter(candidate -> assignments.stream().noneMatch(a -> a.userId().equals(candidate)))
+                .findFirst().orElse(leader);
         String assignees = assignments.stream()
                 .map(assignment -> "{\"userId\":\"" + assignment.userId()
                         + "\",\"allocationPercent\":" + assignment.allocationPercent() + "}")
@@ -256,9 +262,10 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                   "description": "팀 작업 API를 구현합니다.",
                   "weight": 3,
                   "dueAt": "2026-10-01T18:00:00+09:00",
-                  "assignees": [%s]
+                  "assignees": [%s],
+                  "completionReviewerId": "%s"
                 }
-                """.formatted(assignees);
+                """.formatted(assignees, reviewer);
     }
 
     private RequestPostProcessor authenticated(UUID userId) {
