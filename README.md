@@ -252,7 +252,8 @@ V6→V7 이전 테스트는 별도 스키마에서 UTC와 America/New_York 연�
 | `GET /api/teams/{teamId}/applications?status=PENDING` | 해당 팀리더, PENDING/APPROVED/REJECTED 필터 |
 
 - 스페이스 생성 요청·응답과 DB의 `status=PUBLIC/PRIVATE`를 제거했습니다.
-  생성 요청의 `teamBuildingOpensAt`/`teamBuildingClosesAt`은 둘 다 지정하거나 둘 다 생략합니다.
+  생성 요청에는 팀빌딩 기간을 받지 않으며, 생성 직후 기간은 null이고 상태는 `NOT_CONFIGURED`입니다.
+  생성 후 MANAGER가 원하는 때 기간 설정 API로 `teamBuildingOpensAt`/`teamBuildingClosesAt`을 지정합니다.
   프로젝트 시작 전 팀빌딩도 허용합니다. 응답에는 기간 상태·가입 잠금 시각·버전·생성/수정 시각이 포함됩니다.
 - 내 스페이스 목록은 이름·설명·기간·역할·가입 시각을 포함하며 joinedAt DESC, spaceId DESC로 정렬합니다.
   팀 목록은 createdAt DESC, id DESC, 신청 목록은 requestedAt DESC, id DESC입니다.
