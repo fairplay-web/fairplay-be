@@ -233,8 +233,8 @@ async function loadMe() {
 - 작업 PATCH에서 생략한 필드는 유지하고, 입력한 제목·설명은 빈 문자열을 허용하지 않습니다.
   담당자 교체는 기존 배분을 삭제한 후 새 배분을 저장하며 하나의 트랜잭션으로 처리합니다.
 
-스페이스·팀의 후속 계약은 아래 2단계에 구현했습니다. 작업 역할별 수정·expectedVersion 계약·상세/삭제,
-산출물과 평가 회차의 첫 MID 구성 동결 연동은 후속 단계입니다.
+스페이스·팀의 후속 계약은 아래 2단계에 구현했습니다. 작업 계약은 아래 3단계에 구현했습니다.
+산출물과 완료 승인 이력, 평가 회차의 첫 MID 구성 동결 연동은 후속 단계입니다.
 PUT·DELETE의 CORS 허용이 해당 업무 API 구현을 의미하지는 않습니다.
 
 통합 테스트는 각 테스트 전후에 테스트 DB의 스페이스·팀·작업·사용자·세션 데이터를 정리합니다.
@@ -273,7 +273,7 @@ V6→V7 이전 테스트는 별도 스키마에서 UTC와 America/New_York 연�
 - 팀 상세의 canApply/canCreateTask와 신청 목록의 canApprove는 화면 안내입니다. 변경 API에서 권한·기간·소속을 다시 검사합니다.
   팀원·신청 목록에는 이메일·Google subject를 포함하지 않습니다. MANAGER가 팀리더의 신청 목록·승인 권한을 대신 받지 않습니다.
 - 감사 로그는 기간 변경·팀 신청 결정·부리더 지정의 변경 필드와 식별자만 저장합니다. 기록 실패 시 업무 변경도 롤백합니다.
-  일반 작업/회차/리포트 감사 기록과 180일 자동 정리는 운영 구현 단계에 남아 있습니다.
+  회차/리포트 감사 기록과 180일 자동 정리는 운영 구현 단계에 남아 있습니다. 작업 감사는 아래 3단계에 구현했습니다.
 
 ### 기존 데이터 이전과 후속 연동
 
@@ -297,3 +297,74 @@ SpaceTeamContractMigrationTest는 V7→V8의 데이터 보존·최신 코드 선
 SpaceTeamHttpIntegrationTest는 실제 HTTP 서버에서 쿠키·CSRF·PostgreSQL 세션을 이용한
 스페이스 생성·참여 → 팀 신청·승인·부리더 지정 → 신규 조회·기간 변경 → 코드 철회·로그아웃 흐름을 확인합니다.
 Google 응답은 테스트에서 대체하며 실제 계정 로그인과 운영 배포 성공을 의미하지 않습니다.
+
+
+## 작업 계약 — 3단계
+
+기존 생성·보드·수정 응답에 `lastActivityAt`, `completionReviewerId`,
+`canRequestCompletion`, `completionBlockReason`을 추가했습니다.
+작업 생성은 팀빌딩 기간과 무관하고, 1인 팀·전원 담당 배분도 허용합니다.
+보드는 createdAt DESC, id DESC로 안정 정렬하며 담당자 목록을 일괄 조회합니다.
+스페이스 MANAGER 역할만으로 팀 작업에 접근할 수 없습니다.
+
+| 경로 | 권한·응답 |
+| --- | --- |
+| `GET /api/tasks/{taskId}` | 해당 팀 APPROVED, 200 TaskDetailResponse |
+| `PATCH /api/tasks/{taskId}` | 상세·배분: 리더/부리더, 상태: 현재 담당자, 200 TaskResponse |
+| `DELETE /api/tasks/{taskId}?expectedVersion=0` | 리더/부리더, 204 |
+| `PATCH /api/tasks/{taskId}/completion-reviewer` | 리더만, 200 `{taskId,reviewerId,version}` |
+
+### 수정·잠금·활동
+
+- 수정과 대체 승인자 지정의 JSON에는 `expectedVersion`(필수, 0 이상)이 필요합니다.
+  삭제에는 같은 값을 **쿼리**로 보냅니다. 오래된 값은 409 `VERSION_CONFLICT`입니다.
+- 변경 전 담당 배분으로 상태 변경 권한을 검사합니다. 상세·상태를 섞은 요청은 두 권한을 모두 충족해야 합니다.
+  리더가 요청 본문에서 자신을 새 담당자로 넣는 방식으로 상태 변경 권한을 얻을 수 없습니다.
+- TODO/IN_PROGRESS만 수정·삭제·대체 지정할 수 있습니다. PENDING_APPROVAL/DONE은 409 `TASK_LOCKED`이며,
+  일반 PATCH에서 두 상태를 직접 요청하면 400 `INVALID_TASK_STATUS`입니다.
+- 생략한 필드는 유지합니다. 보낸 title/description/weight/dueAt/status/assignees의 명시적 null은 400입니다.
+  expectedVersion 외 수정 필드가 없으면 400 `TASK_UPDATE_REQUIRED`입니다.
+- 버전 확인·배분 교체·감사 기록을 한 트랜잭션에서 처리합니다. 같은 값 수정도 version과 updatedAt은 증가/갱신하지만,
+  **lastActivityAt은 실제 내용·상태·배분·대체 승인자 변경에만 갱신**합니다. 조회·배분 순서만 변경·동일 승인자 재지정은 활동으로 세지 않습니다.
+- 역할 변경과의 경합을 막기 위해 스페이스 행 → 작업 행 순서로 잠급니다. 같은 스페이스의 쓰기를 직렬화하는 MVP 방식입니다.
+  이후 산출물 변경·완료 요청도 이 순서를 따라야 합니다.
+- 작업 수정/대체 지정은 변경한 필드와 식별자를 activity_logs에 기록합니다. 저장 실패 시 작업·배분·버전도 롤백합니다.
+
+수정 예시:
+
+```json
+{"expectedVersion":0,"title":"회원 탈퇴 정책 반영"}
+```
+
+### 완료 가능 안내·대체 승인자
+
+완료 요청 가능 여부는 호출자가 담당자인지 → IN_PROGRESS인지 → 승인된 비담당 승인자가 있는지 순서로 계산합니다.
+차단 이유는 `NOT_ASSIGNEE`, `INVALID_TASK_STATE`, `REVIEWER_UNAVAILABLE`, 가능하면 null입니다.
+기본 승인자는 비담당 리더 → 비담당 부리더이며, 둘 다 부적격일 때 저장된 비담당 대체 승인자를 사용합니다.
+기본 승인자를 사용할 수 있으면 대체 지정은 409 `DEFAULT_REVIEWER_AVAILABLE`입니다.
+같은 팀 APPROVED 비담당자만 후보로 지정할 수 있고, 부적격 후보는 400 `INVALID_REVIEWER`,
+모든 승인 팀원이 담당자인 경우는 409 `REVIEWER_UNAVAILABLE`입니다.
+배분 변경으로 대체 승인자가 담당자가 되면 저장된 지정을 해제합니다. 부리더 변경 후 안내는 새 역할로 다시 계산합니다.
+
+### 데이터 이전·후속 도메인
+
+V9은 last_activity_at(TIMESTAMPTZ NOT NULL)과 nullable completion_reviewer_id(users FK)를 추가하고,
+기존 작업의 last_activity_at을 기존 updated_at으로 보정합니다. 작업·배분·기존 version은 보존합니다.
+
+현재 상세 응답은 `{task,deliverableSummary:[],approvalStatus:null}`입니다.
+산출물/완료 요청 테이블이 아직 없으므로 이 두 필드의 실제 조회 연결은 4·5단계입니다.
+완료 가능 안내와 대체 지정은 구현했지만 **실제 완료 요청·승인 API는 아직 제공하지 않습니다**.
+
+삭제는 현재 작업과 담당 배분을 완전삭제하며 별도 삭제 이력을 만들지 않습니다.
+산출물·원본 파일 제거/정리 재시도, 완료 요청·AI·리포트 이력의 삭제 방지(`TASK_HISTORY_EXISTS`)는
+각 도메인 구현 시 반드시 함께 연결해야 하는 후속 계약입니다. 현재 서버가 그 오류를 반환한다고 문서화하지 않습니다.
+기존 수정 감사 기록은 보존하며 삭제 행위를 위한 추가 이력은 기록하지 않습니다.
+외부 ERD·운영 DB·EC2 배포는 변경하지 않았습니다.
+
+### 검증
+
+TaskContractIntegrationTest는 역할별 권한·null/생략·버전 충돌·상태 잠금·동시 수정/삭제·감사 롤백·활동 시각·승인자 적격성을,
+TaskContractMigrationTest는 V8→V9의 기존 데이터 보존·활동 시각 보정·NOT NULL/FK 제약을 검증합니다.
+TaskHttpIntegrationTest는 실제 HTTP 서버에서 쿠키·CSRF와 PostgreSQL 세션으로 가입 → 작업 생성 →
+담당자 상태 변경 → 권한 오류/버전 충돌 → 상세/보드 → 완전삭제 → 로그아웃을 확인합니다.
+Google 응답은 테스트에서 대체합니다. 실제 Google 계정 로그인·운영 서버 실행 검증과는 구분합니다.
