@@ -18,20 +18,20 @@ public record SpaceResponse(
         OffsetDateTime createdAt,
         OffsetDateTime updatedAt
 ) {
-    public static SpaceResponse from(Space s, OffsetDateTime now) {
+    public static SpaceResponse from(Space space, OffsetDateTime now) {
         return new SpaceResponse(
-                s.getId(),
-                s.getName(),
-                s.getDescription(),
-                s.getStartAt(),
-                s.getEndAt(),
-                s.getTeamBuildingOpensAt(),
-                s.getTeamBuildingClosesAt(),
-                s.teamBuildingStatus(now),
-                s.getMembershipLockedAt(),
-                s.getVersion(),
-                s.getCreatedAt(),
-                s.getUpdatedAt()
+                space.getId(),
+                space.getName(),
+                space.getDescription(),
+                space.getStartAt(),
+                space.getEndAt(),
+                space.getTeamBuildingOpensAt(),
+                space.getTeamBuildingClosesAt(),
+                space.teamBuildingStatus(now),
+                space.getMembershipLockedAt(),
+                space.getVersion(),
+                space.getCreatedAt(),
+                space.getUpdatedAt()
         );
     }
 }

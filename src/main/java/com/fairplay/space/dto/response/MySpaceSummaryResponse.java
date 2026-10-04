@@ -20,20 +20,20 @@ public record MySpaceSummaryResponse(
         SpaceMemberRole role,
         OffsetDateTime joinedAt
 ) {
-    public static MySpaceSummaryResponse from(Space s, SpaceMembership m, OffsetDateTime now) {
+    public static MySpaceSummaryResponse from(Space space, SpaceMembership membership, OffsetDateTime now) {
         return new MySpaceSummaryResponse(
-                s.getId(),
-                s.getName(),
-                s.getDescription(),
-                s.getStartAt(),
-                s.getEndAt(),
-                s.getTeamBuildingOpensAt(),
-                s.getTeamBuildingClosesAt(),
-                s.teamBuildingStatus(now),
-                s.getMembershipLockedAt(),
-                s.getVersion(),
-                m.getRole(),
-                m.getJoinedAt()
+                space.getId(),
+                space.getName(),
+                space.getDescription(),
+                space.getStartAt(),
+                space.getEndAt(),
+                space.getTeamBuildingOpensAt(),
+                space.getTeamBuildingClosesAt(),
+                space.teamBuildingStatus(now),
+                space.getMembershipLockedAt(),
+                space.getVersion(),
+                membership.getRole(),
+                membership.getJoinedAt()
         );
     }
 }

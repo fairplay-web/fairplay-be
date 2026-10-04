@@ -47,3 +47,5 @@ Thumbs.db
 .env
 
 docs/
+# Private local deliverable storage
+/var/

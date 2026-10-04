@@ -1,0 +1,468 @@
+package com.fairplay.deliverable;
+
+import com.fairplay.auth.oauth.GoogleIdentity;
+import com.fairplay.auth.service.AuthService;
+import com.fairplay.common.api.ApiException;
+import com.fairplay.deliverable.dto.CreateDeliverableRequest;
+import com.fairplay.deliverable.dto.DeliverableResponse;
+import com.fairplay.deliverable.dto.UpdateDeliverableRequest;
+import com.fairplay.deliverable.dto.UploadDeliverableRequest;
+import com.fairplay.deliverable.entity.DeliverableCategory;
+import com.fairplay.deliverable.entity.DeliverableType;
+import com.fairplay.deliverable.repository.DeliverableRepository;
+import com.fairplay.deliverable.service.DeliverableService;
+import com.fairplay.deliverable.storage.FileCleanupService;
+import com.fairplay.deliverable.storage.FilePreparationService;
+import com.fairplay.deliverable.storage.LocalFileStore;
+import com.fairplay.space.entity.SpaceMemberRole;
+import com.fairplay.space.entity.SpaceMembership;
+import com.fairplay.space.repository.SpaceMembershipRepository;
+import com.fairplay.space.service.SpaceService;
+import com.fairplay.support.PostgresIntegrationTest;
+import com.fairplay.task.dto.request.CreateTaskRequest;
+import com.fairplay.task.dto.request.TaskAssigneeRequest;
+import com.fairplay.task.dto.request.UpdateTaskRequest;
+import com.fairplay.task.dto.response.TaskResponse;
+import com.fairplay.task.repository.TaskRepository;
+import com.fairplay.task.service.TaskService;
+import com.fairplay.team.entity.TeamMembership;
+import com.fairplay.team.entity.TeamMembershipStatus;
+import com.fairplay.team.repository.TeamMembershipRepository;
+import com.fairplay.team.repository.TeamRepository;
+import com.fairplay.team.service.TeamService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import javax.imageio.ImageIO;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+class DeliverableIntegrationTest extends PostgresIntegrationTest {
+    private static final Instant NOW = Instant.parse("2026-10-03T12:00:00Z");
+    private static final Path ROOT = temporaryDirectory();
+    @DynamicPropertySource static void storage(DynamicPropertyRegistry r) { r.add("app.deliverables.storage-root", () -> ROOT.toString()); }
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper mapper;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired AuthService auth;
+    @Autowired SpaceService spaces;
+    @Autowired TeamService teams;
+    @Autowired SpaceMembershipRepository spaceMembers;
+    @Autowired TeamMembershipRepository teamMembers;
+    @Autowired TaskService tasks;
+    @Autowired TaskRepository taskRepository;
+    @Autowired TeamRepository teamRepository;
+    @Autowired DeliverableService service;
+    @Autowired DeliverableRepository repository;
+    @Autowired FilePreparationService preparation;
+    @Autowired FileCleanupService cleanup;
+    @Autowired PlatformTransactionManager transactions;
+    @MockitoBean Clock clock;
+    @MockitoSpyBean LocalFileStore files;
+    private Fixture f;
+
+    @BeforeEach void fixture() {
+        when(clock.getZone()).thenReturn(ZoneOffset.UTC); when(clock.instant()).thenReturn(NOW);
+        UUID manager = user("manager"), leader = user("leader"), member = user("member"), other = user("other"), pending = user("pending"), outsider = user("outsider");
+        var space = spaces.createSpace(manager, "공간", null, at("2026-11-01T00:00:00Z"), at("2026-12-01T00:00:00Z"));
+        spaces.updateTeamBuildingPeriod(manager, space.getId(), at("2026-10-02T00:00:00Z"), at("2026-10-04T00:00:00Z"), 0L);
+        for (UUID id : List.of(leader, member, other, pending, outsider)) spaceMembers.save(new SpaceMembership(space.getId(), id, SpaceMemberRole.USER));
+        var team = teams.createTeam(leader, space.getId(), "팀");
+        teamMembers.save(new TeamMembership(team.getId(), space.getId(), member, TeamMembershipStatus.APPROVED));
+        teamMembers.save(new TeamMembership(team.getId(), space.getId(), other, TeamMembershipStatus.APPROVED));
+        teamMembers.save(new TeamMembership(team.getId(), space.getId(), pending, TeamMembershipStatus.PENDING));
+        var another = teams.createTeam(outsider, space.getId(), "다른 팀");
+        f = new Fixture(team.getId(), another.getId(), manager, leader, member, other, pending, outsider);
+    }
+
+    @Test @DisplayName("TEXT/URL 등록·목록은 같은 DTO로 반환하고 MANAGER는 조회만 허용한다")
+    void createsAndListsWithReadOnlyManager() throws Exception {
+        var d = create(f.member, null, "기획", "내용");
+        assertThat(d.version()).isZero(); assertThat(d.file()).isNull(); assertThat(d.authorId()).isEqualTo(f.member);
+        mvc.perform(get("/api/teams/"+f.team+"/deliverables").with(as(f.manager)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(d.id())).andExpect(jsonPath("$[0].file").isEmpty());
+        for (UUID user : List.of(f.pending, f.outsider)) {
+            code(() -> service.list(user, f.team, null, 0, 20), "FORBIDDEN");
+        }
+        code(() -> create(f.manager, null, "거절", "내용"), "FORBIDDEN");
+        code(() -> service.update(f.manager, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"거절\"}"), null), "FORBIDDEN");
+        mvc.perform(get("/api/teams/"+f.team+"/deliverables")).andExpect(status().isUnauthorized());
+        var url = service.create(f.member, f.team, new CreateDeliverableRequest(null, "URL", null, DeliverableCategory.POLICY,
+                DeliverableType.URL, "https://example.com/policy"));
+        assertThat(url.textOrUrl()).isEqualTo("https://example.com/policy");
+    }
+
+    @Test @DisplayName("연결 자료는 공동 담당자가 수정·삭제하고 최초 등록자를 유지한다")
+    void sharedAssigneesManageLinked() {
+        var task = task(f.member, f.other);
+        var d = create(f.member, task.id(), "결과", "원본");
+        when(clock.instant()).thenReturn(NOW.plusSeconds(60));
+        var updated = service.update(f.other, d.id(), patchDto("{\"expectedVersion\":0,\"textOrUrl\":\"공동 수정\"}"), null);
+        assertThat(updated.authorId()).isEqualTo(f.member); assertThat(updated.version()).isEqualTo(1);
+        var detail = tasks.getTask(f.member, task.id());
+        assertThat(detail.deliverableSummary()).hasSize(1); assertThat(detail.task().version()).isEqualTo(2);
+        assertThat(detail.task().lastActivityAt().toInstant()).isEqualTo(NOW.plusSeconds(60));
+        code(() -> service.update(f.leader, d.id(), patchDto("{\"expectedVersion\":1,\"title\":\"리더\"}"), null), "FORBIDDEN");
+        service.delete(f.other, d.id(), 1L);
+        assertThat(tasks.getTask(f.member, task.id()).deliverableSummary()).isEmpty();
+        assertThat(tasks.getTask(f.member, task.id()).task().version()).isEqualTo(3);
+    }
+
+    @Test @DisplayName("등록자가 담당 배분에서 제외되면 산출물 수정·삭제 권한도 잃는다")
+    void formerAuthorLosesWriteRights() {
+        var task = task(f.member, f.other); var d = create(f.member, task.id(), "결과", "내용");
+        tasks.updateTask(f.member, task.id(), new UpdateTaskRequest(1L, null, null, null, null, null,
+                List.of(new TaskAssigneeRequest(f.other, 100)), null));
+        code(() -> service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"수정\"}"), null), "FORBIDDEN");
+        code(() -> service.delete(f.member, d.id(), 0L), "FORBIDDEN");
+        service.delete(f.other, d.id(), 0L);
+    }
+
+    @Test @DisplayName("미연결 자료는 등록자가 관리하고 리더·부리더는 제목·분류만 정리한다")
+    void unlinkedPermissions() {
+        var d = create(f.member, null, "제목", "원본");
+        service.update(f.leader, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"정리\",\"category\":\"OTHER\"}"), null);
+        code(() -> service.update(f.leader, d.id(), patchDto("{\"expectedVersion\":1,\"description\":null}"), null), "FORBIDDEN");
+        code(() -> service.delete(f.leader, d.id(), 1L), "FORBIDDEN");
+        teams.assignDeputy(f.leader, f.team, f.other);
+        service.update(f.other, d.id(), patchDto("{\"expectedVersion\":1,\"title\":\"부리더 정리\"}"), null);
+        code(() -> service.update(f.other, d.id(), patchDto("{\"expectedVersion\":2,\"textOrUrl\":\"변경\"}"), null), "FORBIDDEN");
+        service.delete(f.member, d.id(), 2L);
+    }
+
+    @Test @DisplayName("PATCH 생략·null·빈 수정·유형/연결 변경을 계약에 맞게 검증한다")
+    void patchPresenceRules() throws Exception {
+        var d = create(f.member, null, "제목", "내용");
+        for (String body : List.of("{\"expectedVersion\":0}", "{\"expectedVersion\":-1,\"title\":\"변경\"}",
+                "{\"title\":\"변경\"}", "{\"expectedVersion\":0,\"title\":null}",
+                "{\"expectedVersion\":0,\"category\":null}", "{\"expectedVersion\":0,\"textOrUrl\":null}",
+                "{\"expectedVersion\":0,\"type\":\"TEXT\"}", "{\"expectedVersion\":0,\"taskId\":null}",
+                "{\"expectedVersion\":0,\"file\":\"invalid\"}")) {
+            mvc.perform(patch("/api/deliverables/"+d.id()).with(as(f.member)).with(csrf().asHeader())
+                    .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        }
+        var changed = service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"description\":null}"), null);
+        assertThat(changed.description()).isNull(); assertThat(changed.textOrUrl()).isEqualTo("내용");
+        service.delete(f.member, d.id(), 1L);
+    }
+
+    @Test @DisplayName("동일 값 수정도 버전은 증가하지만 작업 활동 시각은 보존한다")
+    void sameValuesDoNotRefreshActivity() {
+        var task = task(f.member); var d = create(f.member, task.id(), "제목", "내용");
+        when(clock.instant()).thenReturn(NOW.plusSeconds(60));
+        var changed = service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"제목\"}"), null);
+        assertThat(changed.version()).isEqualTo(1); assertThat(changed.updatedAt().toInstant()).isEqualTo(NOW.plusSeconds(60));
+        var t = tasks.getTask(f.member, task.id()).task();
+        assertThat(t.version()).isEqualTo(2); assertThat(t.updatedAt().toInstant()).isEqualTo(NOW.plusSeconds(60));
+        assertThat(t.lastActivityAt().toInstant()).isEqualTo(NOW);
+        code(() -> service.delete(f.member, d.id(), 0L), "VERSION_CONFLICT");
+    }
+
+    @Test @DisplayName("승인 대기·완료 상태의 등록·수정·삭제 및 타 팀 연결을 차단한다")
+    void locksStatesAndTeamBoundaries() {
+        var task = task(f.member); var d = create(f.member, task.id(), "자료", "내용");
+        for (String state : List.of("PENDING_APPROVAL", "DONE")) {
+            jdbc.update("UPDATE tasks SET status=? WHERE id=?", state, task.id());
+            code(() -> create(f.member, task.id(), "추가", "내용"), "TASK_LOCKED");
+            code(() -> service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"변경\"}"), null), "TASK_LOCKED");
+            code(() -> service.delete(f.member, d.id(), 0L), "TASK_LOCKED");
+        }
+        code(() -> service.create(f.outsider, f.another, new CreateDeliverableRequest(task.id(), "자료", null,
+                DeliverableCategory.OTHER, DeliverableType.TEXT, "내용")), "TASK_TEAM_MISMATCH");
+        code(() -> service.list(f.outsider, f.another, task.id(), 0, 20), "TASK_TEAM_MISMATCH");
+    }
+
+    @Test @DisplayName("목록은 생성 시각·ID 역순이며 페이지 경계와 작업 필터를 검사한다")
+    void paginationAndFilters() throws Exception {
+        var task = task(f.member); var linked = create(f.member, task.id(), "연결", "내용");
+        for (int i=0;i<21;i++) create(f.member, null, "자료"+i, "내용");
+        var first = service.list(f.member, f.team, null, 0, 20);
+        assertThat(first).hasSize(20); assertThat(first.get(0).id()).isGreaterThan(first.get(1).id());
+        assertThat(service.list(f.member, f.team, null, 1, 20)).hasSize(2);
+        assertThat(service.list(f.member, f.team, task.id(), 0, 100)).extracting(DeliverableResponse::id).containsExactly(linked.id());
+        assertThat(service.list(f.member, f.team, null, 100, 20)).isEmpty();
+        for (String query : List.of("size=0", "size=101", "page=-1", "taskId=0")) {
+            mvc.perform(get("/api/teams/"+f.team+"/deliverables?"+query).with(as(f.member))).andExpect(status().isBadRequest());
+        }
+    }
+
+    @Test @DisplayName("평문 파일 업로드·인증 다운로드는 원본만 반환하고 저장 키를 노출하지 않는다")
+    void uploadAndDownload() throws Exception {
+        mvc.perform(multipart("/api/teams/"+f.team+"/deliverables/files").file(text("문서.md", "# 기획"))
+                .param("title", "기획").param("category", "PLANNING").with(as(f.member)).with(csrf().asHeader()))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.type").value("FILE"))
+                .andExpect(jsonPath("$.file.contentType").value("text/markdown"))
+                .andExpect(jsonPath("$.file.sha256").value(org.hamcrest.Matchers.matchesPattern("[a-f0-9]{64}")))
+                .andExpect(jsonPath("$.fileKey").doesNotExist());
+        Long id = jdbc.queryForObject("SELECT id FROM deliverables", Long.class);
+        mvc.perform(get("/api/deliverables/"+id+"/file").with(as(f.manager))).andExpect(status().isOk())
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.containsString("attachment")))
+                .andExpect(content().bytes("# 기획".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        mvc.perform(get("/api/deliverables/"+id+"/file").with(as(f.outsider))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/deliverables/"+id+"/file")).andExpect(status().isUnauthorized());
+        service.delete(f.member, id, 0L);
+        mvc.perform(get("/api/deliverables/"+id+"/file").with(as(f.member))).andExpect(status().isNotFound());
+        cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isZero();
+    }
+
+    @Test @DisplayName("FILE 교체는 JSON metadata와 file 파트를 요구하며 JSON만으로 메타데이터도 수정한다")
+    void multipartReplacementContract() throws Exception {
+        var d = upload(f.member, null, text("result.txt", "원본"));
+        var metadata = new MockMultipartFile("metadata", "", "application/json", "{\"expectedVersion\":0,\"description\":null}".getBytes());
+        mvc.perform(multipart(org.springframework.http.HttpMethod.PATCH, "/api/deliverables/"+d.id()).file(metadata).file(text("new.txt", "교체"))
+                .with(as(f.member)).with(csrf().asHeader())).andExpect(status().isOk()).andExpect(jsonPath("$.version").value(1))
+                .andExpect(jsonPath("$.file.originalFilename").value("new.txt")).andExpect(jsonPath("$.description").isEmpty());
+        mvc.perform(patch("/api/deliverables/"+d.id()).with(as(f.member)).with(csrf().asHeader()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"expectedVersion\":1,\"title\":\"파일 제목\"}")).andExpect(status().isOk());
+        mvc.perform(multipart(org.springframework.http.HttpMethod.PATCH, "/api/deliverables/"+d.id()).file(text("new.txt", "파일"))
+                .param("expectedVersion", "2").with(as(f.member)).with(csrf().asHeader())).andExpect(status().isBadRequest());
+        mvc.perform(multipart(org.springframework.http.HttpMethod.PATCH, "/api/deliverables/"+d.id()).file(metadata).with(as(f.member)).with(csrf().asHeader()))
+                .andExpect(status().isBadRequest());
+        var nonFile = create(f.member, null, "텍스트", "내용");
+        mvc.perform(multipart(org.springframework.http.HttpMethod.PATCH, "/api/deliverables/"+nonFile.id()).file(metadata).file(text("x.txt", "파일"))
+                .with(as(f.member)).with(csrf().asHeader())).andExpect(status().isBadRequest());
+    }
+
+    @Test @DisplayName("같은 파일 교체는 무작위 저장 키가 바뀌어도 활동으로 계산하지 않는다")
+    void equalFileReplacementPreservesActivity() {
+        var task = task(f.member); var d = upload(f.member, task.id(), text("same.txt", "같은 내용"));
+        when(clock.instant()).thenReturn(NOW.plusSeconds(60));
+        service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0}"), text("same.txt", "같은 내용"));
+        assertThat(tasks.getTask(f.member, task.id()).task().lastActivityAt().toInstant()).isEqualTo(NOW);
+        assertThat(jobCount()).isEqualTo(1); cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isZero();
+        try (var stream = service.download(f.member, d.id()).stream()) { assertThat(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("같은 내용"); }
+        catch (java.io.IOException e) { throw new IllegalStateException(e); }
+    }
+
+    @Test @DisplayName("파일당 정확히10 MiB는 허용하고 초과·누락·빈 파일은 통일 오류로 거절한다")
+    void fileSizeBoundaries() {
+        byte[] bytes = new byte[10485760]; java.util.Arrays.fill(bytes, (byte)'a');
+        var d = upload(f.member, null, new MockMultipartFile("file", "large.txt", "text/plain", bytes));
+        assertThat(d.file().sizeBytes()).isEqualTo(10485760);
+        code(() -> preparation.prepare(new MockMultipartFile("file", "large.txt", "text/plain", new byte[10485761])), "FILE_TOO_LARGE");
+        code(() -> preparation.prepare(null), "INVALID_REQUEST");
+        code(() -> preparation.prepare(text("empty.txt", "")), "INVALID_REQUEST");
+    }
+
+    @Test @DisplayName("확장자·실제 파서·UTF-8·파일명을 검증하고 클라이언트 MIME만 신뢰하지 않는다")
+    void validatesFileFormats() throws Exception {
+        assertThat(upload(f.member, null, text("valid.txt", "내용")).file().contentType()).isEqualTo("text/plain");
+        for (String ext : List.of("png", "jpeg")) {
+            var out = new ByteArrayOutputStream(); ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), ext, out);
+            assertThat(upload(f.member, null, new MockMultipartFile("file", "image."+ext, "application/octet-stream", out.toByteArray())).file().contentType())
+                    .isEqualTo(ext.equals("png") ? "image/png" : "image/jpeg");
+        }
+        try (var pdf = new PDDocument()) {
+            pdf.addPage(new PDPage()); var out = new ByteArrayOutputStream(); pdf.save(out);
+            assertThat(upload(f.member, null, new MockMultipartFile("file", "report.pdf", "text/plain", out.toByteArray())).file().contentType()).isEqualTo("application/pdf");
+        }
+        for (String name : List.of("fake.pdf", "fake.png", "x.exe", "../evil.txt", "..\\evil.txt", "bad\n.txt")) {
+            code(() -> preparation.prepare(text(name, "wrong format")), "INVALID_DELIVERABLE_FILE");
+        }
+        code(() -> preparation.prepare(new MockMultipartFile("file", "invalid.txt", "text/plain", new byte[]{(byte)255})), "INVALID_DELIVERABLE_FILE");
+    }
+
+    @Test @DisplayName("파일 교체 DB 실패는 기존 원본·참조를 보존하고 준비 파일만 회수한다")
+    void replacementRollback() throws Exception {
+        var d = upload(f.member, null, text("old.txt", "원본"));
+        jdbc.execute("CREATE FUNCTION fail_deliverable_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test failure'; END $$");
+        jdbc.execute("CREATE TRIGGER fail_deliverable BEFORE UPDATE ON deliverables FOR EACH ROW EXECUTE FUNCTION fail_deliverable_update()");
+        try {
+            assertThatThrownBy(() -> service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0}"), text("new.txt", "새 내용"))).isInstanceOf(RuntimeException.class);
+            assertThat(service.list(f.member, f.team, null, 0, 20).get(0)).isEqualTo(d);
+            try (var stream = service.download(f.member, d.id()).stream()) { assertThat(stream.readAllBytes()).isEqualTo("원본".getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
+            assertThat(jobCount()).isEqualTo(1); cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isZero();
+        } finally { jdbc.execute("DROP TRIGGER fail_deliverable ON deliverables"); jdbc.execute("DROP FUNCTION fail_deliverable_update()"); }
+    }
+
+    @Test @DisplayName("삭제 파일 정리 실패는 DB 큐에 남고 새 worker 호출에서 재시도 후 제거된다")
+    void persistentCleanupRetry() {
+        var d = upload(f.member, null, text("delete.txt", "내용"));
+        String key = jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, d.id());
+        service.delete(f.member, d.id(), 0L);
+        doThrow(new IllegalStateException("disk busy")).when(files).delete(key);
+        cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isEqualTo(1); assertThat(files.exists(key)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT attempts FROM file_cleanup_jobs", Integer.class)).isEqualTo(1);
+        doCallRealMethod().when(files).delete(key); when(clock.instant()).thenReturn(NOW.plusSeconds(61));
+        cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isZero(); assertThat(files.exists(key)).isFalse();
+        code(() -> service.download(f.member, d.id()), "DELIVERABLE_NOT_FOUND");
+    }
+
+    @Test @DisplayName("원본 등록 전 재시작에 남은 준비 파일을 영속 예약 만료 후 회수한다")
+    void recoversAbandonedPreparation() {
+        var prepared = preparation.prepare(text("abandoned.txt", "미확정"));
+        assertThat(jobCount()).isEqualTo(1); cleanup.processDueFileCleanupJobs(); assertThat(files.exists(prepared.fileKey())).isTrue();
+        when(clock.instant()).thenReturn(NOW.plusSeconds(3601)); cleanup.processDueFileCleanupJobs();
+        assertThat(jobCount()).isZero(); assertThat(files.exists(prepared.fileKey())).isFalse();
+        cleanup.reservePreparedFileCleanup("originals/"+UUID.randomUUID()); when(clock.instant()).thenReturn(NOW.plusSeconds(7202));
+        cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isZero();
+    }
+
+    @Test @DisplayName("작업 삭제는 연결 산출물·파일 정리 작업과 원자적으로 처리하고 미연결 자료를 유지한다")
+    void taskDeletionCleansLinkedOnly() {
+        var task = task(f.member); var d = upload(f.member, task.id(), text("linked.txt", "내용"));
+        create(f.member, task.id(), "텍스트", "내용"); var unlinked = upload(f.member, null, text("team.txt", "자료"));
+        tasks.deleteTask(f.leader, task.id(), 2L);
+        assertThat(repository.existsById(d.id())).isFalse(); assertThat(repository.existsById(unlinked.id())).isTrue();
+        assertThat(jobCount()).isEqualTo(1); cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs WHERE action LIKE '%DELIVERABLE%DELET%'", Integer.class)).isZero();
+    }
+
+    @Test @DisplayName("원본 파일이 누락되거나 TEXT 다운로드이면 각각 명시한404·400을 반환한다")
+    void downloadErrors() {
+        var d = upload(f.member, null, text("missing.txt", "내용"));
+        String key = jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, d.id()); files.delete(key);
+        code(() -> service.download(f.member, d.id()), "DELIVERABLE_FILE_NOT_FOUND");
+        var text = create(f.member, null, "텍스트", "내용"); code(() -> service.download(f.member, text.id()), "INVALID_DELIVERABLE_TYPE");
+    }
+
+    @Test @DisplayName("동시 수정·삭제는 같은 산출물 버전으로 하나만 성공한다")
+    void concurrentVersionCheck() throws Exception {
+        var d = create(f.member, null, "제목", "내용");
+        var results = concurrently(() -> outcome(() -> service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"변경\"}"), null)),
+                () -> outcome(() -> service.delete(f.member, d.id(), 0L)));
+        assertThat(results).contains("OK");
+        assertThat(results.stream().filter("OK"::equals)).hasSize(1);
+        assertThat(results).anyMatch(s -> s.equals("VERSION_CONFLICT") || s.equals("DELIVERABLE_NOT_FOUND"));
+    }
+
+    @Test @DisplayName("팀 잔여6 MiB에서 두4 MiB 업로드는 하나만 허용하여1 GiB 한도를 지킨다")
+    void concurrentQuota() throws Exception {
+        var d = upload(f.member, null, text("quota.txt", "내용"));
+        // 원본 메타데이터로 용량 경계를 구성하고 실제 파일은 작게 유지한다.
+        jdbc.update("""
+                INSERT INTO deliverables(team_id,author_id,title,category,type,file_key,original_filename,content_type,
+                  size_bytes,sha256,version,created_at,updated_at)
+                SELECT ?,?,'용량 경계','OTHER','FILE','originals/'||gen_random_uuid(),'seed.txt','text/plain',
+                  LEAST(10485760, ? - (n-1)*10485760::bigint),repeat('a',64),0,now(),now()
+                FROM generate_series(1,102) n
+                """, f.team, f.member, 1073741824L-6*1048576L-d.file().sizeBytes());
+        byte[] bytes = new byte[4*1048576]; java.util.Arrays.fill(bytes, (byte)'a');
+        var result = concurrently(() -> outcome(() -> upload(f.member, null, new MockMultipartFile("file", "a.txt", "text/plain", bytes))),
+                () -> outcome(() -> upload(f.other, null, new MockMultipartFile("file", "b.txt", "text/plain", bytes))));
+        assertThat(result).containsExactlyInAnyOrder("OK", "TEAM_STORAGE_LIMIT_EXCEEDED");
+        assertThat(repository.sumOriginalFileBytesByTeamId(f.team)).isLessThanOrEqualTo(1073741824L);
+    }
+
+    @Test @DisplayName("미연결 TEXT 수정은 팀 용량 잠금을 기다리지 않는다")
+    void textWritesDoNotTakeTeamLock() throws Exception {
+        var d = create(f.member, null, "제목", "내용"); var pool = Executors.newSingleThreadExecutor();
+        try {
+            new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+                teamRepository.findByIdForUpdate(f.team).orElseThrow();
+                var result = pool.submit(() -> service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"독립 수정\"}"), null));
+                try { assertThat(result.get(5, TimeUnit.SECONDS).version()).isEqualTo(1); }
+                catch (Exception e) { throw new IllegalStateException(e); }
+            });
+        } finally { pool.shutdownNow(); }
+    }
+
+    @Test @DisplayName("TEXT/URL 입력 경계와 FILE 잘못된 등록·CSRF를 검사한다")
+    void requestValidationAndCsrf() throws Exception {
+        for (String content : List.of("", " ", "x".repeat(20001))) code(() -> create(f.member, null, "제목", content), "INVALID_REQUEST");
+        for (String url : List.of("javascript:alert(1)", "http:/broken", "not url")) code(() -> service.create(f.member, f.team,
+                new CreateDeliverableRequest(null, "URL", null, DeliverableCategory.OTHER, DeliverableType.URL, url)), "INVALID_REQUEST");
+        var d = create(f.member, null, "제목", "내용");
+        mvc.perform(delete("/api/deliverables/"+d.id()).param("expectedVersion", "0").with(as(f.member)))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("INVALID_CSRF_TOKEN"));
+        mvc.perform(multipart("/api/teams/"+f.team+"/deliverables/files").param("title", "파일").param("category", "OTHER").with(as(f.member)).with(csrf().asHeader()))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    }
+
+    @Test @DisplayName("작업 삭제 트랜잭션 롤백은 연결 자료·정리 큐·파일을 함께 보존한다")
+    void taskDeletionRollbackIsAtomic() {
+        var task = task(f.member); var d = upload(f.member, task.id(), text("linked.txt", "내용"));
+        String key = jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, d.id());
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+            tasks.deleteTask(f.leader, task.id(), 1L); tx.setRollbackOnly();
+        });
+        assertThat(repository.existsById(d.id())).isTrue(); assertThat(taskRepository.existsById(task.id())).isTrue();
+        assertThat(jobCount()).isZero(); cleanup.processDueFileCleanupJobs(); assertThat(files.exists(key)).isTrue();
+    }
+
+    @Test @DisplayName("신규 FILE DB 등록 실패는 참조를 남기지 않고 준비 파일만 회수한다")
+    void failedRegistrationIsRecoverable() {
+        jdbc.execute("CREATE FUNCTION fail_deliverable_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test failure'; END $$");
+        jdbc.execute("CREATE TRIGGER fail_deliverable_insert BEFORE INSERT ON deliverables FOR EACH ROW EXECUTE FUNCTION fail_deliverable_insert()");
+        try {
+            assertThatThrownBy(() -> upload(f.member, null, text("new.txt", "내용"))).isInstanceOf(RuntimeException.class);
+            assertThat(repository.count()).isZero(); assertThat(jobCount()).isEqualTo(1);
+            cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isZero();
+        } finally { jdbc.execute("DROP TRIGGER fail_deliverable_insert ON deliverables"); jdbc.execute("DROP FUNCTION fail_deliverable_insert()"); }
+    }
+
+    @Test @DisplayName("파일 준비 저장 실패도 영속 예약을 통해 회수한다")
+    void failedFileWriteKeepsCleanupJob() {
+        doThrow(new IllegalStateException("disk full")).when(files).write(anyString(), any(byte[].class));
+        assertThatThrownBy(() -> upload(f.member, null, text("new.txt", "내용"))).isInstanceOf(IllegalStateException.class);
+        assertThat(repository.count()).isZero(); assertThat(jobCount()).isEqualTo(1);
+        cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isZero();
+    }
+
+    private UUID user(String name) { return auth.login(new GoogleIdentity(name, name+"@example.com", name)).id(); }
+    private OffsetDateTime at(String value) { return OffsetDateTime.parse(value); }
+    private TaskResponse task(UUID... users) {
+        return tasks.createTask(f.leader, f.team, new CreateTaskRequest("작업", "설명", 3, at("2026-10-10T00:00:00Z"),
+                java.util.stream.IntStream.range(0, users.length).mapToObj(i -> new TaskAssigneeRequest(users[i], 100/users.length)).toList(), f.leader));
+    }
+    private DeliverableResponse create(UUID user, Long taskId, String title, String content) { return service.create(user, f.team,
+            new CreateDeliverableRequest(taskId, title, "설명", DeliverableCategory.DEVELOPMENT, DeliverableType.TEXT, content)); }
+    private DeliverableResponse upload(UUID user, Long taskId, MockMultipartFile file) { return service.upload(user, f.team,
+            new UploadDeliverableRequest(taskId, "파일", "설명", DeliverableCategory.DEVELOPMENT), file); }
+    private MockMultipartFile text(String filename, String content) { return new MockMultipartFile("file", filename, "application/octet-stream", content.getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
+    private UpdateDeliverableRequest patchDto(String json) { try { return mapper.readValue(json, UpdateDeliverableRequest.class); } catch (Exception e) { throw new IllegalStateException(e); } }
+    private RequestPostProcessor as(UUID user) { return authentication(UsernamePasswordAuthenticationToken.authenticated(user.toString(), null, List.of(new SimpleGrantedAuthority("ROLE_USER")))); }
+    private long jobCount() { return jdbc.queryForObject("SELECT COUNT(*) FROM file_cleanup_jobs", Long.class); }
+    private void code(Runnable action, String code) { assertThatThrownBy(action::run).isInstanceOf(ApiException.class).extracting("code").isEqualTo(code); }
+    private String outcome(Runnable action) { try { action.run(); return "OK"; } catch (ApiException e) { return e.getCode(); } }
+    private List<String> concurrently(java.util.concurrent.Callable<String> a, java.util.concurrent.Callable<String> b) throws Exception {
+        var pool = Executors.newFixedThreadPool(2); var start = new CountDownLatch(1);
+        try { var first = pool.submit(() -> { start.await(); return a.call(); }); var second = pool.submit(() -> { start.await(); return b.call(); }); start.countDown();
+            return List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS));
+        } finally { pool.shutdownNow(); }
+    }
+    private static Path temporaryDirectory() { try { return Files.createTempDirectory("fairplay-deliverable-test-"); } catch (Exception e) { throw new IllegalStateException(e); } }
+    @AfterAll static void removeFiles() throws Exception { try(var paths=Files.walk(ROOT)) { for(Path p:paths.sorted(java.util.Comparator.reverseOrder()).toList()) Files.deleteIfExists(p); } }
+    private record Fixture(Long team, Long another, UUID manager, UUID leader, UUID member, UUID other, UUID pending, UUID outsider) {}
+}

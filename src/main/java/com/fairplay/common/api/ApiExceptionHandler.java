@@ -1,6 +1,10 @@
 package com.fairplay.common.api;
 
 import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.ResponseEntity;
@@ -14,6 +18,16 @@ import org.springframework.web.method.annotation.MethodArgumentTypeMismatchExcep
 
 @RestControllerAdvice
 public class ApiExceptionHandler {
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    ResponseEntity<ApiError> handleFileTooLarge(MaxUploadSizeExceededException exception) {
+        return ResponseEntity.status(413).body(new ApiError("FILE_TOO_LARGE", "파일은 10 MiB, 전체 업로드 요청은 12 MiB 이하여야 합니다."));
+    }
+
+    @ExceptionHandler({MultipartException.class, MissingServletRequestPartException.class, HttpMediaTypeNotSupportedException.class})
+    ResponseEntity<ApiError> handleInvalidMultipart(Exception exception) {
+        return ResponseEntity.badRequest().body(new ApiError("INVALID_REQUEST", "업로드 요청 형식을 확인해주세요."));
+    }
+
     @ExceptionHandler(ApiException.class)
     ResponseEntity<ApiError> handleApi(ApiException exception) {
         return ResponseEntity.status(exception.getStatus())

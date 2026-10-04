@@ -20,20 +20,20 @@ public record SpaceDetailResponse(
         OffsetDateTime updatedAt,
         SpaceMemberRole myRole
 ) {
-    public static SpaceDetailResponse from(Space s, SpaceMemberRole role, OffsetDateTime now) {
+    public static SpaceDetailResponse from(Space space, SpaceMemberRole role, OffsetDateTime now) {
         return new SpaceDetailResponse(
-                s.getId(),
-                s.getName(),
-                s.getDescription(),
-                s.getStartAt(),
-                s.getEndAt(),
-                s.getTeamBuildingOpensAt(),
-                s.getTeamBuildingClosesAt(),
-                s.teamBuildingStatus(now),
-                s.getMembershipLockedAt(),
-                s.getVersion(),
-                s.getCreatedAt(),
-                s.getUpdatedAt(),
+                space.getId(),
+                space.getName(),
+                space.getDescription(),
+                space.getStartAt(),
+                space.getEndAt(),
+                space.getTeamBuildingOpensAt(),
+                space.getTeamBuildingClosesAt(),
+                space.teamBuildingStatus(now),
+                space.getMembershipLockedAt(),
+                space.getVersion(),
+                space.getCreatedAt(),
+                space.getUpdatedAt(),
                 role
         );
     }

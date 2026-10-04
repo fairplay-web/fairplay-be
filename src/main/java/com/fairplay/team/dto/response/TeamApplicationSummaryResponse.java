@@ -9,8 +9,8 @@ public record TeamApplicationSummaryResponse(
         Long id, Long teamId, UUID userId, TeamMembershipStatus status, OffsetDateTime requestedAt,
         OffsetDateTime decidedAt, String name, boolean canApprove
 ) {
-    public static TeamApplicationSummaryResponse from(TeamMembership m, String name, boolean canApprove) {
-        return new TeamApplicationSummaryResponse(m.getId(), m.getTeamId(), m.getUserId(), m.getStatus(),
-                m.getRequestedAt(), m.getDecidedAt(), name, canApprove);
+    public static TeamApplicationSummaryResponse from(TeamMembership membership, String name, boolean canApprove) {
+        return new TeamApplicationSummaryResponse(membership.getId(), membership.getTeamId(), membership.getUserId(), membership.getStatus(),
+                membership.getRequestedAt(), membership.getDecidedAt(), name, canApprove);
     }
 }
