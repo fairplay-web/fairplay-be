@@ -243,7 +243,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         mvc.perform(get("/api/deliverables/"+id+"/file")).andExpect(status().isUnauthorized());
         service.delete(f.member, id, 0L);
         mvc.perform(get("/api/deliverables/"+id+"/file").with(as(f.member))).andExpect(status().isNotFound());
-        cleanup.drain(); assertThat(jobCount()).isZero();
+        cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isZero();
     }
 
     @Test @DisplayName("FILE 교체는 JSON metadata와 file 파트를 요구하며 JSON만으로 메타데이터도 수정한다")
@@ -270,7 +270,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
         service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0}"), text("same.txt", "같은 내용"));
         assertThat(tasks.getTask(f.member, task.id()).task().lastActivityAt().toInstant()).isEqualTo(NOW);
-        assertThat(jobCount()).isEqualTo(1); cleanup.drain(); assertThat(jobCount()).isZero();
+        assertThat(jobCount()).isEqualTo(1); cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isZero();
         try (var stream = service.download(f.member, d.id()).stream()) { assertThat(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("같은 내용"); }
         catch (java.io.IOException e) { throw new IllegalStateException(e); }
     }
@@ -312,7 +312,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
             assertThatThrownBy(() -> service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0}"), text("new.txt", "새 내용"))).isInstanceOf(RuntimeException.class);
             assertThat(service.list(f.member, f.team, null, 0, 20).get(0)).isEqualTo(d);
             try (var stream = service.download(f.member, d.id()).stream()) { assertThat(stream.readAllBytes()).isEqualTo("원본".getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
-            assertThat(jobCount()).isEqualTo(1); cleanup.drain(); assertThat(jobCount()).isZero();
+            assertThat(jobCount()).isEqualTo(1); cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isZero();
         } finally { jdbc.execute("DROP TRIGGER fail_deliverable ON deliverables"); jdbc.execute("DROP FUNCTION fail_deliverable_update()"); }
     }
 
@@ -322,21 +322,21 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         String key = jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, d.id());
         service.delete(f.member, d.id(), 0L);
         doThrow(new IllegalStateException("disk busy")).when(files).delete(key);
-        cleanup.drain(); assertThat(jobCount()).isEqualTo(1); assertThat(files.exists(key)).isTrue();
+        cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isEqualTo(1); assertThat(files.exists(key)).isTrue();
         assertThat(jdbc.queryForObject("SELECT attempts FROM file_cleanup_jobs", Integer.class)).isEqualTo(1);
         doCallRealMethod().when(files).delete(key); when(clock.instant()).thenReturn(NOW.plusSeconds(61));
-        cleanup.drain(); assertThat(jobCount()).isZero(); assertThat(files.exists(key)).isFalse();
+        cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isZero(); assertThat(files.exists(key)).isFalse();
         code(() -> service.download(f.member, d.id()), "DELIVERABLE_NOT_FOUND");
     }
 
     @Test @DisplayName("원본 등록 전 재시작에 남은 준비 파일을 영속 예약 만료 후 회수한다")
     void recoversAbandonedPreparation() {
         var prepared = preparation.prepare(text("abandoned.txt", "미확정"));
-        assertThat(jobCount()).isEqualTo(1); cleanup.drain(); assertThat(files.exists(prepared.key())).isTrue();
-        when(clock.instant()).thenReturn(NOW.plusSeconds(3601)); cleanup.drain();
-        assertThat(jobCount()).isZero(); assertThat(files.exists(prepared.key())).isFalse();
-        cleanup.reserve("originals/"+UUID.randomUUID()); when(clock.instant()).thenReturn(NOW.plusSeconds(7202));
-        cleanup.drain(); assertThat(jobCount()).isZero();
+        assertThat(jobCount()).isEqualTo(1); cleanup.processDueFileCleanupJobs(); assertThat(files.exists(prepared.fileKey())).isTrue();
+        when(clock.instant()).thenReturn(NOW.plusSeconds(3601)); cleanup.processDueFileCleanupJobs();
+        assertThat(jobCount()).isZero(); assertThat(files.exists(prepared.fileKey())).isFalse();
+        cleanup.reservePreparedFileCleanup("originals/"+UUID.randomUUID()); when(clock.instant()).thenReturn(NOW.plusSeconds(7202));
+        cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isZero();
     }
 
     @Test @DisplayName("작업 삭제는 연결 산출물·파일 정리 작업과 원자적으로 처리하고 미연결 자료를 유지한다")
@@ -345,7 +345,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         create(f.member, task.id(), "텍스트", "내용"); var unlinked = upload(f.member, null, text("team.txt", "자료"));
         tasks.deleteTask(f.leader, task.id(), 2L);
         assertThat(repository.existsById(d.id())).isFalse(); assertThat(repository.existsById(unlinked.id())).isTrue();
-        assertThat(jobCount()).isEqualTo(1); cleanup.drain(); assertThat(jobCount()).isZero();
+        assertThat(jobCount()).isEqualTo(1); cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isZero();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs WHERE action LIKE '%DELIVERABLE%DELET%'", Integer.class)).isZero();
     }
 
@@ -382,7 +382,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         var result = concurrently(() -> outcome(() -> upload(f.member, null, new MockMultipartFile("file", "a.txt", "text/plain", bytes))),
                 () -> outcome(() -> upload(f.other, null, new MockMultipartFile("file", "b.txt", "text/plain", bytes))));
         assertThat(result).containsExactlyInAnyOrder("OK", "TEAM_STORAGE_LIMIT_EXCEEDED");
-        assertThat(repository.originalBytes(f.team)).isLessThanOrEqualTo(1073741824L);
+        assertThat(repository.sumOriginalFileBytesByTeamId(f.team)).isLessThanOrEqualTo(1073741824L);
     }
 
     @Test @DisplayName("미연결 TEXT 수정은 팀 용량 잠금을 기다리지 않는다")
@@ -418,7 +418,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
             tasks.deleteTask(f.leader, task.id(), 1L); tx.setRollbackOnly();
         });
         assertThat(repository.existsById(d.id())).isTrue(); assertThat(taskRepository.existsById(task.id())).isTrue();
-        assertThat(jobCount()).isZero(); cleanup.drain(); assertThat(files.exists(key)).isTrue();
+        assertThat(jobCount()).isZero(); cleanup.processDueFileCleanupJobs(); assertThat(files.exists(key)).isTrue();
     }
 
     @Test @DisplayName("신규 FILE DB 등록 실패는 참조를 남기지 않고 준비 파일만 회수한다")
@@ -428,7 +428,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         try {
             assertThatThrownBy(() -> upload(f.member, null, text("new.txt", "내용"))).isInstanceOf(RuntimeException.class);
             assertThat(repository.count()).isZero(); assertThat(jobCount()).isEqualTo(1);
-            cleanup.drain(); assertThat(jobCount()).isZero();
+            cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isZero();
         } finally { jdbc.execute("DROP TRIGGER fail_deliverable_insert ON deliverables"); jdbc.execute("DROP FUNCTION fail_deliverable_insert()"); }
     }
 
@@ -437,7 +437,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         doThrow(new IllegalStateException("disk full")).when(files).write(anyString(), any(byte[].class));
         assertThatThrownBy(() -> upload(f.member, null, text("new.txt", "내용"))).isInstanceOf(IllegalStateException.class);
         assertThat(repository.count()).isZero(); assertThat(jobCount()).isEqualTo(1);
-        cleanup.drain(); assertThat(jobCount()).isZero();
+        cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isZero();
     }
 
     private UUID user(String name) { return auth.login(new GoogleIdentity(name, name+"@example.com", name)).id(); }

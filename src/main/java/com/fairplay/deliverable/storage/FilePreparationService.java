@@ -23,40 +23,40 @@ import org.springframework.web.multipart.MultipartFile;
 @RequiredArgsConstructor
 public class FilePreparationService {
     public static final long MAX_FILE_BYTES = 10485760;
-    private final FileCleanupService cleanup;
-    private final LocalFileStore files;
+    private final FileCleanupService fileCleanupService;
+    private final LocalFileStore localFileStore;
 
-    public PreparedFile prepare(MultipartFile file) {
-        if (file == null || file.isEmpty()) throw DeliverableException.invalidRequest();
-        if (file.getSize() > MAX_FILE_BYTES) throw DeliverableException.tooLarge();
-        String filename = file.getOriginalFilename();
-        if (filename == null || filename.isBlank() || filename.length() > 255 || filename.contains("/")
-                || filename.contains("\\") || filename.codePoints().anyMatch(Character::isISOControl)) {
+    public PreparedFile prepare(MultipartFile uploadedFile) {
+        if (uploadedFile == null || uploadedFile.isEmpty()) throw DeliverableException.invalidRequest();
+        if (uploadedFile.getSize() > MAX_FILE_BYTES) throw DeliverableException.tooLarge();
+        String originalFilename = uploadedFile.getOriginalFilename();
+        if (originalFilename == null || originalFilename.isBlank() || originalFilename.length() > 255 || originalFilename.contains("/")
+                || originalFilename.contains("\\") || originalFilename.codePoints().anyMatch(Character::isISOControl)) {
             throw DeliverableException.invalidFile();
         }
-        byte[] bytes;
-        try (var stream = file.getInputStream()) { bytes = stream.readNBytes((int) MAX_FILE_BYTES + 1); }
+        byte[] fileBytes;
+        try (var stream = uploadedFile.getInputStream()) { fileBytes = stream.readNBytes((int) MAX_FILE_BYTES + 1); }
         catch (IOException exception) { throw DeliverableException.invalidFile(); }
-        if (bytes.length > MAX_FILE_BYTES) throw DeliverableException.tooLarge();
-        if (bytes.length == 0) throw DeliverableException.invalidRequest();
-        String extension = filename.substring(filename.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
-        String mime = validate(bytes, extension);
-        String hash;
-        try { hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)); }
+        if (fileBytes.length > MAX_FILE_BYTES) throw DeliverableException.tooLarge();
+        if (fileBytes.length == 0) throw DeliverableException.invalidRequest();
+        String extension = originalFilename.substring(originalFilename.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+        String contentType = validateFileAndResolveContentType(fileBytes, extension);
+        String sha256;
+        try { sha256 = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(fileBytes)); }
         catch (NoSuchAlgorithmException exception) { throw new IllegalStateException(exception); }
-        String key = "originals/" + UUID.randomUUID();
-        cleanup.reserve(key);
-        try { files.write(key, bytes); }
-        catch (RuntimeException exception) { cleanup.discard(key); throw exception; }
-        return new PreparedFile(key, filename, mime, (long) bytes.length, hash);
+        String fileKey = "originals/" + UUID.randomUUID();
+        fileCleanupService.reservePreparedFileCleanup(fileKey);
+        try { localFileStore.write(fileKey, fileBytes); }
+        catch (RuntimeException exception) { fileCleanupService.schedulePreparedFileCleanupNow(fileKey); throw exception; }
+        return new PreparedFile(fileKey, originalFilename, contentType, (long) fileBytes.length, sha256);
     }
 
-    private String validate(byte[] bytes, String extension) {
+    private String validateFileAndResolveContentType(byte[] fileBytes, String extension) {
         try {
             return switch (extension) {
                 case "pdf" -> {
-                    if (!starts(bytes, new byte[]{'%', 'P', 'D', 'F', '-'})) throw DeliverableException.invalidFile();
-                    try (PDDocument pdf = Loader.loadPDF(bytes)) {
+                    if (!hasFileSignature(fileBytes, new byte[]{'%', 'P', 'D', 'F', '-'})) throw DeliverableException.invalidFile();
+                    try (PDDocument pdf = Loader.loadPDF(fileBytes)) {
                         if (pdf.getNumberOfPages() < 1) throw DeliverableException.invalidFile();
                         for (var page : pdf.getPages()) page.getMediaBox();
                     }
@@ -65,23 +65,23 @@ public class FilePreparationService {
                 case "png", "jpg", "jpeg" -> {
                     byte[] signature = extension.equals("png") ? new byte[]{(byte)137,80,78,71,13,10,26,10}
                             : new byte[]{(byte)255,(byte)216,(byte)255};
-                    if (!starts(bytes, signature)) throw DeliverableException.invalidFile();
-                    try (var input = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
-                        var readers = ImageIO.getImageReaders(input);
-                        if (!readers.hasNext()) throw DeliverableException.invalidFile();
-                        var reader = readers.next();
+                    if (!hasFileSignature(fileBytes, signature)) throw DeliverableException.invalidFile();
+                    try (var input = ImageIO.createImageInputStream(new ByteArrayInputStream(fileBytes))) {
+                        var imageReaders = ImageIO.getImageReaders(input);
+                        if (!imageReaders.hasNext()) throw DeliverableException.invalidFile();
+                        var imageReader = imageReaders.next();
                         try {
-                            reader.setInput(input);
-                            if ((long) reader.getWidth(0) * reader.getHeight(0) > 40000000L) throw DeliverableException.invalidFile();
-                            if (reader.read(0) == null) throw DeliverableException.invalidFile();
-                        } finally { reader.dispose(); }
+                            imageReader.setInput(input);
+                            if ((long) imageReader.getWidth(0) * imageReader.getHeight(0) > 40000000L) throw DeliverableException.invalidFile();
+                            if (imageReader.read(0) == null) throw DeliverableException.invalidFile();
+                        } finally { imageReader.dispose(); }
                     }
                     yield extension.equals("png") ? "image/png" : "image/jpeg";
                 }
                 case "txt", "md" -> {
                     String text = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
-                    if (text.codePoints().anyMatch(c -> Character.isISOControl(c) && c != '\n' && c != '\r' && c != '\t')) {
+                            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(fileBytes)).toString();
+                    if (text.codePoints().anyMatch(codePoint -> Character.isISOControl(codePoint) && codePoint != '\n' && codePoint != '\r' && codePoint != '\t')) {
                         throw DeliverableException.invalidFile();
                     }
                     yield extension.equals("md") ? "text/markdown" : "text/plain";
@@ -90,7 +90,7 @@ public class FilePreparationService {
             };
         } catch (IOException | IllegalArgumentException exception) { throw DeliverableException.invalidFile(); }
     }
-    private boolean starts(byte[] bytes, byte[] signature) {
-        return bytes.length >= signature.length && Arrays.equals(Arrays.copyOf(bytes, signature.length), signature);
+    private boolean hasFileSignature(byte[] fileBytes, byte[] signature) {
+        return fileBytes.length >= signature.length && Arrays.equals(Arrays.copyOf(fileBytes, signature.length), signature);
     }
 }

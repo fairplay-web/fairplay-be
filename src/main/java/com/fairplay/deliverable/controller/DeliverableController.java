@@ -44,70 +44,70 @@ import org.springframework.web.util.WebUtils;
 @RequestMapping("/api")
 @RequiredArgsConstructor
 public class DeliverableController {
-    private final DeliverableService deliverables;
+    private final DeliverableService deliverableService;
 
     @GetMapping("/teams/{teamId}/deliverables")
     public List<DeliverableResponse> list(Principal principal, @Positive @PathVariable Long teamId,
             @Positive @RequestParam(required = false) Long taskId,
             @PositiveOrZero @RequestParam(defaultValue = "0") int page,
             @Min(1) @Max(100) @RequestParam(defaultValue = "20") int size) {
-        return deliverables.list(CurrentUser.id(principal), teamId, taskId, page, size);
+        return deliverableService.list(CurrentUser.id(principal), teamId, taskId, page, size);
     }
 
     @PostMapping("/teams/{teamId}/deliverables")
     public ResponseEntity<DeliverableResponse> create(Principal principal, @Positive @PathVariable Long teamId,
             @Valid @RequestBody CreateDeliverableRequest request) {
-        return ResponseEntity.status(201).body(deliverables.create(CurrentUser.id(principal), teamId, request));
+        return ResponseEntity.status(201).body(deliverableService.create(CurrentUser.id(principal), teamId, request));
     }
 
     @PostMapping(value = "/teams/{teamId}/deliverables/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<DeliverableResponse> upload(Principal principal, @Positive @PathVariable Long teamId,
-            @Valid @ModelAttribute UploadDeliverableRequest request, @RequestPart MultipartFile file, HttpServletRequest servlet) {
-        requireParts(servlet, false);
-        return ResponseEntity.status(201).body(deliverables.upload(CurrentUser.id(principal), teamId, request, file));
+            @Valid @ModelAttribute UploadDeliverableRequest request, @RequestPart MultipartFile file, HttpServletRequest servletRequest) {
+        validateMultipartParts(servletRequest, false);
+        return ResponseEntity.status(201).body(deliverableService.upload(CurrentUser.id(principal), teamId, request, file));
     }
 
     @PatchMapping(value = "/deliverables/{deliverableId}", consumes = MediaType.APPLICATION_JSON_VALUE)
     public DeliverableResponse update(Principal principal, @Positive @PathVariable Long deliverableId,
             @Valid @RequestBody UpdateDeliverableRequest request) {
-        return deliverables.update(CurrentUser.id(principal), deliverableId, request, null);
+        return deliverableService.update(CurrentUser.id(principal), deliverableId, request, null);
     }
 
     @PatchMapping(value = "/deliverables/{deliverableId}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public DeliverableResponse replace(Principal principal, @Positive @PathVariable Long deliverableId,
-            @Valid @RequestPart UpdateDeliverableRequest metadata, @RequestPart MultipartFile file, HttpServletRequest servlet) {
-        requireParts(servlet, true);
-        return deliverables.update(CurrentUser.id(principal), deliverableId, metadata, file);
+    public DeliverableResponse replaceDeliverableFile(Principal principal, @Positive @PathVariable Long deliverableId,
+            @Valid @RequestPart UpdateDeliverableRequest metadata, @RequestPart MultipartFile file, HttpServletRequest servletRequest) {
+        validateMultipartParts(servletRequest, true);
+        return deliverableService.update(CurrentUser.id(principal), deliverableId, metadata, file);
     }
 
     @DeleteMapping("/deliverables/{deliverableId}")
     public ResponseEntity<Void> delete(Principal principal, @Positive @PathVariable Long deliverableId,
             @PositiveOrZero @RequestParam Long expectedVersion) {
-        deliverables.delete(CurrentUser.id(principal), deliverableId, expectedVersion);
+        deliverableService.delete(CurrentUser.id(principal), deliverableId, expectedVersion);
         return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/deliverables/{deliverableId}/file")
     public ResponseEntity<InputStreamResource> download(Principal principal, @Positive @PathVariable Long deliverableId) {
-        var file = deliverables.download(CurrentUser.id(principal), deliverableId);
+        var file = deliverableService.download(CurrentUser.id(principal), deliverableId);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType(file.contentType())).contentLength(file.sizeBytes())
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(file.filename(), StandardCharsets.UTF_8).build().toString())
                 .header("X-Content-Type-Options", "nosniff").header(HttpHeaders.CACHE_CONTROL, "private, no-store")
                 .body(new InputStreamResource(file.stream()));
     }
 
-    private void requireParts(HttpServletRequest request, boolean replacement) {
-        Set<String> allowed = replacement ? Set.of("metadata", "file") : Set.of("taskId", "title", "description", "category", "file");
+    private void validateMultipartParts(HttpServletRequest request, boolean isFileReplacement) {
+        Set<String> allowedPartNames = isFileReplacement ? Set.of("metadata", "file") : Set.of("taskId", "title", "description", "category", "file");
         try {
             var parts = request.getParts();
-            var multipart = WebUtils.getNativeRequest(request, MultipartHttpServletRequest.class);
-            if (multipart == null) throw DeliverableException.invalidRequest();
-            if (parts.stream().anyMatch(p -> !allowed.contains(p.getName()))
-                    || multipart.getFiles("file").size() != 1
-                    || multipart.getMultiFileMap().keySet().stream().anyMatch(p -> !allowed.contains(p))
-                    || (replacement && Math.max(parts.stream().filter(p -> p.getName().equals("metadata")).count(),
-                        multipart.getFiles("metadata").size()) != 1)
-                    || request.getParameterMap().keySet().stream().anyMatch(p -> !allowed.contains(p))) {
+            var multipartRequest = WebUtils.getNativeRequest(request, MultipartHttpServletRequest.class);
+            if (multipartRequest == null) throw DeliverableException.invalidRequest();
+            if (parts.stream().anyMatch(part -> !allowedPartNames.contains(part.getName()))
+                    || multipartRequest.getFiles("file").size() != 1
+                    || multipartRequest.getMultiFileMap().keySet().stream().anyMatch(partName -> !allowedPartNames.contains(partName))
+                    || (isFileReplacement && Math.max(parts.stream().filter(part -> part.getName().equals("metadata")).count(),
+                        multipartRequest.getFiles("metadata").size()) != 1)
+                    || request.getParameterMap().keySet().stream().anyMatch(partName -> !allowedPartNames.contains(partName))) {
                 throw DeliverableException.invalidRequest();
             }
         } catch (IOException | ServletException exception) { throw DeliverableException.invalidRequest(); }

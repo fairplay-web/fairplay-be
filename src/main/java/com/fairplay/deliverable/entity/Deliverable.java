@@ -65,7 +65,7 @@ public class Deliverable {
     }
 
     private void setFile(PreparedFile file) {
-        fileKey = file.key(); originalFilename = file.originalFilename(); contentType = file.contentType();
+        fileKey = file.fileKey(); originalFilename = file.originalFilename(); contentType = file.contentType();
         sizeBytes = file.sizeBytes(); sha256 = file.sha256();
     }
 }

@@ -34,7 +34,7 @@ class FileCleanupRestartTest {
                 "--logging.level.root=WARN", "--spring.main.banner-mode=off"};
         try {
             try(ConfigurableApplicationContext first = new SpringApplicationBuilder(FairplayApplication.class).run(args)) {
-                first.getBean(FileCleanupService.class).reserve(key);
+                first.getBean(FileCleanupService.class).reservePreparedFileCleanup(key);
                 first.getBean(LocalFileStore.class).write(key, "준비 파일".getBytes());
                 first.getBean(JdbcTemplate.class).update("UPDATE file_cleanup_jobs SET not_before=now()-interval '1 second'");
                 assertThat(Files.exists(root.resolve(key))).isTrue();

@@ -15,53 +15,53 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class FileCleanupService {
-    private final JdbcTemplate jdbc;
+    private final JdbcTemplate jdbcTemplate;
     private final Clock clock;
-    private final LocalFileStore files;
+    private final LocalFileStore localFileStore;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void reserve(String key) {
-        jdbc.update("INSERT INTO file_cleanup_jobs(file_key, not_before) VALUES (?, ?)",
-                key, OffsetDateTime.now(clock).plusHours(1));
+    public void reservePreparedFileCleanup(String fileKey) {
+        jdbcTemplate.update("INSERT INTO file_cleanup_jobs(file_key, not_before) VALUES (?, ?)",
+                fileKey, OffsetDateTime.now(clock).plusHours(1));
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    public void adopt(String key) {
-        List<String> reserved = jdbc.queryForList("SELECT file_key FROM file_cleanup_jobs WHERE file_key=? FOR UPDATE", String.class, key);
-        if (reserved.isEmpty() || !files.exists(key)) throw DeliverableException.storageFailure();
-        jdbc.update("DELETE FROM file_cleanup_jobs WHERE file_key=?", key);
+    public void claimPreparedFileForDeliverable(String fileKey) {
+        List<String> reservedFileKeys = jdbcTemplate.queryForList("SELECT file_key FROM file_cleanup_jobs WHERE file_key=? FOR UPDATE", String.class, fileKey);
+        if (reservedFileKeys.isEmpty() || !localFileStore.exists(fileKey)) throw DeliverableException.storageFailure();
+        jdbcTemplate.update("DELETE FROM file_cleanup_jobs WHERE file_key=?", fileKey);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    public void enqueue(String key) {
-        if (key == null) return;
-        jdbc.update("INSERT INTO file_cleanup_jobs(file_key,not_before) VALUES (?,?) ON CONFLICT(file_key) DO NOTHING",
-                key, OffsetDateTime.now(clock));
+    public void enqueueFileCleanup(String fileKey) {
+        if (fileKey == null) return;
+        jdbcTemplate.update("INSERT INTO file_cleanup_jobs(file_key,not_before) VALUES (?,?) ON CONFLICT(file_key) DO NOTHING",
+                fileKey, OffsetDateTime.now(clock));
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void discard(String key) {
-        jdbc.update("UPDATE file_cleanup_jobs SET not_before=? WHERE file_key=?", OffsetDateTime.now(clock), key);
+    public void schedulePreparedFileCleanupNow(String fileKey) {
+        jdbcTemplate.update("UPDATE file_cleanup_jobs SET not_before=? WHERE file_key=?", OffsetDateTime.now(clock), fileKey);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void drain() {
+    public void processDueFileCleanupJobs() {
         OffsetDateTime now = OffsetDateTime.now(clock);
-        List<String> due = jdbc.queryForList("""
+        List<String> dueFileKeys = jdbcTemplate.queryForList("""
                 SELECT file_key FROM file_cleanup_jobs WHERE not_before <= ?
                 ORDER BY not_before, file_key LIMIT 100 FOR UPDATE SKIP LOCKED
                 """, String.class, now);
-        for (String key : due) {
+        for (String fileKey : dueFileKeys) {
             // 정상 참조가 있는 원본은 정리하지 않는다.
-            if (Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM deliverables WHERE file_key=?)", Boolean.class, key))) {
-                jdbc.update("DELETE FROM file_cleanup_jobs WHERE file_key=?", key);
+            if (Boolean.TRUE.equals(jdbcTemplate.queryForObject("SELECT EXISTS(SELECT 1 FROM deliverables WHERE file_key=?)", Boolean.class, fileKey))) {
+                jdbcTemplate.update("DELETE FROM file_cleanup_jobs WHERE file_key=?", fileKey);
                 continue;
             }
             try {
-                files.delete(key);
-                jdbc.update("DELETE FROM file_cleanup_jobs WHERE file_key=?", key);
+                localFileStore.delete(fileKey);
+                jdbcTemplate.update("DELETE FROM file_cleanup_jobs WHERE file_key=?", fileKey);
             } catch (RuntimeException exception) {
-                jdbc.update("UPDATE file_cleanup_jobs SET attempts=attempts+1,not_before=? WHERE file_key=?", now.plusMinutes(1), key);
+                jdbcTemplate.update("UPDATE file_cleanup_jobs SET attempts=attempts+1,not_before=? WHERE file_key=?", now.plusMinutes(1), fileKey);
                 log.warn("산출물 파일 정리 실패; 다음 주기에 재시도합니다.");
             }
         }

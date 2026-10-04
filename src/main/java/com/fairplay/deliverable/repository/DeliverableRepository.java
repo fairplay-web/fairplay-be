@@ -12,19 +12,19 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface DeliverableRepository extends JpaRepository<Deliverable, Long> {
-    interface Location { Long getTeamId(); Long getTaskId(); DeliverableType getType(); }
+    interface DeliverableContext { Long getTeamId(); Long getTaskId(); DeliverableType getType(); }
     @Query("select d.teamId as teamId, d.taskId as taskId, d.type as type from Deliverable d where d.id = :id")
-    Optional<Location> location(@Param("id") Long id);
+    Optional<DeliverableContext> findContextById(@Param("id") Long id);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select d from Deliverable d where d.id = :id")
     Optional<Deliverable> findByIdForUpdate(@Param("id") Long id);
-    List<Deliverable> findByTeamIdOrderByCreatedAtDescIdDesc(Long teamId, Pageable page);
-    List<Deliverable> findByTeamIdAndTaskIdOrderByCreatedAtDescIdDesc(Long teamId, Long taskId, Pageable page);
+    List<Deliverable> findByTeamIdOrderByCreatedAtDescIdDesc(Long teamId, Pageable pageable);
+    List<Deliverable> findByTeamIdAndTaskIdOrderByCreatedAtDescIdDesc(Long teamId, Long taskId, Pageable pageable);
     List<Deliverable> findByTaskIdOrderByIdAsc(Long taskId);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select d from Deliverable d where d.taskId = :taskId order by d.id")
     List<Deliverable> findByTaskIdForUpdate(@Param("taskId") Long taskId);
     @Query("select coalesce(sum(d.sizeBytes),0) from Deliverable d where d.teamId = :teamId")
-    long originalBytes(@Param("teamId") Long teamId);
+    long sumOriginalFileBytesByTeamId(@Param("teamId") Long teamId);
     boolean existsByTaskIdAndType(Long taskId, DeliverableType type);
 }

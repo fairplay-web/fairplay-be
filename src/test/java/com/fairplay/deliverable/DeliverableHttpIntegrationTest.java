@@ -80,7 +80,7 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
         member.json("GET", "/api/deliverables/"+id+"/file", null, 404);
         leader.json("DELETE", "/api/tasks/"+task+"?expectedVersion=5", null, 204);
         assertThat(member.json("GET", "/api/teams/"+f.team+"/deliverables", null, 200)).isEmpty();
-        cleanup.drain();
+        cleanup.processDueFileCleanupJobs();
         try(var paths=Files.list(ROOT.resolve("originals"))) { assertThat(paths.toList()).isEmpty(); }
     }
 
@@ -108,7 +108,7 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
                 part("file", "a.txt", "text/plain", "a"),part("title", null, "text/plain", "혼합")), 400).get("code").asText()).isEqualTo("INVALID_REQUEST");
         f.member.raw("DELETE", "/api/deliverables/"+id+"?expectedVersion=0", null, null, false, 403);
         f.member.raw("POST", path, "multipart/form-data", "broken".getBytes(), true, 400);
-        f.member.json("DELETE", "/api/deliverables/"+id+"?expectedVersion=0", null, 204); cleanup.drain();
+        f.member.json("DELETE", "/api/deliverables/"+id+"?expectedVersion=0", null, 204); cleanup.processDueFileCleanupJobs();
     }
 
     @BeforeEach void clearStoredFiles() throws Exception {
