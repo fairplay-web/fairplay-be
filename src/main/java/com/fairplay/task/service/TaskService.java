@@ -1,6 +1,7 @@
 package com.fairplay.task.service;
 
 import com.fairplay.activity.service.ActivityLogService;
+import com.fairplay.approval.repository.TaskApprovalRepository;
 import com.fairplay.deliverable.repository.DeliverableRepository;
 import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.auth.security.MembershipAccess;
@@ -8,6 +9,8 @@ import com.fairplay.common.api.ApiException;
 import com.fairplay.task.dto.request.CreateTaskRequest;
 import com.fairplay.task.dto.request.TaskAssigneeRequest;
 import com.fairplay.task.dto.request.UpdateTaskRequest;
+import com.fairplay.task.dto.request.UpdateTaskContributionRequest;
+import com.fairplay.task.dto.response.TaskContributionResponse;
 import com.fairplay.task.dto.response.CompletionBlockReason;
 import com.fairplay.task.dto.response.CompletionReviewerResponse;
 import com.fairplay.task.dto.response.TaskAssigneeResponse;
@@ -28,6 +31,7 @@ import com.fairplay.team.repository.TeamRepository;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -55,6 +59,7 @@ public class TaskService {
     private final Clock clock;
     private final DeliverableRepository deliverables;
     private final DeliverableService deliverableService;
+    private final TaskApprovalRepository approvals;
 
     @Transactional(readOnly = true)
     public List<TaskResponse> getTasks(UUID userId, Long teamId) {
@@ -73,9 +78,36 @@ public class TaskService {
     public TaskDetailResponse getTask(UUID userId, Long taskId) {
         Task task = getExistingTask(taskId);
         access.requireApprovedTeamMember(task.getTeamId(), userId);
-        return new TaskDetailResponse(response(task, taskAssignments(taskId), userId, teamContext(task.getTeamId())),
+        List<TaskAssignment> current = taskAssignments(taskId);
+        return new TaskDetailResponse(response(task, current, userId, teamContext(task.getTeamId())),
                 deliverables.findByTaskIdOrderByIdAsc(taskId).stream().map(d -> new TaskDetailResponse.DeliverableSummary(
-                        d.getId(), d.getTitle(), d.getCategory().name(), d.getType().name(), d.getVersion())).toList(), null);
+                        d.getId(), d.getTitle(), d.getCategory().name(), d.getType().name(), d.getVersion())).toList(),
+                approvals.findFirstByTaskIdOrderByRequestedAtDescIdDesc(taskId)
+                        .map(approval -> approval.getStatus().name()).orElse(null),
+                current.stream().sorted(Comparator.comparing(assignment -> assignment.getUserId().toString()))
+                        .map(assignment -> new TaskDetailResponse.TaskContribution(assignment.getUserId(),
+                                assignment.getContributionDescription(), assignment.getContributionUpdatedAt())).toList());
+    }
+
+    public TaskContributionResponse updateContribution(UUID userId, Long taskId, UpdateTaskContributionRequest request) {
+        LockedTask locked = lockTask(taskId);
+        Task task = locked.task();
+        access.requireApprovedTeamMember(task.getTeamId(), userId);
+        TaskAssignment assignment = taskAssignments(taskId).stream()
+                .filter(current -> current.getUserId().equals(userId)).findFirst().orElseThrow(ApiException::forbidden);
+        requireVersion(task, request.getExpectedVersion());
+        requireMutable(task);
+        if (locked.context().approved().size() < 2) throw TaskException.insufficientTeamMembers();
+        if (!request.isValidDescription()) throw ApiException.invalidRequest();
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        boolean hasActualChange = assignment.reviseContribution(request.getContributionDescription(), now);
+        if (tasks.updateContributionVersion(taskId, now, hasActualChange ? now : task.getLastActivityAt(),
+                request.getExpectedVersion()) != 1) throw TaskException.versionConflict();
+        Task updated = getExistingTask(taskId);
+        activityLogs.record(userId, "TASK_CONTRIBUTION_UPDATED", "TASK", taskId, Map.of(),
+                Map.of("taskId", taskId, "userId", userId, "changedField", "contributionDescription"), now);
+        return new TaskContributionResponse(taskId, userId, assignment.getContributionDescription(),
+                assignment.getContributionUpdatedAt(), updated.getVersion());
     }
 
     public TaskResponse createTask(UUID userId, Long teamId, CreateTaskRequest request) {
@@ -168,7 +200,7 @@ public class TaskService {
         requireTeamEditor(locked.context().team(), userId);
         requireVersion(task, expectedVersion);
         requireMutable(task);
-        // 완료 요청 이력 차단은 해당 도메인 구현 시 연결한다.
+        if (approvals.existsByTaskId(taskId)) throw TaskException.historyExists();
         deliverableService.deleteForTask(task);
         tasks.delete(task);
         tasks.flush();
@@ -193,6 +225,10 @@ public class TaskService {
         else if (task.getStatus() != TaskStatus.IN_PROGRESS) reason = CompletionBlockReason.INVALID_TASK_STATE;
         else if (!eligible(task.getCompletionReviewerId(), context, assigned)) reason = CompletionBlockReason.REVIEWER_UNAVAILABLE;
         else if (userId.equals(task.getCompletionReviewerId())) reason = CompletionBlockReason.REVIEWER_IS_REQUESTER;
+        else if (context.approved().size() < 2) reason = CompletionBlockReason.INSUFFICIENT_TEAM_MEMBERS;
+        else if (current.size() >= 2 && current.stream().anyMatch(assignment -> assignment.getContributionDescription() == null)) {
+            reason = CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED;
+        }
         return TaskResponse.from(task, current.stream().map(TaskAssigneeResponse::from).toList(), reason);
     }
 
@@ -246,9 +282,17 @@ public class TaskService {
     }
 
     private List<TaskAssignment> replaceAssignments(Long taskId, List<TaskAssigneeRequest> requested) {
-        assignments.deleteByTaskId(taskId);
+        List<TaskAssignment> previous = taskAssignments(taskId);
+        Map<UUID, TaskAssignment> byUser = previous.stream().collect(Collectors.toMap(TaskAssignment::getUserId, assignment -> assignment));
+        Set<UUID> retainedIds = requested.stream().map(TaskAssigneeRequest::userId).collect(Collectors.toSet());
+        assignments.deleteAll(previous.stream().filter(assignment -> !retainedIds.contains(assignment.getUserId())).toList());
         assignments.flush();
-        return saveAssignments(taskId, requested);
+        return assignments.saveAll(requested.stream().map(assignee -> {
+            TaskAssignment assignment = byUser.get(assignee.userId());
+            if (assignment == null) return new TaskAssignment(taskId, assignee.userId(), assignee.allocationPercent());
+            assignment.changeAllocation(assignee.allocationPercent());
+            return assignment;
+        }).toList());
     }
 
     private List<TaskAssignment> saveAssignments(Long taskId, Collection<TaskAssigneeRequest> requested) {

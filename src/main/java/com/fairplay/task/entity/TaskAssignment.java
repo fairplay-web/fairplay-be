@@ -7,6 +7,8 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.util.UUID;
+import java.time.OffsetDateTime;
+import java.util.Objects;
 import lombok.Getter;
 
 @Getter
@@ -27,6 +29,11 @@ public class TaskAssignment {
     @Column(name = "allocation_percent", nullable = false)
     private int allocationPercent;
 
+    @Column(length = 1000)
+    private String contributionDescription;
+
+    private OffsetDateTime contributionUpdatedAt;
+
     protected TaskAssignment() {
     }
 
@@ -34,5 +41,16 @@ public class TaskAssignment {
         this.taskId = taskId;
         this.userId = userId;
         this.allocationPercent = allocationPercent;
+    }
+
+    public void changeAllocation(int allocationPercent) {
+        this.allocationPercent = allocationPercent;
+    }
+
+    public boolean reviseContribution(String description, OffsetDateTime now) {
+        if (Objects.equals(contributionDescription, description)) return false;
+        this.contributionDescription = description;
+        this.contributionUpdatedAt = description == null ? null : now;
+        return true;
     }
 }
