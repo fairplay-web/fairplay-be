@@ -31,6 +31,9 @@ public class Team {
     @Column(name = "deputy_id")
     private UUID deputyId;
 
+    @Column(name = "membership_version", nullable = false)
+    private Long membershipVersion;
+
     @Column(nullable = false)
     private OffsetDateTime createdAt;
 
@@ -41,10 +44,22 @@ public class Team {
         this.spaceId = spaceId;
         this.name = name;
         this.leaderId = leaderId;
+        this.membershipVersion = 0L;
         this.createdAt = now;
     }
 
     public void assignDeputy(UUID deputyId) {
         this.deputyId = deputyId;
     }
+
+    public void transferLeadership(UUID nextLeaderId) {
+        this.leaderId = nextLeaderId;
+        if (nextLeaderId.equals(deputyId)) deputyId = null;
+    }
+
+    public void clearDeputyIf(UUID userId) {
+        if (userId.equals(deputyId)) deputyId = null;
+    }
+
+    public void incrementMembershipVersion() { membershipVersion++; }
 }
