@@ -35,4 +35,32 @@ public class TeamException extends ApiException {
     public static TeamException invalidDeputy() {
         return new TeamException(HttpStatus.BAD_REQUEST, "INVALID_DEPUTY", "리더를 제외한 승인된 같은 팀원만 부리더로 지정할 수 있습니다.");
     }
+
+    public static TeamException deletionRequestNotFound() {
+        return new TeamException(HttpStatus.NOT_FOUND, "TEAM_DELETION_REQUEST_NOT_FOUND", "팀 삭제 요청을 찾을 수 없습니다.");
+    }
+
+    public static TeamException deletionRequestInvalidated() {
+        return new TeamException(HttpStatus.CONFLICT, "TEAM_DELETION_REQUEST_INVALIDATED", "팀 구성 또는 삭제 범위가 변경되어 새 삭제 요청이 필요합니다.");
+    }
+
+    public static TeamException deletionConsentIncomplete() {
+        return new TeamException(HttpStatus.CONFLICT, "TEAM_DELETION_CONSENT_INCOMPLETE", "현재 승인 팀원 전원의 동의가 필요합니다.");
+    }
+
+    public static TeamException deletionVersionConflict() {
+        return new TeamException(HttpStatus.CONFLICT, "VERSION_CONFLICT", "최신 삭제 요청을 조회한 후 다시 시도해주세요.");
+    }
+
+    public static TeamException invalidNextLeader() {
+        return new TeamException(HttpStatus.BAD_REQUEST, "INVALID_NEXT_LEADER", "리더 탈퇴 시 같은 팀의 승인된 다른 팀원을 지정해야 합니다.");
+    }
+
+    public static TeamException lastMemberMustDeleteTeam() {
+        return new TeamException(HttpStatus.CONFLICT, "LAST_MEMBER_MUST_DELETE_TEAM", "마지막 팀원은 팀 삭제 절차를 사용해야 합니다.");
+    }
+
+    public static TeamException leaveHasDependencies() {
+        return new TeamException(HttpStatus.CONFLICT, "TEAM_LEAVE_HAS_DEPENDENCIES", "담당 작업, 승인 또는 미연결 산출물을 먼저 정리해야 합니다.");
+    }
 }

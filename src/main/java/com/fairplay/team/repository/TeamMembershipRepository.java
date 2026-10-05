@@ -25,6 +25,8 @@ public interface TeamMembershipRepository extends JpaRepository<TeamMembership, 
 
     List<TeamMembership> findByTeamIdAndStatusOrderByRequestedAtDescIdDesc(Long teamId, TeamMembershipStatus status);
 
+    void deleteByTeamIdAndUserId(Long teamId, UUID userId);
+
     @Query("select m.spaceId from TeamMembership m where m.id = :id")
     Optional<Long> findSpaceIdById(@Param("id") Long id);
 
