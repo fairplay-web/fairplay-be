@@ -6,7 +6,11 @@ import org.springframework.http.HttpStatus;
 public class TaskException extends ApiException {
     public static TaskException insufficientTeamMembers() {
         return new TaskException(HttpStatus.CONFLICT, "INSUFFICIENT_TEAM_MEMBERS",
-                "승인된 팀원이 2명 이상이어야 작업을 생성할 수 있습니다.");
+                "승인된 팀원이 2명 이상이어야 작업을 진행할 수 있습니다.");
+    }
+
+    public static TaskException historyExists() {
+        return new TaskException(HttpStatus.CONFLICT, "TASK_HISTORY_EXISTS", "완료 요청 이력이 있는 작업은 개별 삭제할 수 없습니다.");
     }
 
     public static TaskException versionConflict() {

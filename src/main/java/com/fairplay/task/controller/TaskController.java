@@ -4,6 +4,8 @@ import com.fairplay.auth.security.CurrentUser;
 import com.fairplay.task.dto.request.AssignCompletionReviewerRequest;
 import com.fairplay.task.dto.request.CreateTaskRequest;
 import com.fairplay.task.dto.request.UpdateTaskRequest;
+import com.fairplay.task.dto.request.UpdateTaskContributionRequest;
+import com.fairplay.task.dto.response.TaskContributionResponse;
 import com.fairplay.task.dto.response.CompletionReviewerResponse;
 import com.fairplay.task.dto.response.TaskDetailResponse;
 import com.fairplay.task.dto.response.TaskResponse;
@@ -31,6 +33,12 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class TaskController {
     private final TaskService taskService;
+
+    @PatchMapping("/tasks/{taskId}/contribution")
+    public TaskContributionResponse updateContribution(Principal principal, @Positive @PathVariable Long taskId,
+                                                       @Valid @RequestBody UpdateTaskContributionRequest request) {
+        return taskService.updateContribution(CurrentUser.id(principal), taskId, request);
+    }
 
     @GetMapping("/teams/{teamId}/tasks")
     public ResponseEntity<List<TaskResponse>> getTasks(Principal principal, @Positive @PathVariable Long teamId) {

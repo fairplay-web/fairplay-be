@@ -153,7 +153,8 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
                 TaskStatus.IN_PROGRESS, List.of(new TaskAssigneeRequest(f.member(), 50),
                 new TaskAssigneeRequest(f.reviewer(), 50)), f.leader()));
         assertThat(changed.completionReviewerId()).isEqualTo(f.leader());
-        assertThat(changed.canRequestCompletion()).isTrue();
+        assertThat(changed.canRequestCompletion()).isFalse();
+        assertThat(changed.completionBlockReason()).isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
         assertThat(changed.version()).isEqualTo(2);
         assertThat(taskLogCount(task.id())).isEqualTo(2);
     }
@@ -383,10 +384,11 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         assertThat(tasks.getTask(f.member(), task.id()).task().canRequestCompletion()).isTrue();
         TaskResponse leadersTask = create(f, f.leader(), f.member());
         tasks.updateTask(f.member(), leadersTask.id(), statusChange(0));
-        assertThat(tasks.getTask(f.member(), leadersTask.id()).task().canRequestCompletion()).isTrue();
+        assertThat(tasks.getTask(f.member(), leadersTask.id()).task().completionBlockReason())
+                .isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
         teams.assignDeputy(f.leader(), f.team().getId(), f.member());
         TaskResponse retained = tasks.getTask(f.member(), leadersTask.id()).task();
-        assertThat(retained.canRequestCompletion()).isTrue();
+        assertThat(retained.completionBlockReason()).isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
         assertThat(retained.completionReviewerId()).isEqualTo(f.deputy());
     }
 
@@ -432,7 +434,8 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
                 new UpdateTaskRequest(2L, "변경", null, null, null, null, null, null)))
                 .isInstanceOf(ApiException.class).extracting("code").isEqualTo("INVALID_REVIEWER");
         tasks.assignCompletionReviewer(f.reviewer(), task.id(), f.leader(), 2L);
-        assertThat(tasks.getTask(f.reviewer(), task.id()).task().canRequestCompletion()).isTrue();
+        assertThat(tasks.getTask(f.reviewer(), task.id()).task().completionBlockReason())
+                .isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
     }
 
     @Test
@@ -447,7 +450,8 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         assertThat(changedTeam.completionReviewerId()).isEqualTo(f.leader());
         assertThat(changedTeam.completionBlockReason()).isEqualTo(CompletionBlockReason.REVIEWER_UNAVAILABLE);
         tasks.assignCompletionReviewer(f.member(), task.id(), f.pending(), 1L);
-        assertThat(tasks.getTask(f.member(), task.id()).task().canRequestCompletion()).isTrue();
+        assertThat(tasks.getTask(f.member(), task.id()).task().completionBlockReason())
+                .isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
     }
 
     @Test
@@ -508,7 +512,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.taskId").value(task.id())).andExpect(jsonPath("$.version").value(2))
                 .andExpect(jsonPath("$.reviewerId").value(f.reviewer().toString()));
         TaskResponse active = tasks.updateTask(f.leader(), task.id(), statusChange(2));
-        assertThat(active.canRequestCompletion()).isTrue();
+        assertThat(active.completionBlockReason()).isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
         assertThat(active.completionReviewerId()).isEqualTo(f.reviewer());
         assertThat(taskLogCount(task.id())).isEqualTo(3);
     }
@@ -530,7 +534,8 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.code").value("INVALID_REVIEWER"));
         reviewer(f.member(), allAssigned.id(), f.deputy(), 0).andExpect(status().isOk());
         tasks.updateTask(f.member(), allAssigned.id(), statusChange(1));
-        assertThat(tasks.getTask(f.member(), allAssigned.id()).task().canRequestCompletion()).isTrue();
+        assertThat(tasks.getTask(f.member(), allAssigned.id()).task().completionBlockReason())
+                .isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
         assertThat(tasks.getTask(f.deputy(), allAssigned.id()).task().completionBlockReason())
                 .isEqualTo(CompletionBlockReason.REVIEWER_IS_REQUESTER);
         assertThat(taskLogCount(leadersTask.id())).isZero();

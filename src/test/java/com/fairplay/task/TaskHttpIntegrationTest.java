@@ -115,7 +115,8 @@ class TaskHttpIntegrationTest extends PostgresIntegrationTest {
                 .get("code").asText()).isEqualTo("INVALID_REVIEWER");
         JsonNode fullActive = member.request("PATCH", "/api/tasks/" + full.get("id").asText(),
                 "{\"expectedVersion\":0,\"status\":\"IN_PROGRESS\"}", 200);
-        assertThat(fullActive.get("canRequestCompletion").asBoolean()).isTrue();
+        assertThat(fullActive.get("canRequestCompletion").asBoolean()).isFalse();
+        assertThat(fullActive.get("completionBlockReason").asText()).isEqualTo("CONTRIBUTION_DESCRIPTION_REQUIRED");
         JsonNode ownReview = leader.request("GET", "/api/tasks/" + full.get("id").asText(), null, 200).get("task");
         assertThat(ownReview.get("canRequestCompletion").asBoolean()).isFalse();
         assertThat(ownReview.get("completionBlockReason").asText()).isEqualTo("REVIEWER_IS_REQUESTER");

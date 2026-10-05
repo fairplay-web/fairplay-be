@@ -13,6 +13,22 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface TaskRepository extends JpaRepository<Task, Long> {
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = """
+            UPDATE tasks SET version = version + 1, updated_at = :now, last_activity_at = :activity
+            WHERE id = :taskId AND version = :expectedVersion
+            """, nativeQuery = true)
+    int updateContributionVersion(@Param("taskId") Long taskId, @Param("now") OffsetDateTime now,
+                                  @Param("activity") OffsetDateTime activity, @Param("expectedVersion") Long expectedVersion);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = """
+            UPDATE tasks SET status = :status, version = version + 1, updated_at = :now, last_activity_at = :now
+            WHERE id = :taskId AND version = :expectedVersion
+            """, nativeQuery = true)
+    int transitionApprovalStatus(@Param("taskId") Long taskId, @Param("status") String status,
+                                 @Param("now") OffsetDateTime now, @Param("expectedVersion") Long expectedVersion);
+
     @Modifying(flushAutomatically = true)
     @Query(value = "UPDATE tasks SET version=version+1, updated_at=:updatedAt, last_activity_at=:lastActivityAt WHERE id=:taskId", nativeQuery = true)
     int updateTaskVersionAndActivityForDeliverableChange(@Param("taskId") Long taskId,
