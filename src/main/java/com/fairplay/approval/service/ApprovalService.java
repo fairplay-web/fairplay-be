@@ -25,6 +25,7 @@ import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.exception.TeamException;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.repository.TeamRepository;
+import com.fairplay.team.service.TeamLifecycleGuard;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -49,13 +50,16 @@ public class ApprovalService {
     private final ActivityLogService activityLogs;
     private final AiEvaluationOutboxService outbox;
     private final Clock clock;
+    private final TeamLifecycleGuard lifecycleGuard;
 
     public CompletionRequestResponse requestCompletion(UUID requesterId, Long taskId, Long expectedVersion) {
+        lifecycleGuard.workForTask(taskId);
         Task task = tasks.findByIdForUpdate(taskId).orElseThrow(TaskException::notFound);
         access.requireApprovedTeamMember(task.getTeamId(), requesterId);
         List<TaskAssignment> current = assignments.findByTaskIdOrderByIdAsc(taskId);
         Set<UUID> assigned = current.stream().map(TaskAssignment::getUserId).collect(Collectors.toSet());
         if (!assigned.contains(requesterId)) throw ApiException.forbidden();
+        lifecycleGuard.requireWorkUnlocked(task.getTeamId());
         if (!task.getVersion().equals(expectedVersion)) throw TaskException.versionConflict();
         if (task.getStatus() != TaskStatus.IN_PROGRESS
                 || approvals.existsByTaskIdAndStatus(taskId, ApprovalStatus.PENDING)) {
@@ -109,6 +113,7 @@ public class ApprovalService {
     private TaskApproval decide(UUID reviewerId, Long approvalId, ApprovalStatus decision, String reason) {
         // 작업을 먼저 잠근 뒤 승인 행을 읽어 같은 작업의 수정/요청/결정을 직렬화한다.
         Long taskId = approvals.findTaskIdById(approvalId).orElseThrow(ApprovalException::notFound);
+        lifecycleGuard.workForTask(taskId, ApprovalException::notFound);
         Task task = tasks.findByIdForUpdate(taskId).orElseThrow(ApprovalException::notFound);
         TaskApproval approval = approvals.findById(approvalId).orElseThrow(ApprovalException::notFound);
         access.requireApprovedTeamMember(task.getTeamId(), reviewerId);
@@ -117,6 +122,7 @@ public class ApprovalService {
         }
         if (approval.getStatus() == decision) return approval;
         if (approval.getStatus() != ApprovalStatus.PENDING) throw ApprovalException.alreadyDecided();
+        lifecycleGuard.requireWorkUnlocked(task.getTeamId());
         if (approval.getReviewerSelectionType() == ReviewerSelectionType.NON_ASSIGNEE
                 && assignments.findByTaskIdOrderByIdAsc(taskId).stream()
                     .anyMatch(assignment -> reviewerId.equals(assignment.getUserId()))) throw ApiException.forbidden();

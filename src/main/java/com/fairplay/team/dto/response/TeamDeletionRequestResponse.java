@@ -8,4 +8,5 @@ import java.util.UUID;
 public record TeamDeletionRequestResponse(Long id, Long teamId, TeamDeletionRequestStatus status, Long version,
                                           UUID requestedBy, OffsetDateTime requestedAt, int requiredCount,
                                           int agreedCount, boolean myConsented, boolean canDelete, int taskCount,
-                                          int deliverableCount, List<TeamDeletionConsentSummaryResponse> members) { }
+                                          int deliverableCount, List<TeamDeletionConsentSummaryResponse> members,
+                                          boolean workFrozen) { }

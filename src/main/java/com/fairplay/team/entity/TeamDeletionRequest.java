@@ -36,6 +36,9 @@ public class TeamDeletionRequest {
     @Column(nullable = false)
     private boolean invalidated;
 
+    @Column(nullable = false)
+    private boolean cancelled;
+
     protected TeamDeletionRequest() { }
 
     public TeamDeletionRequest(Long teamId, UUID requestedBy, OffsetDateTime requestedAt,
@@ -52,4 +55,5 @@ public class TeamDeletionRequest {
     }
 
     public void incrementVersion() { version++; }
+    public void cancel() { cancelled = true; }
 }

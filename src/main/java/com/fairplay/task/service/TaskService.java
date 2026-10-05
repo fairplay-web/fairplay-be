@@ -28,6 +28,7 @@ import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.exception.TeamException;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.repository.TeamRepository;
+import com.fairplay.team.service.TeamLifecycleGuard;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.Collection;
@@ -60,6 +61,7 @@ public class TaskService {
     private final DeliverableRepository deliverables;
     private final DeliverableService deliverableService;
     private final TaskApprovalRepository approvals;
+    private final TeamLifecycleGuard lifecycleGuard;
 
     @Transactional(readOnly = true)
     public List<TaskResponse> getTasks(UUID userId, Long teamId) {
@@ -97,6 +99,7 @@ public class TaskService {
                 .filter(current -> current.getUserId().equals(userId)).findFirst().orElseThrow(ApiException::forbidden);
         requireVersion(task, request.getExpectedVersion());
         requireMutable(task);
+        lifecycleGuard.requireWorkUnlocked(task.getTeamId());
         if (locked.context().approved().size() < 2) throw TaskException.insufficientTeamMembers();
         if (!request.isValidDescription()) throw ApiException.invalidRequest();
         OffsetDateTime now = OffsetDateTime.now(clock);
@@ -111,8 +114,10 @@ public class TaskService {
     }
 
     public TaskResponse createTask(UUID userId, Long teamId, CreateTaskRequest request) {
+        lifecycleGuard.work(teamId);
         TeamContext context = teamContext(teamId);
         access.requireApprovedTeamMember(teamId, userId);
+        lifecycleGuard.requireWorkUnlocked(teamId);
         if (context.approved().size() < 2) throw TaskException.insufficientTeamMembers();
         validateWeight(request.weight());
         validateAssignees(context, request.assignees());
@@ -136,6 +141,7 @@ public class TaskService {
         requireVersion(task, request.getExpectedVersion());
         requireMutable(task);
         if (request.hasNoChanges()) throw TaskException.noChanges();
+        lifecycleGuard.requireWorkUnlocked(task.getTeamId());
         if (context.approved().size() < 2) throw TaskException.insufficientTeamMembers();
         if (request.getWeight() != null) validateWeight(request.getWeight());
         if (request.getStatus() != null && request.getStatus() != TaskStatus.TODO && request.getStatus() != TaskStatus.IN_PROGRESS) {
@@ -182,6 +188,7 @@ public class TaskService {
         requireVersion(task, expectedVersion);
         requireMutable(task);
         Set<UUID> assigned = assigneeIds(current);
+        lifecycleGuard.requireWorkUnlocked(task.getTeamId());
         if (context.approved().size() < 2) throw TaskException.insufficientTeamMembers();
         if (!eligible(reviewerId, context, assigned)) throw TaskException.invalidReviewer();
         Map<String, Object> before = snapshot(task, current);
@@ -202,6 +209,7 @@ public class TaskService {
         requireTeamEditor(locked.context().team(), userId);
         requireVersion(task, expectedVersion);
         requireMutable(task);
+        lifecycleGuard.requireWorkUnlocked(task.getTeamId());
         if (approvals.existsByTaskId(taskId)) throw TaskException.historyExists();
         deliverableService.deleteForTask(task);
         tasks.delete(task);
@@ -209,6 +217,7 @@ public class TaskService {
     }
 
     private LockedTask lockTask(Long taskId) {
+        lifecycleGuard.workForTask(taskId);
         Task task = tasks.findByIdForUpdate(taskId).orElseThrow(TaskException::notFound);
         return new LockedTask(task, teamContext(task.getTeamId()));
     }

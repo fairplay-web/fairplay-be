@@ -48,6 +48,14 @@ public class TeamException extends ApiException {
         return new TeamException(HttpStatus.CONFLICT, "TEAM_DELETION_CONSENT_INCOMPLETE", "현재 승인 팀원 전원의 동의가 필요합니다.");
     }
 
+    public static TeamException deletionRequestCancelled() {
+        return new TeamException(HttpStatus.CONFLICT, "TEAM_DELETION_REQUEST_CANCELLED", "팀원의 반대로 취소된 삭제 요청입니다. 새 삭제 요청이 필요합니다.");
+    }
+
+    public static TeamException workFrozenForDeletion() {
+        return new TeamException(HttpStatus.CONFLICT, "TEAM_DELETION_IN_PROGRESS", "팀 삭제 동의 진행 중에는 작업을 변경할 수 없습니다.");
+    }
+
     public static TeamException deletionVersionConflict() {
         return new TeamException(HttpStatus.CONFLICT, "VERSION_CONFLICT", "최신 삭제 요청을 조회한 후 다시 시도해주세요.");
     }

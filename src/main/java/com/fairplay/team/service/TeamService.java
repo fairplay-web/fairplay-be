@@ -23,6 +23,7 @@ import com.fairplay.team.dto.response.TeamDetailResponse;
 import com.fairplay.team.dto.response.TeamMemberResponse;
 import com.fairplay.team.entity.Team;
 import com.fairplay.team.entity.TeamDeletionConsent;
+import com.fairplay.team.entity.TeamDeletionConsentDecision;
 import com.fairplay.team.entity.TeamDeletionRequest;
 import com.fairplay.team.entity.TeamDeletionRequestStatus;
 import com.fairplay.team.entity.TeamMembership;
@@ -242,11 +243,21 @@ public class TeamService {
         TeamDeletionRequest request = deletionRequests.findByIdForUpdate(requestId)
                 .orElseThrow(TeamException::deletionRequestNotFound);
         access.requireApprovedTeamMember(team.getId(), userId);
-        requireMembershipUnlocked(space);
-        if (!isCurrent(request, team)) throw TeamException.deletionRequestInvalidated();
+        if (agree) requireMembershipUnlocked(space);
+        if (!request.isCancelled() && !isCurrent(request, team)) throw TeamException.deletionRequestInvalidated();
         TeamDeletionConsent consent = deletionConsents.findByRequestIdAndUserId(requestId, userId)
                 .orElseThrow(ApiException::forbidden);
-        if (consent.setAgreed(agree, OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS))) request.incrementVersion();
+        if (request.isCancelled()) {
+            if (!agree && consent.getDecision() == TeamDeletionConsentDecision.REJECTED) {
+                return deletionResponse(request, team, userId);
+            }
+            throw TeamException.deletionRequestCancelled();
+        }
+        if (consent.setAgreed(agree, OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS))) {
+            request.incrementVersion();
+            if (!agree) request.cancel();
+            deletionRequests.flush();
+        }
         return deletionResponse(request, team, userId);
     }
 
@@ -259,6 +270,7 @@ public class TeamService {
         TeamDeletionRequest request = deletionRequests.findByTeamId(teamId)
                 .orElseThrow(TeamException::deletionRequestNotFound);
         if (!request.getId().equals(requestId)) throw TeamException.deletionRequestInvalidated();
+        if (request.isCancelled()) throw TeamException.deletionRequestCancelled();
         if (!request.getVersion().equals(expectedVersion)) throw TeamException.deletionVersionConflict();
         if (!isCurrent(request, team)) throw TeamException.deletionRequestInvalidated();
         List<TeamMembership> approved = approvedMemberships(teamId);
@@ -330,10 +342,11 @@ public class TeamService {
         List<TeamDeletionConsentSummaryResponse> members = new ArrayList<>(consents.stream()
                 .sorted(Comparator.comparing(consent -> consent.getUserId().toString()))
                 .map(consent -> new TeamDeletionConsentSummaryResponse(consent.getUserId(), names.get(consent.getUserId()),
-                        consent.isAgreed(), consent.getConsentedAt())).toList());
+                        consent.isAgreed(), consent.getConsentedAt(), consent.getDecision())).toList());
         boolean current = isCurrent(request, team);
         int agreedCount = (int) consents.stream().filter(TeamDeletionConsent::isAgreed).count();
-        TeamDeletionRequestStatus status = !current ? TeamDeletionRequestStatus.INVALIDATED
+        TeamDeletionRequestStatus status = request.isCancelled() ? TeamDeletionRequestStatus.CANCELLED
+                : !current ? TeamDeletionRequestStatus.INVALIDATED
                 : agreedCount == consents.size() ? TeamDeletionRequestStatus.READY : TeamDeletionRequestStatus.PENDING;
         boolean canDelete = status == TeamDeletionRequestStatus.READY && team.getLeaderId().equals(callerId)
                 && getSpace(team.getSpaceId()).getMembershipLockedAt() == null;
@@ -341,11 +354,11 @@ public class TeamService {
         return new TeamDeletionRequestResponse(request.getId(), request.getTeamId(), status, request.getVersion(),
                 request.getRequestedBy(), request.getRequestedAt(), consents.size(), agreedCount,
                 callerConsent != null && callerConsent.isAgreed(), canDelete, request.getTaskCount(),
-                request.getDeliverableCount(), members);
+                request.getDeliverableCount(), members, current);
     }
 
     private boolean isCurrent(TeamDeletionRequest request, Team team) {
-        if (request.isInvalidated()) return false;
+        if (request.isCancelled() || request.isInvalidated()) return false;
         if (!request.getTargetMembershipVersion().equals(team.getMembershipVersion())) return false;
         return request.getScopeHash().equals(scope(team, approvedMemberships(team.getId())).hash());
     }

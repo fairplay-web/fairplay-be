@@ -19,6 +19,7 @@ public class TeamDeletionConsent {
     @Id @Column(name = "request_id") private Long requestId;
     @Id @Column(name = "user_id") private UUID userId;
     @Column(nullable = false) private boolean agreed;
+    @Column(nullable = false) private boolean responded;
     private OffsetDateTime consentedAt;
 
     protected TeamDeletionConsent() { }
@@ -27,14 +28,21 @@ public class TeamDeletionConsent {
         this.requestId = requestId;
         this.userId = userId;
         this.agreed = agreed;
+        this.responded = agreed;
         this.consentedAt = agreed ? now : null;
     }
 
     public boolean setAgreed(boolean agreed, OffsetDateTime now) {
-        if (this.agreed == agreed) return false;
+        if (responded && this.agreed == agreed) return false;
+        this.responded = true;
         this.agreed = agreed;
         this.consentedAt = agreed ? now : null;
         return true;
+    }
+
+    public TeamDeletionConsentDecision getDecision() {
+        return !responded ? TeamDeletionConsentDecision.UNANSWERED
+                : agreed ? TeamDeletionConsentDecision.AGREED : TeamDeletionConsentDecision.REJECTED;
     }
 
     public static class Key implements Serializable {
