@@ -136,6 +136,7 @@ public class TaskService {
         requireVersion(task, request.getExpectedVersion());
         requireMutable(task);
         if (request.hasNoChanges()) throw TaskException.noChanges();
+        if (context.approved().size() < 2) throw TaskException.insufficientTeamMembers();
         if (request.getWeight() != null) validateWeight(request.getWeight());
         if (request.getStatus() != null && request.getStatus() != TaskStatus.TODO && request.getStatus() != TaskStatus.IN_PROGRESS) {
             throw TaskException.invalidStatus();
@@ -181,6 +182,7 @@ public class TaskService {
         requireVersion(task, expectedVersion);
         requireMutable(task);
         Set<UUID> assigned = assigneeIds(current);
+        if (context.approved().size() < 2) throw TaskException.insufficientTeamMembers();
         if (!eligible(reviewerId, context, assigned)) throw TaskException.invalidReviewer();
         Map<String, Object> before = snapshot(task, current);
         OffsetDateTime now = OffsetDateTime.now(clock);

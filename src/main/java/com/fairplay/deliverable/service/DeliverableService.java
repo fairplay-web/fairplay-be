@@ -22,8 +22,10 @@ import com.fairplay.task.exception.TaskException;
 import com.fairplay.task.repository.TaskAssignmentRepository;
 import com.fairplay.task.repository.TaskRepository;
 import com.fairplay.team.entity.Team;
+import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.exception.TeamException;
 import com.fairplay.team.repository.TeamRepository;
+import com.fairplay.team.repository.TeamMembershipRepository;
 import java.io.InputStream;
 import java.net.URI;
 import java.time.Clock;
@@ -53,11 +55,12 @@ public class DeliverableService {
     private final LocalFileStore localFileStore;
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
+    private final TeamMembershipRepository teamMemberships;
 
     public DeliverableService(DeliverableRepository deliverableRepository, TaskRepository taskRepository, TeamRepository teamRepository,
             TaskAssignmentRepository taskAssignmentRepository, MembershipAccess membershipAccess, SpaceMembershipRepository spaceMembershipRepository,
             FilePreparationService filePreparationService, FileCleanupService fileCleanupService, LocalFileStore localFileStore, Clock clock,
-            PlatformTransactionManager transactionManager) {
+            PlatformTransactionManager transactionManager, TeamMembershipRepository teamMemberships) {
         this.deliverableRepository = deliverableRepository;
         this.taskRepository = taskRepository;
         this.teamRepository = teamRepository;
@@ -69,6 +72,7 @@ public class DeliverableService {
         this.localFileStore = localFileStore;
         this.clock = clock;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.teamMemberships = teamMemberships;
     }
 
     @Transactional(readOnly = true)
@@ -191,7 +195,7 @@ public class DeliverableService {
     private void requireDeliverableModificationPermission(UUID currentUserId, Deliverable deliverable, Task task,
             UpdateDeliverableRequest request, boolean hasReplacementFile, boolean isDeleteRequest) {
         membershipAccess.requireApprovedTeamMember(deliverable.getTeamId(), currentUserId);
-        if (task != null) { requireTaskDeliverableModificationPermission(task, currentUserId); return; }
+        if (task != null) { requireTaskDeliverableModificationPermission(task, currentUserId, !isDeleteRequest); return; }
         if (currentUserId.equals(deliverable.getAuthorId())) return;
         Team team = getExistingTeam(deliverable.getTeamId());
         if (isDeleteRequest || hasReplacementFile || request.isDescriptionPresent() || request.getTextOrUrl() != null
@@ -208,8 +212,14 @@ public class DeliverableService {
     }
     private void requireSameTeam(Task task, Long teamId) { if (!teamId.equals(task.getTeamId())) throw DeliverableException.teamMismatch(); }
     private void requireTaskDeliverableModificationPermission(Task task, UUID currentUserId) {
+        requireTaskDeliverableModificationPermission(task, currentUserId, true);
+    }
+    private void requireTaskDeliverableModificationPermission(Task task, UUID currentUserId, boolean requireMinimumMembers) {
         if (taskAssignmentRepository.findByTaskIdOrderByIdAsc(task.getId()).stream().noneMatch(assignment -> currentUserId.equals(assignment.getUserId()))) throw ApiException.forbidden();
         if (task.getStatus() != TaskStatus.TODO && task.getStatus() != TaskStatus.IN_PROGRESS) throw TaskException.locked();
+        if (requireMinimumMembers && teamMemberships.countByTeamIdAndStatus(task.getTeamId(), TeamMembershipStatus.APPROVED) < 2) {
+            throw TaskException.insufficientTeamMembers();
+        }
     }
     private void requireMatchingVersion(Deliverable deliverable, Long expectedVersion) { if (!Objects.equals(expectedVersion, deliverable.getVersion())) throw TaskException.versionConflict(); }
     private void requireAvailableTeamFileCapacity(Long teamId, long removedFileBytes, long addedFileBytes) {
