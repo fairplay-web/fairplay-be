@@ -114,7 +114,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         f = new Fixture(team.getId(), another.getId(), manager, leader, member, other, pending, outsider);
     }
 
-    @Test @DisplayName("TEXT/URL 등록·목록은 같은 DTO로 반환하고 MANAGER는 조회만 허용한다")
+    @Test @DisplayName("TEXT 등록·기존 URL 조회는 같은 DTO로 반환하고 신규 URL은 제한한다")
     void createsAndListsWithReadOnlyManager() throws Exception {
         var d = create(f.member, null, "기획", "내용");
         assertThat(d.version()).isZero(); assertThat(d.file()).isNull(); assertThat(d.authorId()).isEqualTo(f.member);
@@ -126,9 +126,14 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         code(() -> create(f.manager, null, "거절", "내용"), "FORBIDDEN");
         code(() -> service.update(f.manager, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"거절\"}"), null), "FORBIDDEN");
         mvc.perform(get("/api/teams/"+f.team+"/deliverables")).andExpect(status().isUnauthorized());
-        var url = service.create(f.member, f.team, new CreateDeliverableRequest(null, "URL", null, DeliverableCategory.POLICY,
-                DeliverableType.URL, "https://example.com/policy"));
-        assertThat(url.textOrUrl()).isEqualTo("https://example.com/policy");
+        code(() -> service.create(f.member, f.team, new CreateDeliverableRequest(null, "URL", null, DeliverableCategory.POLICY,
+                DeliverableType.URL, "https://example.com/policy")), "INVALID_REQUEST");
+        jdbc.update("""
+                INSERT INTO deliverables(team_id,author_id,title,category,type,text_or_url,created_at,updated_at)
+                VALUES (?,?,'기존 URL','POLICY','URL','https://example.com/policy',now(),now())
+                """, f.team, f.member);
+        assertThat(service.list(f.member, f.team, null, 0, 20)).anySatisfy(existing ->
+                assertThat(existing.textOrUrl()).isEqualTo("https://example.com/policy"));
     }
 
     @Test @DisplayName("연결 자료는 공동 담당자가 수정·삭제하고 최초 등록자를 유지한다")
@@ -285,13 +290,13 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         code(() -> preparation.prepare(text("empty.txt", "")), "INVALID_REQUEST");
     }
 
-    @Test @DisplayName("확장자·실제 파서·UTF-8·파일명을 검증하고 클라이언트 MIME만 신뢰하지 않는다")
+    @Test @DisplayName("원본 파일 시그니처·UTF-8·파일명을 검사하며 신규 이미지 업로드를 제한한다")
     void validatesFileFormats() throws Exception {
         assertThat(upload(f.member, null, text("valid.txt", "내용")).file().contentType()).isEqualTo("text/plain");
         for (String ext : List.of("png", "jpeg")) {
             var out = new ByteArrayOutputStream(); ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), ext, out);
-            assertThat(upload(f.member, null, new MockMultipartFile("file", "image."+ext, "application/octet-stream", out.toByteArray())).file().contentType())
-                    .isEqualTo(ext.equals("png") ? "image/png" : "image/jpeg");
+            code(() -> preparation.prepare(new MockMultipartFile("file", "image."+ext, "application/octet-stream", out.toByteArray())),
+                    "INVALID_DELIVERABLE_FILE");
         }
         try (var pdf = new PDDocument()) {
             pdf.addPage(new PDPage()); var out = new ByteArrayOutputStream(); pdf.save(out);

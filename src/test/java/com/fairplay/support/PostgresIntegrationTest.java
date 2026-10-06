@@ -26,6 +26,9 @@ public abstract class PostgresIntegrationTest {
     @DynamicPropertySource
     static void databaseProperties(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", () -> EXTERNAL_URL);
+        // Multiple cached test contexts share one local PostgreSQL instance.
+        registry.add("spring.datasource.hikari.maximum-pool-size", () -> 4);
+        registry.add("spring.datasource.hikari.minimum-idle", () -> 0);
         registry.add("app.deliverables.cleanup-enabled", () -> "false");
         registry.add("spring.datasource.username", () -> System.getenv()
                 .getOrDefault("FAIRPLAY_TEST_DB_USERNAME", "fairplay_test"));
