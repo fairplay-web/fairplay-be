@@ -127,7 +127,8 @@ class ApiContractIntegrationTest extends PostgresIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"" + code + "\"}"))
                 .andExpect(status().isOk());
         join(member, code, 409, "ALREADY_SPACE_MEMBER");
-        jdbc.update("UPDATE space_join_codes SET expires_at = NOW() WHERE space_id = ?", space.getId());
+        jdbc.update("UPDATE space_join_codes SET expires_at = ? WHERE space_id = ?",
+                OffsetDateTime.now(ZoneOffset.UTC).minusMinutes(1), space.getId());
         join(user("other"), code, 409, "JOIN_CODE_EXPIRED");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM space_memberships", Long.class)).isEqualTo(2);
     }
