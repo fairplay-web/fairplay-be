@@ -362,6 +362,8 @@ Google 응답은 테스트에서 대체하며 실제 계정 로그인과 운영 
 - 완료 가능 안내는 담당자 여부 → IN_PROGRESS 여부 → 선택된 승인자 적격성 → 요청자와 승인자 불일치 → 최소 승인 인원 → 공동 수행 설명을 검사합니다.
   차단 이유는 `NOT_ASSIGNEE`, `INVALID_TASK_STATE`, `REVIEWER_UNAVAILABLE`, `REVIEWER_IS_REQUESTER`,
   `INSUFFICIENT_TEAM_MEMBERS`, `CONTRIBUTION_DESCRIPTION_REQUIRED`이며 가능하면 null입니다.
+  AI 활성화 시 마지막에 평가 자료를 검사하며 `EVALUATION_DELIVERABLE_REQUIRED`, `EVALUATION_INPUT_INVALID`,
+  `EVALUATION_INPUT_LIMIT_EXCEEDED`도 반환합니다. 생성 시에는 자료가 필요하지 않습니다.
   전원 담당에서도 선택된 승인자 본인은 완료 요청을 할 수 없으며 다른 담당자가 요청해야 합니다.
 - 팀원 추가 승인이나 부리더 교체로 선택된 승인자가 부적격해지면 안내를 차단합니다. 다음 수정 때 적격 승인자를 선택해야 합니다.
   실제 완료 요청에서도 현재 적격성과 요청자/승인자 분리를 검사합니다. PENDING에서는 요청 당시 승인자·선정 유형을 고정합니다.
@@ -406,10 +408,12 @@ Google 응답은 테스트에서 대체합니다. 실제 Google 계정 로그인
 상세 API·권한·운영 계약은 [산출물 도메인 계약](https://app.notion.com/p/3e921f76795a810a8c7adcde4213e4d6)에 정리합니다.
 파일은 공개 정적 경로 밖에 저장하며 인증 다운로드 API로만 제공합니다. 운영에서는 `DELIVERABLE_STORAGE_ROOT`를 애플리케이션 실행 계정이 읽고 쓸 수 있는 전용 EBS 디렉터리로 설정합니다.
 
-파일당 10 MiB·요청 12 MiB·팀 현재 원본 합계 1 GiB를 검사합니다. 이미지 파서 검증은 최대 4천만 픽셀을 허용합니다.
+파일당 10 MiB·요청 12 MiB·팀 현재 원본 합계 1 GiB를 검사합니다. 신규 자료는 TEXT와 TXT/MD/PDF/HWP/HWPX/PPT/PPTX/XLS/XLSX 파일입니다.
+새 URL·이미지 등록은 제한하며 기존 URL·이미지는 기존 권한에 따라 조회·다운로드·수정/삭제할 수 있습니다. 이미지 교체 원본은 새 허용 파일 형식을 사용합니다.
 준비 파일은 저장 전에 `file_cleanup_jobs`에 1시간 예약하고 DB 참조가 확정되면 예약을 제거합니다. 미확정 파일과 교체·삭제 원본은 시작 5초 후부터 1분 주기로 최대 100개씩 정리하며 실패는 1분 뒤 재시도합니다. 성공한 작업 기록은 제거합니다.
 DB와 파일의 일별 백업·7일 보관 및 실제 EC2 배포는 후속 운영 단계입니다. 승인 파일 사본은 생성하지 않습니다.
-PDF 파서는 [Apache PDFBox 3.0.8](https://pdfbox.apache.org/download.html)을 사용하며 [3.0 Loader API](https://pdfbox.apache.org/3.0/migration.html)로 파일을 검사합니다.
+파일명·확장자·기본 시그니처·UTF-8(TXT/MD)·크기·hash를 검사하고 MIME은 서버가 결정합니다. PDF/한글/오피스 문서의 내부 내용은 파싱·추출·변환·렌더링하지 않습니다.
+원본 저장 지원과 모델의 평가 지원은 별개입니다. PDFBox는 테스트 자료를 생성할 때만 사용합니다.
 
 ## 완료 승인·개인 수행 설명 계약 — 5단계
 
@@ -456,11 +460,24 @@ PDF 파서는 [Apache PDFBox 3.0.8](https://pdfbox.apache.org/download.html)을 
 
 V11은 기존 작업·배분·산출물을 보존하고 수행 설명 열, task_approvals, outbox_events를 추가합니다.
 아웃박스는 승인 ID별 유일한 TASK_APPROVED 예약이며 payload는 taskId·approvalId만 포함하고 QUEUED/attempts=0으로 시작합니다.
-AI 입력 사본은 복제하지 않습니다. 모델·프롬프트·input_hash 고정, 실제 AI 호출·자동 재시도·평가 결과 저장/조회는 다음 AI 도메인 단계에서 연결합니다.
-현재 예약을 소비하는 워커가 없으므로 승인 이후 AI 결과가 즉시 생성되지는 않습니다.
+AI 입력 사본은 복제하지 않습니다. 다음 절의 AI 공통 기능은 평가 저장·워커·자동 재시도·조회까지 연결합니다.
+외부 제공자 연동은 보류했으므로 기본 설정에서는 기존 예약만 저장하며 승인 이후 실제 AI 결과는 생성되지 않습니다.
 
 Java 17·별도 PostgreSQL 테스트 DB에서 전체 **175개 테스트, 실패/오류/건너뜀 0개**, test·bootJar·diff 검사를 통과했습니다.
 신규 승인 통합 검증 23개, 실제 HTTP 검증 1개, V10→V11 이전 검증 1개를 포함합니다.
+
+## AI 평가 공통 기능 — 제공자 연동 보류
+
+`GET /api/tasks/{taskId}/ai-evaluation`은 현재 APPROVED 담당자·스페이스 MANAGER·직전 완료 승인의 현재 APPROVED 고정 승인자만 조회합니다.
+작업 없음은 `TASK_NOT_FOUND`, 평가 없음은 `AI_EVALUATION_NOT_FOUND`이며 조회에서 평가를 만들거나 재실행하지 않습니다.
+PENDING/PROCESSING/NEEDS_REVIEW의 score는 null, COMPLETED에만 0~100의 유효한 점수를 반환합니다.
+
+외부 평가 제공자와 실제 모델은 아직 선정하지 않았고 `AI_EVALUATION_ENABLED=false`가 기본입니다. 이번 변경은 특정 제공자의 API를 호출하지 않습니다.
+평가 활성화에는 후속 `EvaluationClient` 구현과 모델/지원 형식 설정이 필요하며 구현 없이 활성화하면 애플리케이션 시작을 거부합니다.
+비활성화 중에는 기존 승인 동작과 아웃박스를 유지하고 평가 레코드·새 완료 자료 검사는 활성화 뒤 적용합니다.
+테스트에서는 평가 클라이언트를 대체해 활성화 흐름·자동 재시도·결과를 검증합니다. 실모델 품질·가격·형식별 읽기 검증과 구분합니다.
+
+저장·예약·워커·입력/결과 검증·조회·파일 지원·운영 설정과 후속 범위는 [AI 평가 도메인 계약](https://app.notion.com/p/3e921f76795a81b9b4eff5aa18ac4867)을 참고하세요.
 동시 완료 요청·동시 승인/반려·동일 결정·수행 설명/연결 자료 변경 경합·감사/아웃박스 롤백·역할 변경 후 검토자 고정과
 실제 HTTP 세션/CSRF·공동 수행 설명·multipart 파일 교체·반려·재요청·승인·최신 다운로드를 확인했습니다.
 Google 응답은 테스트에서 대체했습니다. main 병합·운영 DB 이전·EC2 배포·실제 Google 로그인은 이번 검증에 포함하지 않습니다.
