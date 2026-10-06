@@ -89,7 +89,7 @@ public class DeliverableService {
     }
 
     public DeliverableResponse create(UUID currentUserId, Long teamId, CreateDeliverableRequest request) {
-        if (request.type() == DeliverableType.FILE) throw DeliverableException.invalidRequest();
+        if (request.type() != DeliverableType.TEXT) throw DeliverableException.invalidRequest();
         validateTextOrUrl(request.type(), request.textOrUrl());
         return transactionTemplate.execute(transactionStatus -> {
             lifecycleGuard.work(teamId);
