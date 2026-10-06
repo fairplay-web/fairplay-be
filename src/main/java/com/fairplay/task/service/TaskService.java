@@ -1,6 +1,7 @@
 package com.fairplay.task.service;
 
 import com.fairplay.activity.service.ActivityLogService;
+import com.fairplay.ai.service.EvaluationInputService;
 import com.fairplay.approval.repository.TaskApprovalRepository;
 import com.fairplay.deliverable.repository.DeliverableRepository;
 import com.fairplay.deliverable.service.DeliverableService;
@@ -62,6 +63,7 @@ public class TaskService {
     private final DeliverableService deliverableService;
     private final TaskApprovalRepository approvals;
     private final TeamLifecycleGuard lifecycleGuard;
+    private final EvaluationInputService evaluationInputs;
 
     @Transactional(readOnly = true)
     public List<TaskResponse> getTasks(UUID userId, Long teamId) {
@@ -240,6 +242,7 @@ public class TaskService {
         else if (current.size() >= 2 && current.stream().anyMatch(assignment -> assignment.getContributionDescription() == null)) {
             reason = CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED;
         }
+        if (reason == null) reason = evaluationInputs.completionBlock(task, context.team().getSpaceId());
         return TaskResponse.from(task, current.stream().map(TaskAssigneeResponse::from).toList(), reason);
     }
 

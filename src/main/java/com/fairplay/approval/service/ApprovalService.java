@@ -1,6 +1,8 @@
 package com.fairplay.approval.service;
 
 import com.fairplay.activity.service.ActivityLogService;
+import com.fairplay.ai.service.EvaluationInputService;
+import com.fairplay.ai.exception.AiEvaluationException;
 import com.fairplay.approval.dto.ApprovalResponse;
 import com.fairplay.approval.dto.ApproveCompletionResponse;
 import com.fairplay.approval.dto.CompletionRequestResponse;
@@ -51,6 +53,7 @@ public class ApprovalService {
     private final AiEvaluationOutboxService outbox;
     private final Clock clock;
     private final TeamLifecycleGuard lifecycleGuard;
+    private final EvaluationInputService evaluationInputs;
 
     public CompletionRequestResponse requestCompletion(UUID requesterId, Long taskId, Long expectedVersion) {
         lifecycleGuard.workForTask(taskId);
@@ -74,6 +77,8 @@ public class ApprovalService {
         if (current.size() >= 2 && current.stream().anyMatch(assignment -> assignment.getContributionDescription() == null)) {
             throw ApprovalException.contributionRequired();
         }
+        var inputBlock = evaluationInputs.completionBlock(task, team.getSpaceId());
+        if (inputBlock != null) throw AiEvaluationException.invalidInput(inputBlock);
         OffsetDateTime now = OffsetDateTime.now(clock);
         TaskApproval approval = approvals.saveAndFlush(new TaskApproval(taskId, requesterId,
                 task.getCompletionReviewerId(), selectionType, task.getVersion(), now));
