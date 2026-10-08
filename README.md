@@ -479,6 +479,8 @@ PENDING/PROCESSING/NEEDS_REVIEW의 score는 null, COMPLETED에만 0~100의 유�
 비활성화 중에는 완료 승인만 처리하며 AI 아웃박스·평가 레코드를 생성하지 않습니다. 활성화 이후 승인된 작업부터 평가를 예약하며 이전 예약의 메타데이터를 보완하는 호환 로직은 제공하지 않습니다.
 테스트에서는 평가 클라이언트 또는 로컬 HTTP 제공자를 대체해 원본 전송·활성화 흐름·자동 재시도·결과를 검증합니다. 실제 계정의 모델 접근·실파일 해석·품질·가격 검증과 구분합니다. 제공자 구현의 공식 계약은 [파일 입력](https://developers.openai.com/api/docs/guides/file-inputs), [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs), [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna)를 참고합니다.
 
+별도 실제 계정 검증에서 GPT-6 Luna의 TEXT·TXT·MD·내용 있는 PDF가 COMPLETED 응답과 서버 점수 검증을 통과했고 빈 PDF는 DOCUMENT_UNREADABLE·null 점수로 반환했습니다. 한 예시의 동일한 한국어 내용도 TEXT 87.5·TXT 72.5·MD 85로 달랐으므로 호출 성공을 점수 일관성 검증으로 간주하지 않습니다. PDF는 영문 예시로 확인했습니다. 오피스·한글 원본, 반복 편차·인용 정확성·비용 벤치마크는 미완료이며 자동 평가는 기본 비활성화를 유지합니다.
+
 평가·아웃박스는 `AiEvaluation`·`AiEvaluationOutboxEvent` 엔티티와 `JpaRepository`를 사용합니다. 선점·조건부 갱신·중복 평가 예약 차단은 Repository의 native query로 처리하며 일괄 갱신에는 flush·clear를 적용합니다. Service는 권한·평가/재시도 흐름·트랜잭션 경계를 담당하며 팀→아웃박스 잠금 순서를 유지합니다. AI/아웃박스의 `JdbcTemplate`과 수동 DB 행 매핑은 제거했습니다.
 
 평가 결과 저장과 실패 처리는 팀·아웃박스 잠금 확보 후의 현재 시각으로 실행 만료를 확인합니다. 잠금 대기 중 만료된 응답은 상태와 결과를 변경하지 않습니다. 모델 응답은 단일 JSON이어야 하며 뒤에 텍스트나 다른 JSON이 있으면 `OUTPUT_VALIDATION_FAILED`로 처리합니다. 승인 시 평가 자료 오류는 409 `EVALUATION_DELIVERABLE_REQUIRED` / `EVALUATION_INPUT_INVALID` / `EVALUATION_INPUT_LIMIT_EXCEEDED`로 안내하고 승인·완료·평가 예약·감사를 함께 롤백합니다. 예상하지 못한 워커 오류는 작업·평가·예약 ID와 예외 클래스만 로그에 기록합니다.
