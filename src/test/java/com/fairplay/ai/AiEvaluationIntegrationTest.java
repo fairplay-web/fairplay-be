@@ -36,6 +36,7 @@ import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamService;
 import com.fairplay.team.service.TeamLifecycleGuard;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -97,6 +98,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamLifecycleGuard lifecycleGuard;
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired MockMvc mvc;
+    @Autowired ObjectMapper mapper;
     @MockitoBean Clock clock;
     @MockitoBean EvaluationClient client;
     @MockitoSpyBean AiEvaluationProperties properties;
@@ -220,13 +222,14 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
     void validatesHttpAccessAndExactDto() throws Exception {
         Long taskId = approvedTask();
         for (UUID allowed : List.of(assignee, manager, reviewer)) {
-            mvc.perform(get("/api/tasks/" + taskId + "/ai-evaluation").with(as(allowed)))
+            var response = mvc.perform(get("/api/tasks/" + taskId + "/ai-evaluation").with(as(allowed)))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING"))
                     .andExpect(jsonPath("$.score").isEmpty()).andExpect(jsonPath("$.criteria").isArray())
-                    .andExpect(jsonPath("$.model").value("test-model-v1"))
-                    .andExpect(jsonPath("$.confidence").doesNotExist())
-                    .andExpect(jsonPath("$.promptVersion").doesNotExist())
-                    .andExpect(jsonPath("$.rubricVersion").doesNotExist());
+                    .andExpect(jsonPath("$.model").value("test-model-v1")).andReturn();
+            var responseBody = mapper.readTree(response.getResponse().getContentAsString());
+            assertThat(responseBody.properties()).extracting(entry -> entry.getKey()).containsExactlyInAnyOrder(
+                    "id", "taskId", "approvalId", "status", "score", "criteria", "reason", "evidence", "unverified",
+                    "failureCode", "model", "createdAt", "updatedAt");
         }
         for (UUID denied : List.of(leader, ordinary, pending, outsider)) {
             mvc.perform(get("/api/tasks/" + taskId + "/ai-evaluation").with(as(denied)))

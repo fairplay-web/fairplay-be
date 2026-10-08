@@ -130,19 +130,19 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
 
     }
 
-    @Test @DisplayName("현재 계약만 허용하고 URL·이미지 DB 저장과 textOrUrl 요청을 거절한다")
-    void rejectsRemovedContracts() throws Exception {
+    @Test @DisplayName("산출물은 명세의 응답 필드를 반환하고 미지원 유형·파일 형식을 거절한다")
+    void validatesResponseFieldsAndAllowedFormats() throws Exception {
         var deliverable = create(f.member, null, "텍스트", "내용");
-        mvc.perform(get("/api/teams/"+f.team+"/deliverables").with(as(f.member)))
-                .andExpect(jsonPath("$[0].text").value("내용"))
-                .andExpect(jsonPath("$[0].textOrUrl").doesNotExist());
-        mvc.perform(patch("/api/deliverables/"+deliverable.id()).with(as(f.member)).with(csrf().asHeader())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,\"textOrUrl\":\"이전 필드\"}"))
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        var response = mvc.perform(get("/api/teams/"+f.team+"/deliverables").with(as(f.member)))
+                .andExpect(jsonPath("$[0].text").value("내용")).andReturn();
+        var responseBody = mapper.readTree(response.getResponse().getContentAsString()).get(0);
+        assertThat(responseBody.properties()).extracting(entry -> entry.getKey()).containsExactlyInAnyOrder(
+                "id", "teamId", "taskId", "authorId", "title", "description", "category", "type", "text",
+                "version", "createdAt", "updatedAt", "file");
         mvc.perform(post("/api/teams/"+f.team+"/deliverables").with(as(f.member)).with(csrf().asHeader())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"URL\",\"category\":\"OTHER\",\"type\":\"URL\",\"text\":\"https://example.com\"}"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"자료\",\"category\":\"OTHER\",\"type\":\"UNKNOWN\",\"text\":\"내용\"}"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-        assertThatThrownBy(() -> jdbc.update("UPDATE deliverables SET type='URL' WHERE id=?", deliverable.id()))
+        assertThatThrownBy(() -> jdbc.update("UPDATE deliverables SET type='UNKNOWN' WHERE id=?", deliverable.id()))
                 .isInstanceOf(DataIntegrityViolationException.class);
         var file = upload(f.member, null, text("result.txt", "파일 내용"));
         for (String filename : List.of("result.png", "result.hwp", "result.hwpx")) {
@@ -249,12 +249,16 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
 
     @Test @DisplayName("평문 파일 업로드·인증 다운로드는 원본만 반환하고 저장 키를 노출하지 않는다")
     void uploadAndDownload() throws Exception {
-        mvc.perform(multipart("/api/teams/"+f.team+"/deliverables/files").file(text("문서.md", "# 기획"))
+        var uploadResponse = mvc.perform(multipart("/api/teams/"+f.team+"/deliverables/files").file(text("문서.md", "# 기획"))
                 .param("title", "기획").param("category", "PLANNING").with(as(f.member)).with(csrf().asHeader()))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.type").value("FILE"))
-                .andExpect(jsonPath("$.file.contentType").value("text/markdown"))
-                .andExpect(jsonPath("$.file.sha256").doesNotExist())
-                .andExpect(jsonPath("$.fileKey").doesNotExist());
+                .andExpect(jsonPath("$.file.contentType").value("text/markdown")).andReturn();
+        var uploadBody = mapper.readTree(uploadResponse.getResponse().getContentAsString());
+        assertThat(uploadBody.properties()).extracting(entry -> entry.getKey()).containsExactlyInAnyOrder(
+                "id", "teamId", "taskId", "authorId", "title", "description", "category", "type", "text",
+                "version", "createdAt", "updatedAt", "file");
+        assertThat(uploadBody.get("file").properties()).extracting(entry -> entry.getKey()).containsExactlyInAnyOrder(
+                "originalFilename", "contentType", "sizeBytes", "downloadPath");
         Long id = jdbc.queryForObject("SELECT id FROM deliverables", Long.class);
         mvc.perform(get("/api/deliverables/"+id+"/file").with(as(f.manager))).andExpect(status().isOk())
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"))
