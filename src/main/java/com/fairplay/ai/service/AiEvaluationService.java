@@ -6,6 +6,8 @@ import com.fairplay.ai.dto.AiEvaluationResponse;
 import com.fairplay.ai.dto.AiEvaluationResponse.FailureCode;
 import com.fairplay.ai.dto.AiEvaluationResponse.Status;
 import com.fairplay.ai.exception.AiEvaluationException;
+import com.fairplay.ai.repository.AiEvaluationRepository;
+import com.fairplay.ai.repository.AiEvaluationRepository.StoredEvaluation;
 import com.fairplay.approval.entity.ApprovalStatus;
 import com.fairplay.approval.repository.TaskApprovalRepository;
 import com.fairplay.common.api.ApiException;
@@ -17,14 +19,10 @@ import com.fairplay.task.repository.TaskRepository;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.repository.TeamRepository;
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,7 +30,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class AiEvaluationService {
-    private final JdbcTemplate jdbc;
+    private final AiEvaluationRepository evaluations;
     private final ObjectMapper mapper;
     private final TaskRepository tasks;
     private final TeamRepository teams;
@@ -41,20 +39,13 @@ public class AiEvaluationService {
     private final TeamMembershipRepository memberships;
     private final SpaceMembershipRepository spaceMembers;
     private final EvaluationInputService inputs;
-    private final Clock clock;
 
     @Transactional(propagation = Propagation.MANDATORY, noRollbackFor = EvaluationFailure.class)
     public void reserve(Long approvalId, Long taskId, OffsetDateTime now) {
         var task = tasks.findById(taskId).orElseThrow(TaskException::notFound);
         var policy = inputs.policy();
         inputs.metadata(task, policy);
-        jdbc.update("""
-                INSERT INTO task_ai_evaluations(task_id,approval_id,status,model,
-                    supported_extensions,max_input_bytes,created_at,updated_at)
-                VALUES (?,?,'PENDING',?,?,?,?,?) ON CONFLICT(approval_id) DO NOTHING
-                """, taskId, approvalId, policy.model(),
-                String.join(",", policy.extensions().stream().sorted().toList()),
-                policy.maxBytes(), now, now);
+        evaluations.insertPending(taskId, approvalId, policy.model(), policy.extensions(), policy.maxBytes(), now);
     }
 
     @Transactional(readOnly = true)
@@ -70,27 +61,24 @@ public class AiEvaluationService {
         boolean reviewer = approval != null && approval.getReviewerId().equals(userId);
         if (!manager && !(approved && (assignee || reviewer))) throw ApiException.forbidden();
         if (approval == null) throw AiEvaluationException.notFound();
-        List<AiEvaluationResponse> evaluations = jdbc.query("SELECT * FROM task_ai_evaluations WHERE approval_id=?",
-                (row, index) -> response(row), approval.getId());
-        if (evaluations.isEmpty()) throw AiEvaluationException.notFound();
-        return evaluations.get(0);
+        return response(evaluations.findByApprovalId(approval.getId()).orElseThrow(AiEvaluationException::notFound));
     }
 
-    private AiEvaluationResponse response(ResultSet row) throws SQLException {
+    private AiEvaluationResponse response(StoredEvaluation evaluation) {
         EvaluationResultValidator.ValidatedResult result = null;
-        String serialized = row.getString("result_json");
+        String serialized = evaluation.resultJson();
         if (serialized != null) {
             try { result = mapper.readValue(serialized, EvaluationResultValidator.ValidatedResult.class); }
             catch (Exception invalidStoredResult) { throw new IllegalStateException("평가 저장 형식 오류", invalidStoredResult); }
         }
-        String failure = row.getString("failure_code");
-        return new AiEvaluationResponse(row.getLong("id"), row.getLong("task_id"), row.getLong("approval_id"),
-                Status.valueOf(row.getString("status")), row.getBigDecimal("score"),
+        String failure = evaluation.failureCode();
+        return new AiEvaluationResponse(evaluation.id(), evaluation.taskId(), evaluation.approvalId(),
+                Status.valueOf(evaluation.status()), evaluation.score(),
                 result == null ? List.of() : result.criteria(),
                 result == null ? failureMessage(failure) : result.reason(),
                 result == null ? List.of() : result.evidence(), result == null ? List.of() : result.unverified(),
-                failure == null ? null : FailureCode.valueOf(failure), row.getString("model"),
-                row.getObject("created_at", OffsetDateTime.class), row.getObject("updated_at", OffsetDateTime.class));
+                failure == null ? null : FailureCode.valueOf(failure), evaluation.model(),
+                evaluation.createdAt(), evaluation.updatedAt());
     }
     public static String failureMessage(String failure) {
         if (failure == null) return null;
