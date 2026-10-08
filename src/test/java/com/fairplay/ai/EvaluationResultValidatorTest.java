@@ -3,6 +3,7 @@ package com.fairplay.ai;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fairplay.ai.client.EvaluationFailure;
 import com.fairplay.ai.client.EvaluationInput;
+import com.fairplay.ai.dto.AiEvaluationResponse.FailureCode;
 import com.fairplay.ai.dto.AiEvaluationResponse.SourceType;
 import com.fairplay.ai.service.EvaluationResultValidator;
 import java.util.List;
@@ -50,6 +51,18 @@ class EvaluationResultValidatorTest {
                 """, input);
         assertThat(result.score()).isNull();
         assertThat(result.criteria()).isEmpty();
+    }
+    @Test @DisplayName("모델은 자료 실패만 판단하며 연동·출력·제공자 거절 코드를 생성할 수 없다")
+    void rejectsProviderFailuresFromModelOutput() {
+        for (String code : List.of("UPSTREAM_UNAVAILABLE", "OUTPUT_VALIDATION_FAILED", "PROVIDER_REQUEST_REJECTED")) {
+            String response = """
+                    {"status":"NEEDS_REVIEW","criteria":[],"reason":"판단 불가",
+                    "evidence":[],"unverified":[],"failureCode":"%s"}
+                    """.formatted(code);
+            assertThatThrownBy(() -> validator.validate(response, input))
+                    .isInstanceOfSatisfying(EvaluationFailure.class, failure ->
+                            assertThat(failure.code()).isEqualTo(FailureCode.OUTPUT_VALIDATION_FAILED));
+        }
     }
     @Test @DisplayName("근거는 입력 산출물·유형·인용과 관찰·위치 규칙을 만족해야 한다")
     void validatesEvidence() {

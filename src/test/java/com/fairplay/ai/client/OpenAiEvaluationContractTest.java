@@ -22,6 +22,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.io.ClassPathResource;
 import static org.assertj.core.api.Assertions.*;
@@ -100,9 +101,9 @@ class OpenAiEvaluationContractTest {
         assertThat(Base64.getDecoder().decode(file.path("file_data").asText().split(",", 2)[1])).isEqualTo(original);
     }
 
-    @ParameterizedTest @ValueSource(ints = {400, 401, 429, 500, 503})
-    @DisplayName("외부 HTTP 실패는 원문·비밀값을 노출하지 않는 기술 실패로 반환한다")
-    void classifiesHttpFailure(int status) {
+    @ParameterizedTest @ValueSource(ints = {408, 409, 429, 500, 503})
+    @DisplayName("일시적인 HTTP 실패는 원문·비밀값을 노출하지 않고 자동 재시도한다")
+    void retriesTransientHttpFailure(int status) {
         responseStatus.set(status);
         responseBody.set("private original and secret test-private-key");
         assertThatThrownBy(() -> client(Duration.ofSeconds(5)).evaluate(textInput, "gpt-6-luna"))
@@ -114,9 +115,79 @@ class OpenAiEvaluationContractTest {
                 });
     }
 
+    @ParameterizedTest @ValueSource(ints = {302, 400, 401, 403, 404, 413, 422})
+    @DisplayName("설정·권한·잘못된 요청은 자동 재시도하지 않는 제공자 거절로 반환한다")
+    void rejectsPermanentHttpFailure(int status) {
+        responseStatus.set(status);
+        responseBody.set("private original and secret test-private-key");
+        assertThatThrownBy(() -> client(Duration.ofSeconds(5)).evaluate(textInput, "gpt-6-luna"))
+                .isInstanceOfSatisfying(EvaluationFailure.class, failure -> {
+                    assertThat(failure.code()).isEqualTo(FailureCode.PROVIDER_REQUEST_REJECTED);
+                    assertThat(failure.retryable()).isFalse();
+                    assertThat(failure.getMessage()).isEqualTo("PROVIDER_REQUEST_REJECTED");
+                    assertThat(failure.getCause()).isNull();
+                });
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"credit_balance_exhausted", "organization_spend_limit_exceeded",
+            "project_spend_limit_exceeded", "organization_usage_limit_exceeded", "insufficient_quota", ""})
+    @DisplayName("잔액·요금·사용 한도 부족은 HTTP 429여도 자동 재시도하지 않는다")
+    void rejectsPermanentQuotaFailure(String code) throws Exception {
+        responseStatus.set(429);
+        var response = mapper.createObjectNode();
+        var error = response.putObject("error").put("message", "private original and secret test-private-key");
+        if (code.isEmpty()) error.put("type", "insufficient_quota");
+        else error.put("code", code);
+        responseBody.set(response.toString());
+
+        assertThatThrownBy(() -> client(Duration.ofSeconds(5)).evaluate(textInput, "gpt-6-luna"))
+                .isInstanceOfSatisfying(EvaluationFailure.class, failure -> {
+                    assertThat(failure.code()).isEqualTo(FailureCode.PROVIDER_REQUEST_REJECTED);
+                    assertThat(failure.retryable()).isFalse();
+                    assertThat(failure.getMessage()).doesNotContain("private original", "test-private-key");
+                    assertThat(failure.getCause()).isNull();
+                });
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"rate_limit_exceeded", "slow_down"})
+    @DisplayName("HTTP 429의 일시적인 호출 제한은 기존 자동 재시도 계약을 따른다")
+    void retriesTemporaryRateLimit(String code) {
+        responseStatus.set(429);
+        var response = mapper.createObjectNode();
+        response.putObject("error").put("code", code).put("type", "rate_limit_error");
+        responseBody.set(response.toString());
+
+        assertThatThrownBy(() -> client(Duration.ofSeconds(5)).evaluate(textInput, "gpt-6-luna"))
+                .isInstanceOfSatisfying(EvaluationFailure.class, failure -> {
+                    assertThat(failure.code()).isEqualTo(FailureCode.UPSTREAM_UNAVAILABLE);
+                    assertThat(failure.retryable()).isTrue();
+                });
+    }
+
+    @ParameterizedTest
+    @CsvSource({"server_error, UPSTREAM_UNAVAILABLE", "rate_limit_exceeded, UPSTREAM_UNAVAILABLE",
+            "vector_store_timeout, UPSTREAM_UNAVAILABLE", "invalid_prompt, PROVIDER_REQUEST_REJECTED",
+            "data_residency_mismatch, PROVIDER_REQUEST_REJECTED", "bio_policy, PROVIDER_REQUEST_REJECTED"})
+    @DisplayName("HTTP 200의 failed 응답도 제공자 오류 코드로 재시도 여부를 구분한다")
+    void classifiesFailedResponse(String code, FailureCode expectedFailure) {
+        var response = mapper.createObjectNode().put("status", "failed");
+        response.putObject("error").put("code", code).put("message", "private original and secret test-private-key");
+        responseBody.set(response.toString());
+
+        assertThatThrownBy(() -> client(Duration.ofSeconds(5)).evaluate(textInput, "gpt-6-luna"))
+                .isInstanceOfSatisfying(EvaluationFailure.class, failure -> {
+                    assertThat(failure.code()).isEqualTo(expectedFailure);
+                    assertThat(failure.retryable()).isEqualTo(expectedFailure == FailureCode.UPSTREAM_UNAVAILABLE);
+                    assertThat(failure.getMessage()).doesNotContain("private original", "test-private-key");
+                    assertThat(failure.getCause()).isNull();
+                });
+    }
+
     @Test @DisplayName("완결되지 않은 응답·거절·복수 결과·깨진 JSON은 점수로 사용하지 않는다")
     void refusesIncompleteOrInvalidOutput() throws Exception {
         for (String response : List.of("not json", "null", "{}", "{\"status\":\"incomplete\",\"output\":[]}",
+                "{\"status\":\"failed\",\"error\":null}",
                 completedResponse() + " trailing text", completedResponse() + " {}",
                 "{\"status\":\"completed\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[{\"type\":\"refusal\",\"refusal\":\"private\"}]}]}",
                 completedResponse().replace("\"output_text\"", "\"tool_call\""))) {

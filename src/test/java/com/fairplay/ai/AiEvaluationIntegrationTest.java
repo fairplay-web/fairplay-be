@@ -287,6 +287,25 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         verify(client, times(3)).evaluate(captured.capture(), eq("test-model-v1"));
         assertThat(captured.getAllValues().stream().map(input -> List.of(input.title(), input.description(), input.sources())).distinct()).hasSize(1);
     }
+    @Test @DisplayName("제공자의 영구 거절은 첫 실패에 평가 불가로 종료하고 운영자 확인을 안내한다")
+    void finishesPermanentProviderFailureWithoutRetry() throws Exception {
+        Long taskId = approvedTask();
+        when(client.evaluate(any(), anyString())).thenThrow(new EvaluationFailure(FailureCode.PROVIDER_REQUEST_REJECTED));
+
+        assertThat(worker.processOne(client)).isTrue();
+
+        var result = evaluations.get(assignee, taskId);
+        assertThat(result.status()).isEqualTo(Status.NEEDS_REVIEW);
+        assertThat(result.score()).isNull();
+        assertThat(result.failureCode()).isEqualTo(FailureCode.PROVIDER_REQUEST_REJECTED);
+        assertThat(result.reason()).contains("서비스 운영자").doesNotContain("잠시 후 재시도");
+        mvc.perform(get("/api/tasks/{id}/ai-evaluation", taskId).with(as(assignee)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NEEDS_REVIEW"))
+                .andExpect(jsonPath("$.failureCode").value("PROVIDER_REQUEST_REJECTED"));
+        when(clock.instant()).thenReturn(NOW.plusSeconds(360));
+        assertThat(worker.processOne(client)).isFalse();
+        verify(client, times(1)).evaluate(any(), anyString());
+    }
     @Test @DisplayName("출력 검증 실패는 재시도하고 자료 읽기 불가는 재시도 없이 null 점수로 종료한다")
     void distinguishesTechnicalAndMaterialFailures() {
         Long taskId = approvedTask();
