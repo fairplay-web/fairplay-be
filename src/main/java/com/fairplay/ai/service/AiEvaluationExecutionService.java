@@ -70,7 +70,7 @@ public class AiEvaluationExecutionService {
                 WHERE o.id=? AND o.lease_token=? AND e.status='PENDING'
                 """, (row, index) -> new Execution(outboxId, row.getLong("id"), taskId, approvalId, token,
                     row.getInt("attempts"), new EvaluationInputService.Policy(
-                        row.getString("model"), row.getString("prompt_version"), row.getString("rubric_version"),
+                        row.getString("model"),
                         EvaluationInputService.extensions(row.getString("supported_extensions")), row.getLong("max_input_bytes"))),
                 outboxId, token);
         if (selected.isEmpty()) {

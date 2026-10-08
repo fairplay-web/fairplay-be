@@ -32,13 +32,12 @@ public class EvaluationInputService {
     private final AiEvaluationProperties properties;
     private final JdbcTemplate jdbc;
 
-    public record Policy(String model, String promptVersion, String rubricVersion, Set<String> extensions, long maxBytes) {}
+    public record Policy(String model, Set<String> extensions, long maxBytes) {}
     public Policy policy(Long spaceId) {
         List<Policy> pinned = jdbc.query("SELECT * FROM space_ai_policies WHERE space_id=?", (row, index) ->
-                new Policy(row.getString("model"), row.getString("prompt_version"), row.getString("rubric_version"),
+                new Policy(row.getString("model"),
                     extensions(row.getString("supported_extensions")), row.getLong("max_input_bytes")), spaceId);
-        return pinned.isEmpty() ? new Policy(properties.model(), AiEvaluationProperties.PROMPT_VERSION,
-                AiEvaluationProperties.RUBRIC_VERSION, properties.supportedExtensions(), properties.maxInputBytes()) : pinned.get(0);
+        return pinned.isEmpty() ? new Policy(properties.model(), properties.supportedExtensions(), properties.maxInputBytes()) : pinned.get(0);
     }
     public static Set<String> extensions(String value) {
         return value == null || value.isBlank() ? Set.of() : Set.of(value.split(","));

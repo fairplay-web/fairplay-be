@@ -119,23 +119,23 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         var metadata = jdbc.queryForObject("SELECT input_manifest::text FROM task_ai_evaluations", String.class);
         assertThat(metadata).doesNotContain("결과 내용", "text", "filename", "fileKey", "sha256");
         assertThat(jdbc.queryForList("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='task_ai_evaluations'", String.class))
-                .doesNotContain("input_hash");
+                .doesNotContain("input_hash", "prompt_version", "rubric_version");
+        assertThat(jdbc.queryForList("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='space_ai_policies'", String.class))
+                .doesNotContain("prompt_version", "rubric_version");
     }
-    @Test @DisplayName("같은 스페이스의 다음 승인은 최초 고정한 모델·평가 버전·입력 정책을 재사용한다")
+    @Test @DisplayName("같은 스페이스의 다음 승인은 최초 고정한 모델·입력 정책을 재사용한다")
     void pinsSpacePolicy() {
         approvedTask();
         // Simulate the policy already pinned by an earlier release, independent of current config.
-        jdbc.update("UPDATE space_ai_policies SET model='pinned-model-v0',prompt_version='pinned-prompt',rubric_version='pinned-rubric' WHERE space_id=?", spaceId);
+        jdbc.update("UPDATE space_ai_policies SET model='pinned-model-v0' WHERE space_id=?", spaceId);
         Long second = approvedTask();
         var evaluation = evaluations.get(assignee, second);
         assertThat(evaluation.model()).isEqualTo("pinned-model-v0");
-        assertThat(evaluation.promptVersion()).isEqualTo("pinned-prompt");
-        assertThat(evaluation.rubricVersion()).isEqualTo("pinned-rubric");
     }
     @Test @DisplayName("요청 시간 제한을 넘긴 평가 호출은 중단하고 동일 입력 재시도를 예약한다")
     void boundsCallTime() {
         Long taskId = approvedTask();
-        when(client.evaluate(any(), anyString(), anyString(), anyString())).thenAnswer(call -> {
+        when(client.evaluate(any(), anyString())).thenAnswer(call -> {
             new CountDownLatch(1).await(10, TimeUnit.SECONDS); return EvaluationResultValidatorTest.success(4);
         });
         long started = System.nanoTime();
@@ -186,7 +186,9 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
                     .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING"))
                     .andExpect(jsonPath("$.score").isEmpty()).andExpect(jsonPath("$.criteria").isArray())
                     .andExpect(jsonPath("$.model").value("test-model-v1"))
-                    .andExpect(jsonPath("$.confidence").doesNotExist());
+                    .andExpect(jsonPath("$.confidence").doesNotExist())
+                    .andExpect(jsonPath("$.promptVersion").doesNotExist())
+                    .andExpect(jsonPath("$.rubricVersion").doesNotExist());
         }
         for (UUID denied : List.of(leader, ordinary, pending, outsider)) {
             mvc.perform(get("/api/tasks/" + taskId + "/ai-evaluation").with(as(denied)))
@@ -212,7 +214,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("워커는 외부 호출 중 트랜잭션을 열지 않으며 0점 성공도 불변으로 저장한다")
     void completesOutsideTransactionAndDoesNotRepeat() {
         Long taskId = approvedTask();
-        when(client.evaluate(any(), anyString(), anyString(), anyString())).thenAnswer(call -> {
+        when(client.evaluate(any(), anyString())).thenAnswer(call -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
             EvaluationInput input = call.getArgument(0);
             assertThat(input.title()).isEqualTo("설문 분석"); assertThat(input.sources()).hasSize(1);
@@ -224,12 +226,12 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         assertThat(evaluations.get(assignee, taskId).score()).isEqualByComparingTo("0");
         assertThat(evaluations.get(assignee, taskId).status()).isEqualTo(Status.COMPLETED);
         assertThat(worker.processOne(client)).isFalse();
-        verify(client, times(1)).evaluate(any(), anyString(), anyString(), anyString());
+        verify(client, times(1)).evaluate(any(), anyString());
     }
     @Test @DisplayName("자동 기술 재시도는 동일 입력·모델로 1분·5분 뒤 최대 세 번만 실행한다")
     void limitsRetriesAndPinsInputs() {
         Long taskId = approvedTask();
-        when(client.evaluate(any(), anyString(), anyString(), anyString())).thenThrow(new EvaluationFailure(FailureCode.UPSTREAM_UNAVAILABLE));
+        when(client.evaluate(any(), anyString())).thenThrow(new EvaluationFailure(FailureCode.UPSTREAM_UNAVAILABLE));
         assertThat(worker.processOne(client)).isTrue();
         assertThat(worker.processOne(client)).isFalse();
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
@@ -244,17 +246,17 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         assertThat(count("ai_evaluation_attempts")).isEqualTo(3);
         assertThat(worker.processOne(client)).isFalse();
         var captured = org.mockito.ArgumentCaptor.forClass(EvaluationInput.class);
-        verify(client, times(3)).evaluate(captured.capture(), eq("test-model-v1"), eq("task-quality-v1"), eq("task-quality-v1"));
+        verify(client, times(3)).evaluate(captured.capture(), eq("test-model-v1"));
         assertThat(captured.getAllValues().stream().map(input -> List.of(input.title(), input.description(), input.sources())).distinct()).hasSize(1);
     }
     @Test @DisplayName("출력 검증 실패는 재시도하고 자료 읽기 불가는 재시도 없이 null 점수로 종료한다")
     void distinguishesTechnicalAndMaterialFailures() {
         Long taskId = approvedTask();
-        when(client.evaluate(any(), anyString(), anyString(), anyString())).thenReturn("bad json");
+        when(client.evaluate(any(), anyString())).thenReturn("bad json");
         worker.processOne(client);
         assertThat(evaluations.get(assignee, taskId).status()).isEqualTo(Status.PENDING);
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
-        when(client.evaluate(any(), anyString(), anyString(), anyString())).thenReturn("""
+        when(client.evaluate(any(), anyString())).thenReturn("""
                 {"status":"NEEDS_REVIEW","criteria":[],"reason":"원본을 읽지 못했습니다",
                 "evidence":[],"unverified":[],"failureCode":"DOCUMENT_UNREADABLE"}
                 """);
@@ -329,7 +331,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         deliverables.upload(assignee, teamId, new UploadDeliverableRequest(taskId, "결과", null, DeliverableCategory.OTHER),
                 new MockMultipartFile("file", "실명-보고서.txt", "text/plain", original));
         approvals.approve(reviewer, request(taskId));
-        when(client.evaluate(any(), anyString(), anyString(), anyString())).thenAnswer(call -> {
+        when(client.evaluate(any(), anyString())).thenAnswer(call -> {
             EvaluationInput input = call.getArgument(0);
             assertThat(input.sources().get(0).originalBytes()).containsExactly(original);
             assertThat(input.sources().get(0).filename()).doesNotContain("실명");

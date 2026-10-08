@@ -14,8 +14,6 @@ public record AiEvaluationProperties(
         @Value("${app.ai.max-input-bytes:10485760}") long maxInputBytes,
         @Value("${app.ai.request-timeout:60s}") Duration requestTimeout,
         @Value("${app.ai.lease-duration:180s}") Duration leaseDuration) {
-    public static final String PROMPT_VERSION = "task-quality-v1";
-    public static final String RUBRIC_VERSION = "task-quality-v1";
     public static final Set<String> TARGET_EXTENSIONS = Set.of("txt", "md", "pdf", "hwp", "hwpx", "ppt", "pptx", "xls", "xlsx");
     public AiEvaluationProperties {
         supportedExtensions = supportedExtensions == null ? Set.of() : Set.copyOf(supportedExtensions);

@@ -6,7 +6,7 @@ import java.util.List;
 
 public record AiEvaluationResponse(Long id, Long taskId, Long approvalId, Status status, BigDecimal score,
         List<Criterion> criteria, String reason, List<Evidence> evidence, List<String> unverified,
-        FailureCode failureCode, String model, String promptVersion, String rubricVersion,
+        FailureCode failureCode, String model,
         OffsetDateTime createdAt, OffsetDateTime updatedAt) {
     public enum Status { PENDING, PROCESSING, COMPLETED, NEEDS_REVIEW }
     public enum FailureCode {

@@ -49,18 +49,18 @@ public class AiEvaluationService {
         var team = teams.findById(task.getTeamId()).orElseThrow(TaskException::notFound);
         var candidate = inputs.policy(team.getSpaceId());
         jdbc.update("""
-                INSERT INTO space_ai_policies(space_id,model,prompt_version,rubric_version,supported_extensions,max_input_bytes,created_at)
-                VALUES (?,?,?,?,?,?,?) ON CONFLICT(space_id) DO NOTHING
-                """, team.getSpaceId(), candidate.model(), candidate.promptVersion(), candidate.rubricVersion(),
+                INSERT INTO space_ai_policies(space_id,model,supported_extensions,max_input_bytes,created_at)
+                VALUES (?,?,?,?,?) ON CONFLICT(space_id) DO NOTHING
+                """, team.getSpaceId(), candidate.model(),
                 String.join(",", candidate.extensions().stream().sorted().toList()), candidate.maxBytes(), now);
         var policy = inputs.policy(team.getSpaceId());
         var input = inputs.metadata(task, policy);
         jdbc.update("""
-                INSERT INTO task_ai_evaluations(task_id,approval_id,status,input_manifest,model,prompt_version,
-                    rubric_version,supported_extensions,max_input_bytes,created_at,updated_at)
-                VALUES (?,?,'PENDING',CAST(? AS JSONB),?,?,?,?,?,?,?) ON CONFLICT(approval_id) DO NOTHING
+                INSERT INTO task_ai_evaluations(task_id,approval_id,status,input_manifest,model,
+                    supported_extensions,max_input_bytes,created_at,updated_at)
+                VALUES (?,?,'PENDING',CAST(? AS JSONB),?,?,?,?,?) ON CONFLICT(approval_id) DO NOTHING
                 """, taskId, approvalId, json(inputs.manifest(input.sources())), policy.model(),
-                policy.promptVersion(), policy.rubricVersion(), String.join(",", policy.extensions().stream().sorted().toList()),
+                String.join(",", policy.extensions().stream().sorted().toList()),
                 policy.maxBytes(), now, now);
     }
 
@@ -97,7 +97,6 @@ public class AiEvaluationService {
                 result == null ? failureMessage(failure) : result.reason(),
                 result == null ? List.of() : result.evidence(), result == null ? List.of() : result.unverified(),
                 failure == null ? null : FailureCode.valueOf(failure), row.getString("model"),
-                row.getString("prompt_version"), row.getString("rubric_version"),
                 row.getObject("created_at", OffsetDateTime.class), row.getObject("updated_at", OffsetDateTime.class));
     }
     public static String failureMessage(String failure) {

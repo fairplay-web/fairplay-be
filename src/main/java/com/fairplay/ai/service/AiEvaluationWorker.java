@@ -41,8 +41,7 @@ public class AiEvaluationWorker {
         try {
             var input = executions.loadInput(execution);
             // There is no transaction spanning this external call.
-            var future = executor.submit(() -> client.evaluate(input, execution.policy().model(), execution.policy().promptVersion(),
-                    execution.policy().rubricVersion()));
+            var future = executor.submit(() -> client.evaluate(input, execution.policy().model()));
             String response;
             try { response = future.get(properties.requestTimeout().toMillis(), TimeUnit.MILLISECONDS); }
             catch (TimeoutException failure) {
