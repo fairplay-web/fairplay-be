@@ -111,6 +111,36 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
         f.member.json("DELETE", "/api/deliverables/"+id+"?expectedVersion=0", null, 204); cleanup.processDueFileCleanupJobs();
     }
 
+    @Test @DisplayName("HWP·HWPX 업로드와 교체는 거절하고 기존 산출물 원본·버전을 유지한다")
+    void rejectsUnsupportedOriginalFormats() throws Exception {
+        var fixture = fixture();
+        String uploadPath = "/api/teams/" + fixture.team + "/deliverables/files";
+        JsonNode original = fixture.member.multipart("POST", uploadPath, List.of(
+                part("title", null, "text/plain", "보고서"), part("category", null, "text/plain", "OTHER"),
+                part("file", "report.txt", "text/plain", "기존 원본")), 201);
+        String deliverableId = original.get("id").asText();
+        List<Part> unsupportedFiles = List.of(
+                new Part("file", "report.hwp", "application/x-hwp",
+                        new byte[]{(byte)0xd0,(byte)0xcf,0x11,(byte)0xe0,(byte)0xa1,(byte)0xb1,0x1a,(byte)0xe1,1}),
+                new Part("file", "report.hwpx", "application/hwp+zip", new byte[]{'P','K',3,4,1}));
+
+        for (Part unsupportedFile : unsupportedFiles) {
+            assertThat(fixture.member.multipart("POST", uploadPath, List.of(
+                    part("title", null, "text/plain", "새 보고서"), part("category", null, "text/plain", "OTHER"),
+                    unsupportedFile), 400).get("code").asText()).isEqualTo("INVALID_DELIVERABLE_FILE");
+            assertThat(fixture.member.multipart("PATCH", "/api/deliverables/" + deliverableId, List.of(
+                    part("metadata", null, "application/json", "{\"expectedVersion\":0,\"title\":\"교체 보고서\"}"),
+                    unsupportedFile), 400).get("code").asText()).isEqualTo("INVALID_DELIVERABLE_FILE");
+        }
+
+        JsonNode remaining = fixture.member.json("GET", "/api/teams/" + fixture.team + "/deliverables", null, 200);
+        assertThat(remaining).hasSize(1);
+        assertThat(remaining.get(0).get("title").asText()).isEqualTo("보고서");
+        assertThat(remaining.get(0).get("version").asLong()).isZero();
+        assertThat(new String(fixture.member.raw("GET", "/api/deliverables/" + deliverableId + "/file",
+                null, null, true, 200).body(), StandardCharsets.UTF_8)).isEqualTo("기존 원본");
+    }
+
     @BeforeEach void clearStoredFiles() throws Exception {
         if (Files.exists(ROOT.resolve("originals"))) {
             try(var paths=Files.list(ROOT.resolve("originals"))) { for(Path p:paths.toList()) Files.deleteIfExists(p); }

@@ -31,8 +31,10 @@ class OpenAiActivationContractTest {
     @Test @DisplayName("활성화에는 API 키가 필요하며 미지원 형식을 평가 가능으로 설정할 수 없다")
     void refusesInvalidActivation() {
         context(true, Set.of()).run(context -> assertThat(context).hasFailed());
-        context(true, Set.of("hwp")).withPropertyValues("app.ai.openai.api-key=test-private-key")
-                .run(context -> assertThat(context).hasFailed());
+        for (String unsupportedExtension : Set.of("hwp", "hwpx")) {
+            context(true, Set.of(unsupportedExtension)).withPropertyValues("app.ai.openai.api-key=test-private-key")
+                    .run(context -> assertThat(context).hasFailed());
+        }
         context(true, Set.of("pdf")).withPropertyValues("app.ai.openai.api-key=test-private-key")
                 .run(context -> assertThat(context).hasNotFailed().hasSingleBean(EvaluationClient.class));
     }

@@ -413,8 +413,8 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         assertThat(tasks.getTask(assignee, empty).task().completionBlockReason().name()).isEqualTo("EVALUATION_DELIVERABLE_REQUIRED");
         assertCode(() -> request(empty), "EVALUATION_DELIVERABLE_REQUIRED");
         byte[] ole = {(byte)0xd0,(byte)0xcf,0x11,(byte)0xe0,(byte)0xa1,(byte)0xb1,0x1a,(byte)0xe1};
-        deliverables.upload(assignee, teamId, new UploadDeliverableRequest(empty, "한글 원본", null, DeliverableCategory.OTHER),
-                new MockMultipartFile("file", "report.hwp", "application/octet-stream", ole));
+        deliverables.upload(assignee, teamId, new UploadDeliverableRequest(empty, "발표 자료", null, DeliverableCategory.OTHER),
+                new MockMultipartFile("file", "report.ppt", "application/octet-stream", ole));
         assertThat(tasks.getTask(assignee, empty).task().completionBlockReason().name()).isEqualTo("EVALUATION_INPUT_INVALID");
         assertCode(() -> request(empty), "EVALUATION_INPUT_INVALID");
         Long many = activeTask();

@@ -145,8 +145,10 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         assertThatThrownBy(() -> jdbc.update("UPDATE deliverables SET type='URL' WHERE id=?", deliverable.id()))
                 .isInstanceOf(DataIntegrityViolationException.class);
         var file = upload(f.member, null, text("result.txt", "파일 내용"));
-        assertThatThrownBy(() -> jdbc.update("UPDATE deliverables SET original_filename='result.png' WHERE id=?", file.id()))
-                .isInstanceOf(DataIntegrityViolationException.class);
+        for (String filename : List.of("result.png", "result.hwp", "result.hwpx")) {
+            assertThatThrownBy(() -> jdbc.update("UPDATE deliverables SET original_filename=? WHERE id=?", filename, file.id()))
+                    .isInstanceOf(DataIntegrityViolationException.class);
+        }
         assertThat(repository.findById(deliverable.id()).orElseThrow().getText()).isEqualTo("내용");
     }
 
