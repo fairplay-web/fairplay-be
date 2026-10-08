@@ -329,8 +329,8 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
             assertThat(jdbc.queryForObject("SELECT attempts FROM outbox_events", Integer.class)).isEqualTo(1);
         } finally { executor.shutdownNow(); }
     }
-    @Test @DisplayName("파일 크기가 같아도 저장 원본의 SHA-256이 다르면 AI 호출 없이 읽기 불가로 종료한다")
-    void rejectsChangedFileBytes() {
+    @Test @DisplayName("저장된 크기와 실제 파일 크기가 다르면 AI 호출 없이 읽기 불가로 종료한다")
+    void rejectsFileSizeMismatch() {
         Long taskId = activeTask();
         var deliverable = deliverables.upload(assignee, teamId,
                 new UploadDeliverableRequest(taskId, "결과", null, DeliverableCategory.OTHER),
@@ -338,7 +338,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         approvals.approve(reviewer, request(taskId));
         String fileKey = jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, deliverable.id());
         files.delete(fileKey);
-        files.write(fileKey, "modified".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        files.write(fileKey, "modified-file".getBytes(java.nio.charset.StandardCharsets.UTF_8));
 
         worker.processOne(client);
 

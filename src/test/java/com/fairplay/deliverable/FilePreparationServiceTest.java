@@ -3,7 +3,6 @@ package com.fairplay.deliverable;
 import com.fairplay.deliverable.storage.FileCleanupService;
 import com.fairplay.deliverable.storage.FilePreparationService;
 import com.fairplay.deliverable.storage.LocalFileStore;
-import java.util.HexFormat;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -13,7 +12,7 @@ import static org.mockito.Mockito.*;
 import static org.mockito.AdditionalMatchers.aryEq;
 
 class FilePreparationServiceTest {
-    @Test @DisplayName("한글·오피스 원본은 내부 파싱 없이 시그니처 검사 후 바이트·해시를 그대로 저장한다")
+    @Test @DisplayName("한글·오피스 원본은 내부 파싱 없이 시그니처 검사 후 바이트를 그대로 저장한다")
     void preservesOfficeOriginalsAndResolvesMimeType() throws Exception {
         var files = mock(LocalFileStore.class);
         var cleanup = mock(FileCleanupService.class);
@@ -28,7 +27,6 @@ class FilePreparationServiceTest {
             var prepared = preparation.prepare(new MockMultipartFile("file", "result." + format.getKey(), "wrong/client-mime", original));
             assertThat(prepared.contentType()).isEqualTo(format.getValue());
             assertThat(prepared.sizeBytes()).isEqualTo(original.length);
-            assertThat(prepared.sha256()).isEqualTo(HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(original)));
             verify(files).write(eq(prepared.fileKey()), aryEq(original));
         }
     }

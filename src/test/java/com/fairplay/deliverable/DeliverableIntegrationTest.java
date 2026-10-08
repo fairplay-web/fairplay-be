@@ -49,6 +49,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -249,8 +251,10 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
                 .param("title", "기획").param("category", "PLANNING").with(as(f.member)).with(csrf().asHeader()))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.type").value("FILE"))
                 .andExpect(jsonPath("$.file.contentType").value("text/markdown"))
-                .andExpect(jsonPath("$.file.sha256").value(org.hamcrest.Matchers.matchesPattern("[a-f0-9]{64}")))
+                .andExpect(jsonPath("$.file.sha256").doesNotExist())
                 .andExpect(jsonPath("$.fileKey").doesNotExist());
+        assertThat(jdbc.queryForList("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='deliverables'", String.class))
+                .doesNotContain("sha256");
         Long id = jdbc.queryForObject("SELECT id FROM deliverables", Long.class);
         mvc.perform(get("/api/deliverables/"+id+"/file").with(as(f.manager))).andExpect(status().isOk())
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"))
@@ -281,14 +285,15 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
                 .with(as(f.member)).with(csrf().asHeader())).andExpect(status().isBadRequest());
     }
 
-    @Test @DisplayName("같은 파일 교체는 무작위 저장 키가 바뀌어도 활동으로 계산하지 않는다")
-    void equalFileReplacementPreservesActivity() {
+    @ParameterizedTest @ValueSource(strings = {"같은 내용", "다른 내용"})
+    @DisplayName("파일 교체는 이름·크기가 같아도 활동으로 기록하고 최신 원본을 유지한다")
+    void fileReplacementRefreshesActivity(String replacementText) {
         var task = task(f.member); var d = upload(f.member, task.id(), text("same.txt", "같은 내용"));
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
-        service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0}"), text("same.txt", "같은 내용"));
-        assertThat(tasks.getTask(f.member, task.id()).task().lastActivityAt().toInstant()).isEqualTo(NOW);
+        service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0}"), text("same.txt", replacementText));
+        assertThat(tasks.getTask(f.member, task.id()).task().lastActivityAt().toInstant()).isEqualTo(NOW.plusSeconds(60));
         assertThat(jobCount()).isEqualTo(1); cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isZero();
-        try (var stream = service.download(f.member, d.id()).stream()) { assertThat(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("같은 내용"); }
+        try (var stream = service.download(f.member, d.id()).stream()) { assertThat(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo(replacementText); }
         catch (java.io.IOException e) { throw new IllegalStateException(e); }
     }
 
@@ -390,9 +395,9 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         // 원본 메타데이터로 용량 경계를 구성하고 실제 파일은 작게 유지한다.
         jdbc.update("""
                 INSERT INTO deliverables(team_id,author_id,title,category,type,file_key,original_filename,content_type,
-                  size_bytes,sha256,version,created_at,updated_at)
+                  size_bytes,version,created_at,updated_at)
                 SELECT ?,?,'용량 경계','OTHER','FILE','originals/'||gen_random_uuid(),'seed.txt','text/plain',
-                  LEAST(10485760, ? - (n-1)*10485760::bigint),repeat('a',64),0,now(),now()
+                  LEAST(10485760, ? - (n-1)*10485760::bigint),0,now(),now()
                 FROM generate_series(1,102) n
                 """, f.team, f.member, 1073741824L-6*1048576L-d.file().sizeBytes());
         byte[] bytes = new byte[4*1048576]; java.util.Arrays.fill(bytes, (byte)'a');

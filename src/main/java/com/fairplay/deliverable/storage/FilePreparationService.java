@@ -5,10 +5,7 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
-import java.util.HexFormat;
 import java.util.Locale;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -37,14 +34,11 @@ public class FilePreparationService {
         if (fileBytes.length == 0) throw DeliverableException.invalidRequest();
         String extension = originalFilename.substring(originalFilename.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
         String contentType = validateFileAndResolveContentType(fileBytes, extension);
-        String sha256;
-        try { sha256 = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(fileBytes)); }
-        catch (NoSuchAlgorithmException exception) { throw new IllegalStateException(exception); }
         String fileKey = "originals/" + UUID.randomUUID();
         fileCleanupService.reservePreparedFileCleanup(fileKey);
         try { localFileStore.write(fileKey, fileBytes); }
         catch (RuntimeException exception) { fileCleanupService.schedulePreparedFileCleanupNow(fileKey); throw exception; }
-        return new PreparedFile(fileKey, originalFilename, contentType, (long) fileBytes.length, sha256);
+        return new PreparedFile(fileKey, originalFilename, contentType, (long) fileBytes.length);
     }
 
     private String validateFileAndResolveContentType(byte[] fileBytes, String extension) {

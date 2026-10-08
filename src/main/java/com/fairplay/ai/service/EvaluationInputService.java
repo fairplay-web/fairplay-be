@@ -13,9 +13,7 @@ import com.fairplay.task.dto.response.CompletionBlockReason;
 import com.fairplay.task.entity.Task;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -82,7 +80,7 @@ public class EvaluationInputService {
                 try (var stream = files.open(deliverable.getFileKey())) {
                     if (readOriginalBytes) original = stream.readNBytes(10485761);
                 } catch (IOException | RuntimeException failure) { throw new EvaluationFailure(FailureCode.DOCUMENT_UNREADABLE); }
-                if (readOriginalBytes && (original.length != deliverable.getSizeBytes() || !sha256(original).equals(deliverable.getSha256()))) {
+                if (readOriginalBytes && original.length != deliverable.getSizeBytes()) {
                     throw new EvaluationFailure(FailureCode.DOCUMENT_UNREADABLE);
                 }
                 sources.add(new EvaluationInput.Source(deliverable.getId(), SourceType.FILE,
@@ -97,8 +95,4 @@ public class EvaluationInputService {
         return name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
     }
     private byte[] bytes(String value) { return value.getBytes(StandardCharsets.UTF_8); }
-    private String sha256(byte[] value) {
-        try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(value)); }
-        catch (java.security.NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
-    }
 }

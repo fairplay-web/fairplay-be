@@ -34,7 +34,6 @@ public class Deliverable {
     @Column(length = 255) private String originalFilename;
     @Column(length = 100) private String contentType;
     private Long sizeBytes;
-    @Column(length = 64) private String sha256;
     @Column(nullable = false) private Long version;
     @Column(nullable = false) private OffsetDateTime createdAt;
     @Column(nullable = false) private OffsetDateTime updatedAt;
@@ -55,9 +54,7 @@ public class Deliverable {
                           PreparedFile file, OffsetDateTime now) {
         boolean changed = !Objects.equals(this.title, title) || !Objects.equals(this.description, description)
                 || this.category != category || !Objects.equals(this.text, text)
-                || (file != null && (!Objects.equals(originalFilename, file.originalFilename())
-                || !Objects.equals(contentType, file.contentType()) || !Objects.equals(sizeBytes, file.sizeBytes())
-                || !Objects.equals(sha256, file.sha256())));
+                || file != null;
         this.title = title; this.description = description; this.category = category; this.text = text;
         if (file != null) setFile(file);
         this.version++; this.updatedAt = now;
@@ -66,6 +63,6 @@ public class Deliverable {
 
     private void setFile(PreparedFile file) {
         fileKey = file.fileKey(); originalFilename = file.originalFilename(); contentType = file.contentType();
-        sizeBytes = file.sizeBytes(); sha256 = file.sha256();
+        sizeBytes = file.sizeBytes();
     }
 }
