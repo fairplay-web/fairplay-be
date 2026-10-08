@@ -77,7 +77,7 @@ public class ApprovalService {
         if (current.size() >= 2 && current.stream().anyMatch(assignment -> assignment.getContributionDescription() == null)) {
             throw ApprovalException.contributionRequired();
         }
-        var inputBlock = evaluationInputs.completionBlock(task, team.getSpaceId());
+        var inputBlock = evaluationInputs.completionBlock(task);
         if (inputBlock != null) throw AiEvaluationException.invalidInput(inputBlock);
         OffsetDateTime now = OffsetDateTime.now(clock);
         TaskApproval approval = approvals.saveAndFlush(new TaskApproval(taskId, requesterId,

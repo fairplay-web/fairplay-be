@@ -242,7 +242,7 @@ public class TaskService {
         else if (current.size() >= 2 && current.stream().anyMatch(assignment -> assignment.getContributionDescription() == null)) {
             reason = CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED;
         }
-        if (reason == null) reason = evaluationInputs.completionBlock(task, context.team().getSpaceId());
+        if (reason == null) reason = evaluationInputs.completionBlock(task);
         return TaskResponse.from(task, current.stream().map(TaskAssigneeResponse::from).toList(), reason);
     }
 

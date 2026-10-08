@@ -18,10 +18,8 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import lombok.RequiredArgsConstructor;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -30,22 +28,18 @@ public class EvaluationInputService {
     private final DeliverableRepository deliverables;
     private final LocalFileStore files;
     private final AiEvaluationProperties properties;
-    private final JdbcTemplate jdbc;
 
     public record Policy(String model, Set<String> extensions, long maxBytes) {}
-    public Policy policy(Long spaceId) {
-        List<Policy> pinned = jdbc.query("SELECT * FROM space_ai_policies WHERE space_id=?", (row, index) ->
-                new Policy(row.getString("model"),
-                    extensions(row.getString("supported_extensions")), row.getLong("max_input_bytes")), spaceId);
-        return pinned.isEmpty() ? new Policy(properties.model(), properties.supportedExtensions(), properties.maxInputBytes()) : pinned.get(0);
+    public Policy policy() {
+        return new Policy(properties.model(), properties.supportedExtensions(), properties.maxInputBytes());
     }
     public static Set<String> extensions(String value) {
         return value == null || value.isBlank() ? Set.of() : Set.of(value.split(","));
     }
 
-    public CompletionBlockReason completionBlock(Task task, Long spaceId) {
+    public CompletionBlockReason completionBlock(Task task) {
         if (!properties.enabled()) return null;
-        try { metadata(task, policy(spaceId)); return null; }
+        try { metadata(task, policy()); return null; }
         catch (EvaluationFailure failure) {
             return switch (failure.code()) {
                 case EVALUATION_INPUT_INSUFFICIENT -> CompletionBlockReason.EVALUATION_DELIVERABLE_REQUIRED;
@@ -73,7 +67,7 @@ public class EvaluationInputService {
                 if (text == null || text.isBlank()) throw new EvaluationFailure(FailureCode.EVALUATION_INPUT_INSUFFICIENT);
                 total += bytes(text).length;
                 if (total > policy.maxBytes()) throw new EvaluationFailure(FailureCode.INPUT_LIMIT_EXCEEDED);
-                sources.add(new EvaluationInput.Source(deliverable.getId(), deliverable.getVersion(), SourceType.TEXT,
+                sources.add(new EvaluationInput.Source(deliverable.getId(), SourceType.TEXT,
                         text, null, null, null));
             } else {
                 if (!policy.extensions().contains(extension(deliverable.getOriginalFilename()))) {
@@ -91,17 +85,12 @@ public class EvaluationInputService {
                 if (readOriginalBytes && (original.length != deliverable.getSizeBytes() || !sha256(original).equals(deliverable.getSha256()))) {
                     throw new EvaluationFailure(FailureCode.DOCUMENT_UNREADABLE);
                 }
-                sources.add(new EvaluationInput.Source(deliverable.getId(), deliverable.getVersion(), SourceType.FILE,
+                sources.add(new EvaluationInput.Source(deliverable.getId(), SourceType.FILE,
                         null, "deliverable-" + deliverable.getId() + "." + extension(deliverable.getOriginalFilename()),
                         deliverable.getContentType(), original));
             }
         }
         return new EvaluationInput(task.getTitle(), task.getDescription(), List.copyOf(sources));
-    }
-    // Only source IDs, versions and types are persisted; original content is never copied.
-    public List<Map<String, Object>> manifest(List<EvaluationInput.Source> sources) {
-        return sources.stream().map(source -> Map.<String, Object>of("id", source.id(), "version", source.version(),
-                "type", source.type())).toList();
     }
     private String extension(String name) {
         if (name == null) return "";

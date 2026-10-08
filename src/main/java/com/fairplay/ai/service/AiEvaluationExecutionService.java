@@ -79,10 +79,6 @@ public class AiEvaluationExecutionService {
         }
         Execution execution = selected.get(0);
         jdbc.update("UPDATE task_ai_evaluations SET status='PROCESSING',updated_at=? WHERE id=?", now, execution.evaluationId());
-        jdbc.update("""
-                INSERT INTO ai_evaluation_attempts(evaluation_id,attempt_number,lease_token,status,created_at)
-                VALUES (?,?,?,'PROCESSING',?)
-                """, execution.evaluationId(), execution.attempt(), token, now);
         return execution;
     }
 
@@ -102,8 +98,6 @@ public class AiEvaluationExecutionService {
                 WHERE id=? AND status='PROCESSING'
                 """, result.status().name(), result.score(), evaluations.json(result),
                 result.failureCode() == null ? null : result.failureCode().name(), now, execution.evaluationId());
-        jdbc.update("UPDATE ai_evaluation_attempts SET status=?,failure_code=?,finished_at=? WHERE lease_token=?",
-                result.status().name(), result.failureCode() == null ? null : result.failureCode().name(), now, execution.token());
         finishOutbox(execution.outboxId(), now);
         return true;
     }
@@ -112,8 +106,6 @@ public class AiEvaluationExecutionService {
     public boolean fail(Execution execution, EvaluationFailure failure) {
         OffsetDateTime now = OffsetDateTime.now(clock);
         if (!lockActiveExecution(execution, now)) return false;
-        jdbc.update("UPDATE ai_evaluation_attempts SET status='FAILED',failure_code=?,finished_at=? WHERE lease_token=?",
-                failure.code().name(), now, execution.token());
         retryOrFinish(execution.outboxId(), execution.evaluationId(), execution.attempt(), failure, now);
         return true;
     }
@@ -131,15 +123,12 @@ public class AiEvaluationExecutionService {
                     SELECT id FROM outbox_events WHERE id=? AND status='PROCESSING' AND lease_until<=?
                     FOR UPDATE SKIP LOCKED
                     """, Long.class, outboxId, now).isEmpty()) continue;
-            var row = jdbc.queryForMap("SELECT approval_id,attempts,lease_token FROM outbox_events WHERE id=?", outboxId);
+            var row = jdbc.queryForMap("SELECT approval_id,attempts FROM outbox_events WHERE id=?", outboxId);
             Long evaluationId = jdbc.queryForObject("SELECT id FROM task_ai_evaluations WHERE approval_id=?",
                     Long.class, row.get("approval_id"));
-            jdbc.update("UPDATE ai_evaluation_attempts SET status='EXPIRED',failure_code='UPSTREAM_UNAVAILABLE',finished_at=? WHERE lease_token=?",
-                    now, row.get("lease_token"));
             retryOrFinish(outboxId, evaluationId, ((Number) row.get("attempts")).intValue(),
                     new EvaluationFailure(FailureCode.UPSTREAM_UNAVAILABLE), now);
         }
-        jdbc.update("DELETE FROM ai_evaluation_attempts WHERE finished_at<?", now.minusDays(90));
     }
 
     private boolean lockActiveExecution(Execution execution, OffsetDateTime now) {

@@ -3,6 +3,7 @@ package com.fairplay.ai;
 import com.fairplay.ai.client.EvaluationClient;
 import com.fairplay.ai.client.EvaluationFailure;
 import com.fairplay.ai.client.EvaluationInput;
+import com.fairplay.ai.config.AiEvaluationProperties;
 import com.fairplay.ai.dto.AiEvaluationResponse.Status;
 import com.fairplay.ai.dto.AiEvaluationResponse.FailureCode;
 import com.fairplay.ai.service.AiEvaluationExecutionService;
@@ -54,6 +55,7 @@ import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -86,6 +88,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
     @Autowired MockMvc mvc;
     @MockitoBean Clock clock;
     @MockitoBean EvaluationClient client;
+    @MockitoSpyBean AiEvaluationProperties properties;
     private Long spaceId, teamId;
     private UUID manager, leader, assignee, reviewer, ordinary, pending, outsider;
 
@@ -106,7 +109,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         }
         members.save(new TeamMembership(teamId, spaceId, pending, TeamMembershipStatus.PENDING));
     }
-    @Test @DisplayName("승인은 PENDING 평가·입력 메타데이터·아웃박스를 함께 만들고 반복 승인은 중복하지 않는다")
+    @Test @DisplayName("승인은 PENDING 평가·아웃박스를 함께 만들고 반복 승인은 중복하지 않는다")
     void reservesAtomicallyAndIdempotently() {
         Long taskId = approvedTask();
         var evaluation = evaluations.get(assignee, taskId);
@@ -116,21 +119,27 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         approvals.approve(reviewer, evaluation.approvalId());
         assertThat(count("task_ai_evaluations")).isEqualTo(1);
         assertThat(count("outbox_events")).isEqualTo(1);
-        var metadata = jdbc.queryForObject("SELECT input_manifest::text FROM task_ai_evaluations", String.class);
-        assertThat(metadata).doesNotContain("결과 내용", "text", "filename", "fileKey", "sha256");
         assertThat(jdbc.queryForList("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='task_ai_evaluations'", String.class))
-                .doesNotContain("input_hash", "prompt_version", "rubric_version");
-        assertThat(jdbc.queryForList("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='space_ai_policies'", String.class))
-                .doesNotContain("prompt_version", "rubric_version");
+                .doesNotContain("input_manifest", "input_hash", "prompt_version", "rubric_version");
     }
-    @Test @DisplayName("같은 스페이스의 다음 승인은 최초 고정한 모델·입력 정책을 재사용한다")
-    void pinsSpacePolicy() {
-        approvedTask();
-        // Simulate the policy already pinned by an earlier release, independent of current config.
-        jdbc.update("UPDATE space_ai_policies SET model='pinned-model-v0' WHERE space_id=?", spaceId);
+    @Test @DisplayName("새 평가는 공통 설정을 사용하고 기존 예약의 모델·입력 한도는 설정 변경에도 유지한다")
+    void usesGlobalPolicyAndKeepsReservedPolicy() {
+        Long first = approvedTask();
+        doReturn("changed-model").when(properties).model();
+        doReturn(1024L).when(properties).maxInputBytes();
         Long second = approvedTask();
-        var evaluation = evaluations.get(assignee, second);
-        assertThat(evaluation.model()).isEqualTo("pinned-model-v0");
+        assertThat(evaluations.get(assignee, first).model()).isEqualTo("test-model-v1");
+        assertThat(evaluations.get(assignee, second).model()).isEqualTo("changed-model");
+        var firstExecution = executions.claim();
+        assertThat(firstExecution.taskId()).isEqualTo(first);
+        assertThat(firstExecution.policy().model()).isEqualTo("test-model-v1");
+        assertThat(firstExecution.policy().maxBytes()).isEqualTo(10485760L);
+        assertThat(executions.complete(firstExecution, validator.validate(
+                EvaluationResultValidatorTest.success(4), executions.loadInput(firstExecution)))).isTrue();
+        var secondExecution = executions.claim();
+        assertThat(secondExecution.taskId()).isEqualTo(second);
+        assertThat(secondExecution.policy().model()).isEqualTo("changed-model");
+        assertThat(secondExecution.policy().maxBytes()).isEqualTo(1024L);
     }
     @Test @DisplayName("요청 시간 제한을 넘긴 평가 호출은 중단하고 동일 입력 재시도를 예약한다")
     void boundsCallTime() {
@@ -142,7 +151,8 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         assertThat(worker.processOne(client)).isTrue();
         assertThat(TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started)).isLessThan(5);
         assertThat(evaluations.get(assignee, taskId).status()).isEqualTo(Status.PENDING);
-        assertThat(jdbc.queryForObject("SELECT failure_code FROM ai_evaluation_attempts", String.class)).isEqualTo("UPSTREAM_UNAVAILABLE");
+        assertThat(jdbc.queryForObject("SELECT attempts FROM outbox_events", Integer.class)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT available_at FROM outbox_events", OffsetDateTime.class).toInstant()).isEqualTo(NOW.plusSeconds(60));
     }
     @Test @DisplayName("평가 예약 저장 실패는 DONE·승인 결정·아웃박스·감사를 모두 롤백한다")
     void rollsBackApprovalWhenReservationFails() {
@@ -171,7 +181,6 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
             assertThat(jdbc.queryForObject("SELECT status FROM task_approvals WHERE id=?", String.class, approvalId)).isEqualTo("PENDING");
             assertThat(count("task_ai_evaluations")).isZero();
             assertThat(count("outbox_events")).isZero();
-            assertThat(count("space_ai_policies")).isZero();
             assertThat(jdbc.queryForObject("SELECT count(*) FROM activity_logs WHERE action='TASK_COMPLETION_APPROVED'", Long.class)).isZero();
         } finally {
             jdbc.execute("ALTER TABLE outbox_events DROP CONSTRAINT reject_outbox");
@@ -243,7 +252,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         assertThat(evaluations.get(assignee, taskId).status()).isEqualTo(Status.NEEDS_REVIEW);
         assertThat(evaluations.get(assignee, taskId).score()).isNull();
         assertThat(evaluations.get(assignee, taskId).failureCode()).isEqualTo(FailureCode.UPSTREAM_UNAVAILABLE);
-        assertThat(count("ai_evaluation_attempts")).isEqualTo(3);
+        assertThat(jdbc.queryForObject("SELECT attempts FROM outbox_events", Integer.class)).isEqualTo(3);
         assertThat(worker.processOne(client)).isFalse();
         var captured = org.mockito.ArgumentCaptor.forClass(EvaluationInput.class);
         verify(client, times(3)).evaluate(captured.capture(), eq("test-model-v1"));
@@ -289,7 +298,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
             start.countDown();
             var results = java.util.Arrays.asList(first.get(5, TimeUnit.SECONDS), second.get(5, TimeUnit.SECONDS));
             assertThat(results.stream().filter(java.util.Objects::nonNull)).hasSize(1);
-            assertThat(count("ai_evaluation_attempts")).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT attempts FROM outbox_events", Integer.class)).isEqualTo(1);
         } finally { executor.shutdownNow(); }
     }
     @Test @DisplayName("파일 크기가 같아도 저장 원본의 SHA-256이 다르면 AI 호출 없이 읽기 불가로 종료한다")
@@ -340,7 +349,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         worker.processOne(client);
         assertThat(evaluations.get(assignee, taskId).score()).isEqualByComparingTo("75");
     }
-    @Test @DisplayName("팀 삭제 요청 중 새 평가를 시작하지 않으며 팀 삭제 시 평가·시도·예약도 제거한다")
+    @Test @DisplayName("팀 삭제 요청 중 새 평가를 시작하지 않으며 팀 삭제 시 평가·예약도 제거한다")
     void pausesAndCascadesDeletion() {
         Long taskId = approvedTask();
         jdbc.update("""
@@ -352,7 +361,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         assertThat(executions.claim()).isNotNull();
         jdbc.update("DELETE FROM deliverables WHERE team_id=?", teamId);
         jdbc.update("DELETE FROM teams WHERE id=?", teamId);
-        for (String table : List.of("task_ai_evaluations", "ai_evaluation_attempts", "outbox_events")) assertThat(count(table)).isZero();
+        for (String table : List.of("task_ai_evaluations", "outbox_events")) assertThat(count(table)).isZero();
     }
     private UUID user(String name) { return auth.login(new GoogleIdentity(name, name + "@example.com", name)).id(); }
     private OffsetDateTime at(String value) { return OffsetDateTime.parse(value); }

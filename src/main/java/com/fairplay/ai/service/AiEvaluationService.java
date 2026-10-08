@@ -46,20 +46,13 @@ public class AiEvaluationService {
     @Transactional(propagation = Propagation.MANDATORY, noRollbackFor = EvaluationFailure.class)
     public void reserve(Long approvalId, Long taskId, OffsetDateTime now) {
         var task = tasks.findById(taskId).orElseThrow(TaskException::notFound);
-        var team = teams.findById(task.getTeamId()).orElseThrow(TaskException::notFound);
-        var candidate = inputs.policy(team.getSpaceId());
+        var policy = inputs.policy();
+        inputs.metadata(task, policy);
         jdbc.update("""
-                INSERT INTO space_ai_policies(space_id,model,supported_extensions,max_input_bytes,created_at)
-                VALUES (?,?,?,?,?) ON CONFLICT(space_id) DO NOTHING
-                """, team.getSpaceId(), candidate.model(),
-                String.join(",", candidate.extensions().stream().sorted().toList()), candidate.maxBytes(), now);
-        var policy = inputs.policy(team.getSpaceId());
-        var input = inputs.metadata(task, policy);
-        jdbc.update("""
-                INSERT INTO task_ai_evaluations(task_id,approval_id,status,input_manifest,model,
+                INSERT INTO task_ai_evaluations(task_id,approval_id,status,model,
                     supported_extensions,max_input_bytes,created_at,updated_at)
-                VALUES (?,?,'PENDING',CAST(? AS JSONB),?,?,?,?,?) ON CONFLICT(approval_id) DO NOTHING
-                """, taskId, approvalId, json(inputs.manifest(input.sources())), policy.model(),
+                VALUES (?,?,'PENDING',?,?,?,?,?) ON CONFLICT(approval_id) DO NOTHING
+                """, taskId, approvalId, policy.model(),
                 String.join(",", policy.extensions().stream().sorted().toList()),
                 policy.maxBytes(), now, now);
     }
