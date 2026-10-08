@@ -92,6 +92,7 @@ public class AiEvaluationService {
             case INPUT_LIMIT_EXCEEDED -> "평가 입력 한도를 초과했습니다.";
             case UPSTREAM_UNAVAILABLE -> "AI 연동에 실패했습니다. 잠시 후 재시도해주세요.";
             case OUTPUT_VALIDATION_FAILED -> "AI 응답이 평가 계약을 만족하지 못했습니다.";
+            case PROVIDER_REQUEST_REJECTED -> "AI 요청이 거절되었습니다. 서비스 운영자가 설정·권한·잔액 또는 요청을 확인해야 합니다.";
         };
     }
     public String json(Object value) {

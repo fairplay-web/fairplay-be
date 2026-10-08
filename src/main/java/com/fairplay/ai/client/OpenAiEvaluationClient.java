@@ -25,6 +25,8 @@ import org.springframework.core.io.ClassPathResource;
 @Slf4j
 public class OpenAiEvaluationClient implements EvaluationClient {
     public static final Set<String> FILE_EXTENSIONS = Set.of("txt", "md", "pdf", "ppt", "pptx", "xls", "xlsx");
+    private static final Set<String> PERMANENT_QUOTA_CODES = Set.of("credit_balance_exhausted", "insufficient_quota",
+            "organization_spend_limit_exceeded", "project_spend_limit_exceeded", "organization_usage_limit_exceeded");
     private final AiEvaluationProperties properties;
     private final ObjectMapper mapper;
     private final String apiKey;
@@ -74,7 +76,7 @@ public class OpenAiEvaluationClient implements EvaluationClient {
             HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (response.statusCode() != 200) {
                 log.warn("OpenAI evaluation request failed: httpStatus={}", response.statusCode());
-                throw failure(FailureCode.UPSTREAM_UNAVAILABLE);
+                throw failure(classifyHttpFailure(response.statusCode(), response.body()));
             }
             return extractResult(mapper.readTree(response.body()));
         } catch (EvaluationFailure failure) { throw failure; }
@@ -84,6 +86,33 @@ public class OpenAiEvaluationClient implements EvaluationClient {
         } catch (JsonProcessingException failure) {
             throw failure(FailureCode.OUTPUT_VALIDATION_FAILED);
         } catch (IOException failure) { throw failure(FailureCode.UPSTREAM_UNAVAILABLE); }
+    }
+
+    private FailureCode classifyHttpFailure(int statusCode, String responseBody) {
+        if (statusCode == 429 && hasPermanentQuotaFailure(responseBody)) return FailureCode.PROVIDER_REQUEST_REJECTED;
+        if (statusCode == 408 || statusCode == 409 || statusCode == 429 || (statusCode >= 500 && statusCode <= 599)) {
+            return FailureCode.UPSTREAM_UNAVAILABLE;
+        }
+        return FailureCode.PROVIDER_REQUEST_REJECTED;
+    }
+
+    private boolean hasPermanentQuotaFailure(String responseBody) {
+        try {
+            JsonNode response = mapper.readTree(responseBody);
+            if (response == null) return false;
+            JsonNode error = response.path("error");
+            return PERMANENT_QUOTA_CODES.contains(error.path("code").asText())
+                    || error.path("type").asText().equals("insufficient_quota");
+        } catch (JsonProcessingException invalidErrorBody) { return false; }
+    }
+
+    private FailureCode classifyResponseFailure(JsonNode response) {
+        String errorCode = response.path("error").path("code").asText();
+        if (errorCode.isBlank()) return FailureCode.OUTPUT_VALIDATION_FAILED;
+        return switch (errorCode) {
+            case "server_error", "rate_limit_exceeded", "vector_store_timeout" -> FailureCode.UPSTREAM_UNAVAILABLE;
+            default -> FailureCode.PROVIDER_REQUEST_REJECTED;
+        };
     }
 
     private ObjectNode request(EvaluationInput input, String model) {
@@ -124,7 +153,7 @@ public class OpenAiEvaluationClient implements EvaluationClient {
     private String extractResult(JsonNode response) {
         if (response == null) throw failure(FailureCode.OUTPUT_VALIDATION_FAILED);
         String status = response.path("status").asText();
-        if (status.equals("failed")) throw failure(FailureCode.UPSTREAM_UNAVAILABLE);
+        if (status.equals("failed")) throw failure(classifyResponseFailure(response));
         if (!status.equals("completed") || !response.path("output").isArray()) {
             throw failure(FailureCode.OUTPUT_VALIDATION_FAILED);
         }

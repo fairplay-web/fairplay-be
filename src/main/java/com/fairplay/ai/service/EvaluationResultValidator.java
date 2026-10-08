@@ -47,8 +47,9 @@ public class EvaluationResultValidator {
                     || result.unverified().stream().anyMatch(text -> !validText(text, 2000))) throw invalid();
             if (result.status() == Status.COMPLETED) {
                 if (result.failureCode() != null || result.criteria().size() != 4) throw invalid();
-            } else if (result.failureCode() == null || result.failureCode() == FailureCode.UPSTREAM_UNAVAILABLE
-                    || result.failureCode() == FailureCode.OUTPUT_VALIDATION_FAILED) throw invalid();
+            } else if (result.failureCode() == null || !Set.of(FailureCode.EVALUATION_INPUT_INSUFFICIENT,
+                    FailureCode.INPUT_FORMAT_UNSUPPORTED, FailureCode.DOCUMENT_UNREADABLE,
+                    FailureCode.INPUT_LIMIT_EXCEEDED).contains(result.failureCode())) throw invalid();
             Map<Long, SourceType> sources = input.sources().stream()
                     .collect(Collectors.toMap(EvaluationInput.Source::id, EvaluationInput.Source::type));
             validateEvidence(result.evidence(), sources);
