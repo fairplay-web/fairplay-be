@@ -29,14 +29,15 @@ public class AiEvaluationExecutionService {
     private final Clock clock;
     private final TeamLifecycleGuard lifecycleGuard;
 
-    public record Execution(Long outboxId, Long evaluationId, Long taskId, Long approvalId, UUID token, int attempt,
+    public record Execution(Long outboxId, Long evaluationId, Long taskId, UUID token, int attempt,
                             EvaluationInputService.Policy policy) {}
 
     @Transactional
     public Execution claim() {
+        Long outboxId = outboxRepository.findReadyId(OffsetDateTime.now(clock)).orElse(null);
+        if (outboxId == null || !lockTeamForOutbox(outboxId)
+                || outboxRepository.findReadyIdForUpdate(outboxId, OffsetDateTime.now(clock)).isEmpty()) return null;
         OffsetDateTime now = OffsetDateTime.now(clock);
-        Long outboxId = outboxRepository.findReadyId(now).orElse(null);
-        if (outboxId == null || !lockTeamForOutbox(outboxId) || outboxRepository.findReadyIdForUpdate(outboxId, now).isEmpty()) return null;
         UUID token = UUID.randomUUID();
         outboxRepository.markProcessing(outboxId, token, now.plus(properties.leaseDuration()), now);
         var claimedEvaluation = outboxRepository.findClaimedEvaluation(outboxId, token).orElse(null);
@@ -45,7 +46,7 @@ public class AiEvaluationExecutionService {
             return null;
         }
         Execution execution = new Execution(outboxId, claimedEvaluation.getEvaluationId(), claimedEvaluation.getTaskId(),
-                claimedEvaluation.getApprovalId(), token, claimedEvaluation.getAttempts(),
+                token, claimedEvaluation.getAttempts(),
                 new EvaluationInputService.Policy(claimedEvaluation.getModel(),
                     EvaluationInputService.extensions(claimedEvaluation.getSupportedExtensions()), claimedEvaluation.getMaxInputBytes()));
         evaluationRepository.markProcessing(execution.evaluationId(), now);
@@ -61,8 +62,8 @@ public class AiEvaluationExecutionService {
 
     @Transactional
     public boolean complete(Execution execution, EvaluationResultValidator.ValidatedResult result) {
-        OffsetDateTime now = OffsetDateTime.now(clock);
-        if (!lockActiveExecution(execution, now)) return false;
+        OffsetDateTime now = lockAndValidateExecution(execution);
+        if (now == null) return false;
         evaluationRepository.saveResult(execution.evaluationId(), result.status().name(), result.score(), evaluations.json(result),
                 result.failureCode() == null ? null : result.failureCode().name(), now);
         outboxRepository.markFinished(execution.outboxId(), now);
@@ -71,17 +72,18 @@ public class AiEvaluationExecutionService {
 
     @Transactional
     public boolean fail(Execution execution, EvaluationFailure failure) {
-        OffsetDateTime now = OffsetDateTime.now(clock);
-        if (!lockActiveExecution(execution, now)) return false;
+        OffsetDateTime now = lockAndValidateExecution(execution);
+        if (now == null) return false;
         retryOrFinish(execution.outboxId(), execution.evaluationId(), execution.attempt(), failure, now);
         return true;
     }
 
     @Transactional
     public void recoverExpired() {
-        OffsetDateTime now = OffsetDateTime.now(clock);
-        for (Long outboxId : outboxRepository.findExpiredIds(now)) {
-            if (!lockTeamForOutbox(outboxId) || outboxRepository.findExpiredIdForUpdate(outboxId, now).isEmpty()) continue;
+        for (Long outboxId : outboxRepository.findExpiredIds(OffsetDateTime.now(clock))) {
+            if (!lockTeamForOutbox(outboxId)
+                    || outboxRepository.findExpiredIdForUpdate(outboxId, OffsetDateTime.now(clock)).isEmpty()) continue;
+            OffsetDateTime now = OffsetDateTime.now(clock);
             var executionState = outboxRepository.findExecutionState(outboxId);
             Long evaluationId = evaluationRepository.findIdByApprovalId(executionState.getApprovalId())
                     .orElseThrow(AiEvaluationException::notFound);
@@ -89,9 +91,11 @@ public class AiEvaluationExecutionService {
         }
     }
 
-    private boolean lockActiveExecution(Execution execution, OffsetDateTime now) {
-        if (!lockTeamForOutbox(execution.outboxId())) return false;
-        return outboxRepository.findActiveIdForUpdate(execution.outboxId(), execution.token(), now).isPresent();
+    private OffsetDateTime lockAndValidateExecution(Execution execution) {
+        if (!lockTeamForOutbox(execution.outboxId())) return null;
+        var activeEvent = outboxRepository.findActiveForUpdate(execution.outboxId(), execution.token()).orElse(null);
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        return activeEvent != null && activeEvent.getLeaseUntil().isAfter(now) ? now : null;
     }
 
     private boolean lockTeamForOutbox(Long outboxId) {

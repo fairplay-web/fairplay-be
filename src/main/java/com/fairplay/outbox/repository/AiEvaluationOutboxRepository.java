@@ -1,11 +1,13 @@
 package com.fairplay.outbox.repository;
 
 import com.fairplay.outbox.entity.AiEvaluationOutboxEvent;
+import jakarta.persistence.LockModeType;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -14,7 +16,6 @@ public interface AiEvaluationOutboxRepository extends JpaRepository<AiEvaluation
     interface ClaimedEvaluation {
         Long getEvaluationId();
         Long getTaskId();
-        Long getApprovalId();
         int getAttempts();
         String getModel();
         String getSupportedExtensions();
@@ -59,7 +60,7 @@ public interface AiEvaluationOutboxRepository extends JpaRepository<AiEvaluation
                        @Param("leaseUntil") OffsetDateTime leaseUntil, @Param("now") OffsetDateTime now);
 
     @Query(value = """
-            SELECT e.id AS "evaluationId",a.task_id AS "taskId",o.approval_id AS "approvalId",o.attempts,
+            SELECT e.id AS "evaluationId",a.task_id AS "taskId",o.attempts,
                 e.model,e.supported_extensions AS "supportedExtensions",e.max_input_bytes AS "maxInputBytes"
             FROM outbox_events o JOIN task_approvals a ON a.id=o.approval_id
             JOIN task_ai_evaluations e ON e.approval_id=o.approval_id
@@ -84,12 +85,12 @@ public interface AiEvaluationOutboxRepository extends JpaRepository<AiEvaluation
             """, nativeQuery = true)
     ExecutionState findExecutionState(@Param("outboxId") Long outboxId);
 
-    @Query(value = """
-            SELECT id FROM outbox_events WHERE id=:outboxId AND status='PROCESSING' AND lease_token=:token AND lease_until>:now
-            FOR UPDATE
-            """, nativeQuery = true)
-    Optional<Long> findActiveIdForUpdate(@Param("outboxId") Long outboxId, @Param("token") UUID token,
-                                        @Param("now") OffsetDateTime now);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select event from AiEvaluationOutboxEvent event
+            where event.id = :outboxId and event.status = 'PROCESSING' and event.leaseToken = :token
+            """)
+    Optional<AiEvaluationOutboxEvent> findActiveForUpdate(@Param("outboxId") Long outboxId, @Param("token") UUID token);
 
     @Query(value = """
             SELECT t.team_id FROM outbox_events o JOIN task_approvals a ON a.id=o.approval_id

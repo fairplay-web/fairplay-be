@@ -31,13 +31,14 @@ class EvaluationResultValidatorTest {
         assertThat(validator.validate(success(0), input).score()).isEqualByComparingTo("0");
         assertThat(validator.validate(success(4), input).criteria().get(0).maxPoints()).isEqualTo(40);
     }
-    @Test @DisplayName("네 기준 누락·중복·범위·타입·추가 총점·부분 점수는 성공으로 저장하지 않는다")
+    @Test @DisplayName("평가 응답은 단일 JSON과 네 기준·타입·점수 계약을 만족해야 한다")
     void rejectsInvalidOutput() {
         for (String invalid : List.of(success(5), success(3).replace("\"level\":3", "\"level\":\"3\""),
                 success(3).replace("\"level\":3", "\"level\":3.0"), success(3).replace("\"level\":3", "\"level\":null"),
                 success(3).replace("CLARITY_USABILITY", "EVIDENCE_SUPPORT"),
                 success(3).replace("\"failureCode\":null", "\"failureCode\":null,\"score\":100"),
-                success(3).replace("\"unverified\":[],", ""), "not json")) {
+                success(3).replace("\"unverified\":[],", ""), "not json",
+                success(3) + " trailing text", success(3) + " {\"score\":100}")) {
             assertThatThrownBy(() -> validator.validate(invalid, input)).isInstanceOf(EvaluationFailure.class);
         }
     }

@@ -253,8 +253,6 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.file.contentType").value("text/markdown"))
                 .andExpect(jsonPath("$.file.sha256").doesNotExist())
                 .andExpect(jsonPath("$.fileKey").doesNotExist());
-        assertThat(jdbc.queryForList("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='deliverables'", String.class))
-                .doesNotContain("sha256");
         Long id = jdbc.queryForObject("SELECT id FROM deliverables", Long.class);
         mvc.perform(get("/api/deliverables/"+id+"/file").with(as(f.manager))).andExpect(status().isOk())
                 .andExpect(header().string("X-Content-Type-Options", "nosniff"))

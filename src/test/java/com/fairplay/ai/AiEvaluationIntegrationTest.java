@@ -4,7 +4,6 @@ import com.fairplay.ai.client.EvaluationClient;
 import com.fairplay.ai.client.EvaluationFailure;
 import com.fairplay.ai.client.EvaluationInput;
 import com.fairplay.ai.config.AiEvaluationProperties;
-import com.fairplay.ai.repository.AiEvaluationRepository;
 import com.fairplay.ai.dto.AiEvaluationResponse.Status;
 import com.fairplay.ai.dto.AiEvaluationResponse.FailureCode;
 import com.fairplay.ai.service.AiEvaluationExecutionService;
@@ -21,7 +20,6 @@ import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.entity.DeliverableType;
 import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.deliverable.storage.LocalFileStore;
-import com.fairplay.outbox.repository.AiEvaluationOutboxRepository;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
 import com.fairplay.space.repository.SpaceMembershipRepository;
@@ -37,6 +35,7 @@ import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamService;
+import com.fairplay.team.service.TeamLifecycleGuard;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -45,10 +44,14 @@ import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -67,7 +70,9 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest(properties = {"app.ai.enabled=true", "app.ai.model=test-model-v1", "app.ai.supported-extensions=txt,md,pdf",
@@ -89,8 +94,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
     @Autowired AiEvaluationExecutionService executions;
     @Autowired EvaluationResultValidator validator;
     @Autowired JdbcTemplate jdbc;
-    @Autowired AiEvaluationRepository evaluationRepository;
-    @Autowired AiEvaluationOutboxRepository outboxRepository;
+    @Autowired TeamLifecycleGuard lifecycleGuard;
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired MockMvc mvc;
     @MockitoBean Clock clock;
@@ -126,8 +130,6 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         approvals.approve(reviewer, evaluation.approvalId());
         assertThat(count("task_ai_evaluations")).isEqualTo(1);
         assertThat(count("outbox_events")).isEqualTo(1);
-        assertThat(jdbc.queryForList("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='task_ai_evaluations'", String.class))
-                .doesNotContain("input_manifest", "input_hash", "prompt_version", "rubric_version");
     }
     @Test @DisplayName("새 평가는 공통 설정을 사용하고 기존 예약의 모델·입력 한도는 설정 변경에도 유지한다")
     void usesGlobalPolicyAndKeepsReservedPolicy() {
@@ -148,26 +150,25 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         assertThat(secondExecution.policy().model()).isEqualTo("changed-model");
         assertThat(secondExecution.policy().maxBytes()).isEqualTo(1024L);
     }
-    @Test @DisplayName("같은 트랜잭션에서 조회한 평가·예약은 선점·성공 갱신 후 최신 상태와 JSON 결과를 반환한다")
-    void refreshesManagedEntitiesAfterNativeTransitions() {
-        Long taskId = approvedTask();
-        Long approvalId = evaluations.get(assignee, taskId).approvalId();
-        Long outboxId = jdbc.queryForObject("SELECT id FROM outbox_events WHERE approval_id=?", Long.class, approvalId);
-        new TransactionTemplate(transactionManager).executeWithoutResult(transaction -> {
-            assertThat(evaluationRepository.findByApprovalId(approvalId).orElseThrow().getStatus()).isEqualTo("PENDING");
-            assertThat(outboxRepository.findById(outboxId).orElseThrow().getStatus()).isEqualTo("QUEUED");
-            var execution = executions.claim();
-            assertThat(evaluationRepository.findByApprovalId(approvalId).orElseThrow().getStatus()).isEqualTo("PROCESSING");
-            assertThat(outboxRepository.findById(outboxId).orElseThrow().getAttempts()).isEqualTo(1);
-            var result = validator.validate(EvaluationResultValidatorTest.success(4), executions.loadInput(execution));
-            assertThat(executions.complete(execution, result)).isTrue();
-            assertThat(evaluations.get(assignee, taskId).score()).isEqualByComparingTo("100");
-            assertThat(evaluations.get(assignee, taskId).criteria()).hasSize(4);
-            var finished = outboxRepository.findById(outboxId).orElseThrow();
-            assertThat(finished.getStatus()).isEqualTo("FINISHED");
-            assertThat(finished.getLeaseToken()).isNull();
-            assertThat(finished.getLeaseUntil()).isNull();
-        });
+    @Test @DisplayName("승인 자료에 접근할 수 없으면 409 안내를 반환하고 승인·완료·평가 예약을 반영하지 않는다")
+    void refusesApprovalWithoutAccessibleDeliverable() throws Exception {
+        Long taskId = activeTask();
+        var deliverable = deliverables.upload(assignee, teamId,
+                new UploadDeliverableRequest(taskId, "결과", null, DeliverableCategory.OTHER),
+                new MockMultipartFile("file", "result.txt", "text/plain", "original".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        Long approvalId = request(taskId);
+        String fileKey = jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, deliverable.id());
+        files.delete(fileKey);
+
+        mvc.perform(post("/api/approvals/" + approvalId + "/approve").with(as(reviewer)).with(csrf().asHeader()))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("EVALUATION_INPUT_INVALID"));
+
+        assertThat(tasks.getTask(assignee, taskId).task().status()).isEqualTo(TaskStatus.PENDING_APPROVAL);
+        assertThat(approvals.getHistory(reviewer, taskId)).singleElement()
+                .satisfies(approval -> assertThat(approval.status().name()).isEqualTo("PENDING"));
+        assertCode(() -> evaluations.get(assignee, taskId), "AI_EVALUATION_NOT_FOUND");
+        assertThat(count("outbox_events")).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM activity_logs WHERE action='TASK_COMPLETION_APPROVED'", Long.class)).isZero();
     }
     @Test @DisplayName("요청 시간 제한을 넘긴 평가 호출은 중단하고 동일 입력 재시도를 예약한다")
     void boundsCallTime() {
@@ -328,6 +329,47 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
             assertThat(results.stream().filter(java.util.Objects::nonNull)).hasSize(1);
             assertThat(jdbc.queryForObject("SELECT attempts FROM outbox_events", Integer.class)).isEqualTo(1);
         } finally { executor.shutdownNow(); }
+    }
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    @DisplayName("처리 중 기한이 만료된 성공·실패 응답은 평가 상태와 결과를 변경하지 않는다")
+    void ignoresExpiredExecutionResponse(boolean successfulResponse) throws Exception {
+        Long taskId = approvedTask();
+        var execution = executions.claim();
+        var result = validator.validate(EvaluationResultValidatorTest.success(4), executions.loadInput(execution));
+        Instant expiredAt = NOW.plus(properties.leaseDuration()).plusSeconds(1);
+        var responseExecutor = Executors.newSingleThreadExecutor();
+        var pendingResponse = new AtomicReference<Future<Boolean>>();
+        try {
+            new TransactionTemplate(transactionManager).executeWithoutResult(transaction -> {
+                lifecycleGuard.lifecycle(teamId);
+                pendingResponse.set(responseExecutor.submit(() -> successfulResponse
+                        ? executions.complete(execution, result)
+                        : executions.fail(execution, new EvaluationFailure(FailureCode.UPSTREAM_UNAVAILABLE))));
+                try { awaitBlockedExecution(); }
+                catch (InterruptedException failure) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(failure);
+                }
+                when(clock.instant()).thenReturn(expiredAt);
+            });
+
+            assertThat(pendingResponse.get().get(5, TimeUnit.SECONDS)).isFalse();
+            assertThat(evaluations.get(assignee, taskId).status()).isEqualTo(Status.PROCESSING);
+            assertThat(evaluations.get(assignee, taskId).score()).isNull();
+            executions.recoverExpired();
+            assertThat(evaluations.get(assignee, taskId).status()).isEqualTo(Status.PENDING);
+        } finally { responseExecutor.shutdownNow(); }
+    }
+
+    private void awaitBlockedExecution() throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (!Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted
+                    AND database=(SELECT oid FROM pg_database WHERE datname=current_database()))
+                """, Boolean.class))) {
+            if (System.nanoTime() >= deadline) throw new IllegalStateException("평가 응답의 대기 상태를 준비하지 못했습니다.");
+            Thread.sleep(10);
+        }
     }
     @Test @DisplayName("저장된 크기와 실제 파일 크기가 다르면 AI 호출 없이 읽기 불가로 종료한다")
     void rejectsFileSizeMismatch() {

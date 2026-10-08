@@ -39,12 +39,16 @@ public class EvaluationInputService {
         if (!properties.enabled()) return null;
         try { metadata(task, policy()); return null; }
         catch (EvaluationFailure failure) {
-            return switch (failure.code()) {
-                case EVALUATION_INPUT_INSUFFICIENT -> CompletionBlockReason.EVALUATION_DELIVERABLE_REQUIRED;
-                case INPUT_LIMIT_EXCEEDED -> CompletionBlockReason.EVALUATION_INPUT_LIMIT_EXCEEDED;
-                default -> CompletionBlockReason.EVALUATION_INPUT_INVALID;
-            };
+            return completionBlockReason(failure.code());
         }
+    }
+
+    public static CompletionBlockReason completionBlockReason(FailureCode failureCode) {
+        return switch (failureCode) {
+            case EVALUATION_INPUT_INSUFFICIENT -> CompletionBlockReason.EVALUATION_DELIVERABLE_REQUIRED;
+            case INPUT_LIMIT_EXCEEDED -> CompletionBlockReason.EVALUATION_INPUT_LIMIT_EXCEEDED;
+            default -> CompletionBlockReason.EVALUATION_INPUT_INVALID;
+        };
     }
 
     public EvaluationInput load(Task task, Policy policy) {

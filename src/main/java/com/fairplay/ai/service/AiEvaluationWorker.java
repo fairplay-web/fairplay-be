@@ -12,8 +12,10 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import lombok.extern.slf4j.Slf4j;
 
 @Component
+@Slf4j
 public class AiEvaluationWorker {
     private final AiEvaluationExecutionService executions;
     private final EvaluationResultValidator validator;
@@ -53,11 +55,20 @@ public class AiEvaluationWorker {
                 throw new EvaluationFailure(FailureCode.UPSTREAM_UNAVAILABLE);
             } catch (ExecutionException failure) {
                 if (failure.getCause() instanceof EvaluationFailure classified) throw classified;
+                logUnexpectedFailure(execution, failure.getCause());
                 throw new EvaluationFailure(FailureCode.UPSTREAM_UNAVAILABLE);
             }
             executions.complete(execution, validator.validate(response, input));
         } catch (EvaluationFailure failure) { executions.fail(execution, failure); }
-        catch (RuntimeException failure) { executions.fail(execution, new EvaluationFailure(FailureCode.UPSTREAM_UNAVAILABLE)); }
+        catch (RuntimeException failure) {
+            logUnexpectedFailure(execution, failure);
+            executions.fail(execution, new EvaluationFailure(FailureCode.UPSTREAM_UNAVAILABLE));
+        }
         return true;
+    }
+
+    private void logUnexpectedFailure(AiEvaluationExecutionService.Execution execution, Throwable failure) {
+        log.warn("Unexpected AI evaluation failure: outboxId={}, evaluationId={}, taskId={}, exceptionType={}",
+                execution.outboxId(), execution.evaluationId(), execution.taskId(), failure.getClass().getName());
     }
 }

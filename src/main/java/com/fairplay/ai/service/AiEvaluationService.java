@@ -40,11 +40,14 @@ public class AiEvaluationService {
     private final SpaceMembershipRepository spaceMembers;
     private final EvaluationInputService inputs;
 
-    @Transactional(propagation = Propagation.MANDATORY, noRollbackFor = EvaluationFailure.class)
+    @Transactional(propagation = Propagation.MANDATORY)
     public void reserve(Long approvalId, Long taskId, OffsetDateTime now) {
         var task = tasks.findById(taskId).orElseThrow(TaskException::notFound);
         var policy = inputs.policy();
-        inputs.metadata(task, policy);
+        try { inputs.metadata(task, policy); }
+        catch (EvaluationFailure failure) {
+            throw AiEvaluationException.invalidInput(EvaluationInputService.completionBlockReason(failure.code()));
+        }
         evaluations.insertPending(taskId, approvalId, policy.model(), policy.extensions(), policy.maxBytes(), now);
     }
 
