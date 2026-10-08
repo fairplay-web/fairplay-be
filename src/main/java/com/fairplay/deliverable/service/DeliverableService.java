@@ -28,7 +28,6 @@ import com.fairplay.team.repository.TeamRepository;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamLifecycleGuard;
 import java.io.InputStream;
-import java.net.URI;
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.List;
@@ -90,7 +89,7 @@ public class DeliverableService {
 
     public DeliverableResponse create(UUID currentUserId, Long teamId, CreateDeliverableRequest request) {
         if (request.type() != DeliverableType.TEXT) throw DeliverableException.invalidRequest();
-        validateTextOrUrl(request.type(), request.textOrUrl());
+        validateText(request.text());
         return transactionTemplate.execute(transactionStatus -> {
             lifecycleGuard.work(teamId);
             Task task = lockTask(request.taskId(), teamId);
@@ -98,7 +97,7 @@ public class DeliverableService {
             if (task != null) requireTaskDeliverableModificationPermission(task, currentUserId);
             lifecycleGuard.requireWorkUnlocked(teamId);
             Deliverable deliverable = deliverableRepository.saveAndFlush(new Deliverable(teamId, request.taskId(), currentUserId, request.title(),
-                    request.description(), request.category(), request.type(), request.textOrUrl(), null, now()));
+                    request.description(), request.category(), request.type(), request.text(), null, now()));
             updateLinkedTaskAfterDeliverableChange(task, true);
             return DeliverableResponse.from(deliverable);
         });
@@ -132,7 +131,7 @@ public class DeliverableService {
         if (file != null) {
             var deliverableContext = deliverableRepository.findContextById(deliverableId).orElseThrow(DeliverableException::notFound);
             membershipAccess.requireApprovedTeamMember(deliverableContext.getTeamId(), currentUserId);
-            if (deliverableContext.getType() != DeliverableType.FILE || request.getTextOrUrl() != null) throw DeliverableException.invalidRequest();
+            if (deliverableContext.getType() != DeliverableType.FILE || request.getText() != null) throw DeliverableException.invalidRequest();
             preparedFile = filePreparationService.prepare(file);
         }
         PreparedFile replacementFile = preparedFile;
@@ -149,16 +148,16 @@ public class DeliverableService {
                 String title = request.getTitle() == null ? deliverable.getTitle() : request.getTitle();
                 String description = request.isDescriptionPresent() ? request.getDescription() : deliverable.getDescription();
                 var category = request.getCategory() == null ? deliverable.getCategory() : request.getCategory();
-                String textOrUrl = request.getTextOrUrl() == null ? deliverable.getTextOrUrl() : request.getTextOrUrl();
+                String text = request.getText() == null ? deliverable.getText() : request.getText();
                 if (deliverable.getType() == DeliverableType.FILE) {
-                    if (request.getTextOrUrl() != null) throw DeliverableException.invalidRequest();
-                } else { if (replacementFile != null) throw DeliverableException.invalidRequest(); validateTextOrUrl(deliverable.getType(), textOrUrl); }
+                    if (request.getText() != null) throw DeliverableException.invalidRequest();
+                } else { if (replacementFile != null) throw DeliverableException.invalidRequest(); validateText(text); }
                 if (replacementFile != null) {
                     requireAvailableTeamFileCapacity(deliverable.getTeamId(), deliverable.getSizeBytes(), replacementFile.sizeBytes());
                     fileCleanupService.claimPreparedFileForDeliverable(replacementFile.fileKey());
                     fileCleanupService.enqueueFileCleanup(deliverable.getFileKey());
                 }
-                boolean hasActualChanges = deliverable.revise(title, description, category, textOrUrl, replacementFile, now());
+                boolean hasActualChanges = deliverable.revise(title, description, category, text, replacementFile, now());
                 deliverableRepository.flush();
                 updateLinkedTaskAfterDeliverableChange(task, hasActualChanges);
                 return DeliverableResponse.from(deliverable);
@@ -212,7 +211,7 @@ public class DeliverableService {
         if (task != null) { requireTaskDeliverableModificationPermission(task, currentUserId, !isDeleteRequest); return; }
         if (currentUserId.equals(deliverable.getAuthorId())) return;
         Team team = getExistingTeam(deliverable.getTeamId());
-        if (isDeleteRequest || hasReplacementFile || request.isDescriptionPresent() || request.getTextOrUrl() != null
+        if (isDeleteRequest || hasReplacementFile || request.isDescriptionPresent() || request.getText() != null
                 || (!currentUserId.equals(team.getLeaderId()) && !currentUserId.equals(team.getDeputyId()))) throw ApiException.forbidden();
     }
     private void requireDeliverableReadPermission(UUID currentUserId, Team team) {
@@ -244,13 +243,7 @@ public class DeliverableService {
     }
     private Team getExistingTeam(Long teamId) { return teamRepository.findById(teamId).orElseThrow(TeamException::teamNotFound); }
     private OffsetDateTime now() { return OffsetDateTime.now(clock); }
-    private void validateTextOrUrl(DeliverableType type, String value) {
-        if (value == null || value.isBlank()) throw DeliverableException.invalidRequest();
-        if (type == DeliverableType.TEXT) { if (value.length() > 20000) throw DeliverableException.invalidRequest(); return; }
-        try {
-            URI uri = URI.create(value);
-            if (type != DeliverableType.URL || !("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
-                    || uri.getHost() == null) throw DeliverableException.invalidRequest();
-        } catch (IllegalArgumentException exception) { throw DeliverableException.invalidRequest(); }
+    private void validateText(String text) {
+        if (text == null || text.isBlank() || text.length() > 20000) throw DeliverableException.invalidRequest();
     }
 }

@@ -116,7 +116,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         assertThat(count("outbox_events")).isEqualTo(1);
         var metadata = jdbc.queryForMap("SELECT input_manifest,input_hash FROM task_ai_evaluations");
         assertThat(metadata.get("input_hash").toString()).hasSize(64);
-        assertThat(metadata.get("input_manifest").toString()).doesNotContain("결과 내용", "textOrUrl", "filename", "fileKey");
+        assertThat(metadata.get("input_manifest").toString()).doesNotContain("결과 내용", "text", "filename", "fileKey");
     }
     @Test @DisplayName("같은 스페이스의 다음 승인은 최초 고정한 모델·평가 버전·입력 정책을 재사용한다")
     void pinsSpacePolicy() {
@@ -157,6 +157,24 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
             jdbc.execute("DROP TRIGGER fail_ai ON task_ai_evaluations"); jdbc.execute("DROP FUNCTION fail_ai_insert()");
         }
     }
+    @Test @DisplayName("아웃박스 저장 실패는 평가 예약·승인·DONE·감사를 함께 롤백한다")
+    void rollsBackOutboxFailure() {
+        Long taskId = taskWithText();
+        Long approvalId = request(taskId);
+        jdbc.execute("ALTER TABLE outbox_events ADD CONSTRAINT reject_outbox CHECK (false)");
+        try {
+            assertThatThrownBy(() -> approvals.approve(reviewer, approvalId)).isInstanceOf(RuntimeException.class);
+            assertThat(tasks.getTask(assignee, taskId).task().status()).isEqualTo(TaskStatus.PENDING_APPROVAL);
+            assertThat(jdbc.queryForObject("SELECT status FROM task_approvals WHERE id=?", String.class, approvalId)).isEqualTo("PENDING");
+            assertThat(count("task_ai_evaluations")).isZero();
+            assertThat(count("outbox_events")).isZero();
+            assertThat(count("space_ai_policies")).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM activity_logs WHERE action='TASK_COMPLETION_APPROVED'", Long.class)).isZero();
+        } finally {
+            jdbc.execute("ALTER TABLE outbox_events DROP CONSTRAINT reject_outbox");
+        }
+    }
+
     @Test @DisplayName("HTTP 조회는 담당자·MANAGER·고정 승인자만 허용하고 작업 없음과 평가 없음을 구분한다")
     void validatesHttpAccessAndExactDto() throws Exception {
         Long taskId = approvedTask();
@@ -272,7 +290,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("입력이 변경되면 다른 내용으로 조용히 재평가하지 않는다")
     void rejectsChangedInputs() {
         Long taskId = approvedTask();
-        jdbc.update("UPDATE deliverables SET text_or_url='변조' WHERE task_id=?", taskId);
+        jdbc.update("UPDATE deliverables SET text='변조' WHERE task_id=?", taskId);
         worker.processOne(client);
         assertThat(evaluations.get(assignee, taskId).failureCode()).isEqualTo(FailureCode.DOCUMENT_UNREADABLE);
         verifyNoInteractions(client);
@@ -307,23 +325,6 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         });
         worker.processOne(client);
         assertThat(evaluations.get(assignee, taskId).score()).isEqualByComparingTo("75");
-    }
-    @Test @DisplayName("활성화 전 기존 예약은 자료 검사를 거쳐 한 번만 평가 메타데이터를 보완한다")
-    void hydratesLegacyReservations() {
-        Long taskId = approvedTask();
-        jdbc.update("DELETE FROM task_ai_evaluations WHERE task_id=?", taskId);
-        var execution = executions.claim(); assertThat(execution).isNotNull();
-        assertThat(evaluations.get(assignee, taskId).status()).isEqualTo(Status.PROCESSING);
-        assertThat(count("task_ai_evaluations")).isEqualTo(1);
-    }
-    @Test @DisplayName("기존 예약에 자료가 없으면 기본 점수 없이 자료 부족으로 종료한다")
-    void terminatesLegacyMissingMaterial() {
-        Long taskId = approvedTask();
-        jdbc.update("DELETE FROM task_ai_evaluations WHERE task_id=?", taskId);
-        jdbc.update("DELETE FROM deliverables WHERE task_id=?", taskId);
-        assertThat(executions.claim()).isNull();
-        assertThat(evaluations.get(assignee, taskId).failureCode()).isEqualTo(FailureCode.EVALUATION_INPUT_INSUFFICIENT);
-        assertThat(executions.claim()).isNull();
     }
     @Test @DisplayName("팀 삭제 요청 중 새 평가를 시작하지 않으며 팀 삭제 시 평가·시도·예약도 제거한다")
     void pausesAndCascadesDeletion() {

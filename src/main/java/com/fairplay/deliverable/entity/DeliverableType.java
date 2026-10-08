@@ -1,2 +1,2 @@
 package com.fairplay.deliverable.entity;
-public enum DeliverableType { TEXT, URL, FILE }
+public enum DeliverableType { TEXT, FILE }

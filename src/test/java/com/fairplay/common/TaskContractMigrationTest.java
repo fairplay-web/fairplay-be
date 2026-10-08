@@ -37,7 +37,7 @@ class TaskContractMigrationTest {
                         INSERT INTO task_assignments VALUES (1, 1, '11111111-1111-4111-8111-111111111111', 100);
                         """);
             }
-            Flyway.configure().dataSource(url, username, password).schemas(schema).defaultSchema(schema).load().migrate();
+            Flyway.configure().dataSource(url, username, password).schemas(schema).defaultSchema(schema).target("9").load().migrate();
             try (var sql = connection.createStatement()) {
                 try (var row = sql.executeQuery("SELECT version, last_activity_at, updated_at, completion_reviewer_id, due_at FROM tasks")) {
                     row.next();

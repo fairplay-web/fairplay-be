@@ -1,7 +1,6 @@
 package com.fairplay.ai.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fairplay.ai.config.AiEvaluationProperties;
 import com.fairplay.ai.client.EvaluationFailure;
 import com.fairplay.ai.dto.AiEvaluationResponse;
 import com.fairplay.ai.dto.AiEvaluationResponse.FailureCode;
@@ -42,12 +41,10 @@ public class AiEvaluationService {
     private final TeamMembershipRepository memberships;
     private final SpaceMembershipRepository spaceMembers;
     private final EvaluationInputService inputs;
-    private final AiEvaluationProperties properties;
     private final Clock clock;
 
     @Transactional(propagation = Propagation.MANDATORY, noRollbackFor = EvaluationFailure.class)
     public void reserve(Long approvalId, Long taskId, OffsetDateTime now) {
-        if (!properties.enabled()) return;
         var task = tasks.findById(taskId).orElseThrow(TaskException::notFound);
         var team = teams.findById(task.getTeamId()).orElseThrow(TaskException::notFound);
         var candidate = inputs.policy(team.getSpaceId());

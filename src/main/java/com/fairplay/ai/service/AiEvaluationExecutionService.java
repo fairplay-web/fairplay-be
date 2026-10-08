@@ -37,6 +37,7 @@ public class AiEvaluationExecutionService {
                 SELECT o.id FROM outbox_events o
                 JOIN task_approvals a ON a.id=o.approval_id JOIN tasks t ON t.id=a.task_id
                 JOIN teams team ON team.id=t.team_id
+                JOIN task_ai_evaluations evaluation ON evaluation.approval_id=o.approval_id AND evaluation.status='PENDING'
                 WHERE o.event_type='TASK_APPROVED' AND o.status='QUEUED' AND o.available_at<=?
                     AND a.status='APPROVED' AND t.status='DONE'
                     AND NOT EXISTS(SELECT 1 FROM team_deletion_requests r WHERE r.team_id=team.id
@@ -49,6 +50,7 @@ public class AiEvaluationExecutionService {
         if (jdbc.queryForList("""
                 SELECT o.id FROM outbox_events o JOIN task_approvals a ON a.id=o.approval_id
                 JOIN tasks t ON t.id=a.task_id JOIN teams team ON team.id=t.team_id
+                JOIN task_ai_evaluations evaluation ON evaluation.approval_id=o.approval_id AND evaluation.status='PENDING'
                 WHERE o.id=? AND o.status='QUEUED' AND o.available_at<=? AND o.attempts<3
                     AND a.status='APPROVED' AND t.status='DONE'
                     AND NOT EXISTS(SELECT 1 FROM team_deletion_requests r WHERE r.team_id=team.id
@@ -57,15 +59,6 @@ public class AiEvaluationExecutionService {
                 """, Long.class, outboxId, now).isEmpty()) return null;
         Long approvalId = jdbc.queryForObject("SELECT approval_id FROM outbox_events WHERE id=?", Long.class, outboxId);
         Long taskId = jdbc.queryForObject("SELECT task_id FROM task_approvals WHERE id=?", Long.class, approvalId);
-        // Reservations created before AI activation are hydrated once, without inventing a score.
-        if (jdbc.queryForObject("SELECT count(*) FROM task_ai_evaluations WHERE approval_id=?", Long.class, approvalId) == 0) {
-            try { evaluations.reserve(approvalId, taskId, now); }
-            catch (EvaluationFailure failure) {
-                recordLegacyInputFailure(approvalId, taskId, failure.code(), now);
-                jdbc.update("UPDATE outbox_events SET status='FINISHED',updated_at=? WHERE id=?", now, outboxId);
-                return null;
-            }
-        }
         UUID token = UUID.randomUUID();
         jdbc.update("""
                 UPDATE outbox_events SET status='PROCESSING',attempts=attempts+1,lease_token=?,lease_until=?,updated_at=?
@@ -184,15 +177,5 @@ public class AiEvaluationExecutionService {
     }
     private void finishOutbox(Long outboxId, OffsetDateTime now) {
         jdbc.update("UPDATE outbox_events SET status='FINISHED',lease_token=null,lease_until=null,updated_at=? WHERE id=?", now, outboxId);
-    }
-    private void recordLegacyInputFailure(Long approvalId, Long taskId, FailureCode code, OffsetDateTime now) {
-        Long spaceId = jdbc.queryForObject("SELECT team.space_id FROM tasks t JOIN teams team ON team.id=t.team_id WHERE t.id=?", Long.class, taskId);
-        var policy = inputs.policy(spaceId);
-        jdbc.update("""
-                INSERT INTO task_ai_evaluations(task_id,approval_id,status,failure_code,input_manifest,model,prompt_version,
-                    rubric_version,supported_extensions,max_input_bytes,created_at,updated_at)
-                VALUES (?,?,'NEEDS_REVIEW',?,'[]'::jsonb,?,?,?,?,?,?,?) ON CONFLICT(approval_id) DO NOTHING
-                """, taskId, approvalId, code.name(), policy.model(), policy.promptVersion(), policy.rubricVersion(),
-                String.join(",", policy.extensions().stream().sorted().toList()), policy.maxBytes(), now, now);
     }
 }

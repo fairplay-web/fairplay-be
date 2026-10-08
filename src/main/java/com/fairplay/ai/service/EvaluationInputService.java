@@ -66,17 +66,14 @@ public class EvaluationInputService {
         return buildInput(task, policy, false);
     }
     private EvaluationInput buildInput(Task task, Policy policy, boolean readOriginalBytes) {
-        List<Deliverable> included = deliverables.findByTaskIdOrderByIdAsc(task.getId()).stream()
-                .filter(deliverable -> deliverable.getType() == DeliverableType.TEXT
-                    || (deliverable.getType() == DeliverableType.FILE
-                        && AiEvaluationProperties.TARGET_EXTENSIONS.contains(extension(deliverable.getOriginalFilename())))).toList();
+        List<Deliverable> included = deliverables.findByTaskIdOrderByIdAsc(task.getId());
         if (included.isEmpty()) throw new EvaluationFailure(FailureCode.EVALUATION_INPUT_INSUFFICIENT);
         if (included.size() > 10) throw new EvaluationFailure(FailureCode.INPUT_LIMIT_EXCEEDED);
         List<EvaluationInput.Source> sources = new ArrayList<>();
         long total = bytes(task.getTitle()).length + bytes(task.getDescription()).length;
         for (Deliverable deliverable : included) {
             if (deliverable.getType() == DeliverableType.TEXT) {
-                String text = deliverable.getTextOrUrl();
+                String text = deliverable.getText();
                 if (text == null || text.isBlank()) throw new EvaluationFailure(FailureCode.EVALUATION_INPUT_INSUFFICIENT);
                 total += bytes(text).length;
                 if (total > policy.maxBytes()) throw new EvaluationFailure(FailureCode.INPUT_LIMIT_EXCEEDED);

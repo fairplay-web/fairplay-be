@@ -44,7 +44,7 @@ class UtcTimestampMigrationTest {
                         """);
             }
             Flyway.configure().dataSource(url, username, password).schemas(schema).defaultSchema(schema)
-                    .initSql("SET TIME ZONE '" + sessionZone + "'").load().migrate();
+                    .initSql("SET TIME ZONE '" + sessionZone + "'").target("7").load().migrate();
             try (var sql = connection.createStatement()) {
                 for (String column : new String[]{"spaces.start_at", "spaces.end_at", "space_memberships.joined_at",
                         "space_join_codes.created_at", "space_join_codes.expires_at", "teams.created_at",

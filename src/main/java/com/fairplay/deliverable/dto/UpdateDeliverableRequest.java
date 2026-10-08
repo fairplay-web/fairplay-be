@@ -20,7 +20,7 @@ public class UpdateDeliverableRequest {
     @Size(max = 2000) private String description;
     @JsonSetter(nulls = Nulls.FAIL) private DeliverableCategory category;
     @JsonSetter(nulls = Nulls.FAIL) @Pattern(regexp = "(?s).*\\S.*")
-    private String textOrUrl;
+    private String text;
     @JsonIgnore private boolean descriptionPresent;
 
     @JsonSetter("description")
@@ -31,5 +31,5 @@ public class UpdateDeliverableRequest {
     public void rejectTaskId(Object value) { throw DeliverableException.invalidRequest(); }
     @JsonAnySetter
     public void rejectUnknown(String name, Object value) { throw DeliverableException.invalidRequest(); }
-    public boolean hasChanges() { return title != null || descriptionPresent || category != null || textOrUrl != null; }
+    public boolean hasChanges() { return title != null || descriptionPresent || category != null || text != null; }
 }

@@ -51,6 +51,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -114,7 +115,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         f = new Fixture(team.getId(), another.getId(), manager, leader, member, other, pending, outsider);
     }
 
-    @Test @DisplayName("TEXT 등록·기존 URL 조회는 같은 DTO로 반환하고 신규 URL은 제한한다")
+    @Test @DisplayName("TEXT 등록·목록은 같은 DTO로 반환하고 MANAGER는 조회만 허용한다")
     void createsAndListsWithReadOnlyManager() throws Exception {
         var d = create(f.member, null, "기획", "내용");
         assertThat(d.version()).isZero(); assertThat(d.file()).isNull(); assertThat(d.authorId()).isEqualTo(f.member);
@@ -126,14 +127,27 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         code(() -> create(f.manager, null, "거절", "내용"), "FORBIDDEN");
         code(() -> service.update(f.manager, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"거절\"}"), null), "FORBIDDEN");
         mvc.perform(get("/api/teams/"+f.team+"/deliverables")).andExpect(status().isUnauthorized());
-        code(() -> service.create(f.member, f.team, new CreateDeliverableRequest(null, "URL", null, DeliverableCategory.POLICY,
-                DeliverableType.URL, "https://example.com/policy")), "INVALID_REQUEST");
-        jdbc.update("""
-                INSERT INTO deliverables(team_id,author_id,title,category,type,text_or_url,created_at,updated_at)
-                VALUES (?,?,'기존 URL','POLICY','URL','https://example.com/policy',now(),now())
-                """, f.team, f.member);
-        assertThat(service.list(f.member, f.team, null, 0, 20)).anySatisfy(existing ->
-                assertThat(existing.textOrUrl()).isEqualTo("https://example.com/policy"));
+
+    }
+
+    @Test @DisplayName("현재 계약만 허용하고 URL·이미지 DB 저장과 textOrUrl 요청을 거절한다")
+    void rejectsRemovedContracts() throws Exception {
+        var deliverable = create(f.member, null, "텍스트", "내용");
+        mvc.perform(get("/api/teams/"+f.team+"/deliverables").with(as(f.member)))
+                .andExpect(jsonPath("$[0].text").value("내용"))
+                .andExpect(jsonPath("$[0].textOrUrl").doesNotExist());
+        mvc.perform(patch("/api/deliverables/"+deliverable.id()).with(as(f.member)).with(csrf().asHeader())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,\"textOrUrl\":\"이전 필드\"}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        mvc.perform(post("/api/teams/"+f.team+"/deliverables").with(as(f.member)).with(csrf().asHeader())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"URL\",\"category\":\"OTHER\",\"type\":\"URL\",\"text\":\"https://example.com\"}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        assertThatThrownBy(() -> jdbc.update("UPDATE deliverables SET type='URL' WHERE id=?", deliverable.id()))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        var file = upload(f.member, null, text("result.txt", "파일 내용"));
+        assertThatThrownBy(() -> jdbc.update("UPDATE deliverables SET original_filename='result.png' WHERE id=?", file.id()))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(repository.findById(deliverable.id()).orElseThrow().getText()).isEqualTo("내용");
     }
 
     @Test @DisplayName("연결 자료는 공동 담당자가 수정·삭제하고 최초 등록자를 유지한다")
@@ -141,7 +155,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         var task = task(f.member, f.other);
         var d = create(f.member, task.id(), "결과", "원본");
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
-        var updated = service.update(f.other, d.id(), patchDto("{\"expectedVersion\":0,\"textOrUrl\":\"공동 수정\"}"), null);
+        var updated = service.update(f.other, d.id(), patchDto("{\"expectedVersion\":0,\"text\":\"공동 수정\"}"), null);
         assertThat(updated.authorId()).isEqualTo(f.member); assertThat(updated.version()).isEqualTo(1);
         var detail = tasks.getTask(f.member, task.id());
         assertThat(detail.deliverableSummary()).hasSize(1); assertThat(detail.task().version()).isEqualTo(2);
@@ -170,7 +184,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         code(() -> service.delete(f.leader, d.id(), 1L), "FORBIDDEN");
         teams.assignDeputy(f.leader, f.team, f.other);
         service.update(f.other, d.id(), patchDto("{\"expectedVersion\":1,\"title\":\"부리더 정리\"}"), null);
-        code(() -> service.update(f.other, d.id(), patchDto("{\"expectedVersion\":2,\"textOrUrl\":\"변경\"}"), null), "FORBIDDEN");
+        code(() -> service.update(f.other, d.id(), patchDto("{\"expectedVersion\":2,\"text\":\"변경\"}"), null), "FORBIDDEN");
         service.delete(f.member, d.id(), 2L);
     }
 
@@ -179,7 +193,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         var d = create(f.member, null, "제목", "내용");
         for (String body : List.of("{\"expectedVersion\":0}", "{\"expectedVersion\":-1,\"title\":\"변경\"}",
                 "{\"title\":\"변경\"}", "{\"expectedVersion\":0,\"title\":null}",
-                "{\"expectedVersion\":0,\"category\":null}", "{\"expectedVersion\":0,\"textOrUrl\":null}",
+                "{\"expectedVersion\":0,\"category\":null}", "{\"expectedVersion\":0,\"text\":null}",
                 "{\"expectedVersion\":0,\"type\":\"TEXT\"}", "{\"expectedVersion\":0,\"taskId\":null}",
                 "{\"expectedVersion\":0,\"file\":\"invalid\"}")) {
             mvc.perform(patch("/api/deliverables/"+d.id()).with(as(f.member)).with(csrf().asHeader())
@@ -187,7 +201,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
                     .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
         var changed = service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"description\":null}"), null);
-        assertThat(changed.description()).isNull(); assertThat(changed.textOrUrl()).isEqualTo("내용");
+        assertThat(changed.description()).isNull(); assertThat(changed.text()).isEqualTo("내용");
         service.delete(f.member, d.id(), 1L);
     }
 
@@ -403,11 +417,9 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         } finally { pool.shutdownNow(); }
     }
 
-    @Test @DisplayName("TEXT/URL 입력 경계와 FILE 잘못된 등록·CSRF를 검사한다")
+    @Test @DisplayName("TEXT 입력 경계와 FILE 잘못된 등록·CSRF를 검사한다")
     void requestValidationAndCsrf() throws Exception {
         for (String content : List.of("", " ", "x".repeat(20001))) code(() -> create(f.member, null, "제목", content), "INVALID_REQUEST");
-        for (String url : List.of("javascript:alert(1)", "http:/broken", "not url")) code(() -> service.create(f.member, f.team,
-                new CreateDeliverableRequest(null, "URL", null, DeliverableCategory.OTHER, DeliverableType.URL, url)), "INVALID_REQUEST");
         var d = create(f.member, null, "제목", "내용");
         mvc.perform(delete("/api/deliverables/"+d.id()).param("expectedVersion", "0").with(as(f.member)))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("INVALID_CSRF_TOKEN"));
