@@ -18,6 +18,7 @@ import com.fairplay.deliverable.dto.UploadDeliverableRequest;
 import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.entity.DeliverableType;
 import com.fairplay.deliverable.service.DeliverableService;
+import com.fairplay.deliverable.storage.LocalFileStore;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
 import com.fairplay.space.repository.SpaceMembershipRepository;
@@ -75,6 +76,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamMembershipRepository members;
     @Autowired TaskService tasks;
     @Autowired DeliverableService deliverables;
+    @Autowired LocalFileStore files;
     @Autowired ApprovalService approvals;
     @Autowired AiEvaluationService evaluations;
     @Autowired AiEvaluationWorker worker;
@@ -114,9 +116,10 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         approvals.approve(reviewer, evaluation.approvalId());
         assertThat(count("task_ai_evaluations")).isEqualTo(1);
         assertThat(count("outbox_events")).isEqualTo(1);
-        var metadata = jdbc.queryForMap("SELECT input_manifest,input_hash FROM task_ai_evaluations");
-        assertThat(metadata.get("input_hash").toString()).hasSize(64);
-        assertThat(metadata.get("input_manifest").toString()).doesNotContain("결과 내용", "text", "filename", "fileKey");
+        var metadata = jdbc.queryForObject("SELECT input_manifest::text FROM task_ai_evaluations", String.class);
+        assertThat(metadata).doesNotContain("결과 내용", "text", "filename", "fileKey", "sha256");
+        assertThat(jdbc.queryForList("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='task_ai_evaluations'", String.class))
+                .doesNotContain("input_hash");
     }
     @Test @DisplayName("같은 스페이스의 다음 승인은 최초 고정한 모델·평가 버전·입력 정책을 재사용한다")
     void pinsSpacePolicy() {
@@ -183,7 +186,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
                     .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING"))
                     .andExpect(jsonPath("$.score").isEmpty()).andExpect(jsonPath("$.criteria").isArray())
                     .andExpect(jsonPath("$.model").value("test-model-v1"))
-                    .andExpect(jsonPath("$.confidence").doesNotExist()).andExpect(jsonPath("$.inputHash").doesNotExist());
+                    .andExpect(jsonPath("$.confidence").doesNotExist());
         }
         for (UUID denied : List.of(leader, ordinary, pending, outsider)) {
             mvc.perform(get("/api/tasks/" + taskId + "/ai-evaluation").with(as(denied)))
@@ -242,7 +245,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         assertThat(worker.processOne(client)).isFalse();
         var captured = org.mockito.ArgumentCaptor.forClass(EvaluationInput.class);
         verify(client, times(3)).evaluate(captured.capture(), eq("test-model-v1"), eq("task-quality-v1"), eq("task-quality-v1"));
-        assertThat(captured.getAllValues().stream().map(EvaluationInput::hash).distinct()).hasSize(1);
+        assertThat(captured.getAllValues().stream().map(input -> List.of(input.title(), input.description(), input.sources())).distinct()).hasSize(1);
     }
     @Test @DisplayName("출력 검증 실패는 재시도하고 자료 읽기 불가는 재시도 없이 null 점수로 종료한다")
     void distinguishesTechnicalAndMaterialFailures() {
@@ -287,12 +290,21 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
             assertThat(count("ai_evaluation_attempts")).isEqualTo(1);
         } finally { executor.shutdownNow(); }
     }
-    @Test @DisplayName("입력이 변경되면 다른 내용으로 조용히 재평가하지 않는다")
-    void rejectsChangedInputs() {
-        Long taskId = approvedTask();
-        jdbc.update("UPDATE deliverables SET text='변조' WHERE task_id=?", taskId);
+    @Test @DisplayName("파일 크기가 같아도 저장 원본의 SHA-256이 다르면 AI 호출 없이 읽기 불가로 종료한다")
+    void rejectsChangedFileBytes() {
+        Long taskId = activeTask();
+        var deliverable = deliverables.upload(assignee, teamId,
+                new UploadDeliverableRequest(taskId, "결과", null, DeliverableCategory.OTHER),
+                new MockMultipartFile("file", "result.txt", "text/plain", "original".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        approvals.approve(reviewer, request(taskId));
+        String fileKey = jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, deliverable.id());
+        files.delete(fileKey);
+        files.write(fileKey, "modified".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
         worker.processOne(client);
+
         assertThat(evaluations.get(assignee, taskId).failureCode()).isEqualTo(FailureCode.DOCUMENT_UNREADABLE);
+        assertThat(evaluations.get(assignee, taskId).score()).isNull();
         verifyNoInteractions(client);
     }
     @Test @DisplayName("완료 안내와 요청은 자료 없음·미지원 원본·입력 한도 오류를 같은 코드로 반환한다")
@@ -311,7 +323,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         assertCode(() -> request(many), "EVALUATION_INPUT_LIMIT_EXCEEDED");
         assertThat(count("task_approvals")).isZero();
     }
-    @Test @DisplayName("지원 파일은 추출 없이 저장한 원본 바이트와 해시를 그대로 사용한다")
+    @Test @DisplayName("지원 파일은 추출 없이 저장한 원본 바이트를 그대로 전달한다")
     void passesOriginalFileBytes() {
         Long taskId = activeTask(); byte[] original = "설문 결과 원본\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
         deliverables.upload(assignee, teamId, new UploadDeliverableRequest(taskId, "결과", null, DeliverableCategory.OTHER),

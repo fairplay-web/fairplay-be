@@ -56,10 +56,10 @@ public class AiEvaluationService {
         var policy = inputs.policy(team.getSpaceId());
         var input = inputs.metadata(task, policy);
         jdbc.update("""
-                INSERT INTO task_ai_evaluations(task_id,approval_id,status,input_hash,input_manifest,model,prompt_version,
+                INSERT INTO task_ai_evaluations(task_id,approval_id,status,input_manifest,model,prompt_version,
                     rubric_version,supported_extensions,max_input_bytes,created_at,updated_at)
-                VALUES (?,?,'PENDING',?,CAST(? AS JSONB),?,?,?,?,?,?,?) ON CONFLICT(approval_id) DO NOTHING
-                """, taskId, approvalId, input.hash(), json(inputs.manifest(input.sources())), policy.model(),
+                VALUES (?,?,'PENDING',CAST(? AS JSONB),?,?,?,?,?,?,?) ON CONFLICT(approval_id) DO NOTHING
+                """, taskId, approvalId, json(inputs.manifest(input.sources())), policy.model(),
                 policy.promptVersion(), policy.rubricVersion(), String.join(",", policy.extensions().stream().sorted().toList()),
                 policy.maxBytes(), now, now);
     }

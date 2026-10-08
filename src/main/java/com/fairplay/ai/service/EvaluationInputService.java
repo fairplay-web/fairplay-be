@@ -1,6 +1,5 @@
 package com.fairplay.ai.service;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fairplay.ai.client.EvaluationFailure;
 import com.fairplay.ai.client.EvaluationInput;
 import com.fairplay.ai.config.AiEvaluationProperties;
@@ -17,7 +16,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HexFormat;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -31,7 +29,6 @@ import org.springframework.stereotype.Service;
 public class EvaluationInputService {
     private final DeliverableRepository deliverables;
     private final LocalFileStore files;
-    private final ObjectMapper mapper;
     private final AiEvaluationProperties properties;
     private final JdbcTemplate jdbc;
 
@@ -78,7 +75,7 @@ public class EvaluationInputService {
                 total += bytes(text).length;
                 if (total > policy.maxBytes()) throw new EvaluationFailure(FailureCode.INPUT_LIMIT_EXCEEDED);
                 sources.add(new EvaluationInput.Source(deliverable.getId(), deliverable.getVersion(), SourceType.TEXT,
-                        text, null, null, null, sha256(bytes(text))));
+                        text, null, null, null));
             } else {
                 if (!policy.extensions().contains(extension(deliverable.getOriginalFilename()))) {
                     throw new EvaluationFailure(FailureCode.INPUT_FORMAT_UNSUPPORTED);
@@ -97,21 +94,15 @@ public class EvaluationInputService {
                 }
                 sources.add(new EvaluationInput.Source(deliverable.getId(), deliverable.getVersion(), SourceType.FILE,
                         null, "deliverable-" + deliverable.getId() + "." + extension(deliverable.getOriginalFilename()),
-                        deliverable.getContentType(), original, deliverable.getSha256()));
+                        deliverable.getContentType(), original));
             }
         }
-        try {
-            var manifest = new LinkedHashMap<String, Object>();
-            manifest.put("title", task.getTitle()); manifest.put("description", task.getDescription());
-            manifest.put("sources", manifest(sources));
-            return new EvaluationInput(task.getTitle(), task.getDescription(), List.copyOf(sources),
-                    sha256(mapper.writeValueAsBytes(manifest)));
-        } catch (IOException failure) { throw new IllegalStateException("평가 입력 hash 생성 실패", failure); }
+        return new EvaluationInput(task.getTitle(), task.getDescription(), List.copyOf(sources));
     }
-    // Only IDs, versions and hashes are persisted; original content is never copied.
+    // Only source IDs, versions and types are persisted; original content is never copied.
     public List<Map<String, Object>> manifest(List<EvaluationInput.Source> sources) {
         return sources.stream().map(source -> Map.<String, Object>of("id", source.id(), "version", source.version(),
-                "type", source.type(), "sha256", source.sha256())).toList();
+                "type", source.type())).toList();
     }
     private String extension(String name) {
         if (name == null) return "";

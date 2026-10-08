@@ -28,7 +28,7 @@ public class AiEvaluationExecutionService {
     private final TeamLifecycleGuard lifecycleGuard;
 
     public record Execution(Long outboxId, Long evaluationId, Long taskId, Long approvalId, UUID token, int attempt,
-                            String inputHash, EvaluationInputService.Policy policy) {}
+                            EvaluationInputService.Policy policy) {}
 
     @Transactional
     public Execution claim() {
@@ -69,7 +69,7 @@ public class AiEvaluationExecutionService {
                 JOIN task_ai_evaluations e ON e.approval_id=o.approval_id
                 WHERE o.id=? AND o.lease_token=? AND e.status='PENDING'
                 """, (row, index) -> new Execution(outboxId, row.getLong("id"), taskId, approvalId, token,
-                    row.getInt("attempts"), row.getString("input_hash"), new EvaluationInputService.Policy(
+                    row.getInt("attempts"), new EvaluationInputService.Policy(
                         row.getString("model"), row.getString("prompt_version"), row.getString("rubric_version"),
                         EvaluationInputService.extensions(row.getString("supported_extensions")), row.getLong("max_input_bytes"))),
                 outboxId, token);
@@ -90,9 +90,7 @@ public class AiEvaluationExecutionService {
     public EvaluationInput loadInput(Execution execution) {
         var task = tasks.findById(execution.taskId()).orElseThrow(() -> new EvaluationFailure(FailureCode.DOCUMENT_UNREADABLE));
         if (task.getStatus() != TaskStatus.DONE) throw new EvaluationFailure(FailureCode.DOCUMENT_UNREADABLE);
-        var input = inputs.load(task, execution.policy());
-        if (!input.hash().equals(execution.inputHash())) throw new EvaluationFailure(FailureCode.DOCUMENT_UNREADABLE);
-        return input;
+        return inputs.load(task, execution.policy());
     }
 
     @Transactional

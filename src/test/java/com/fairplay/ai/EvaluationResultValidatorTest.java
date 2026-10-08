@@ -13,7 +13,7 @@ import static org.assertj.core.api.Assertions.*;
 class EvaluationResultValidatorTest {
     private final EvaluationResultValidator validator = new EvaluationResultValidator(new ObjectMapper());
     private final EvaluationInput input = new EvaluationInput("설문", "집계와 개선안",
-            List.of(new EvaluationInput.Source(1L, 0L, SourceType.TEXT, "결과", null, null, null, "hash")), "hash");
+            List.of(new EvaluationInput.Source(1L, 0L, SourceType.TEXT, "결과", null, null, null)));
 
     static String success(int level) {
         return """
