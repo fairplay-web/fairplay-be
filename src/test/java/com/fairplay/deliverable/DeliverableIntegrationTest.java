@@ -45,8 +45,6 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
-import org.apache.pdfbox.pdmodel.PDDocument;
-import org.apache.pdfbox.pdmodel.PDPage;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -312,9 +310,9 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
             code(() -> preparation.prepare(new MockMultipartFile("file", "image."+ext, "application/octet-stream", out.toByteArray())),
                     "INVALID_DELIVERABLE_FILE");
         }
-        try (var pdf = new PDDocument()) {
-            pdf.addPage(new PDPage()); var out = new ByteArrayOutputStream(); pdf.save(out);
-            assertThat(upload(f.member, null, new MockMultipartFile("file", "report.pdf", "text/plain", out.toByteArray())).file().contentType()).isEqualTo("application/pdf");
+        try (var pdf = getClass().getResourceAsStream("/deliverables/minimal.pdf")) {
+            assertThat(pdf).isNotNull();
+            assertThat(upload(f.member, null, new MockMultipartFile("file", "report.pdf", "text/plain", pdf.readAllBytes())).file().contentType()).isEqualTo("application/pdf");
         }
         for (String name : List.of("fake.pdf", "fake.png", "x.exe", "../evil.txt", "..\\evil.txt", "bad\n.txt")) {
             code(() -> preparation.prepare(text(name, "wrong format")), "INVALID_DELIVERABLE_FILE");
