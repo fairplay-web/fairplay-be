@@ -362,6 +362,8 @@ Google 응답은 테스트에서 대체하며 실제 계정 로그인과 운영 
 - 완료 가능 안내는 담당자 여부 → IN_PROGRESS 여부 → 선택된 승인자 적격성 → 요청자와 승인자 불일치 → 최소 승인 인원 → 공동 수행 설명을 검사합니다.
   차단 이유는 `NOT_ASSIGNEE`, `INVALID_TASK_STATE`, `REVIEWER_UNAVAILABLE`, `REVIEWER_IS_REQUESTER`,
   `INSUFFICIENT_TEAM_MEMBERS`, `CONTRIBUTION_DESCRIPTION_REQUIRED`이며 가능하면 null입니다.
+  AI 활성화 시 마지막에 평가 자료를 검사하며 `EVALUATION_DELIVERABLE_REQUIRED`, `EVALUATION_INPUT_INVALID`,
+  `EVALUATION_INPUT_LIMIT_EXCEEDED`도 반환합니다. 생성 시에는 자료가 필요하지 않습니다.
   전원 담당에서도 선택된 승인자 본인은 완료 요청을 할 수 없으며 다른 담당자가 요청해야 합니다.
 - 팀원 추가 승인이나 부리더 교체로 선택된 승인자가 부적격해지면 안내를 차단합니다. 다음 수정 때 적격 승인자를 선택해야 합니다.
   실제 완료 요청에서도 현재 적격성과 요청자/승인자 분리를 검사합니다. PENDING에서는 요청 당시 승인자·선정 유형을 고정합니다.
@@ -378,8 +380,8 @@ Google 응답은 테스트에서 대체하며 실제 계정 로그인과 운영 
 
 V9은 last_activity_at(TIMESTAMPTZ NOT NULL)과 nullable completion_reviewer_id(users FK)를 추가하고,
 기존 작업의 last_activity_at을 기존 updated_at으로 보정합니다. 작업·배분·기존 version은 보존합니다.
-DB 컬럼은 기존 미지정 작업 보존을 위해 nullable로 유지합니다. 신규 생성·수정은 적격 승인자 필수이며,
-기존 null 작업도 조회·삭제는 유지하지만 수정하려면 completionReviewerId를 함께 지정해야 합니다.
+V16부터 completion_reviewer_id는 NOT NULL이며 승인자 미지정 작업을 저장하지 않습니다.
+기존 데이터 보완이나 미지정 작업을 위한 별도 호환 경로는 제공하지 않습니다.
 
 작업 상세는 `{task,deliverableSummary,approvalStatus,contributions}`입니다.
 연결 산출물과 최신 완료 요청 상태, 현재 담당자의 수행 설명을 실제 조회합니다. 이력 없는 작업의 approvalStatus는 null입니다.
@@ -406,10 +408,12 @@ Google 응답은 테스트에서 대체합니다. 실제 Google 계정 로그인
 상세 API·권한·운영 계약은 [산출물 도메인 계약](https://app.notion.com/p/3e921f76795a810a8c7adcde4213e4d6)에 정리합니다.
 파일은 공개 정적 경로 밖에 저장하며 인증 다운로드 API로만 제공합니다. 운영에서는 `DELIVERABLE_STORAGE_ROOT`를 애플리케이션 실행 계정이 읽고 쓸 수 있는 전용 EBS 디렉터리로 설정합니다.
 
-파일당 10 MiB·요청 12 MiB·팀 현재 원본 합계 1 GiB를 검사합니다. 이미지 파서 검증은 최대 4천만 픽셀을 허용합니다.
+파일당 10 MiB·요청 12 MiB·팀 현재 원본 합계 1 GiB를 검사합니다. 신규 자료는 TEXT와 TXT/MD/PDF/HWP/HWPX/PPT/PPTX/XLS/XLSX 파일입니다.
+산출물 유형은 TEXT와 FILE만 지원합니다. TEXT 요청·응답 필드는 `text`이며 이전 `textOrUrl` 필드, URL 유형과 이미지 파일은 지원하지 않습니다. V16에서 본문 열을 `text`로 변경하고 현재 유형·파일 형식 제약을 적용합니다.
 준비 파일은 저장 전에 `file_cleanup_jobs`에 1시간 예약하고 DB 참조가 확정되면 예약을 제거합니다. 미확정 파일과 교체·삭제 원본은 시작 5초 후부터 1분 주기로 최대 100개씩 정리하며 실패는 1분 뒤 재시도합니다. 성공한 작업 기록은 제거합니다.
 DB와 파일의 일별 백업·7일 보관 및 실제 EC2 배포는 후속 운영 단계입니다. 승인 파일 사본은 생성하지 않습니다.
-PDF 파서는 [Apache PDFBox 3.0.8](https://pdfbox.apache.org/download.html)을 사용하며 [3.0 Loader API](https://pdfbox.apache.org/3.0/migration.html)로 파일을 검사합니다.
+파일명·확장자·기본 시그니처·UTF-8(TXT/MD)·크기를 검사하고 MIME은 서버가 결정합니다. 파일 해시는 계산·저장·반환하지 않습니다. PDF/한글/오피스 문서의 내부 내용은 파싱·추출·변환·렌더링하지 않습니다.
+파일 교체는 내용 동일 여부를 비교하지 않고 작업 활동으로 기록합니다. 원본 저장 지원과 모델의 평가 지원은 별개입니다. PDFBox 의존성은 없습니다.
 
 ## 완료 승인·개인 수행 설명 계약 — 5단계
 
@@ -455,12 +459,43 @@ PDF 파서는 [Apache PDFBox 3.0.8](https://pdfbox.apache.org/download.html)을 
 ### 마이그레이션·AI 연동 범위·검증
 
 V11은 기존 작업·배분·산출물을 보존하고 수행 설명 열, task_approvals, outbox_events를 추가합니다.
-아웃박스는 승인 ID별 유일한 TASK_APPROVED 예약이며 payload는 taskId·approvalId만 포함하고 QUEUED/attempts=0으로 시작합니다.
-AI 입력 사본은 복제하지 않습니다. 모델·프롬프트·input_hash 고정, 실제 AI 호출·자동 재시도·평가 결과 저장/조회는 다음 AI 도메인 단계에서 연결합니다.
-현재 예약을 소비하는 워커가 없으므로 승인 이후 AI 결과가 즉시 생성되지는 않습니다.
+아웃박스는 승인 ID별 유일한 TASK_APPROVED 예약이며 QUEUED/attempts=0으로 시작합니다. 연결 승인에서 작업을 조회하며 별도의 payload와 멱등 키는 저장하지 않습니다.
+AI 입력 사본은 복제하지 않습니다. 다음 절의 AI 공통 기능은 평가 저장·워커·자동 재시도·조회까지 연결합니다.
+외부 제공자 연동은 보류했으므로 기본 설정에서는 완료 승인만 처리하며 AI 아웃박스와 평가 레코드를 생성하지 않습니다.
 
 Java 17·별도 PostgreSQL 테스트 DB에서 전체 **175개 테스트, 실패/오류/건너뜀 0개**, test·bootJar·diff 검사를 통과했습니다.
 신규 승인 통합 검증 23개, 실제 HTTP 검증 1개, V10→V11 이전 검증 1개를 포함합니다.
+
+## AI 평가 공통 기능 — 제공자 연동 보류
+
+`GET /api/tasks/{taskId}/ai-evaluation`은 현재 APPROVED 담당자·스페이스 MANAGER·직전 완료 승인의 현재 APPROVED 고정 승인자만 조회합니다.
+작업 없음은 `TASK_NOT_FOUND`, 평가 없음은 `AI_EVALUATION_NOT_FOUND`이며 조회에서 평가를 만들거나 재실행하지 않습니다.
+PENDING/PROCESSING/NEEDS_REVIEW의 score는 null, COMPLETED에만 0~100의 유효한 점수를 반환합니다.
+
+평가 제공자는 OpenAI, 모델은 GPT-6 Luna(`gpt-6-luna`)로 확정했습니다. 제공자 연동은 보류한 상태이며 `AI_EVALUATION_ENABLED=false`가 기본입니다. 현재 구현은 실제 OpenAI API를 호출하지 않습니다.
+평가 활성화에는 후속 `EvaluationClient` 구현과 모델/지원 형식 설정이 필요하며 구현 없이 활성화하면 애플리케이션 시작을 거부합니다.
+비활성화 중에는 완료 승인만 처리하며 AI 아웃박스·평가 레코드를 생성하지 않습니다. 활성화 이후 승인된 작업부터 평가를 예약하며 이전 예약의 메타데이터를 보완하는 호환 로직은 제공하지 않습니다.
+테스트에서는 평가 클라이언트를 대체해 활성화 흐름·자동 재시도·결과를 검증합니다. 실모델 품질·가격·형식별 읽기 검증과 구분합니다.
+
+평가·아웃박스는 `AiEvaluation`·`AiEvaluationOutboxEvent` 엔티티와 `JpaRepository`를 사용합니다. 선점·조건부 갱신·중복 평가 예약 차단은 Repository의 native query로 처리하며 일괄 갱신에는 flush·clear를 적용합니다. Service는 권한·평가/재시도 흐름·트랜잭션 경계를 담당하며 팀→아웃박스 잠금 순서를 유지합니다. AI/아웃박스의 `JdbcTemplate`과 수동 DB 행 매핑은 제거했습니다.
+
+평가 결과 저장과 실패 처리는 팀·아웃박스 잠금 확보 후의 현재 시각으로 실행 만료를 확인합니다. 잠금 대기 중 만료된 응답은 상태와 결과를 변경하지 않습니다. 모델 응답은 단일 JSON이어야 하며 뒤에 텍스트나 다른 JSON이 있으면 `OUTPUT_VALIDATION_FAILED`로 처리합니다. 승인 시 평가 자료 오류는 409 `EVALUATION_DELIVERABLE_REQUIRED` / `EVALUATION_INPUT_INVALID` / `EVALUATION_INPUT_LIMIT_EXCEEDED`로 안내하고 승인·완료·평가 예약·감사를 함께 롤백합니다. 예상하지 못한 워커 오류는 작업·평가·예약 ID와 예외 클래스만 로그에 기록합니다.
+
+테스트는 확정된 API 명세와 도메인 계약의 입력·응답·권한·상태·오류·원자성을 기준으로 작성합니다. 리팩토링·JPA 전환·클래스 및 컬럼 변경 자체를 확인하는 테스트는 작성하지 않습니다. 전체 **232개 테스트, 실패/오류/건너뜀 0개**와 bootJar를 통과했습니다.
+
+저장·예약·워커·입력/결과 검증·조회·파일 지원·운영 설정과 후속 범위는 [AI 평가 도메인 계약](https://app.notion.com/p/3e921f76795a81b9b4eff5aa18ac4867)을 참고하세요.
 동시 완료 요청·동시 승인/반려·동일 결정·수행 설명/연결 자료 변경 경합·감사/아웃박스 롤백·역할 변경 후 검토자 고정과
 실제 HTTP 세션/CSRF·공동 수행 설명·multipart 파일 교체·반려·재요청·승인·최신 다운로드를 확인했습니다.
 Google 응답은 테스트에서 대체했습니다. main 병합·운영 DB 이전·EC2 배포·실제 Google 로그인은 이번 검증에 포함하지 않습니다.
+
+### 개발 단계의 현재 계약 적용
+
+V16은 승인자 필수, TEXT/FILE 유형, 허용 파일 형식을 DB에서도 강제합니다. 이미 적용된 Flyway 파일은 변경하지 않으며 구형 URL·이미지·승인자 미지정 데이터를 자동 변환하거나 삭제하지 않습니다. 해당 데이터가 남아 있으면 적용 전에 개발 DB를 정리하거나 새 DB로 초기화해야 합니다.
+
+V17은 AI 평가의 전체 입력 해시 열을 제거합니다. 승인대기·완료 상태의 수정 제한으로 자료를 고정하고 재시도 시 현재 연결 자료를 읽습니다. 평가 입력 전체의 해시나 TEXT 본문 해시는 생성하지 않습니다.
+
+V18은 AI 평가와 스페이스 정책의 프롬프트·평가 기준 버전 열을 제거합니다. API 응답과 평가 클라이언트에도 두 버전을 전달하지 않으며 `src/main/resources/ai/task-quality.txt`의 프롬프트와 네 항목·0~4 수준·40/30/20/10 가중치 한 종류만 사용합니다.
+
+V19는 평가 입력 목록·스페이스별 정책·시도별 상세 이력과 아웃박스 payload_json/idempotency_key를 제거합니다. 새 평가는 서비스 공통 모델·입력 설정을 사용하며, 기존 예약과 자동 재시도는 예약 당시 모델·입력 한도를 유지합니다. 중복 예약은 approval_id UNIQUE로 차단하고 재시도 횟수·대기 시각·lease·최종 실패 사유는 유지합니다. PDF 업로드 테스트는 정적 PDF 파일을 사용하며 PDFBox 의존성은 없습니다.
+
+V20은 산출물의 sha256 열을 제거하고 TEXT/FILE 저장 제약을 갱신합니다. 업로드와 AI 평가에서 파일 해시를 계산·저장·비교하지 않으며 응답에도 포함하지 않습니다. 평가 입력을 읽을 때 파일 접근 가능 여부와 실제 크기가 저장된 크기와 같은지 확인합니다.

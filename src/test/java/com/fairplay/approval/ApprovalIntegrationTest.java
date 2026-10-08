@@ -129,10 +129,8 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
         assertThat(mapper.readTree(approved.getResponse().getContentAsString()).size()).isEqualTo(4);
         assertThat(current(task.id()).status()).isEqualTo(TaskStatus.DONE);
         assertThat(current(task.id()).version()).isEqualTo(3);
-        assertThat(count("outbox_events")).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT payload_json::text FROM outbox_events", String.class))
-                .contains("taskId", "approvalId").doesNotContain("description", "file", "name");
-        assertThat(jdbc.queryForObject("SELECT status FROM outbox_events", String.class)).isEqualTo("QUEUED");
+        assertThat(count("outbox_events")).isZero();
+        assertThat(count("task_ai_evaluations")).isZero();
         assertThat(jdbc.queryForObject("SELECT task_version FROM task_approvals", Long.class)).isEqualTo(1);
     }
 
@@ -261,7 +259,7 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
                 DeliverableCategory.DEVELOPMENT, DeliverableType.TEXT, "현재 결과"));
         Long first = approvals.requestCompletion(fixture.member, task.id(), current(task.id()).version()).id();
         approvals.reject(fixture.reviewer, first, "  완료 조건과 오류 처리를 보완해주세요  ");
-        deliverables.update(fixture.member, deliverable.id(), mapper.readValue("{\"expectedVersion\":0,\"textOrUrl\":\"보완 결과\"}", UpdateDeliverableRequest.class), null);
+        deliverables.update(fixture.member, deliverable.id(), mapper.readValue("{\"expectedVersion\":0,\"text\":\"보완 결과\"}", UpdateDeliverableRequest.class), null);
         deliverables.delete(fixture.member, deliverable.id(), 1L);
         assertCode(() -> tasks.deleteTask(fixture.leader, task.id(), current(task.id()).version()), "TASK_HISTORY_EXISTS");
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
@@ -287,7 +285,7 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
         assertThat(approvals.approve(fixture.reviewer, approvalId)).isEqualTo(first);
         assertCode(() -> approvals.reject(fixture.reviewer, approvalId, "반대 결정을 요청하는 상황입니다"), "APPROVAL_ALREADY_DECIDED");
         assertThat(current(task.id()).version()).isEqualTo(3);
-        assertThat(count("outbox_events")).isEqualTo(1);
+        assertThat(count("outbox_events")).isZero();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs WHERE action='TASK_COMPLETION_APPROVED'", Long.class)).isEqualTo(1);
     }
 
@@ -314,8 +312,6 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
     void revalidatesCompletionPrerequisites() {
         TaskResponse task = activeTask(fixture.member);
         assertCode(() -> approvals.requestCompletion(fixture.member, task.id(), 0L), "VERSION_CONFLICT");
-        jdbc.update("UPDATE tasks SET completion_reviewer_id=NULL WHERE id=?", task.id());
-        assertCode(() -> approvals.requestCompletion(fixture.member, task.id(), 1L), "REVIEWER_UNAVAILABLE");
         jdbc.update("UPDATE tasks SET completion_reviewer_id=? WHERE id=?", fixture.pending, task.id());
         assertCode(() -> approvals.requestCompletion(fixture.member, task.id(), 1L), "REVIEWER_UNAVAILABLE");
         jdbc.update("UPDATE tasks SET completion_reviewer_id=? WHERE id=?", fixture.reviewer, task.id());
@@ -400,7 +396,7 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
                 () -> approvals.reject(fixture.reviewer, approvalId, "산출물 완료 조건을 추가 보완해주세요")))
                 .containsExactlyInAnyOrder("SUCCESS", "APPROVAL_ALREADY_DECIDED");
         assertThat(current(task.id()).version()).isEqualTo(3);
-        assertThat(count("outbox_events")).isEqualTo(current(task.id()).status() == TaskStatus.DONE ? 1 : 0);
+        assertThat(count("outbox_events")).isZero();
     }
 
     @Test @DisplayName("동시 동일 승인은 멱등하게 성공하며 AI 예약은 한 건이다")
@@ -409,7 +405,7 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
         Long approvalId = approvals.requestCompletion(fixture.member, task.id(), 1L).id();
         assertThat(race(() -> approvals.approve(fixture.reviewer, approvalId), () -> approvals.approve(fixture.reviewer, approvalId)))
                 .containsOnly("SUCCESS");
-        assertThat(count("outbox_events")).isEqualTo(1);
+        assertThat(count("outbox_events")).isZero();
         assertThat(current(task.id()).version()).isEqualTo(3);
     }
 
@@ -429,7 +425,7 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
         var deliverable = deliverables.create(fixture.member, fixture.team, new CreateDeliverableRequest(task.id(), "결과", null,
                 DeliverableCategory.DEVELOPMENT, DeliverableType.TEXT, "원본"));
         Long version = current(task.id()).version();
-        var update = mapper.readValue("{\"expectedVersion\":0,\"textOrUrl\":\"검토 전 변경\"}", UpdateDeliverableRequest.class);
+        var update = mapper.readValue("{\"expectedVersion\":0,\"text\":\"검토 전 변경\"}", UpdateDeliverableRequest.class);
         List<String> results = race(() -> approvals.requestCompletion(fixture.member, task.id(), version),
                 () -> deliverables.update(fixture.member, deliverable.id(), update, null));
         assertThat(results.stream().filter("SUCCESS"::equals).count()).isEqualTo(1);
@@ -448,23 +444,6 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
             assertThat(tasks.getTask(fixture.member, task.id()).contributions().get(0).contributionDescription()).isNull();
         } finally {
             jdbc.execute("ALTER TABLE activity_logs DROP CONSTRAINT reject_approval_audit");
-        }
-    }
-
-    @Test @DisplayName("AI 예약 실패 시 승인·DONE·버전·감사 기록을 모두 롤백한다")
-    void rollsBackOutboxFailure() {
-        TaskResponse task = activeTask(fixture.member);
-        Long approvalId = approvals.requestCompletion(fixture.member, task.id(), 1L).id();
-        jdbc.execute("ALTER TABLE outbox_events ADD CONSTRAINT reject_outbox CHECK (false)");
-        try {
-            assertThatThrownBy(() -> approvals.approve(fixture.reviewer, approvalId)).isInstanceOf(RuntimeException.class);
-            assertThat(current(task.id()).status()).isEqualTo(TaskStatus.PENDING_APPROVAL);
-            assertThat(current(task.id()).version()).isEqualTo(2);
-            assertThat(approvals.getHistory(fixture.member, task.id()).get(0).status()).isEqualTo(ApprovalStatus.PENDING);
-            assertThat(count("outbox_events")).isZero();
-            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs WHERE action='TASK_COMPLETION_APPROVED'", Long.class)).isZero();
-        } finally {
-            jdbc.execute("ALTER TABLE outbox_events DROP CONSTRAINT reject_outbox");
         }
     }
 

@@ -38,7 +38,7 @@ class ApprovalMigrationTest {
                           VALUES (1, 1, 1, '22222222-2222-4222-8222-222222222222', '기존 산출물', 'DEVELOPMENT', 'TEXT', '기존 원본', now(), now());
                         """);
             }
-            Flyway.configure().dataSource(url, username, password).schemas(schema).defaultSchema(schema).load().migrate();
+            Flyway.configure().dataSource(url, username, password).schemas(schema).defaultSchema(schema).target("11").load().migrate();
             try (var sql = connection.createStatement()) {
                 try (var rows = sql.executeQuery("SELECT version, title FROM tasks")) {
                     rows.next();

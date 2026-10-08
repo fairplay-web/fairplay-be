@@ -1,0 +1,102 @@
+package com.fairplay.ai.service;
+
+import com.fairplay.ai.client.EvaluationFailure;
+import com.fairplay.ai.client.EvaluationInput;
+import com.fairplay.ai.config.AiEvaluationProperties;
+import com.fairplay.ai.dto.AiEvaluationResponse.FailureCode;
+import com.fairplay.ai.dto.AiEvaluationResponse.SourceType;
+import com.fairplay.deliverable.entity.Deliverable;
+import com.fairplay.deliverable.entity.DeliverableType;
+import com.fairplay.deliverable.repository.DeliverableRepository;
+import com.fairplay.deliverable.storage.LocalFileStore;
+import com.fairplay.task.dto.response.CompletionBlockReason;
+import com.fairplay.task.entity.Task;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+@Service
+@RequiredArgsConstructor
+public class EvaluationInputService {
+    private final DeliverableRepository deliverables;
+    private final LocalFileStore files;
+    private final AiEvaluationProperties properties;
+
+    public record Policy(String model, Set<String> extensions, long maxBytes) {}
+    public Policy policy() {
+        return new Policy(properties.model(), properties.supportedExtensions(), properties.maxInputBytes());
+    }
+    public static Set<String> extensions(String value) {
+        return value == null || value.isBlank() ? Set.of() : Set.of(value.split(","));
+    }
+
+    public CompletionBlockReason completionBlock(Task task) {
+        if (!properties.enabled()) return null;
+        try { metadata(task, policy()); return null; }
+        catch (EvaluationFailure failure) {
+            return completionBlockReason(failure.code());
+        }
+    }
+
+    public static CompletionBlockReason completionBlockReason(FailureCode failureCode) {
+        return switch (failureCode) {
+            case EVALUATION_INPUT_INSUFFICIENT -> CompletionBlockReason.EVALUATION_DELIVERABLE_REQUIRED;
+            case INPUT_LIMIT_EXCEEDED -> CompletionBlockReason.EVALUATION_INPUT_LIMIT_EXCEEDED;
+            default -> CompletionBlockReason.EVALUATION_INPUT_INVALID;
+        };
+    }
+
+    public EvaluationInput load(Task task, Policy policy) {
+        return buildInput(task, policy, true);
+    }
+    public EvaluationInput metadata(Task task, Policy policy) {
+        return buildInput(task, policy, false);
+    }
+    private EvaluationInput buildInput(Task task, Policy policy, boolean readOriginalBytes) {
+        List<Deliverable> included = deliverables.findByTaskIdOrderByIdAsc(task.getId());
+        if (included.isEmpty()) throw new EvaluationFailure(FailureCode.EVALUATION_INPUT_INSUFFICIENT);
+        if (included.size() > 10) throw new EvaluationFailure(FailureCode.INPUT_LIMIT_EXCEEDED);
+        List<EvaluationInput.Source> sources = new ArrayList<>();
+        long total = bytes(task.getTitle()).length + bytes(task.getDescription()).length;
+        for (Deliverable deliverable : included) {
+            if (deliverable.getType() == DeliverableType.TEXT) {
+                String text = deliverable.getText();
+                if (text == null || text.isBlank()) throw new EvaluationFailure(FailureCode.EVALUATION_INPUT_INSUFFICIENT);
+                total += bytes(text).length;
+                if (total > policy.maxBytes()) throw new EvaluationFailure(FailureCode.INPUT_LIMIT_EXCEEDED);
+                sources.add(new EvaluationInput.Source(deliverable.getId(), SourceType.TEXT,
+                        text, null, null, null));
+            } else {
+                if (!policy.extensions().contains(extension(deliverable.getOriginalFilename()))) {
+                    throw new EvaluationFailure(FailureCode.INPUT_FORMAT_UNSUPPORTED);
+                }
+                if (deliverable.getSizeBytes() == null || deliverable.getSizeBytes() < 1) {
+                    throw new EvaluationFailure(FailureCode.DOCUMENT_UNREADABLE);
+                }
+                total += deliverable.getSizeBytes();
+                if (total > policy.maxBytes()) throw new EvaluationFailure(FailureCode.INPUT_LIMIT_EXCEEDED);
+                byte[] original = null;
+                try (var stream = files.open(deliverable.getFileKey())) {
+                    if (readOriginalBytes) original = stream.readNBytes(10485761);
+                } catch (IOException | RuntimeException failure) { throw new EvaluationFailure(FailureCode.DOCUMENT_UNREADABLE); }
+                if (readOriginalBytes && original.length != deliverable.getSizeBytes()) {
+                    throw new EvaluationFailure(FailureCode.DOCUMENT_UNREADABLE);
+                }
+                sources.add(new EvaluationInput.Source(deliverable.getId(), SourceType.FILE,
+                        null, "deliverable-" + deliverable.getId() + "." + extension(deliverable.getOriginalFilename()),
+                        deliverable.getContentType(), original));
+            }
+        }
+        return new EvaluationInput(task.getTitle(), task.getDescription(), List.copyOf(sources));
+    }
+    private String extension(String name) {
+        if (name == null) return "";
+        return name.substring(name.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+    }
+    private byte[] bytes(String value) { return value.getBytes(StandardCharsets.UTF_8); }
+}

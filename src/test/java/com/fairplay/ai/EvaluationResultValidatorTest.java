@@ -1,0 +1,70 @@
+package com.fairplay.ai;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fairplay.ai.client.EvaluationFailure;
+import com.fairplay.ai.client.EvaluationInput;
+import com.fairplay.ai.dto.AiEvaluationResponse.SourceType;
+import com.fairplay.ai.service.EvaluationResultValidator;
+import java.util.List;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import static org.assertj.core.api.Assertions.*;
+
+class EvaluationResultValidatorTest {
+    private final EvaluationResultValidator validator = new EvaluationResultValidator(new ObjectMapper());
+    private final EvaluationInput input = new EvaluationInput("설문", "집계와 개선안",
+            List.of(new EvaluationInput.Source(1L, SourceType.TEXT, "결과", null, null, null)));
+
+    static String success(int level) {
+        return """
+                {"status":"COMPLETED","criteria":[
+                {"code":"REQUIREMENT_FULFILLMENT","level":%d,"reason":"요구 확인","evidence":[]},
+                {"code":"ACCURACY_CONSISTENCY","level":%d,"reason":"일관성 확인","evidence":[]},
+                {"code":"EVIDENCE_SUPPORT","level":%d,"reason":"근거 확인","evidence":[]},
+                {"code":"CLARITY_USABILITY","level":%d,"reason":"활용 확인","evidence":[]}],
+                "reason":"제출 자료 품질을 확인했습니다","evidence":[],"unverified":[],"failureCode":null}
+                """.formatted(level, level, level, level);
+    }
+    @Test @DisplayName("서버는 40·30·20·10 배점으로 수준을 계산하고 유효한 0점을 보존한다")
+    void computesScoreIncludingZero() {
+        assertThat(validator.validate(success(3), input).score()).isEqualByComparingTo("75");
+        assertThat(validator.validate(success(0), input).score()).isEqualByComparingTo("0");
+        assertThat(validator.validate(success(4), input).criteria().get(0).maxPoints()).isEqualTo(40);
+    }
+    @Test @DisplayName("평가 응답은 단일 JSON과 네 기준·타입·점수 계약을 만족해야 한다")
+    void rejectsInvalidOutput() {
+        for (String invalid : List.of(success(5), success(3).replace("\"level\":3", "\"level\":\"3\""),
+                success(3).replace("\"level\":3", "\"level\":3.0"), success(3).replace("\"level\":3", "\"level\":null"),
+                success(3).replace("CLARITY_USABILITY", "EVIDENCE_SUPPORT"),
+                success(3).replace("\"failureCode\":null", "\"failureCode\":null,\"score\":100"),
+                success(3).replace("\"unverified\":[],", ""), "not json",
+                success(3) + " trailing text", success(3) + " {\"score\":100}")) {
+            assertThatThrownBy(() -> validator.validate(invalid, input)).isInstanceOf(EvaluationFailure.class);
+        }
+    }
+    @Test @DisplayName("자료 읽기 불가 진단은 유효한 낮은 점수와 구분하여 null을 반환한다")
+    void returnsNullForNeedsReview() {
+        var result = validator.validate("""
+                {"status":"NEEDS_REVIEW","criteria":[],"reason":"핵심 표를 읽을 수 없습니다",
+                "evidence":[],"unverified":[],"failureCode":"DOCUMENT_UNREADABLE"}
+                """, input);
+        assertThat(result.score()).isNull();
+        assertThat(result.criteria()).isEmpty();
+    }
+    @Test @DisplayName("근거는 입력 산출물·유형·인용과 관찰·위치 규칙을 만족해야 한다")
+    void validatesEvidence() {
+        String evidence = """
+                {"deliverableId":1,"sourceType":"TEXT","kind":"TEXT_QUOTE","quote":"결과","observation":null,
+                "location":{"page":null,"section":"결론","slide":null,"sheetName":null,"cellRange":null}}
+                """;
+        String valid = success(3).replace("\"evidence\":[]", "\"evidence\":[" + evidence + "]");
+        assertThat(validator.validate(valid, input).evidence()).hasSize(1);
+        for (String invalid : List.of(valid.replace("\"deliverableId\":1", "\"deliverableId\":99"),
+                valid.replace("\"sourceType\":\"TEXT\"", "\"sourceType\":\"FILE\""),
+                valid.replace("\"observation\":null", "\"observation\":\"추측\""),
+                valid.replace("\"page\":null", "\"page\":0"),
+                valid.replace("\"cellRange\":null", "\"cellRange\":\"A1\""))) {
+            assertThatThrownBy(() -> validator.validate(invalid, input)).isInstanceOf(EvaluationFailure.class);
+        }
+    }
+}

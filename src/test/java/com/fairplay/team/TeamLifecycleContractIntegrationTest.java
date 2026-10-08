@@ -296,8 +296,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     void oneMemberBlocksTaskWritesButStillAllowsReadingAndCleanup() throws Exception {
         Fixture f = fixture();
         long task = createTask(f);
-        // Legacy tasks may have no selected reviewer; they must obey the same minimum-member rule.
-        jdbc.update("UPDATE tasks SET completion_reviewer_id=NULL, status='IN_PROGRESS' WHERE id=?", task);
+        jdbc.update("UPDATE tasks SET completion_reviewer_id=?, status='IN_PROGRESS' WHERE id=?", f.member, task);
         teams.leaveTeam(f.leader, f.team, f.member);
         for (String change : List.of("\"title\":\"수정\"", "\"status\":\"TODO\"")) {
             mvc.perform(patch("/api/tasks/{id}", task).with(as(f.member)).with(csrf())
@@ -333,10 +332,10 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         var linkedFile = deliverables.upload(f.member, f.team, new UploadDeliverableRequest(task, "원본 파일", null,
                 DeliverableCategory.OTHER), new MockMultipartFile("file", "old.txt", "text/plain", "원본 파일".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         String originalKey = jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, linkedFile.id());
-        jdbc.update("UPDATE tasks SET completion_reviewer_id=NULL WHERE id=?", task);
+        jdbc.update("UPDATE tasks SET completion_reviewer_id=? WHERE id=?", f.member, task);
         teams.leaveTeam(f.leader, f.team, f.member);
         mvc.perform(post("/api/teams/{teamId}/deliverables", f.team).with(as(f.member)).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"taskId\":"+task+",\"title\":\"자료\",\"category\":\"OTHER\",\"type\":\"TEXT\",\"textOrUrl\":\"내용\"}"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"taskId\":"+task+",\"title\":\"자료\",\"category\":\"OTHER\",\"type\":\"TEXT\",\"text\":\"내용\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSUFFICIENT_TEAM_MEMBERS"));
         mvc.perform(multipart("/api/teams/{teamId}/deliverables/files", f.team)
                         .file(new MockMultipartFile("file", "new.txt", "text/plain", "새 파일".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
@@ -374,7 +373,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     void workWritesResumeWhenAnotherMemberIsApproved() throws Exception {
         Fixture f = fixture();
         long task = createTask(f);
-        jdbc.update("UPDATE tasks SET completion_reviewer_id=NULL WHERE id=?", task);
+        jdbc.update("UPDATE tasks SET completion_reviewer_id=? WHERE id=?", f.member, task);
         teams.leaveTeam(f.leader, f.team, f.member);
         assertCode(() -> tasks.assignCompletionReviewer(f.member, task, f.member, 0L), "INSUFFICIENT_TEAM_MEMBERS");
         long application = teams.apply(f.leader, f.team).getId();

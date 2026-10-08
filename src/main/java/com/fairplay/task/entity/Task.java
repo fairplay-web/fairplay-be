@@ -54,6 +54,7 @@ public class Task {
     @Column(nullable = false)
     private OffsetDateTime lastActivityAt;
 
+    @Column(nullable = false)
     private UUID completionReviewerId;
 
     protected Task() {

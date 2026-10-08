@@ -40,6 +40,13 @@ server:
         same-site: ${SESSION_COOKIE_SAME_SITE:lax}
 
 app:
+  ai:
+    enabled: ${AI_EVALUATION_ENABLED:false}
+    model: ${AI_MODEL:}
+    supported-extensions: ${AI_SUPPORTED_EXTENSIONS:}
+    max-input-bytes: ${AI_MAX_INPUT_BYTES:10485760}
+    request-timeout: ${AI_REQUEST_TIMEOUT:60s}
+    lease-duration: ${AI_LEASE_DURATION:180s}
   deliverables:
     storage-root: ${DELIVERABLE_STORAGE_ROOT:./var/deliverables}
   auth:

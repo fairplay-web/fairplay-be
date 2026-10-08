@@ -13,5 +13,5 @@ public record CreateDeliverableRequest(
         @Size(max = 2000) String description,
         @NotNull DeliverableCategory category,
         @NotNull DeliverableType type,
-        @NotBlank String textOrUrl
+        @NotBlank String text
 ) {}

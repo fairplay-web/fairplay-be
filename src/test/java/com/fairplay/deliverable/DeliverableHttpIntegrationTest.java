@@ -58,7 +58,7 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
                  "assignees":[{"userId":"%s","allocationPercent":100}],"completionReviewerId":"%s"}
                 """.formatted(f.memberId, f.leaderId), 201).get("id").asText();
         String text = member.json("POST", "/api/teams/"+f.team+"/deliverables", """
-                {"taskId":%s,"title":"설계","description":"설명","category":"DESIGN","type":"TEXT","textOrUrl":"정책"}
+                {"taskId":%s,"title":"설계","description":"설명","category":"DESIGN","type":"TEXT","text":"정책"}
                 """.formatted(task), 201).get("id").asText();
         member.json("PATCH", "/api/deliverables/"+text, "{\"expectedVersion\":0,\"description\":null}", 200);
         JsonNode file = member.multipart("POST", "/api/teams/"+f.team+"/deliverables/files", List.of(

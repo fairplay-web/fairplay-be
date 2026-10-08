@@ -38,6 +38,7 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -455,19 +456,13 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("기존 승인자 미지정 작업은 조회를 보존하고 수정 시 승인자를 함께 지정해야 한다")
-    void legacyTaskNeedsReviewerBeforeNextEdit() throws Exception {
+    @DisplayName("작업 승인자는 DB에서도 필수이며 미지정 상태를 저장할 수 없다")
+    void requiresReviewerInDatabase() {
         Fixture f = fixture();
         TaskResponse task = create(f, f.member());
-        jdbc.update("UPDATE tasks SET completion_reviewer_id=NULL, status='IN_PROGRESS' WHERE id=?", task.id());
-        TaskResponse legacy = tasks.getTask(f.member(), task.id()).task();
-        assertThat(legacy.completionReviewerId()).isNull();
-        assertThat(legacy.completionBlockReason()).isEqualTo(CompletionBlockReason.REVIEWER_UNAVAILABLE);
-        change(f.member(), task.id(), "{\"expectedVersion\":0,\"title\":\"변경\"}")
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REVIEWER"));
-        change(f.member(), task.id(), "{\"expectedVersion\":0,\"title\":\"변경\",\"completionReviewerId\":\"" + f.reviewer() + "\"}")
-                .andExpect(status().isOk()).andExpect(jsonPath("$.completionReviewerId").value(f.reviewer().toString()))
-                .andExpect(jsonPath("$.canRequestCompletion").value(true));
+        assertThatThrownBy(() -> jdbc.update("UPDATE tasks SET completion_reviewer_id=NULL WHERE id=?", task.id()))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(tasks.getTask(f.member(), task.id()).task().completionReviewerId()).isEqualTo(task.completionReviewerId());
     }
 
     @Test
