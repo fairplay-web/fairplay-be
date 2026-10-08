@@ -408,11 +408,12 @@ Google 응답은 테스트에서 대체합니다. 실제 Google 계정 로그인
 상세 API·권한·운영 계약은 [산출물 도메인 계약](https://app.notion.com/p/3e921f76795a810a8c7adcde4213e4d6)에 정리합니다.
 파일은 공개 정적 경로 밖에 저장하며 인증 다운로드 API로만 제공합니다. 운영에서는 `DELIVERABLE_STORAGE_ROOT`를 애플리케이션 실행 계정이 읽고 쓸 수 있는 전용 EBS 디렉터리로 설정합니다.
 
-파일당 10 MiB·요청 12 MiB·팀 현재 원본 합계 1 GiB를 검사합니다. 신규 자료는 TEXT와 TXT/MD/PDF/HWP/HWPX/PPT/PPTX/XLS/XLSX 파일입니다.
+파일당 10 MiB·요청 12 MiB·팀 현재 원본 합계 1 GiB를 검사합니다. 신규 자료는 TEXT와 TXT/MD/PDF/PPT/PPTX/XLS/XLSX 파일입니다. HWP/HWPX는 신규 업로드와 교체에서 400 `INVALID_DELIVERABLE_FILE`로 거절합니다.
+V21은 DB 파일 형식 제약도 같은 목록으로 제한합니다. 기존 HWP/HWPX 레코드가 있는 DB는 배포 전 자료 삭제 또는 DB 초기화가 필요하며, 마이그레이션이 자료를 자동 삭제·변환하지 않습니다.
 산출물 유형은 TEXT와 FILE만 지원합니다. TEXT 요청·응답 필드는 `text`이며 이전 `textOrUrl` 필드, URL 유형과 이미지 파일은 지원하지 않습니다. V16에서 본문 열을 `text`로 변경하고 현재 유형·파일 형식 제약을 적용합니다.
 준비 파일은 저장 전에 `file_cleanup_jobs`에 1시간 예약하고 DB 참조가 확정되면 예약을 제거합니다. 미확정 파일과 교체·삭제 원본은 시작 5초 후부터 1분 주기로 최대 100개씩 정리하며 실패는 1분 뒤 재시도합니다. 성공한 작업 기록은 제거합니다.
 DB와 파일의 일별 백업·7일 보관 및 실제 EC2 배포는 후속 운영 단계입니다. 승인 파일 사본은 생성하지 않습니다.
-파일명·확장자·기본 시그니처·UTF-8(TXT/MD)·크기를 검사하고 MIME은 서버가 결정합니다. 파일 해시는 계산·저장·반환하지 않습니다. PDF/한글/오피스 문서의 내부 내용은 파싱·추출·변환·렌더링하지 않습니다.
+파일명·확장자·기본 시그니처·UTF-8(TXT/MD)·크기를 검사하고 MIME은 서버가 결정합니다. 파일 해시는 계산·저장·반환하지 않습니다. PDF/오피스 문서의 내부 내용은 파싱·추출·변환·렌더링하지 않습니다.
 파일 교체는 내용 동일 여부를 비교하지 않고 작업 활동으로 기록합니다. 원본 저장 지원과 모델의 평가 지원은 별개입니다. PDFBox 의존성은 없습니다.
 
 ## 완료 승인·개인 수행 설명 계약 — 5단계
@@ -476,11 +477,11 @@ PENDING/PROCESSING/NEEDS_REVIEW의 score는 null, COMPLETED에만 0~100의 유�
 작업 제목·설명·TEXT·연결 FILE 원본을 전달하며 공통 프롬프트와 엄격한 JSON 스키마를 사용합니다. 추론 수준은 `medium`, PDF 상세도는 `low`, `OPENAI_MAX_OUTPUT_TOKENS` 기본값은 8192입니다. 파일은 산출물 ID를 이름으로 쓰고 Base64로 직접 전송하며 서버 문서 변환·공개 URL·Files API 업로드·외부 도구 실행은 하지 않습니다. 요청의 `store=false`는 응답 저장 설정이며 제공자의 모든 데이터 보존을 없애는 설정은 아닙니다.
 연결·시간 초과, HTTP 408/409/429 호출 제한/5xx는 `UPSTREAM_UNAVAILABLE`로 기존 최대 3회 기술 재시도를 적용합니다. HTTP 429의 잔액·요금·사용 한도 부족(`credit_balance_exhausted`, `organization_spend_limit_exceeded`, `project_spend_limit_exceeded`, `organization_usage_limit_exceeded`, `insufficient_quota` 코드 또는 `insufficient_quota` 유형)과 그 외 HTTP 실패는 `PROVIDER_REQUEST_REJECTED`로 첫 실패에 `NEEDS_REVIEW`·null 점수로 종료합니다. 운영자가 설정·권한·잔액 또는 요청을 확인해야 하며 자동·담당자 수동 재시도 대상이 아닙니다.
 HTTP 200의 `failed` 응답도 오류 코드로 구분합니다. `server_error`, `rate_limit_exceeded`, `vector_store_timeout`은 기술 재시도하며 다른 명시된 코드는 제공자 거절입니다. 오류 코드가 없는 failed 응답과 불완전·거절·잘못된 모델 출력은 `OUTPUT_VALIDATION_FAILED`로 기존 최대 3회 검증 재시도를 적용합니다. HTTP 429 오류 본문을 해석할 수 없으면 상태 코드 기준의 제한된 기술 재시도를 유지합니다. 제공자 내부 자동 재시도는 없으며 완료된 단일 모델 결과만 기존 검증기로 검증합니다. 키와 외부 오류 본문은 로그·API 응답에 노출하지 않습니다. 분류 기준은 [OpenAI 공식 오류 문서](https://developers.openai.com/api/docs/guides/error-codes)를 따릅니다.
-실행 서버의 비공개 `.env`에 `OPENAI_API_KEY`를 설정한 뒤 실모델 검증을 완료하고 `AI_EVALUATION_ENABLED=true`로 활성화합니다. `AI_SUPPORTED_EXTENSIONS`는 검증한 형식만 쉼표로 나열합니다. API 입력 지원 범위는 TXT/MD/PDF/PPT/PPTX/XLS/XLSX이며 HWP/HWPX는 저장만 지원합니다. PDF의 낮은 상세도, 오피스의 그림·차트 누락, 스프레드시트의 시트별 첫 1,000행 중심 처리 때문에 업로드 성공을 전체 자료 평가 가능으로 간주하지 않습니다.
+실행 서버의 비공개 `.env`에 `OPENAI_API_KEY`를 설정한 뒤 실모델 검증을 완료하고 `AI_EVALUATION_ENABLED=true`로 활성화합니다. `AI_SUPPORTED_EXTENSIONS`는 검증한 형식만 쉼표로 나열합니다. API 입력 지원 범위는 TXT/MD/PDF/PPT/PPTX/XLS/XLSX이며 HWP/HWPX는 업로드·교체·평가 설정에서 지원하지 않습니다. PDF의 낮은 상세도, 오피스의 그림·차트 누락, 스프레드시트의 시트별 첫 1,000행 중심 처리 때문에 업로드 성공을 전체 자료 평가 가능으로 간주하지 않습니다.
 비활성화 중에는 완료 승인만 처리하며 AI 아웃박스·평가 레코드를 생성하지 않습니다. 활성화 이후 승인된 작업부터 평가를 예약하며 이전 예약의 메타데이터를 보완하는 호환 로직은 제공하지 않습니다.
 테스트에서는 평가 클라이언트 또는 로컬 HTTP 제공자를 대체해 원본 전송·활성화 흐름·자동 재시도·결과를 검증합니다. 실제 계정의 모델 접근·실파일 해석·품질·가격 검증과 구분합니다. 제공자 구현의 공식 계약은 [파일 입력](https://developers.openai.com/api/docs/guides/file-inputs), [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs), [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna)를 참고합니다.
 
-별도 실제 계정 검증에서 GPT-6 Luna의 TEXT·TXT·MD·내용 있는 PDF가 COMPLETED 응답과 서버 점수 검증을 통과했고 빈 PDF는 DOCUMENT_UNREADABLE·null 점수로 반환했습니다. 한 예시의 동일한 한국어 내용도 TEXT 87.5·TXT 72.5·MD 85로 달랐으므로 호출 성공을 점수 일관성 검증으로 간주하지 않습니다. PDF는 영문 예시로 확인했습니다. 오피스·한글 원본, 반복 편차·인용 정확성·비용 벤치마크는 미완료이며 자동 평가는 기본 비활성화를 유지합니다.
+별도 실제 계정 검증에서 GPT-6 Luna의 TEXT·TXT·MD·내용 있는 PDF가 COMPLETED 응답과 서버 점수 검증을 통과했고 빈 PDF는 DOCUMENT_UNREADABLE·null 점수로 반환했습니다. 한 예시의 동일한 한국어 내용도 TEXT 87.5·TXT 72.5·MD 85로 달랐으므로 호출 성공을 점수 일관성 검증으로 간주하지 않습니다. PDF는 영문 예시로 확인했습니다. 파워포인트·엑셀 원본, 반복 편차·인용 정확성·비용 벤치마크는 미완료이며 자동 평가는 기본 비활성화를 유지합니다.
 
 평가·아웃박스는 `AiEvaluation`·`AiEvaluationOutboxEvent` 엔티티와 `JpaRepository`를 사용합니다. 선점·조건부 갱신·중복 평가 예약 차단은 Repository의 native query로 처리하며 일괄 갱신에는 flush·clear를 적용합니다. Service는 권한·평가/재시도 흐름·트랜잭션 경계를 담당하며 팀→아웃박스 잠금 순서를 유지합니다. AI/아웃박스의 `JdbcTemplate`과 수동 DB 행 매핑은 제거했습니다.
 
