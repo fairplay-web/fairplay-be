@@ -2,6 +2,7 @@ package com.fairplay.outbox.service;
 
 import com.fairplay.ai.service.AiEvaluationService;
 import com.fairplay.ai.config.AiEvaluationProperties;
+import com.fairplay.outbox.entity.AiEvaluationOutboxEvent;
 import com.fairplay.outbox.repository.AiEvaluationOutboxRepository;
 import java.time.OffsetDateTime;
 import lombok.RequiredArgsConstructor;
@@ -20,6 +21,6 @@ public class AiEvaluationOutboxService {
     public void enqueueApprovedTask(Long approvalId, Long taskId, OffsetDateTime now) {
         if (!properties.enabled()) return;
         evaluations.reserve(approvalId, taskId, now);
-        outbox.insertApprovedTask(approvalId, now);
+        outbox.saveAndFlush(new AiEvaluationOutboxEvent(approvalId, now));
     }
 }

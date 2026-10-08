@@ -1,66 +1,60 @@
 package com.fairplay.ai.repository;
 
+import com.fairplay.ai.entity.AiEvaluation;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.Set;
-import lombok.RequiredArgsConstructor;
-import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.stereotype.Repository;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
-@Repository
-@RequiredArgsConstructor
-public class AiEvaluationRepository {
-    private final JdbcTemplate jdbcTemplate;
-
-    public record StoredEvaluation(Long id, Long taskId, Long approvalId, String status, BigDecimal score,
-                                   String resultJson, String failureCode, String model,
-                                   OffsetDateTime createdAt, OffsetDateTime updatedAt) {}
-
-    public void insertPending(Long taskId, Long approvalId, String model, Set<String> supportedExtensions,
-                              long maxInputBytes, OffsetDateTime now) {
-        jdbcTemplate.update("""
-                INSERT INTO task_ai_evaluations(task_id,approval_id,status,model,
-                    supported_extensions,max_input_bytes,created_at,updated_at)
-                VALUES (?,?,'PENDING',?,?,?,?,?) ON CONFLICT(approval_id) DO NOTHING
-                """, taskId, approvalId, model,
-                String.join(",", supportedExtensions.stream().sorted().toList()), maxInputBytes, now, now);
+public interface AiEvaluationRepository extends JpaRepository<AiEvaluation, Long> {
+    default void insertPending(Long taskId, Long approvalId, String model, Set<String> supportedExtensions,
+                               long maxInputBytes, OffsetDateTime now) {
+        insertPending(taskId, approvalId, model, String.join(",", supportedExtensions.stream().sorted().toList()), maxInputBytes, now);
     }
 
-    public Optional<StoredEvaluation> findByApprovalId(Long approvalId) {
-        return jdbcTemplate.query("SELECT * FROM task_ai_evaluations WHERE approval_id=?",
-                (row, index) -> new StoredEvaluation(row.getLong("id"), row.getLong("task_id"), row.getLong("approval_id"),
-                        row.getString("status"), row.getBigDecimal("score"), row.getString("result_json"),
-                        row.getString("failure_code"), row.getString("model"),
-                        row.getObject("created_at", OffsetDateTime.class), row.getObject("updated_at", OffsetDateTime.class)),
-                approvalId).stream().findFirst();
-    }
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = """
+            INSERT INTO task_ai_evaluations(task_id,approval_id,status,model,
+                supported_extensions,max_input_bytes,created_at,updated_at)
+            VALUES (:taskId,:approvalId,'PENDING',:model,:extensions,:maxBytes,:now,:now)
+            ON CONFLICT(approval_id) DO NOTHING
+            """, nativeQuery = true)
+    int insertPending(@Param("taskId") Long taskId, @Param("approvalId") Long approvalId, @Param("model") String model,
+                      @Param("extensions") String supportedExtensions, @Param("maxBytes") long maxInputBytes,
+                      @Param("now") OffsetDateTime now);
 
-    public Long findIdByApprovalId(Long approvalId) {
-        return jdbcTemplate.queryForObject("SELECT id FROM task_ai_evaluations WHERE approval_id=?", Long.class, approvalId);
-    }
+    Optional<AiEvaluation> findByApprovalId(Long approvalId);
 
-    public void markProcessing(Long evaluationId, OffsetDateTime now) {
-        jdbcTemplate.update("UPDATE task_ai_evaluations SET status='PROCESSING',updated_at=? WHERE id=?", now, evaluationId);
-    }
+    @Query("select evaluation.id from AiEvaluation evaluation where evaluation.approvalId = :approvalId")
+    Optional<Long> findIdByApprovalId(@Param("approvalId") Long approvalId);
 
-    public void saveResult(Long evaluationId, String status, BigDecimal score, String resultJson,
-                           String failureCode, OffsetDateTime now) {
-        jdbcTemplate.update("""
-                UPDATE task_ai_evaluations SET status=?,score=?,result_json=CAST(? AS JSONB),failure_code=?,updated_at=?
-                WHERE id=? AND status='PROCESSING'
-                """, status, score, resultJson, failureCode, now, evaluationId);
-    }
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = "UPDATE task_ai_evaluations SET status='PROCESSING',updated_at=:now WHERE id=:evaluationId", nativeQuery = true)
+    int markProcessing(@Param("evaluationId") Long evaluationId, @Param("now") OffsetDateTime now);
 
-    public void markPendingForRetry(Long evaluationId, OffsetDateTime now) {
-        jdbcTemplate.update("UPDATE task_ai_evaluations SET status='PENDING',updated_at=? WHERE id=? AND status='PROCESSING'",
-                now, evaluationId);
-    }
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = """
+            UPDATE task_ai_evaluations SET status=:status,score=:score,result_json=CAST(:resultJson AS JSONB),
+                failure_code=:failureCode,updated_at=:now WHERE id=:evaluationId AND status='PROCESSING'
+            """, nativeQuery = true)
+    int saveResult(@Param("evaluationId") Long evaluationId, @Param("status") String status, @Param("score") BigDecimal score,
+                   @Param("resultJson") String resultJson, @Param("failureCode") String failureCode, @Param("now") OffsetDateTime now);
 
-    public void markNeedsReview(Long evaluationId, String failureCode, OffsetDateTime now) {
-        jdbcTemplate.update("""
-                UPDATE task_ai_evaluations SET status='NEEDS_REVIEW',score=null,failure_code=?,updated_at=?
-                WHERE id=? AND status='PROCESSING'
-                """, failureCode, now, evaluationId);
-    }
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = """
+            UPDATE task_ai_evaluations SET status='PENDING',updated_at=:now WHERE id=:evaluationId AND status='PROCESSING'
+            """, nativeQuery = true)
+    int markPendingForRetry(@Param("evaluationId") Long evaluationId, @Param("now") OffsetDateTime now);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = """
+            UPDATE task_ai_evaluations SET status='NEEDS_REVIEW',score=null,failure_code=:failureCode,updated_at=:now
+            WHERE id=:evaluationId AND status='PROCESSING'
+            """, nativeQuery = true)
+    int markNeedsReview(@Param("evaluationId") Long evaluationId, @Param("failureCode") String failureCode,
+                        @Param("now") OffsetDateTime now);
 }

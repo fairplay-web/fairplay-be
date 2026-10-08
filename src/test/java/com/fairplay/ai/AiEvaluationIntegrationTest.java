@@ -4,6 +4,7 @@ import com.fairplay.ai.client.EvaluationClient;
 import com.fairplay.ai.client.EvaluationFailure;
 import com.fairplay.ai.client.EvaluationInput;
 import com.fairplay.ai.config.AiEvaluationProperties;
+import com.fairplay.ai.repository.AiEvaluationRepository;
 import com.fairplay.ai.dto.AiEvaluationResponse.Status;
 import com.fairplay.ai.dto.AiEvaluationResponse.FailureCode;
 import com.fairplay.ai.service.AiEvaluationExecutionService;
@@ -20,6 +21,7 @@ import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.entity.DeliverableType;
 import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.deliverable.storage.LocalFileStore;
+import com.fairplay.outbox.repository.AiEvaluationOutboxRepository;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
 import com.fairplay.space.repository.SpaceMembershipRepository;
@@ -59,6 +61,8 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -85,6 +89,9 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
     @Autowired AiEvaluationExecutionService executions;
     @Autowired EvaluationResultValidator validator;
     @Autowired JdbcTemplate jdbc;
+    @Autowired AiEvaluationRepository evaluationRepository;
+    @Autowired AiEvaluationOutboxRepository outboxRepository;
+    @Autowired PlatformTransactionManager transactionManager;
     @Autowired MockMvc mvc;
     @MockitoBean Clock clock;
     @MockitoBean EvaluationClient client;
@@ -140,6 +147,27 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         assertThat(secondExecution.taskId()).isEqualTo(second);
         assertThat(secondExecution.policy().model()).isEqualTo("changed-model");
         assertThat(secondExecution.policy().maxBytes()).isEqualTo(1024L);
+    }
+    @Test @DisplayName("같은 트랜잭션에서 조회한 평가·예약은 선점·성공 갱신 후 최신 상태와 JSON 결과를 반환한다")
+    void refreshesManagedEntitiesAfterNativeTransitions() {
+        Long taskId = approvedTask();
+        Long approvalId = evaluations.get(assignee, taskId).approvalId();
+        Long outboxId = jdbc.queryForObject("SELECT id FROM outbox_events WHERE approval_id=?", Long.class, approvalId);
+        new TransactionTemplate(transactionManager).executeWithoutResult(transaction -> {
+            assertThat(evaluationRepository.findByApprovalId(approvalId).orElseThrow().getStatus()).isEqualTo("PENDING");
+            assertThat(outboxRepository.findById(outboxId).orElseThrow().getStatus()).isEqualTo("QUEUED");
+            var execution = executions.claim();
+            assertThat(evaluationRepository.findByApprovalId(approvalId).orElseThrow().getStatus()).isEqualTo("PROCESSING");
+            assertThat(outboxRepository.findById(outboxId).orElseThrow().getAttempts()).isEqualTo(1);
+            var result = validator.validate(EvaluationResultValidatorTest.success(4), executions.loadInput(execution));
+            assertThat(executions.complete(execution, result)).isTrue();
+            assertThat(evaluations.get(assignee, taskId).score()).isEqualByComparingTo("100");
+            assertThat(evaluations.get(assignee, taskId).criteria()).hasSize(4);
+            var finished = outboxRepository.findById(outboxId).orElseThrow();
+            assertThat(finished.getStatus()).isEqualTo("FINISHED");
+            assertThat(finished.getLeaseToken()).isNull();
+            assertThat(finished.getLeaseUntil()).isNull();
+        });
     }
     @Test @DisplayName("요청 시간 제한을 넘긴 평가 호출은 중단하고 동일 입력 재시도를 예약한다")
     void boundsCallTime() {

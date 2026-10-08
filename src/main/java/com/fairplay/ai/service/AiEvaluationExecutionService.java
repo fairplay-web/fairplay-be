@@ -4,6 +4,7 @@ import com.fairplay.ai.client.EvaluationFailure;
 import com.fairplay.ai.client.EvaluationInput;
 import com.fairplay.ai.config.AiEvaluationProperties;
 import com.fairplay.ai.dto.AiEvaluationResponse.FailureCode;
+import com.fairplay.ai.exception.AiEvaluationException;
 import com.fairplay.ai.repository.AiEvaluationRepository;
 import com.fairplay.outbox.repository.AiEvaluationOutboxRepository;
 import com.fairplay.task.entity.TaskStatus;
@@ -35,17 +36,18 @@ public class AiEvaluationExecutionService {
     public Execution claim() {
         OffsetDateTime now = OffsetDateTime.now(clock);
         Long outboxId = outboxRepository.findReadyId(now).orElse(null);
-        if (outboxId == null || !lockTeamForOutbox(outboxId) || !outboxRepository.lockReady(outboxId, now)) return null;
+        if (outboxId == null || !lockTeamForOutbox(outboxId) || outboxRepository.findReadyIdForUpdate(outboxId, now).isEmpty()) return null;
         UUID token = UUID.randomUUID();
         outboxRepository.markProcessing(outboxId, token, now.plus(properties.leaseDuration()), now);
-        var claimed = outboxRepository.findClaimedEvaluation(outboxId, token).orElse(null);
-        if (claimed == null) {
+        var claimedEvaluation = outboxRepository.findClaimedEvaluation(outboxId, token).orElse(null);
+        if (claimedEvaluation == null) {
             outboxRepository.markFinished(outboxId, now);
             return null;
         }
-        Execution execution = new Execution(outboxId, claimed.evaluationId(), claimed.taskId(), claimed.approvalId(),
-                token, claimed.attempts(), new EvaluationInputService.Policy(claimed.model(),
-                    EvaluationInputService.extensions(claimed.supportedExtensions()), claimed.maxInputBytes()));
+        Execution execution = new Execution(outboxId, claimedEvaluation.getEvaluationId(), claimedEvaluation.getTaskId(),
+                claimedEvaluation.getApprovalId(), token, claimedEvaluation.getAttempts(),
+                new EvaluationInputService.Policy(claimedEvaluation.getModel(),
+                    EvaluationInputService.extensions(claimedEvaluation.getSupportedExtensions()), claimedEvaluation.getMaxInputBytes()));
         evaluationRepository.markProcessing(execution.evaluationId(), now);
         return execution;
     }
@@ -79,16 +81,17 @@ public class AiEvaluationExecutionService {
     public void recoverExpired() {
         OffsetDateTime now = OffsetDateTime.now(clock);
         for (Long outboxId : outboxRepository.findExpiredIds(now)) {
-            if (!lockTeamForOutbox(outboxId) || !outboxRepository.lockExpired(outboxId, now)) continue;
-            var state = outboxRepository.findExecutionState(outboxId);
-            Long evaluationId = evaluationRepository.findIdByApprovalId(state.approvalId());
-            retryOrFinish(outboxId, evaluationId, state.attempts(), new EvaluationFailure(FailureCode.UPSTREAM_UNAVAILABLE), now);
+            if (!lockTeamForOutbox(outboxId) || outboxRepository.findExpiredIdForUpdate(outboxId, now).isEmpty()) continue;
+            var executionState = outboxRepository.findExecutionState(outboxId);
+            Long evaluationId = evaluationRepository.findIdByApprovalId(executionState.getApprovalId())
+                    .orElseThrow(AiEvaluationException::notFound);
+            retryOrFinish(outboxId, evaluationId, executionState.getAttempts(), new EvaluationFailure(FailureCode.UPSTREAM_UNAVAILABLE), now);
         }
     }
 
     private boolean lockActiveExecution(Execution execution, OffsetDateTime now) {
         if (!lockTeamForOutbox(execution.outboxId())) return false;
-        return outboxRepository.lockActiveExecution(execution.outboxId(), execution.token(), now);
+        return outboxRepository.findActiveIdForUpdate(execution.outboxId(), execution.token(), now).isPresent();
     }
 
     private boolean lockTeamForOutbox(Long outboxId) {

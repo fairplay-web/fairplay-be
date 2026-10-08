@@ -6,8 +6,8 @@ import com.fairplay.ai.dto.AiEvaluationResponse;
 import com.fairplay.ai.dto.AiEvaluationResponse.FailureCode;
 import com.fairplay.ai.dto.AiEvaluationResponse.Status;
 import com.fairplay.ai.exception.AiEvaluationException;
+import com.fairplay.ai.entity.AiEvaluation;
 import com.fairplay.ai.repository.AiEvaluationRepository;
-import com.fairplay.ai.repository.AiEvaluationRepository.StoredEvaluation;
 import com.fairplay.approval.entity.ApprovalStatus;
 import com.fairplay.approval.repository.TaskApprovalRepository;
 import com.fairplay.common.api.ApiException;
@@ -64,21 +64,21 @@ public class AiEvaluationService {
         return response(evaluations.findByApprovalId(approval.getId()).orElseThrow(AiEvaluationException::notFound));
     }
 
-    private AiEvaluationResponse response(StoredEvaluation evaluation) {
+    private AiEvaluationResponse response(AiEvaluation evaluation) {
         EvaluationResultValidator.ValidatedResult result = null;
-        String serialized = evaluation.resultJson();
+        String serialized = evaluation.getResultJson();
         if (serialized != null) {
             try { result = mapper.readValue(serialized, EvaluationResultValidator.ValidatedResult.class); }
             catch (Exception invalidStoredResult) { throw new IllegalStateException("평가 저장 형식 오류", invalidStoredResult); }
         }
-        String failure = evaluation.failureCode();
-        return new AiEvaluationResponse(evaluation.id(), evaluation.taskId(), evaluation.approvalId(),
-                Status.valueOf(evaluation.status()), evaluation.score(),
+        String failure = evaluation.getFailureCode();
+        return new AiEvaluationResponse(evaluation.getId(), evaluation.getTaskId(), evaluation.getApprovalId(),
+                Status.valueOf(evaluation.getStatus()), evaluation.getScore(),
                 result == null ? List.of() : result.criteria(),
                 result == null ? failureMessage(failure) : result.reason(),
                 result == null ? List.of() : result.evidence(), result == null ? List.of() : result.unverified(),
-                failure == null ? null : FailureCode.valueOf(failure), evaluation.model(),
-                evaluation.createdAt(), evaluation.updatedAt());
+                failure == null ? null : FailureCode.valueOf(failure), evaluation.getModel(),
+                evaluation.getCreatedAt(), evaluation.getUpdatedAt());
     }
     public static String failureMessage(String failure) {
         if (failure == null) return null;
