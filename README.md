@@ -479,6 +479,10 @@ PENDING/PROCESSING/NEEDS_REVIEW의 score는 null, COMPLETED에만 0~100의 유�
 
 평가·아웃박스는 `AiEvaluation`·`AiEvaluationOutboxEvent` 엔티티와 `JpaRepository`를 사용합니다. 선점·조건부 갱신·중복 평가 예약 차단은 Repository의 native query로 처리하며 일괄 갱신에는 flush·clear를 적용합니다. Service는 권한·평가/재시도 흐름·트랜잭션 경계를 담당하며 팀→아웃박스 잠금 순서를 유지합니다. AI/아웃박스의 `JdbcTemplate`과 수동 DB 행 매핑은 제거했습니다.
 
+평가 결과 저장과 실패 처리는 팀·아웃박스 잠금 확보 후의 현재 시각으로 실행 만료를 확인합니다. 잠금 대기 중 만료된 응답은 상태와 결과를 변경하지 않습니다. 모델 응답은 단일 JSON이어야 하며 뒤에 텍스트나 다른 JSON이 있으면 `OUTPUT_VALIDATION_FAILED`로 처리합니다. 승인 시 평가 자료 오류는 409 `EVALUATION_DELIVERABLE_REQUIRED` / `EVALUATION_INPUT_INVALID` / `EVALUATION_INPUT_LIMIT_EXCEEDED`로 안내하고 승인·완료·평가 예약·감사를 함께 롤백합니다. 예상하지 못한 워커 오류는 작업·평가·예약 ID와 예외 클래스만 로그에 기록합니다.
+
+테스트는 확정된 API 명세와 도메인 계약의 입력·응답·권한·상태·오류·원자성을 기준으로 작성합니다. 리팩토링·JPA 전환·클래스 및 컬럼 변경 자체를 확인하는 테스트는 작성하지 않습니다. 전체 **232개 테스트, 실패/오류/건너뜀 0개**와 bootJar를 통과했습니다.
+
 저장·예약·워커·입력/결과 검증·조회·파일 지원·운영 설정과 후속 범위는 [AI 평가 도메인 계약](https://app.notion.com/p/3e921f76795a81b9b4eff5aa18ac4867)을 참고하세요.
 동시 완료 요청·동시 승인/반려·동일 결정·수행 설명/연결 자료 변경 경합·감사/아웃박스 롤백·역할 변경 후 검토자 고정과
 실제 HTTP 세션/CSRF·공동 수행 설명·multipart 파일 교체·반려·재요청·승인·최신 다운로드를 확인했습니다.
