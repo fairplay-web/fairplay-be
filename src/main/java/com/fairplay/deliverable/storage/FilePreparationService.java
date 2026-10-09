@@ -48,17 +48,19 @@ public class FilePreparationService {
                     if (!hasFileSignature(fileBytes, new byte[]{'%', 'P', 'D', 'F', '-'})) throw DeliverableException.invalidFile();
                     yield "application/pdf";
                 }
-                case "ppt", "xls" -> {
+                case "doc", "ppt", "xls" -> {
                     if (!hasFileSignature(fileBytes, new byte[]{(byte)0xd0,(byte)0xcf,0x11,(byte)0xe0,
                             (byte)0xa1,(byte)0xb1,0x1a,(byte)0xe1})) throw DeliverableException.invalidFile();
                     yield switch (extension) {
+                        case "doc" -> "application/msword";
                         case "ppt" -> "application/vnd.ms-powerpoint";
                         default -> "application/vnd.ms-excel";
                     };
                 }
-                case "pptx", "xlsx" -> {
+                case "docx", "pptx", "xlsx" -> {
                     if (!hasFileSignature(fileBytes, new byte[]{'P','K',3,4})) throw DeliverableException.invalidFile();
                     yield switch (extension) {
+                        case "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
                         case "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation";
                         default -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
                     };

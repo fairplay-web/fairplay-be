@@ -24,7 +24,7 @@ import org.springframework.core.io.ClassPathResource;
 
 @Slf4j
 public class OpenAiEvaluationClient implements EvaluationClient {
-    public static final Set<String> FILE_EXTENSIONS = Set.of("txt", "md", "pdf", "ppt", "pptx", "xls", "xlsx");
+    public static final Set<String> FILE_EXTENSIONS = Set.of("txt", "md", "pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx");
     private static final Set<String> PERMANENT_QUOTA_CODES = Set.of("credit_balance_exhausted", "insufficient_quota",
             "organization_spend_limit_exceeded", "project_spend_limit_exceeded", "organization_usage_limit_exceeded");
     private final AiEvaluationProperties properties;
