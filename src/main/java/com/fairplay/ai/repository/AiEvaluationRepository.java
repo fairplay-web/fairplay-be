@@ -29,6 +29,14 @@ public interface AiEvaluationRepository extends JpaRepository<AiEvaluation, Long
 
     Optional<AiEvaluation> findByApprovalId(Long approvalId);
 
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = """
+            UPDATE task_ai_evaluations SET status='PENDING',score=null,result_json=null,failure_code=null,updated_at=:now
+            WHERE id=:evaluationId AND status='NEEDS_REVIEW'
+                AND failure_code IN ('UPSTREAM_UNAVAILABLE','OUTPUT_VALIDATION_FAILED')
+            """, nativeQuery = true)
+    int resetForManualRetry(@Param("evaluationId") Long evaluationId, @Param("now") OffsetDateTime now);
+
     @Query("select evaluation.id from AiEvaluation evaluation where evaluation.approvalId = :approvalId")
     Optional<Long> findIdByApprovalId(@Param("approvalId") Long approvalId);
 
