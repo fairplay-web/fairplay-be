@@ -7,6 +7,7 @@ import com.fairplay.common.api.ApiException;
 import jakarta.validation.constraints.Positive;
 import java.security.Principal;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -25,7 +26,7 @@ public class AiEvaluationController {
         return evaluations.get(CurrentUser.id(principal), taskId);
     }
 
-    @PostMapping("/{taskId}/ai-evaluation/retry")
+    @PostMapping(value = "/{taskId}/ai-evaluation/retry", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<AiEvaluationResponse> retry(Principal principal, @Positive @PathVariable Long taskId,
             @RequestBody(required = false) byte[] body) {
         if (body != null && body.length > 0) throw ApiException.invalidRequest();
