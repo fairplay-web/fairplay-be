@@ -486,7 +486,7 @@ HTTP 200의 `failed` 응답도 오류 코드로 구분합니다. `server_error`,
 
 ### 담당자 수동 기술 재시도
 
-`POST /api/tasks/{taskId}/ai-evaluation/retry`는 본문 없는 요청이며 사용자 세션과 CSRF가 필요합니다.
+`POST /api/tasks/{taskId}/ai-evaluation/retry`는 본문 없는 요청이며 사용자 세션과 CSRF가 필요합니다. Content-Type 지정은 필수가 아닙니다. JSON·텍스트·폼·multipart의 비어 있지 않은 본문은 400 `INVALID_REQUEST`로 거절합니다.
 현재 APPROVED 팀원이면서 해당 작업의 담당자인 사용자만 호출할 수 있습니다. 조회 권한만 있는 MANAGER·비담당 승인자·리더는 재시도할 수 없습니다.
 DONE 작업의 `NEEDS_REVIEW` 중 `UPSTREAM_UNAVAILABLE` / `OUTPUT_VALIDATION_FAILED`만 재예약합니다.
 
