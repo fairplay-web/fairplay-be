@@ -79,7 +79,7 @@ public class AiEvaluationService {
                 Status.valueOf(evaluation.getStatus()), evaluation.getScore(),
                 result == null ? List.of() : result.criteria(),
                 result == null ? failureMessage(failure) : result.reason(),
-                result == null ? List.of() : result.evidence(), result == null ? List.of() : result.unverified(),
+                result == null ? List.of() : result.unverified(),
                 failure == null ? null : FailureCode.valueOf(failure), evaluation.getModel(),
                 evaluation.getCreatedAt(), evaluation.getUpdatedAt());
     }
