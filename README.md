@@ -486,12 +486,12 @@ HTTP 200의 `failed` 응답도 오류 코드로 구분합니다. `server_error`,
 
 ### 담당자 수동 기술 재시도
 
-`POST /api/tasks/{taskId}/ai-evaluation/retry`는 본문 없는 요청이며 사용자 세션과 CSRF가 필요합니다. Content-Type 지정은 필수가 아닙니다. JSON·텍스트·폼·multipart의 비어 있지 않은 본문은 400 `INVALID_REQUEST`로 거절합니다.
+`POST /api/tasks/{taskId}/ai-evaluation/retry`는 URL의 작업 ID와 사용자 세션·CSRF로 요청합니다. 본문과 Content-Type 지정은 필요하지 않으며 전달된 본문은 사용하지 않습니다. 모델·점수·작업 내용은 요청 본문으로 변경할 수 없습니다.
 현재 APPROVED 팀원이면서 해당 작업의 담당자인 사용자만 호출할 수 있습니다. 조회 권한만 있는 MANAGER·비담당 승인자·리더는 재시도할 수 없습니다.
 DONE 작업의 `NEEDS_REVIEW` 중 `UPSTREAM_UNAVAILABLE` / `OUTPUT_VALIDATION_FAILED`만 재예약합니다.
 
 - 성공은 **202 Accepted**와 `PENDING`의 기존 `AiEvaluationResponse`입니다. 평가 ID·승인 ID·createdAt·모델·예약 당시 입력 정책을 유지합니다. score/reason/failureCode는 null, criteria/unverified는 빈 배열입니다.
-- 대기·처리 중은 409 `AI_EVALUATION_IN_PROGRESS`, 성공 결과는 409 `AI_EVALUATION_ALREADY_COMPLETED`, 자료 실패·제공자 거절·DONE이 아닌 작업은 409 `AI_EVALUATION_NOT_RETRYABLE`입니다. 작업/평가 없음은 404, 권한 없음은 403, 본문이나 잘못된 taskId는 400입니다.
+- 대기·처리 중은 409 `AI_EVALUATION_IN_PROGRESS`, 성공 결과는 409 `AI_EVALUATION_ALREADY_COMPLETED`, 자료 실패·제공자 거절·DONE이 아닌 작업은 409 `AI_EVALUATION_NOT_RETRYABLE`입니다. 작업/평가 없음은 404, 권한 없음은 403, 잘못된 taskId는 400입니다.
 - 팀 삭제 요청 중은 409 `TEAM_DELETION_IN_PROGRESS`입니다. 스페이스 기간 종료와 팀 인원 감소로 기존 승인 작업의 기술 복구를 차단하지 않습니다. 수정 제한과 승인 상태는 그대로 유지합니다.
 - 팀 생명주기 잠금 뒤 기존 승인별 아웃박스를 잠가 평가 상태 초기화·동일 행 재예약·`AI_EVALUATION_RETRY_REQUESTED` 감사를 함께 커밋합니다. 공동 담당자의 동시 요청은 하나만 예약하며 나머지는 409입니다. 실행 시 새 lease token을 발급해 이전 실행 응답이 결과를 덮어쓰지 못하게 합니다.
 - 외부 호출은 커밋 이후 워커에서 실행합니다. 새 실행 주기에도 최초+자동 2회, 1분/5분 대기를 적용합니다. AI 비활성화 중 기존 기술 실패는 PENDING으로 예약할 수 있지만 워커는 활성화 전까지 실행하지 않습니다. 첫 평가를 새로 생성하지 않습니다.
