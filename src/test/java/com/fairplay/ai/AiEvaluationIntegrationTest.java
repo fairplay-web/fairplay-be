@@ -37,6 +37,7 @@ import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamService;
 import com.fairplay.team.service.TeamLifecycleGuard;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -228,7 +229,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
                     .andExpect(jsonPath("$.model").value("test-model-v1")).andReturn();
             var responseBody = mapper.readTree(response.getResponse().getContentAsString());
             assertThat(responseBody.properties()).extracting(entry -> entry.getKey()).containsExactlyInAnyOrder(
-                    "id", "taskId", "approvalId", "status", "score", "criteria", "reason", "evidence", "unverified",
+                    "id", "taskId", "approvalId", "status", "score", "criteria", "reason", "unverified",
                     "failureCode", "model", "createdAt", "updatedAt");
         }
         for (UUID denied : List.of(leader, ordinary, pending, outsider)) {
@@ -253,7 +254,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         assertCode(() -> evaluations.get(reviewer, taskId), "FORBIDDEN");
     }
     @Test @DisplayName("워커는 외부 호출 중 트랜잭션을 열지 않으며 0점 성공도 불변으로 저장한다")
-    void completesOutsideTransactionAndDoesNotRepeat() {
+    void completesOutsideTransactionAndDoesNotRepeat() throws Exception {
         Long taskId = approvedTask();
         when(client.evaluate(any(), anyString())).thenAnswer(call -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
@@ -261,11 +262,20 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
             assertThat(input.title()).isEqualTo("설문 분석"); assertThat(input.sources()).hasSize(1);
             assertThat(input.sources().get(0).text()).isEqualTo("결과 내용");
             assertThat(evaluations.get(assignee, taskId).status()).isEqualTo(Status.PROCESSING);
-            return EvaluationResultValidatorTest.success(0);
+            var result = mapper.readTree(EvaluationResultValidatorTest.success(0));
+            var evidence = mapper.createObjectNode().put("deliverableId", input.sources().get(0).id())
+                    .put("sourceType", "TEXT").put("kind", "TEXT_QUOTE").put("quote", "결과 내용");
+            evidence.putNull("observation").putNull("location");
+            ((ArrayNode) result.path("criteria").get(0).path("evidence")).add(evidence);
+            return result.toString();
         });
         assertThat(worker.processOne(client)).isTrue();
         assertThat(evaluations.get(assignee, taskId).score()).isEqualByComparingTo("0");
         assertThat(evaluations.get(assignee, taskId).status()).isEqualTo(Status.COMPLETED);
+        mvc.perform(get("/api/tasks/{id}/ai-evaluation", taskId).with(as(assignee)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.score").value(0))
+                .andExpect(jsonPath("$.criteria[0].evidence[0].quote").value("결과 내용"))
+                .andExpect(jsonPath("$.criteria[0].evidence[0].sourceType").value("TEXT"));
         assertThat(worker.processOne(client)).isFalse();
         verify(client, times(1)).evaluate(any(), anyString());
     }
@@ -318,7 +328,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
         when(client.evaluate(any(), anyString())).thenReturn("""
                 {"status":"NEEDS_REVIEW","criteria":[],"reason":"원본을 읽지 못했습니다",
-                "evidence":[],"unverified":[],"failureCode":"DOCUMENT_UNREADABLE"}
+                "unverified":[],"failureCode":"DOCUMENT_UNREADABLE"}
                 """);
         worker.processOne(client);
         assertThat(evaluations.get(assignee, taskId).failureCode()).isEqualTo(FailureCode.DOCUMENT_UNREADABLE);

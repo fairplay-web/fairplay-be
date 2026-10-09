@@ -23,7 +23,7 @@ class EvaluationResultValidatorTest {
                 {"code":"ACCURACY_CONSISTENCY","level":%d,"reason":"일관성 확인","evidence":[]},
                 {"code":"EVIDENCE_SUPPORT","level":%d,"reason":"근거 확인","evidence":[]},
                 {"code":"CLARITY_USABILITY","level":%d,"reason":"활용 확인","evidence":[]}],
-                "reason":"제출 자료 품질을 확인했습니다","evidence":[],"unverified":[],"failureCode":null}
+                "reason":"제출 자료 품질을 확인했습니다","unverified":[],"failureCode":null}
                 """.formatted(level, level, level, level);
     }
     @Test @DisplayName("서버는 40·30·20·10 배점으로 수준을 계산하고 유효한 0점을 보존한다")
@@ -47,7 +47,7 @@ class EvaluationResultValidatorTest {
     void returnsNullForNeedsReview() {
         var result = validator.validate("""
                 {"status":"NEEDS_REVIEW","criteria":[],"reason":"핵심 표를 읽을 수 없습니다",
-                "evidence":[],"unverified":[],"failureCode":"DOCUMENT_UNREADABLE"}
+                "unverified":[],"failureCode":"DOCUMENT_UNREADABLE"}
                 """, input);
         assertThat(result.score()).isNull();
         assertThat(result.criteria()).isEmpty();
@@ -57,7 +57,7 @@ class EvaluationResultValidatorTest {
         for (String code : List.of("UPSTREAM_UNAVAILABLE", "OUTPUT_VALIDATION_FAILED", "PROVIDER_REQUEST_REJECTED")) {
             String response = """
                     {"status":"NEEDS_REVIEW","criteria":[],"reason":"판단 불가",
-                    "evidence":[],"unverified":[],"failureCode":"%s"}
+                    "unverified":[],"failureCode":"%s"}
                     """.formatted(code);
             assertThatThrownBy(() -> validator.validate(response, input))
                     .isInstanceOfSatisfying(EvaluationFailure.class, failure ->
@@ -71,7 +71,8 @@ class EvaluationResultValidatorTest {
                 "location":{"page":null,"section":"결론","slide":null,"sheetName":null,"cellRange":null}}
                 """;
         String valid = success(3).replace("\"evidence\":[]", "\"evidence\":[" + evidence + "]");
-        assertThat(validator.validate(valid, input).evidence()).hasSize(1);
+        assertThat(validator.validate(valid, input).criteria()).allSatisfy(criterion ->
+                assertThat(criterion.evidence()).hasSize(1));
         for (String invalid : List.of(valid.replace("\"deliverableId\":1", "\"deliverableId\":99"),
                 valid.replace("\"sourceType\":\"TEXT\"", "\"sourceType\":\"FILE\""),
                 valid.replace("\"observation\":null", "\"observation\":\"추측\""),

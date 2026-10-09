@@ -234,7 +234,7 @@ class OpenAiEvaluationContractTest {
                 {"code":"ACCURACY_CONSISTENCY","level":3,"reason":"일관성 확인","evidence":[]},
                 {"code":"EVIDENCE_SUPPORT","level":3,"reason":"근거 확인","evidence":[]},
                 {"code":"CLARITY_USABILITY","level":3,"reason":"활용 확인","evidence":[]}],
-                "reason":"자료 확인","evidence":[],"unverified":[],"failureCode":null}
+                "reason":"자료 확인","unverified":[],"failureCode":null}
                 """;
         var response = mapper.createObjectNode().put("status", "completed");
         response.putArray("output").addObject().put("type", "message").put("role", "assistant")
