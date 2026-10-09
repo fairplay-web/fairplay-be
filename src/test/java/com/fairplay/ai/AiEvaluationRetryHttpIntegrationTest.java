@@ -102,6 +102,17 @@ class AiEvaluationRetryHttpIntegrationTest extends PostgresIntegrationTest {
         anonymous.refreshCsrf();
         assertThat(anonymous.request("POST", retryPath, null, 401).path("code").asText()).isEqualTo("UNAUTHORIZED");
         clearInvocations(evaluator);
+        String multipartBody = "--request-boundary\r\nContent-Disposition: form-data; name=\"score\"\r\n\r\n100\r\n--request-boundary--\r\n";
+        for (String contentType : List.of("application/json", "text/plain", "application/x-www-form-urlencoded",
+                "multipart/form-data; boundary=request-boundary")) {
+            String body = contentType.startsWith("multipart/") ? multipartBody
+                    : contentType.equals("application/json") ? "{\"score\":100}" : "score=100";
+            HttpResponse<String> rejected = member.send("POST", retryPath, body, member.csrfToken, contentType);
+            assertThat(rejected.statusCode()).as(contentType + ": " + rejected.body()).isEqualTo(400);
+            assertThat(mapper.readTree(rejected.body()).path("code").asText()).isEqualTo("INVALID_REQUEST");
+            assertThat(member.request("GET", queryPath, null, 200)).isEqualTo(before);
+        }
+        verifyNoInteractions(evaluator);
         JsonNode scheduled = member.request("POST", retryPath, null, 202);
         for (String identity : List.of("id", "taskId", "approvalId", "model", "createdAt")) {
             assertThat(scheduled.path(identity)).isEqualTo(before.path(identity));
@@ -139,9 +150,12 @@ class AiEvaluationRetryHttpIntegrationTest extends PostgresIntegrationTest {
             return response.body().isBlank() ? null : mapper.readTree(response.body());
         }
         HttpResponse<String> send(String method, String path, String body, String token) throws Exception {
+            return send(method, path, body, token, body == null ? null : "application/json");
+        }
+        HttpResponse<String> send(String method, String path, String body, String token, String contentType) throws Exception {
             var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).timeout(Duration.ofSeconds(10));
             if (token != null && !method.equals("GET")) request.header("X-CSRF-TOKEN", token);
-            if (body != null) request.header("Content-Type", "application/json");
+            if (contentType != null) request.header("Content-Type", contentType);
             return client.send(request.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
                     : HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
         }
