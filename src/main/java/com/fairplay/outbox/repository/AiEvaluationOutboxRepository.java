@@ -26,6 +26,18 @@ public interface AiEvaluationOutboxRepository extends JpaRepository<AiEvaluation
         int getAttempts();
     }
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select event from AiEvaluationOutboxEvent event where event.approvalId = :approvalId")
+    Optional<AiEvaluationOutboxEvent> findByApprovalIdForUpdate(@Param("approvalId") Long approvalId);
+
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
+    @Query(value = """
+            UPDATE outbox_events SET status='QUEUED',attempts=0,available_at=:now,
+                lease_token=null,lease_until=null,updated_at=:now
+            WHERE id=:outboxId AND event_type='TASK_APPROVED' AND status='FINISHED'
+            """, nativeQuery = true)
+    int requeueForManualRetry(@Param("outboxId") Long outboxId, @Param("now") OffsetDateTime now);
+
     @Query(value = """
             SELECT o.id FROM outbox_events o
             JOIN task_approvals a ON a.id=o.approval_id JOIN tasks t ON t.id=a.task_id
