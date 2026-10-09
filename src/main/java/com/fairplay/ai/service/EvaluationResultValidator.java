@@ -32,9 +32,9 @@ public class EvaluationResultValidator {
     }
     public record ModelCriterion(CriterionCode code, Integer level, String reason, List<Evidence> evidence) {}
     public record ModelResult(Status status, List<ModelCriterion> criteria, String reason,
-                              List<Evidence> evidence, List<String> unverified, FailureCode failureCode) {}
+                              List<String> unverified, FailureCode failureCode) {}
     public record ValidatedResult(Status status, BigDecimal score, List<Criterion> criteria, String reason,
-                                  List<Evidence> evidence, List<String> unverified, FailureCode failureCode) {}
+                                  List<String> unverified, FailureCode failureCode) {}
 
     public ValidatedResult validate(String json, EvaluationInput input) {
         try {
@@ -47,11 +47,11 @@ public class EvaluationResultValidator {
                     || result.unverified().stream().anyMatch(text -> !validText(text, 2000))) throw invalid();
             if (result.status() == Status.COMPLETED) {
                 if (result.failureCode() != null || result.criteria().size() != 4) throw invalid();
-            } else if (result.failureCode() == null || result.failureCode() == FailureCode.UPSTREAM_UNAVAILABLE
-                    || result.failureCode() == FailureCode.OUTPUT_VALIDATION_FAILED) throw invalid();
+            } else if (result.failureCode() == null || !Set.of(FailureCode.EVALUATION_INPUT_INSUFFICIENT,
+                    FailureCode.INPUT_FORMAT_UNSUPPORTED, FailureCode.DOCUMENT_UNREADABLE,
+                    FailureCode.INPUT_LIMIT_EXCEEDED).contains(result.failureCode())) throw invalid();
             Map<Long, SourceType> sources = input.sources().stream()
                     .collect(Collectors.toMap(EvaluationInput.Source::id, EvaluationInput.Source::type));
-            validateEvidence(result.evidence(), sources);
             EnumSet<CriterionCode> seen = EnumSet.noneOf(CriterionCode.class);
             List<Criterion> criteria = new ArrayList<>();
             BigDecimal score = BigDecimal.ZERO;
@@ -69,18 +69,17 @@ public class EvaluationResultValidator {
             }
             criteria.sort(java.util.Comparator.comparing(Criterion::code));
             return new ValidatedResult(result.status(), result.status() == Status.COMPLETED ? score : null,
-                    List.copyOf(criteria), result.reason(), result.evidence(), result.unverified(), result.failureCode());
+                    List.copyOf(criteria), result.reason(), result.unverified(), result.failureCode());
         } catch (EvaluationFailure exception) { throw exception; }
         catch (Exception exception) { throw invalid(); }
     }
 
     private void validateJsonTypes(JsonNode result) {
-        keys(result, Set.of("status", "criteria", "reason", "evidence", "unverified", "failureCode"));
+        keys(result, Set.of("status", "criteria", "reason", "unverified", "failureCode"));
         if (!result.path("status").isTextual() || !result.path("reason").isTextual()
                 || !result.path("criteria").isArray() || !result.path("unverified").isArray()
                 || !(result.path("failureCode").isNull() || result.path("failureCode").isTextual())) throw invalid();
         for (JsonNode text : result.path("unverified")) if (!text.isTextual()) throw invalid();
-        evidenceTypes(result.path("evidence"));
         for (JsonNode criterion : result.path("criteria")) {
             keys(criterion, Set.of("code", "level", "reason", "evidence"));
             if (!criterion.path("code").isTextual() || !criterion.path("reason").isTextual()

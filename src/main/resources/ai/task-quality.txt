@@ -32,12 +32,11 @@ Return only JSON with exactly these top-level keys:
 status: COMPLETED or NEEDS_REVIEW
 criteria: array of {code,level,reason,evidence}; COMPLETED requires four non-null levels.
 reason: concise Korean overall summary
-evidence: array of evidence objects
 unverified: array of Korean strings describing unverified facts
 failureCode: null for COMPLETED, otherwise EVALUATION_INPUT_INSUFFICIENT,
 INPUT_FORMAT_UNSUPPORTED, DOCUMENT_UNREADABLE or INPUT_LIMIT_EXCEEDED
 
-Each evidence object has exactly {deliverableId,sourceType,kind,quote,observation,location}.
+Evidence is returned only in criteria[].evidence. Each evidence object has exactly {deliverableId,sourceType,kind,quote,observation,location}.
 sourceType is TEXT or FILE from the input. deliverableId must reference an attached source.
 TEXT_QUOTE has a nonempty exact model-reported original quote and observation=null.
 PAGE_OBSERVATION has quote=null and a nonempty observation of the original table/chart/content.

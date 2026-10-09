@@ -36,6 +36,8 @@ import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamService;
 import com.fairplay.team.service.TeamLifecycleGuard;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -75,7 +77,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties = {"app.ai.enabled=true", "app.ai.model=test-model-v1", "app.ai.supported-extensions=txt,md,pdf",
+@SpringBootTest(properties = {"app.ai.enabled=true", "app.ai.model=test-model-v1", "app.ai.supported-extensions=txt,md,pdf,doc,docx",
         "app.ai.scheduling-enabled=false", "app.ai.request-timeout=1s", "app.ai.lease-duration=60s"})
 @AutoConfigureMockMvc
 class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
@@ -97,6 +99,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamLifecycleGuard lifecycleGuard;
     @Autowired PlatformTransactionManager transactionManager;
     @Autowired MockMvc mvc;
+    @Autowired ObjectMapper mapper;
     @MockitoBean Clock clock;
     @MockitoBean EvaluationClient client;
     @MockitoSpyBean AiEvaluationProperties properties;
@@ -220,13 +223,14 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
     void validatesHttpAccessAndExactDto() throws Exception {
         Long taskId = approvedTask();
         for (UUID allowed : List.of(assignee, manager, reviewer)) {
-            mvc.perform(get("/api/tasks/" + taskId + "/ai-evaluation").with(as(allowed)))
+            var response = mvc.perform(get("/api/tasks/" + taskId + "/ai-evaluation").with(as(allowed)))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING"))
                     .andExpect(jsonPath("$.score").isEmpty()).andExpect(jsonPath("$.criteria").isArray())
-                    .andExpect(jsonPath("$.model").value("test-model-v1"))
-                    .andExpect(jsonPath("$.confidence").doesNotExist())
-                    .andExpect(jsonPath("$.promptVersion").doesNotExist())
-                    .andExpect(jsonPath("$.rubricVersion").doesNotExist());
+                    .andExpect(jsonPath("$.model").value("test-model-v1")).andReturn();
+            var responseBody = mapper.readTree(response.getResponse().getContentAsString());
+            assertThat(responseBody.properties()).extracting(entry -> entry.getKey()).containsExactlyInAnyOrder(
+                    "id", "taskId", "approvalId", "status", "score", "criteria", "reason", "unverified",
+                    "failureCode", "model", "createdAt", "updatedAt");
         }
         for (UUID denied : List.of(leader, ordinary, pending, outsider)) {
             mvc.perform(get("/api/tasks/" + taskId + "/ai-evaluation").with(as(denied)))
@@ -250,7 +254,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         assertCode(() -> evaluations.get(reviewer, taskId), "FORBIDDEN");
     }
     @Test @DisplayName("워커는 외부 호출 중 트랜잭션을 열지 않으며 0점 성공도 불변으로 저장한다")
-    void completesOutsideTransactionAndDoesNotRepeat() {
+    void completesOutsideTransactionAndDoesNotRepeat() throws Exception {
         Long taskId = approvedTask();
         when(client.evaluate(any(), anyString())).thenAnswer(call -> {
             assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
@@ -258,11 +262,20 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
             assertThat(input.title()).isEqualTo("설문 분석"); assertThat(input.sources()).hasSize(1);
             assertThat(input.sources().get(0).text()).isEqualTo("결과 내용");
             assertThat(evaluations.get(assignee, taskId).status()).isEqualTo(Status.PROCESSING);
-            return EvaluationResultValidatorTest.success(0);
+            var result = mapper.readTree(EvaluationResultValidatorTest.success(0));
+            var evidence = mapper.createObjectNode().put("deliverableId", input.sources().get(0).id())
+                    .put("sourceType", "TEXT").put("kind", "TEXT_QUOTE").put("quote", "결과 내용");
+            evidence.putNull("observation").putNull("location");
+            ((ArrayNode) result.path("criteria").get(0).path("evidence")).add(evidence);
+            return result.toString();
         });
         assertThat(worker.processOne(client)).isTrue();
         assertThat(evaluations.get(assignee, taskId).score()).isEqualByComparingTo("0");
         assertThat(evaluations.get(assignee, taskId).status()).isEqualTo(Status.COMPLETED);
+        mvc.perform(get("/api/tasks/{id}/ai-evaluation", taskId).with(as(assignee)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.score").value(0))
+                .andExpect(jsonPath("$.criteria[0].evidence[0].quote").value("결과 내용"))
+                .andExpect(jsonPath("$.criteria[0].evidence[0].sourceType").value("TEXT"));
         assertThat(worker.processOne(client)).isFalse();
         verify(client, times(1)).evaluate(any(), anyString());
     }
@@ -287,6 +300,25 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         verify(client, times(3)).evaluate(captured.capture(), eq("test-model-v1"));
         assertThat(captured.getAllValues().stream().map(input -> List.of(input.title(), input.description(), input.sources())).distinct()).hasSize(1);
     }
+    @Test @DisplayName("제공자의 영구 거절은 첫 실패에 평가 불가로 종료하고 운영자 확인을 안내한다")
+    void finishesPermanentProviderFailureWithoutRetry() throws Exception {
+        Long taskId = approvedTask();
+        when(client.evaluate(any(), anyString())).thenThrow(new EvaluationFailure(FailureCode.PROVIDER_REQUEST_REJECTED));
+
+        assertThat(worker.processOne(client)).isTrue();
+
+        var result = evaluations.get(assignee, taskId);
+        assertThat(result.status()).isEqualTo(Status.NEEDS_REVIEW);
+        assertThat(result.score()).isNull();
+        assertThat(result.failureCode()).isEqualTo(FailureCode.PROVIDER_REQUEST_REJECTED);
+        assertThat(result.reason()).contains("서비스 운영자").doesNotContain("잠시 후 재시도");
+        mvc.perform(get("/api/tasks/{id}/ai-evaluation", taskId).with(as(assignee)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("NEEDS_REVIEW"))
+                .andExpect(jsonPath("$.failureCode").value("PROVIDER_REQUEST_REJECTED"));
+        when(clock.instant()).thenReturn(NOW.plusSeconds(360));
+        assertThat(worker.processOne(client)).isFalse();
+        verify(client, times(1)).evaluate(any(), anyString());
+    }
     @Test @DisplayName("출력 검증 실패는 재시도하고 자료 읽기 불가는 재시도 없이 null 점수로 종료한다")
     void distinguishesTechnicalAndMaterialFailures() {
         Long taskId = approvedTask();
@@ -296,7 +328,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
         when(client.evaluate(any(), anyString())).thenReturn("""
                 {"status":"NEEDS_REVIEW","criteria":[],"reason":"원본을 읽지 못했습니다",
-                "evidence":[],"unverified":[],"failureCode":"DOCUMENT_UNREADABLE"}
+                "unverified":[],"failureCode":"DOCUMENT_UNREADABLE"}
                 """);
         worker.processOne(client);
         assertThat(evaluations.get(assignee, taskId).failureCode()).isEqualTo(FailureCode.DOCUMENT_UNREADABLE);
@@ -394,8 +426,8 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         assertThat(tasks.getTask(assignee, empty).task().completionBlockReason().name()).isEqualTo("EVALUATION_DELIVERABLE_REQUIRED");
         assertCode(() -> request(empty), "EVALUATION_DELIVERABLE_REQUIRED");
         byte[] ole = {(byte)0xd0,(byte)0xcf,0x11,(byte)0xe0,(byte)0xa1,(byte)0xb1,0x1a,(byte)0xe1};
-        deliverables.upload(assignee, teamId, new UploadDeliverableRequest(empty, "한글 원본", null, DeliverableCategory.OTHER),
-                new MockMultipartFile("file", "report.hwp", "application/octet-stream", ole));
+        deliverables.upload(assignee, teamId, new UploadDeliverableRequest(empty, "발표 자료", null, DeliverableCategory.OTHER),
+                new MockMultipartFile("file", "report.ppt", "application/octet-stream", ole));
         assertThat(tasks.getTask(assignee, empty).task().completionBlockReason().name()).isEqualTo("EVALUATION_INPUT_INVALID");
         assertCode(() -> request(empty), "EVALUATION_INPUT_INVALID");
         Long many = activeTask();
@@ -404,11 +436,17 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         assertCode(() -> request(many), "EVALUATION_INPUT_LIMIT_EXCEEDED");
         assertThat(count("task_approvals")).isZero();
     }
-    @Test @DisplayName("지원 파일은 추출 없이 저장한 원본 바이트를 그대로 전달한다")
-    void passesOriginalFileBytes() {
-        Long taskId = activeTask(); byte[] original = "설문 결과 원본\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    @ParameterizedTest @ValueSource(strings = {"txt", "doc", "docx"})
+    @DisplayName("지원 파일은 추출 없이 저장한 원본 바이트를 그대로 전달한다")
+    void passesOriginalFileBytes(String extension) {
+        Long taskId = activeTask();
+        byte[] original = switch (extension) {
+            case "doc" -> new byte[]{(byte)0xd0,(byte)0xcf,0x11,(byte)0xe0,(byte)0xa1,(byte)0xb1,0x1a,(byte)0xe1,1};
+            case "docx" -> new byte[]{'P','K',3,4,1};
+            default -> "설문 결과 원본\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        };
         deliverables.upload(assignee, teamId, new UploadDeliverableRequest(taskId, "결과", null, DeliverableCategory.OTHER),
-                new MockMultipartFile("file", "실명-보고서.txt", "text/plain", original));
+                new MockMultipartFile("file", "실명-보고서." + extension, "application/octet-stream", original));
         approvals.approve(reviewer, request(taskId));
         when(client.evaluate(any(), anyString())).thenAnswer(call -> {
             EvaluationInput input = call.getArgument(0);

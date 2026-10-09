@@ -1,0 +1,171 @@
+{
+  "type": "object",
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": [
+        "COMPLETED",
+        "NEEDS_REVIEW"
+      ]
+    },
+    "criteria": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "REQUIREMENT_FULFILLMENT",
+              "ACCURACY_CONSISTENCY",
+              "EVIDENCE_SUPPORT",
+              "CLARITY_USABILITY"
+            ]
+          },
+          "level": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "deliverableId": {
+                  "type": "integer"
+                },
+                "sourceType": {
+                  "type": "string",
+                  "enum": [
+                    "TEXT",
+                    "FILE"
+                  ]
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "TEXT_QUOTE",
+                    "PAGE_OBSERVATION"
+                  ]
+                },
+                "quote": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "observation": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "location": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "page": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "section": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "slide": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "sheetName": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "cellRange": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "page",
+                        "section",
+                        "slide",
+                        "sheetName",
+                        "cellRange"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "deliverableId",
+                "sourceType",
+                "kind",
+                "quote",
+                "observation",
+                "location"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "code",
+          "level",
+          "reason",
+          "evidence"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "reason": {
+      "type": "string"
+    },
+    "unverified": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "failureCode": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "EVALUATION_INPUT_INSUFFICIENT",
+        "INPUT_FORMAT_UNSUPPORTED",
+        "DOCUMENT_UNREADABLE",
+        "INPUT_LIMIT_EXCEEDED",
+        null
+      ]
+    }
+  },
+  "required": [
+    "status",
+    "criteria",
+    "reason",
+    "unverified",
+    "failureCode"
+  ],
+  "additionalProperties": false
+}

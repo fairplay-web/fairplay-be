@@ -5,13 +5,13 @@ import java.time.OffsetDateTime;
 import java.util.List;
 
 public record AiEvaluationResponse(Long id, Long taskId, Long approvalId, Status status, BigDecimal score,
-        List<Criterion> criteria, String reason, List<Evidence> evidence, List<String> unverified,
+        List<Criterion> criteria, String reason, List<String> unverified,
         FailureCode failureCode, String model,
         OffsetDateTime createdAt, OffsetDateTime updatedAt) {
     public enum Status { PENDING, PROCESSING, COMPLETED, NEEDS_REVIEW }
     public enum FailureCode {
         EVALUATION_INPUT_INSUFFICIENT, INPUT_FORMAT_UNSUPPORTED, DOCUMENT_UNREADABLE,
-        INPUT_LIMIT_EXCEEDED, UPSTREAM_UNAVAILABLE, OUTPUT_VALIDATION_FAILED
+        INPUT_LIMIT_EXCEEDED, UPSTREAM_UNAVAILABLE, OUTPUT_VALIDATION_FAILED, PROVIDER_REQUEST_REJECTED
     }
     public enum CriterionCode {
         REQUIREMENT_FULFILLMENT(40), ACCURACY_CONSISTENCY(30), EVIDENCE_SUPPORT(20), CLARITY_USABILITY(10);

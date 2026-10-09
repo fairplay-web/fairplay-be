@@ -293,8 +293,7 @@ DRAFT MID 일정과 팀빌딩 기간의 충돌 검사는 **평가 회차 도메�
 ### 검증
 
 Docker 없이 별도 로컬 PostgreSQL에서 전체 테스트와 bootJar를 실행합니다.
-SpaceTeamBuildingIntegrationTest는 고정 시각의 기간 경계·권한·재신청·감사 롤백·동시 발급/가입/승인을,
-SpaceTeamContractMigrationTest는 V7→V8의 데이터 보존·최신 코드 선택·새 제약을 검증합니다.
+SpaceTeamBuildingIntegrationTest는 고정 시각의 기간 경계·권한·재신청·감사 롤백·동시 발급/가입/승인을 검증합니다.
 SpaceTeamHttpIntegrationTest는 실제 HTTP 서버에서 쿠키·CSRF·PostgreSQL 세션을 이용한
 스페이스 생성·참여 → 팀 신청·승인·부리더 지정 → 신규 조회·기간 변경 → 코드 철회·로그아웃 흐름을 확인합니다.
 Google 응답은 테스트에서 대체하며 실제 계정 로그인과 운영 배포 성공을 의미하지 않습니다.
@@ -398,7 +397,6 @@ AI·리포트와 팀 전원 동의 전체 삭제의 연동은 해당 도메인 �
 TaskContractIntegrationTest는 역할별 권한·null/생략·버전 충돌·상태 잠금·동시 수정/삭제·감사 롤백·활동 시각·승인자 적격성과
 스페이스/팀 잠금과 독립적인 작업 처리·작업별 잠금·잠금 대기 후 최신 역할 확인·권한 검증 시점 기준 처리를 검증합니다.
 SpaceTeamBuildingIntegrationTest는 부리더 변경의 스페이스 잠금 독립성과 동시 변경의 감사 기록 연결도 검증합니다.
-TaskContractMigrationTest는 V8→V9의 기존 데이터 보존·활동 시각 보정·NOT NULL/FK 제약을 검증합니다.
 TaskHttpIntegrationTest는 실제 HTTP 서버에서 쿠키·CSRF와 PostgreSQL 세션으로 가입 → 작업 생성 →
 담당자 상태 변경 → 권한 오류/버전 충돌 → 상세/보드 → 완전삭제 → 로그아웃을 확인합니다.
 Google 응답은 테스트에서 대체합니다. 실제 Google 계정 로그인·운영 서버 실행 검증과는 구분합니다.
@@ -408,11 +406,12 @@ Google 응답은 테스트에서 대체합니다. 실제 Google 계정 로그인
 상세 API·권한·운영 계약은 [산출물 도메인 계약](https://app.notion.com/p/3e921f76795a810a8c7adcde4213e4d6)에 정리합니다.
 파일은 공개 정적 경로 밖에 저장하며 인증 다운로드 API로만 제공합니다. 운영에서는 `DELIVERABLE_STORAGE_ROOT`를 애플리케이션 실행 계정이 읽고 쓸 수 있는 전용 EBS 디렉터리로 설정합니다.
 
-파일당 10 MiB·요청 12 MiB·팀 현재 원본 합계 1 GiB를 검사합니다. 신규 자료는 TEXT와 TXT/MD/PDF/HWP/HWPX/PPT/PPTX/XLS/XLSX 파일입니다.
+파일당 10 MiB·요청 12 MiB·팀 현재 원본 합계 1 GiB를 검사합니다. 신규 자료는 TEXT와 TXT/MD/PDF/DOC/DOCX/PPT/PPTX/XLS/XLSX 파일입니다. HWP/HWPX는 신규 업로드와 교체에서 400 `INVALID_DELIVERABLE_FILE`로 거절합니다.
+V21에서 HWP/HWPX를 제외하고 V22에서 DOC/DOCX를 추가해 DB 파일 형식 제약도 현재 목록과 일치시킵니다. 기존 HWP/HWPX 레코드가 있는 DB는 배포 전 자료 삭제 또는 DB 초기화가 필요하며, 마이그레이션이 자료를 자동 삭제·변환하지 않습니다.
 산출물 유형은 TEXT와 FILE만 지원합니다. TEXT 요청·응답 필드는 `text`이며 이전 `textOrUrl` 필드, URL 유형과 이미지 파일은 지원하지 않습니다. V16에서 본문 열을 `text`로 변경하고 현재 유형·파일 형식 제약을 적용합니다.
 준비 파일은 저장 전에 `file_cleanup_jobs`에 1시간 예약하고 DB 참조가 확정되면 예약을 제거합니다. 미확정 파일과 교체·삭제 원본은 시작 5초 후부터 1분 주기로 최대 100개씩 정리하며 실패는 1분 뒤 재시도합니다. 성공한 작업 기록은 제거합니다.
 DB와 파일의 일별 백업·7일 보관 및 실제 EC2 배포는 후속 운영 단계입니다. 승인 파일 사본은 생성하지 않습니다.
-파일명·확장자·기본 시그니처·UTF-8(TXT/MD)·크기를 검사하고 MIME은 서버가 결정합니다. 파일 해시는 계산·저장·반환하지 않습니다. PDF/한글/오피스 문서의 내부 내용은 파싱·추출·변환·렌더링하지 않습니다.
+파일명·확장자·기본 시그니처·UTF-8(TXT/MD)·크기를 검사하고 MIME은 서버가 결정합니다. 파일 해시는 계산·저장·반환하지 않습니다. PDF/오피스 문서의 내부 내용은 파싱·추출·변환·렌더링하지 않습니다.
 파일 교체는 내용 동일 여부를 비교하지 않고 작업 활동으로 기록합니다. 원본 저장 지원과 모델의 평가 지원은 별개입니다. PDFBox 의존성은 없습니다.
 
 ## 완료 승인·개인 수행 설명 계약 — 5단계
@@ -461,32 +460,38 @@ DB와 파일의 일별 백업·7일 보관 및 실제 EC2 배포는 후속 운�
 V11은 기존 작업·배분·산출물을 보존하고 수행 설명 열, task_approvals, outbox_events를 추가합니다.
 아웃박스는 승인 ID별 유일한 TASK_APPROVED 예약이며 QUEUED/attempts=0으로 시작합니다. 연결 승인에서 작업을 조회하며 별도의 payload와 멱등 키는 저장하지 않습니다.
 AI 입력 사본은 복제하지 않습니다. 다음 절의 AI 공통 기능은 평가 저장·워커·자동 재시도·조회까지 연결합니다.
-외부 제공자 연동은 보류했으므로 기본 설정에서는 완료 승인만 처리하며 AI 아웃박스와 평가 레코드를 생성하지 않습니다.
+AI 기본 설정은 비활성화이므로 완료 승인만 처리하며 AI 아웃박스와 평가 레코드를 생성하지 않습니다.
 
-Java 17·별도 PostgreSQL 테스트 DB에서 전체 **175개 테스트, 실패/오류/건너뜀 0개**, test·bootJar·diff 검사를 통과했습니다.
-신규 승인 통합 검증 23개, 실제 HTTP 검증 1개, V10→V11 이전 검증 1개를 포함합니다.
+ApprovalIntegrationTest와 ApprovalHttpIntegrationTest는 완료 요청·결정·이력·권한·반려 사유·중복 처리·원자성을 검증합니다.
 
-## AI 평가 공통 기능 — 제공자 연동 보류
+## AI 평가와 OpenAI 제공자 연동
 
 `GET /api/tasks/{taskId}/ai-evaluation`은 현재 APPROVED 담당자·스페이스 MANAGER·직전 완료 승인의 현재 APPROVED 고정 승인자만 조회합니다.
 작업 없음은 `TASK_NOT_FOUND`, 평가 없음은 `AI_EVALUATION_NOT_FOUND`이며 조회에서 평가를 만들거나 재실행하지 않습니다.
 PENDING/PROCESSING/NEEDS_REVIEW의 score는 null, COMPLETED에만 0~100의 유효한 점수를 반환합니다.
 
-평가 제공자는 OpenAI, 모델은 GPT-6 Luna(`gpt-6-luna`)로 확정했습니다. 제공자 연동은 보류한 상태이며 `AI_EVALUATION_ENABLED=false`가 기본입니다. 현재 구현은 실제 OpenAI API를 호출하지 않습니다.
-평가 활성화에는 후속 `EvaluationClient` 구현과 모델/지원 형식 설정이 필요하며 구현 없이 활성화하면 애플리케이션 시작을 거부합니다.
+평가 제공자는 OpenAI, 모델은 GPT-6 Luna(`gpt-6-luna`)입니다. `OpenAiEvaluationClient`가 Responses API를 호출하며 `AI_EVALUATION_ENABLED=false`가 기본입니다. 활성화에는 `OPENAI_API_KEY`와 모델 설정이 필요하고 미지원 파일 형식을 평가 가능으로 설정하면 시작을 거부합니다.
+작업 제목·설명·TEXT·연결 FILE 원본을 전달하며 공통 프롬프트와 엄격한 JSON 스키마를 사용합니다. 추론 수준은 `medium`, PDF 상세도는 `low`, `OPENAI_MAX_OUTPUT_TOKENS` 기본값은 8192입니다. 파일은 산출물 ID를 이름으로 쓰고 Base64로 직접 전송하며 서버 문서 변환·공개 URL·Files API 업로드·외부 도구 실행은 하지 않습니다. 요청의 `store=false`는 응답 저장 설정이며 제공자의 모든 데이터 보존을 없애는 설정은 아닙니다.
+연결·시간 초과, HTTP 408/409/429 호출 제한/5xx는 `UPSTREAM_UNAVAILABLE`로 기존 최대 3회 기술 재시도를 적용합니다. HTTP 429의 잔액·요금·사용 한도 부족(`credit_balance_exhausted`, `organization_spend_limit_exceeded`, `project_spend_limit_exceeded`, `organization_usage_limit_exceeded`, `insufficient_quota` 코드 또는 `insufficient_quota` 유형)과 그 외 HTTP 실패는 `PROVIDER_REQUEST_REJECTED`로 첫 실패에 `NEEDS_REVIEW`·null 점수로 종료합니다. 운영자가 설정·권한·잔액 또는 요청을 확인해야 하며 자동·담당자 수동 재시도 대상이 아닙니다.
+HTTP 200의 `failed` 응답도 오류 코드로 구분합니다. `server_error`, `rate_limit_exceeded`, `vector_store_timeout`은 기술 재시도하며 다른 명시된 코드는 제공자 거절입니다. 오류 코드가 없는 failed 응답과 불완전·거절·잘못된 모델 출력은 `OUTPUT_VALIDATION_FAILED`로 기존 최대 3회 검증 재시도를 적용합니다. HTTP 429 오류 본문을 해석할 수 없으면 상태 코드 기준의 제한된 기술 재시도를 유지합니다. 제공자 내부 자동 재시도는 없으며 완료된 단일 모델 결과만 기존 검증기로 검증합니다. 키와 외부 오류 본문은 로그·API 응답에 노출하지 않습니다. 분류 기준은 [OpenAI 공식 오류 문서](https://developers.openai.com/api/docs/guides/error-codes)를 따릅니다.
+실행 서버의 비공개 `.env`에 `OPENAI_API_KEY`를 설정한 뒤 실모델 검증을 완료하고 `AI_EVALUATION_ENABLED=true`로 활성화합니다. `AI_SUPPORTED_EXTENSIONS`는 검증한 형식만 쉼표로 나열합니다. API 입력 지원 범위는 TXT/MD/PDF/DOC/DOCX/PPT/PPTX/XLS/XLSX이며 HWP/HWPX는 업로드·교체·평가 설정에서 지원하지 않습니다. Word 문서는 텍스트만 추출하며 삽입된 이미지·차트는 평가 입력에 포함되지 않습니다. PDF의 낮은 상세도, 오피스의 그림·차트 누락, 스프레드시트의 시트별 첫 1,000행 중심 처리 때문에 업로드 성공을 전체 자료 평가 가능으로 간주하지 않습니다.
 비활성화 중에는 완료 승인만 처리하며 AI 아웃박스·평가 레코드를 생성하지 않습니다. 활성화 이후 승인된 작업부터 평가를 예약하며 이전 예약의 메타데이터를 보완하는 호환 로직은 제공하지 않습니다.
-테스트에서는 평가 클라이언트를 대체해 활성화 흐름·자동 재시도·결과를 검증합니다. 실모델 품질·가격·형식별 읽기 검증과 구분합니다.
+테스트에서는 평가 클라이언트 또는 로컬 HTTP 제공자를 대체해 원본 전송·활성화 흐름·자동 재시도·결과를 검증합니다. 실제 계정의 모델 접근·실파일 해석·품질·가격 검증과 구분합니다. 제공자 구현의 공식 계약은 [파일 입력](https://developers.openai.com/api/docs/guides/file-inputs), [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs), [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna)를 참고합니다.
+
+별도 실제 계정 검증에서 GPT-6 Luna의 TEXT·TXT·MD·내용 있는 PDF가 COMPLETED 응답과 서버 점수 검증을 통과했고 빈 PDF는 DOCUMENT_UNREADABLE·null 점수로 반환했습니다. 한 예시의 동일한 한국어 내용도 TEXT 87.5·TXT 72.5·MD 85로 달랐으므로 호출 성공을 점수 일관성 검증으로 간주하지 않습니다. PDF는 영문 예시로 확인했습니다. 워드·파워포인트·엑셀 원본, 반복 편차·인용 정확성·비용 벤치마크는 미완료이며 자동 평가는 기본 비활성화를 유지합니다.
 
 평가·아웃박스는 `AiEvaluation`·`AiEvaluationOutboxEvent` 엔티티와 `JpaRepository`를 사용합니다. 선점·조건부 갱신·중복 평가 예약 차단은 Repository의 native query로 처리하며 일괄 갱신에는 flush·clear를 적용합니다. Service는 권한·평가/재시도 흐름·트랜잭션 경계를 담당하며 팀→아웃박스 잠금 순서를 유지합니다. AI/아웃박스의 `JdbcTemplate`과 수동 DB 행 매핑은 제거했습니다.
 
 평가 결과 저장과 실패 처리는 팀·아웃박스 잠금 확보 후의 현재 시각으로 실행 만료를 확인합니다. 잠금 대기 중 만료된 응답은 상태와 결과를 변경하지 않습니다. 모델 응답은 단일 JSON이어야 하며 뒤에 텍스트나 다른 JSON이 있으면 `OUTPUT_VALIDATION_FAILED`로 처리합니다. 승인 시 평가 자료 오류는 409 `EVALUATION_DELIVERABLE_REQUIRED` / `EVALUATION_INPUT_INVALID` / `EVALUATION_INPUT_LIMIT_EXCEEDED`로 안내하고 승인·완료·평가 예약·감사를 함께 롤백합니다. 예상하지 못한 워커 오류는 작업·평가·예약 ID와 예외 클래스만 로그에 기록합니다.
 
-테스트는 확정된 API 명세와 도메인 계약의 입력·응답·권한·상태·오류·원자성을 기준으로 작성합니다. 리팩토링·JPA 전환·클래스 및 컬럼 변경 자체를 확인하는 테스트는 작성하지 않습니다. 전체 **232개 테스트, 실패/오류/건너뜀 0개**와 bootJar를 통과했습니다.
+테스트는 확정된 API 명세와 도메인 계약의 입력·응답·권한·상태·오류·원자성을 기준으로 작성합니다. 산출물·파일 메타데이터·AI 평가·승인 이력 응답은 현재 명세의 필드 목록과 일치하는지 검증합니다. 이전 DB 구조에서의 데이터 이전이나 폐기된 필드명은 테스트 기준으로 사용하지 않습니다. 리팩토링·JPA 전환·클래스 및 컬럼 변경 자체를 확인하는 테스트는 작성하지 않습니다. 전체 **272개 테스트, 실패/오류/건너뜀 0개**와 bootJar를 통과했습니다.
 
 저장·예약·워커·입력/결과 검증·조회·파일 지원·운영 설정과 후속 범위는 [AI 평가 도메인 계약](https://app.notion.com/p/3e921f76795a81b9b4eff5aa18ac4867)을 참고하세요.
 동시 완료 요청·동시 승인/반려·동일 결정·수행 설명/연결 자료 변경 경합·감사/아웃박스 롤백·역할 변경 후 검토자 고정과
 실제 HTTP 세션/CSRF·공동 수행 설명·multipart 파일 교체·반려·재요청·승인·최신 다운로드를 확인했습니다.
 Google 응답은 테스트에서 대체했습니다. main 병합·운영 DB 이전·EC2 배포·실제 Google 로그인은 이번 검증에 포함하지 않습니다.
+
+AI 평가 응답은 항목별 `criteria[].evidence`로 근거를 제공하고 전체 요약은 `reason`, 확인하지 못한 사실은 `unverified`로 제공합니다.
 
 ### 개발 단계의 현재 계약 적용
 

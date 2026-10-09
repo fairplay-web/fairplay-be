@@ -271,9 +271,10 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(second))
                 .andExpect(jsonPath("$[1].reason").value("완료 조건과 오류 처리를 보완해주세요")).andReturn();
         var history = mapper.readTree(response.getResponse().getContentAsString());
-        assertThat(history.get(0).size()).isEqualTo(8);
-        assertThat(history.get(1).size()).isEqualTo(8);
-        assertThat(history.toString()).doesNotContain("snapshot", "file", "message", "contributionDescription");
+        for (var approval : history) {
+            assertThat(approval.properties()).extracting(entry -> entry.getKey()).containsExactlyInAnyOrder(
+                    "id", "taskId", "status", "requesterId", "reviewerId", "reason", "requestedAt", "decidedAt");
+        }
     }
 
     @Test @DisplayName("동일 결정 반복은 기존 결과만 반환하고 반대 결정은 충돌하며 감사·AI 예약은 중복되지 않는다")
@@ -340,12 +341,12 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
         }
     }
 
-    @Test @DisplayName("DTO·조회 오류는 message/승인자 임의 지정·CSRF·없는 대상·잘못된 상태를 구분한다")
+    @Test @DisplayName("DTO·조회 오류는 알 수 없는 필드·승인자 임의 지정·CSRF·없는 대상·잘못된 상태를 구분한다")
     void validatesHttpErrors() throws Exception {
         TaskResponse task = activeTask(fixture.member);
         String path = "/api/tasks/" + task.id() + "/completion-requests";
         for (String body : List.of("{}", "{\"expectedVersion\":-1}", "{\"expectedVersion\":null}",
-                "{\"expectedVersion\":1,\"message\":\"추가 메시지\"}", "{\"expectedVersion\":1,\"reviewerId\":\"" + fixture.leader + "\"}")) {
+                "{\"expectedVersion\":1,\"unexpectedField\":\"값\"}", "{\"expectedVersion\":1,\"reviewerId\":\"" + fixture.leader + "\"}")) {
             mvc.perform(post(path).with(as(fixture.member)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
