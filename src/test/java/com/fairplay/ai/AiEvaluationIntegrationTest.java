@@ -76,7 +76,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties = {"app.ai.enabled=true", "app.ai.model=test-model-v1", "app.ai.supported-extensions=txt,md,pdf",
+@SpringBootTest(properties = {"app.ai.enabled=true", "app.ai.model=test-model-v1", "app.ai.supported-extensions=txt,md,pdf,doc,docx",
         "app.ai.scheduling-enabled=false", "app.ai.request-timeout=1s", "app.ai.lease-duration=60s"})
 @AutoConfigureMockMvc
 class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
@@ -426,11 +426,17 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         assertCode(() -> request(many), "EVALUATION_INPUT_LIMIT_EXCEEDED");
         assertThat(count("task_approvals")).isZero();
     }
-    @Test @DisplayName("지원 파일은 추출 없이 저장한 원본 바이트를 그대로 전달한다")
-    void passesOriginalFileBytes() {
-        Long taskId = activeTask(); byte[] original = "설문 결과 원본\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    @ParameterizedTest @ValueSource(strings = {"txt", "doc", "docx"})
+    @DisplayName("지원 파일은 추출 없이 저장한 원본 바이트를 그대로 전달한다")
+    void passesOriginalFileBytes(String extension) {
+        Long taskId = activeTask();
+        byte[] original = switch (extension) {
+            case "doc" -> new byte[]{(byte)0xd0,(byte)0xcf,0x11,(byte)0xe0,(byte)0xa1,(byte)0xb1,0x1a,(byte)0xe1,1};
+            case "docx" -> new byte[]{'P','K',3,4,1};
+            default -> "설문 결과 원본\n".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        };
         deliverables.upload(assignee, teamId, new UploadDeliverableRequest(taskId, "결과", null, DeliverableCategory.OTHER),
-                new MockMultipartFile("file", "실명-보고서.txt", "text/plain", original));
+                new MockMultipartFile("file", "실명-보고서." + extension, "application/octet-stream", original));
         approvals.approve(reviewer, request(taskId));
         when(client.evaluate(any(), anyString())).thenAnswer(call -> {
             EvaluationInput input = call.getArgument(0);

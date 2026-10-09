@@ -35,7 +35,7 @@ class OpenAiActivationContractTest {
             context(true, Set.of(unsupportedExtension)).withPropertyValues("app.ai.openai.api-key=test-private-key")
                     .run(context -> assertThat(context).hasFailed());
         }
-        context(true, Set.of("pdf")).withPropertyValues("app.ai.openai.api-key=test-private-key")
+        context(true, Set.of("pdf", "doc", "docx")).withPropertyValues("app.ai.openai.api-key=test-private-key")
                 .run(context -> assertThat(context).hasNotFailed().hasSingleBean(EvaluationClient.class));
     }
 }

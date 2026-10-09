@@ -87,7 +87,7 @@ class OpenAiEvaluationContractTest {
         assertThat(request.path("input").toString()).doesNotContain("assigneeId", "contribution", "weight");
     }
 
-    @ParameterizedTest @ValueSource(strings = {"txt", "md", "ppt", "pptx", "xls", "xlsx"})
+    @ParameterizedTest @ValueSource(strings = {"txt", "md", "doc", "docx", "ppt", "pptx", "xls", "xlsx"})
     @DisplayName("API 지원 파일은 서버 변환 없이 원본 바이트와 산출물 식별자로 전달한다")
     void sendsOfficeAndTextOriginals(String extension) throws Exception {
         byte[] original = new byte[] {1, 2, 3, 4};

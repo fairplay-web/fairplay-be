@@ -21,10 +21,13 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Locale;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -139,6 +142,46 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
         assertThat(remaining.get(0).get("version").asLong()).isZero();
         assertThat(new String(fixture.member.raw("GET", "/api/deliverables/" + deliverableId + "/file",
                 null, null, true, 200).body(), StandardCharsets.UTF_8)).isEqualTo("기존 원본");
+    }
+
+    @ParameterizedTest
+    @CsvSource({"doc,application/msword", "docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"})
+    @DisplayName("워드 원본 업로드·교체·다운로드는 서버 MIME과 원본을 유지하고 잘못된 시그니처를 거절한다")
+    void supportsWordOriginals(String extension, String contentType) throws Exception {
+        var fixture = fixture();
+        String uploadPath = "/api/teams/" + fixture.team + "/deliverables/files";
+        byte[] originalBytes = extension.equals("doc")
+                ? new byte[]{(byte)0xd0,(byte)0xcf,0x11,(byte)0xe0,(byte)0xa1,(byte)0xb1,0x1a,(byte)0xe1,1}
+                : new byte[]{'P','K',3,4,1};
+        JsonNode uploaded = fixture.member.multipart("POST", uploadPath, List.of(
+                part("title", null, "text/plain", "워드 보고서"), part("category", null, "text/plain", "OTHER"),
+                new Part("file", "report." + extension, "application/octet-stream", originalBytes)), 201);
+        String deliverableId = uploaded.get("id").asText();
+        assertThat(uploaded.get("file").get("contentType").asText()).isEqualTo(contentType);
+        assertThat(fixture.member.raw("GET", "/api/deliverables/" + deliverableId + "/file",
+                null, null, true, 200).body()).isEqualTo(originalBytes);
+
+        byte[] replacementBytes = originalBytes.clone();
+        replacementBytes[replacementBytes.length - 1] = 2;
+        JsonNode replaced = fixture.member.multipart("PATCH", "/api/deliverables/" + deliverableId, List.of(
+                part("metadata", null, "application/json", "{\"expectedVersion\":0,\"title\":\"보완 보고서\"}"),
+                new Part("file", "revised." + extension.toUpperCase(Locale.ROOT), "text/plain", replacementBytes)), 200);
+        assertThat(replaced.get("version").asLong()).isEqualTo(1);
+        assertThat(replaced.get("file").get("contentType").asText()).isEqualTo(contentType);
+
+        Part invalidFile = new Part("file", "invalid." + extension, contentType, new byte[]{1,2,3});
+        assertThat(fixture.member.multipart("POST", uploadPath, List.of(
+                part("title", null, "text/plain", "새 보고서"), part("category", null, "text/plain", "OTHER"),
+                invalidFile), 400).get("code").asText()).isEqualTo("INVALID_DELIVERABLE_FILE");
+        assertThat(fixture.member.multipart("PATCH", "/api/deliverables/" + deliverableId, List.of(
+                part("metadata", null, "application/json", "{\"expectedVersion\":1,\"title\":\"잘못된 교체\"}"),
+                invalidFile), 400).get("code").asText()).isEqualTo("INVALID_DELIVERABLE_FILE");
+        JsonNode remaining = fixture.member.json("GET", "/api/teams/" + fixture.team + "/deliverables", null, 200);
+        assertThat(remaining).hasSize(1);
+        assertThat(remaining.get(0).get("version").asLong()).isEqualTo(1);
+        assertThat(remaining.get(0).get("title").asText()).isEqualTo("보완 보고서");
+        assertThat(fixture.member.raw("GET", "/api/deliverables/" + deliverableId + "/file",
+                null, null, true, 200).body()).isEqualTo(replacementBytes);
     }
 
     @BeforeEach void clearStoredFiles() throws Exception {
