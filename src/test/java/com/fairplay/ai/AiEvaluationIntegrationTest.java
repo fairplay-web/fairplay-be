@@ -28,6 +28,7 @@ import com.fairplay.support.PostgresIntegrationTest;
 import com.fairplay.task.dto.request.CreateTaskRequest;
 import com.fairplay.task.dto.request.TaskAssigneeRequest;
 import com.fairplay.task.dto.request.UpdateTaskRequest;
+import com.fairplay.task.dto.request.UpdateTaskContributionRequest;
 import com.fairplay.task.dto.response.TaskResponse;
 import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.service.TaskService;
@@ -43,6 +44,8 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CyclicBarrier;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -471,6 +474,296 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         jdbc.update("DELETE FROM teams WHERE id=?", teamId);
         for (String table : List.of("task_ai_evaluations", "outbox_events")) assertThat(count(table)).isZero();
     }
+    @ParameterizedTest @ValueSource(strings = {"UPSTREAM_UNAVAILABLE", "OUTPUT_VALIDATION_FAILED"})
+    @DisplayName("기술 실패 재시도는 같은 평가·승인·모델·자료를 유지하고 빈 PENDING 응답을 반환한다")
+    void retriesTechnicalFailuresWithSameIdentityAndInputs(String code) throws Exception {
+        Long taskId = approvedTask();
+        exhaustTechnicalFailure(FailureCode.valueOf(code));
+        var before = evaluations.get(assignee, taskId);
+        var taskBefore = tasks.getTask(assignee, taskId).task();
+        doReturn("new-model").when(properties).model();
+        doReturn(Set.of("pdf")).when(properties).supportedExtensions();
+        doReturn(1L).when(properties).maxInputBytes();
+        clearInvocations(client);
+
+        mvc.perform(post(retryPath(taskId)).with(as(assignee)).with(csrf().asHeader()))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.id").value(before.id()))
+                .andExpect(jsonPath("$.approvalId").value(before.approvalId()))
+                .andExpect(jsonPath("$.model").value(before.model()))
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.score").isEmpty()).andExpect(jsonPath("$.reason").isEmpty())
+                .andExpect(jsonPath("$.failureCode").isEmpty())
+                .andExpect(jsonPath("$.criteria").isEmpty()).andExpect(jsonPath("$.unverified").isEmpty());
+        var pendingResult = evaluations.get(assignee, taskId);
+        assertThat(pendingResult.createdAt()).isEqualTo(before.createdAt());
+        assertThat(pendingResult.updatedAt()).isAfter(before.createdAt());
+        assertThat(tasks.getTask(assignee, taskId).task()).isEqualTo(taskBefore);
+        assertThat(count("task_ai_evaluations")).isEqualTo(1);
+        assertThat(count("outbox_events")).isEqualTo(1);
+        assertThat(retryAuditCount()).isEqualTo(1);
+        verifyNoInteractions(client);
+        assertCode(() -> tasks.updateTask(assignee, taskId, new UpdateTaskRequest(taskBefore.version(),
+                "새 작업 내용", null, null, null, null, null, null)), "TASK_LOCKED");
+        doAnswer(call -> {
+            EvaluationInput originalInput = call.getArgument(0);
+            assertThat(originalInput.title()).isEqualTo(taskBefore.title());
+            assertThat(originalInput.sources().get(0).text()).isEqualTo("결과 내용");
+            assertThat(call.<String>getArgument(1)).isEqualTo(before.model());
+            return EvaluationResultValidatorTest.success(3);
+        }).when(client).evaluate(any(), anyString());
+        assertThat(worker.processOne(client)).isTrue();
+        assertThat(evaluations.get(assignee, taskId).score()).isEqualByComparingTo("75");
+    }
+
+    @Test @DisplayName("담당자만 재시도할 수 있고 리더·부리더·승인자·팀원·MANAGER 권한만으로는 호출할 수 없다")
+    void requiresCurrentApprovedAssignee() throws Exception {
+        Long taskId = approvedTask();
+        exhaustTechnicalFailure(FailureCode.UPSTREAM_UNAVAILABLE);
+        teams.assignDeputy(leader, teamId, ordinary);
+        for (UUID denied : List.of(leader, ordinary, reviewer, pending, manager, outsider)) {
+            mvc.perform(post(retryPath(taskId)).with(as(denied)).with(csrf().asHeader()))
+                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        }
+        members.deleteAll(members.findByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED).stream()
+                .filter(member -> member.getUserId().equals(assignee)).toList());
+        mvc.perform(post(retryPath(taskId)).with(as(assignee)).with(csrf().asHeader()))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        assertThat(retryAuditCount()).isZero();
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    @DisplayName("대기·처리 중 평가는 재시도를 차단하고 현재 실행을 유지한다")
+    void rejectsRetryWhileEvaluationIsActive(boolean processing) throws Exception {
+        Long taskId = approvedTask();
+        if (processing) assertThat(executions.claim()).isNotNull();
+        var before = evaluations.get(assignee, taskId);
+        mvc.perform(post(retryPath(taskId)).with(as(assignee)).with(csrf().asHeader()))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AI_EVALUATION_IN_PROGRESS"));
+        assertThat(evaluations.get(assignee, taskId)).isEqualTo(before);
+        assertThat(retryAuditCount()).isZero();
+    }
+
+    @ParameterizedTest @ValueSource(ints = {0, 3})
+    @DisplayName("성공한 평가는 낮은 점수나 0점이어도 다시 평가하지 않는다")
+    void preservesCompletedEvaluation(int level) throws Exception {
+        Long taskId = approvedTask();
+        when(client.evaluate(any(), anyString())).thenReturn(EvaluationResultValidatorTest.success(level));
+        worker.processOne(client);
+        var before = evaluations.get(assignee, taskId);
+        mvc.perform(post(retryPath(taskId)).with(as(assignee)).with(csrf().asHeader()))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AI_EVALUATION_ALREADY_COMPLETED"));
+        assertThat(evaluations.get(assignee, taskId)).isEqualTo(before);
+        assertThat(retryAuditCount()).isZero();
+    }
+
+    @ParameterizedTest @ValueSource(strings = {"EVALUATION_INPUT_INSUFFICIENT", "INPUT_FORMAT_UNSUPPORTED",
+            "DOCUMENT_UNREADABLE", "INPUT_LIMIT_EXCEEDED", "PROVIDER_REQUEST_REJECTED"})
+    @DisplayName("자료 실패와 제공자 거절은 담당자가 수동 재시도할 수 없다")
+    void rejectsPermanentFailures(String code) throws Exception {
+        Long taskId = approvedTask();
+        when(client.evaluate(any(), anyString())).thenThrow(new EvaluationFailure(FailureCode.valueOf(code)));
+        worker.processOne(client);
+        var before = evaluations.get(assignee, taskId);
+        mvc.perform(post(retryPath(taskId)).with(as(assignee)).with(csrf().asHeader()))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AI_EVALUATION_NOT_RETRYABLE"));
+        assertThat(evaluations.get(assignee, taskId)).isEqualTo(before);
+        assertThat(retryAuditCount()).isZero();
+    }
+
+    @Test @DisplayName("없는 작업·평가는 404이며 본문·경로·인증·CSRF 계약을 검증한다")
+    void validatesRetryHttpContract() throws Exception {
+        mvc.perform(post(retryPath(99999999L)).with(as(assignee)).with(csrf().asHeader()))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TASK_NOT_FOUND"));
+        Long taskId = taskWithText();
+        mvc.perform(post(retryPath(taskId)).with(as(assignee)).with(csrf().asHeader()))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("AI_EVALUATION_NOT_FOUND"));
+        doReturn(false).when(properties).enabled();
+        approvals.approve(reviewer, request(taskId));
+        mvc.perform(post(retryPath(taskId)).with(as(assignee)).with(csrf().asHeader()))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("AI_EVALUATION_NOT_FOUND"));
+        mvc.perform(post(retryPath(0L)).with(as(assignee)).with(csrf().asHeader()))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        mvc.perform(post(retryPath(taskId)).with(as(assignee)).with(csrf().asHeader())
+                .contentType("application/json").content("{}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        mvc.perform(post(retryPath(taskId)).with(as(assignee)))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("INVALID_CSRF_TOKEN"));
+        mvc.perform(post(retryPath(taskId)).with(csrf().asHeader())).andExpect(status().isUnauthorized());
+    }
+
+    @Test @DisplayName("DONE 조건을 벗어난 평가는 동일 승인에 연결되어도 기술 재시도를 허용하지 않는다")
+    void requiresCompletedTask() throws Exception {
+        Long taskId = approvedTask();
+        exhaustTechnicalFailure(FailureCode.UPSTREAM_UNAVAILABLE);
+        jdbc.update("UPDATE tasks SET status='IN_PROGRESS' WHERE id=?", taskId);
+        mvc.perform(post(retryPath(taskId)).with(as(assignee)).with(csrf().asHeader()))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("AI_EVALUATION_NOT_RETRYABLE"));
+    }
+
+    @Test @DisplayName("동일 입력 기술 복구는 기간 종료 뒤에도 가능하며 팀 최소 인원을 다시 요구하지 않는다")
+    void retriesExistingApprovalWithoutBusinessPeriodOrMinimumSizeChanges() {
+        Long taskId = approvedTask();
+        exhaustTechnicalFailure(FailureCode.UPSTREAM_UNAVAILABLE);
+        members.deleteAll(members.findByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED).stream()
+                .filter(member -> !member.getUserId().equals(assignee)).toList());
+        when(clock.instant()).thenReturn(Instant.parse("2027-01-01T00:00:00Z"));
+        assertThat(evaluations.retry(assignee, taskId).status()).isEqualTo(Status.PENDING);
+        assertThat(tasks.getTask(assignee, taskId).task().status()).isEqualTo(TaskStatus.DONE);
+    }
+
+    @Test @DisplayName("공동 담당자의 동시 요청은 하나만 예약하고 나머지는 실행 중 오류를 반환한다")
+    void reservesOnlyOneConcurrentManualRetry() throws Exception {
+        TaskResponse task = tasks.createTask(assignee, teamId, new CreateTaskRequest("공동 보고서", "조사 결과를 정리합니다", 3,
+                at("2026-10-10T00:00:00Z"), List.of(new TaskAssigneeRequest(assignee, 50),
+                new TaskAssigneeRequest(ordinary, 50)), reviewer));
+        tasks.updateTask(assignee, task.id(), new UpdateTaskRequest(0L, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
+        for (UUID contributor : List.of(assignee, ordinary)) {
+            var contribution = new UpdateTaskContributionRequest();
+            contribution.setExpectedVersion(tasks.getTask(contributor, task.id()).task().version());
+            contribution.setContributionDescription("조사 결과와 개선안을 정리했습니다.");
+            tasks.updateContribution(contributor, task.id(), contribution);
+        }
+        text(task.id());
+        approvals.approve(reviewer, request(task.id()));
+        exhaustTechnicalFailure(FailureCode.UPSTREAM_UNAVAILABLE);
+        var requestThreads = Executors.newFixedThreadPool(2);
+        CyclicBarrier start = new CyclicBarrier(2);
+        try {
+            var first = requestThreads.submit(() -> concurrentRetry(start, assignee, task.id()));
+            var second = requestThreads.submit(() -> concurrentRetry(start, ordinary, task.id()));
+            assertThat(List.of(first.get(5, TimeUnit.SECONDS), second.get(5, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder("PENDING", "AI_EVALUATION_IN_PROGRESS");
+            assertThat(count("task_ai_evaluations")).isEqualTo(1);
+            assertThat(count("outbox_events")).isEqualTo(1);
+            assertThat(retryAuditCount()).isEqualTo(1);
+        } finally { requestThreads.shutdownNow(); }
+    }
+
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    @DisplayName("감사 기록이나 예약이 실패하면 평가와 재시도 상태를 모두 롤백한다")
+    void rollsBackManualRetryFailure(boolean auditFailure) {
+        Long taskId = approvedTask();
+        exhaustTechnicalFailure(FailureCode.UPSTREAM_UNAVAILABLE);
+        var before = evaluations.get(assignee, taskId);
+        String table = auditFailure ? "activity_logs" : "outbox_events";
+        String condition = auditFailure ? "action <> 'AI_EVALUATION_RETRY_REQUESTED'" : "status <> 'QUEUED'";
+        jdbc.execute("ALTER TABLE " + table + " ADD CONSTRAINT reject_manual_retry CHECK (" + condition + ")");
+        try {
+            assertThatThrownBy(() -> evaluations.retry(assignee, taskId)).isInstanceOf(RuntimeException.class);
+            assertThat(evaluations.get(assignee, taskId)).isEqualTo(before);
+            assertThat(jdbc.queryForObject("SELECT status FROM outbox_events", String.class)).isEqualTo("FINISHED");
+            assertThat(retryAuditCount()).isZero();
+        } finally { jdbc.execute("ALTER TABLE " + table + " DROP CONSTRAINT reject_manual_retry"); }
+    }
+
+    @Test @DisplayName("재시도 전후의 이전 실행 응답은 새 주기와 성공 결과를 변경하지 못한다")
+    void fencesPreviousCycleResponses() {
+        Long taskId = approvedTask();
+        AiEvaluationExecutionService.Execution oldExecution = null;
+        for (long seconds : List.of(0L, 60L, 360L)) {
+            when(clock.instant()).thenReturn(NOW.plusSeconds(seconds));
+            oldExecution = executions.claim();
+            assertThat(executions.fail(oldExecution, new EvaluationFailure(FailureCode.UPSTREAM_UNAVAILABLE))).isTrue();
+        }
+        var oldResult = validator.validate(EvaluationResultValidatorTest.success(4), executions.loadInput(oldExecution));
+        evaluations.retry(assignee, taskId);
+        assertThat(executions.complete(oldExecution, oldResult)).isFalse();
+        var freshExecution = executions.claim();
+        assertThat(freshExecution.token()).isNotEqualTo(oldExecution.token());
+        assertThat(executions.complete(oldExecution, oldResult)).isFalse();
+        assertThat(executions.fail(oldExecution, new EvaluationFailure(FailureCode.UPSTREAM_UNAVAILABLE))).isFalse();
+        assertThat(executions.complete(freshExecution, oldResult)).isTrue();
+        assertThat(executions.complete(oldExecution, oldResult)).isFalse();
+        assertThat(evaluations.get(assignee, taskId).score()).isEqualByComparingTo("100");
+    }
+
+    @Test @DisplayName("수동 재시도 주기는 다시 1분·5분 간격으로 최대 세 번 실행한다")
+    void restartsBoundedAutomaticRetryCycle() {
+        Long taskId = approvedTask();
+        exhaustTechnicalFailure(FailureCode.UPSTREAM_UNAVAILABLE);
+        evaluations.retry(assignee, taskId);
+        exhaustTechnicalFailure(FailureCode.OUTPUT_VALIDATION_FAILED);
+        assertThat(evaluations.get(assignee, taskId).status()).isEqualTo(Status.NEEDS_REVIEW);
+        assertThat(evaluations.get(assignee, taskId).failureCode()).isEqualTo(FailureCode.OUTPUT_VALIDATION_FAILED);
+        assertThat(worker.processOne(client)).isFalse();
+        verify(client, times(6)).evaluate(any(), anyString());
+        assertThat(count("outbox_events")).isEqualTo(1);
+        assertThat(retryAuditCount()).isEqualTo(1);
+    }
+
+    @Test @DisplayName("재시도한 파일 원본이 없으면 일부 자료를 제외하거나 호출하지 않고 읽기 불가로 종료한다")
+    void diagnosesMissingOriginalAfterManualRetry() {
+        Long taskId = activeTask();
+        var deliverable = deliverables.upload(assignee, teamId,
+                new UploadDeliverableRequest(taskId, "결과", null, DeliverableCategory.OTHER),
+                new MockMultipartFile("file", "result.txt", "text/plain", "original".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        approvals.approve(reviewer, request(taskId));
+        exhaustTechnicalFailure(FailureCode.UPSTREAM_UNAVAILABLE);
+        files.delete(jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, deliverable.id()));
+        clearInvocations(client);
+        assertThat(evaluations.retry(assignee, taskId).status()).isEqualTo(Status.PENDING);
+        worker.processOne(client);
+        assertThat(evaluations.get(assignee, taskId).failureCode()).isEqualTo(FailureCode.DOCUMENT_UNREADABLE);
+        assertThat(evaluations.get(assignee, taskId).score()).isNull();
+        verifyNoInteractions(client);
+    }
+
+    @Test @DisplayName("삭제 요청이 먼저 생성되면 대기한 재시도 예약은 팀 작업 동결 오류로 종료한다")
+    void rejectsRetryRacingWithTeamDeletion() throws Exception {
+        Long taskId = approvedTask();
+        exhaustTechnicalFailure(FailureCode.UPSTREAM_UNAVAILABLE);
+        var retryThreads = Executors.newSingleThreadExecutor();
+        var pendingRetry = new AtomicReference<Future<String>>();
+        try {
+            new TransactionTemplate(transactionManager).executeWithoutResult(transaction -> {
+                lifecycleGuard.lifecycle(teamId);
+                pendingRetry.set(retryThreads.submit(() -> {
+                    try { return evaluations.retry(assignee, taskId).status().name(); }
+                    catch (ApiException conflict) { return conflict.getCode(); }
+                }));
+                try { awaitBlockedExecution(); }
+                catch (InterruptedException failure) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(failure);
+                }
+                teams.createDeletionRequest(leader, teamId);
+            });
+            assertThat(pendingRetry.get().get(5, TimeUnit.SECONDS)).isEqualTo("TEAM_DELETION_IN_PROGRESS");
+            assertThat(evaluations.get(assignee, taskId).status()).isEqualTo(Status.NEEDS_REVIEW);
+            assertThat(retryAuditCount()).isZero();
+        } finally { retryThreads.shutdownNow(); }
+    }
+
+    @Test @DisplayName("AI 비활성화 중 재예약은 자동 평가를 활성화하지 않으며 기존 결과는 PENDING으로 조회한다")
+    void leavesRetryQueuedWhileEvaluatorIsDisabled() {
+        Long taskId = approvedTask();
+        exhaustTechnicalFailure(FailureCode.UPSTREAM_UNAVAILABLE);
+        doReturn(false).when(properties).enabled();
+        clearInvocations(client);
+        assertThat(evaluations.retry(assignee, taskId).status()).isEqualTo(Status.PENDING);
+        assertThat(worker.processOne(client)).isFalse();
+        assertThat(evaluations.get(assignee, taskId).status()).isEqualTo(Status.PENDING);
+        verifyNoInteractions(client);
+    }
+
+    private String concurrentRetry(CyclicBarrier start, UUID userId, Long taskId) throws Exception {
+        start.await(5, TimeUnit.SECONDS);
+        try { return evaluations.retry(userId, taskId).status().name(); }
+        catch (ApiException conflict) { return conflict.getCode(); }
+    }
+    private void exhaustTechnicalFailure(FailureCode code) {
+        Instant cycleStart = clock.instant();
+        doThrow(new EvaluationFailure(code)).when(client).evaluate(any(), anyString());
+        for (long delay : List.of(0L, 60L, 360L)) {
+            when(clock.instant()).thenReturn(cycleStart.plusSeconds(delay));
+            assertThat(worker.processOne(client)).isTrue();
+        }
+    }
+    private String retryPath(Long taskId) { return "/api/tasks/" + taskId + "/ai-evaluation/retry"; }
+    private long retryAuditCount() {
+        return jdbc.queryForObject("SELECT count(*) FROM activity_logs WHERE action='AI_EVALUATION_RETRY_REQUESTED'", Long.class);
+    }
+
     private UUID user(String name) { return auth.login(new GoogleIdentity(name, name + "@example.com", name)).id(); }
     private OffsetDateTime at(String value) { return OffsetDateTime.parse(value); }
     private Long activeTask() {
