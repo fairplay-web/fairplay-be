@@ -102,24 +102,23 @@ class AiEvaluationRetryHttpIntegrationTest extends PostgresIntegrationTest {
         anonymous.refreshCsrf();
         assertThat(anonymous.request("POST", retryPath, null, 401).path("code").asText()).isEqualTo("UNAUTHORIZED");
         clearInvocations(evaluator);
-        String multipartBody = "--request-boundary\r\nContent-Disposition: form-data; name=\"score\"\r\n\r\n100\r\n--request-boundary--\r\n";
-        for (String contentType : List.of("application/json", "text/plain", "application/x-www-form-urlencoded",
-                "multipart/form-data; boundary=request-boundary")) {
-            String body = contentType.startsWith("multipart/") ? multipartBody
-                    : contentType.equals("application/json") ? "{\"score\":100}" : "score=100";
-            HttpResponse<String> rejected = member.send("POST", retryPath, body, member.csrfToken, contentType);
-            assertThat(rejected.statusCode()).as(contentType + ": " + rejected.body()).isEqualTo(400);
-            assertThat(mapper.readTree(rejected.body()).path("code").asText()).isEqualTo("INVALID_REQUEST");
-            assertThat(member.request("GET", queryPath, null, 200)).isEqualTo(before);
-        }
-        verifyNoInteractions(evaluator);
-        JsonNode scheduled = member.request("POST", retryPath, null, 202);
+        JsonNode scheduled = member.request("POST", retryPath, "{\"model\":\"ignored-model\",\"score\":100}", 202);
         for (String identity : List.of("id", "taskId", "approvalId", "model", "createdAt")) {
             assertThat(scheduled.path(identity)).isEqualTo(before.path(identity));
         }
         assertThat(scheduled.path("status").asText()).isEqualTo("PENDING");
         for (String empty : List.of("score", "reason", "failureCode")) assertThat(scheduled.path(empty).isNull()).isTrue();
         for (String empty : List.of("criteria", "unverified")) assertThat(scheduled.path(empty)).isEmpty();
+        String multipartBody = "--request-boundary\r\nContent-Disposition: form-data; name=\"score\"\r\n\r\n100\r\n--request-boundary--\r\n";
+        for (String contentType : List.of("application/json", "text/plain", "application/x-www-form-urlencoded",
+                "multipart/form-data; boundary=request-boundary")) {
+            String body = contentType.startsWith("multipart/") ? multipartBody
+                    : contentType.equals("application/json") ? "{\"score\":100}" : "score=100";
+            HttpResponse<String> duplicate = member.send("POST", retryPath, body, member.csrfToken, contentType);
+            assertThat(duplicate.statusCode()).as(contentType + ": " + duplicate.body()).isEqualTo(409);
+            assertThat(mapper.readTree(duplicate.body()).path("code").asText()).isEqualTo("AI_EVALUATION_IN_PROGRESS");
+            assertThat(member.request("GET", queryPath, null, 200)).isEqualTo(scheduled);
+        }
         verifyNoInteractions(evaluator);
         assertThat(member.request("POST", retryPath, null, 409).path("code").asText()).isEqualTo("AI_EVALUATION_IN_PROGRESS");
         doReturn(EvaluationResultValidatorTest.success(0)).when(evaluator).evaluate(any(), anyString());

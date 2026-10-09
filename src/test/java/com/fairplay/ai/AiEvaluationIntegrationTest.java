@@ -570,7 +570,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         assertThat(retryAuditCount()).isZero();
     }
 
-    @Test @DisplayName("없는 작업·평가는 404이며 본문·경로·인증·CSRF 계약을 검증한다")
+    @Test @DisplayName("없는 작업·평가는 404이며 경로·인증·CSRF 계약을 검증한다")
     void validatesRetryHttpContract() throws Exception {
         mvc.perform(post(retryPath(99999999L)).with(as(assignee)).with(csrf().asHeader()))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TASK_NOT_FOUND"));
@@ -582,9 +582,6 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         mvc.perform(post(retryPath(taskId)).with(as(assignee)).with(csrf().asHeader()))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("AI_EVALUATION_NOT_FOUND"));
         mvc.perform(post(retryPath(0L)).with(as(assignee)).with(csrf().asHeader()))
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-        mvc.perform(post(retryPath(taskId)).with(as(assignee)).with(csrf().asHeader())
-                .contentType("application/json").content("{}"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         mvc.perform(post(retryPath(taskId)).with(as(assignee)))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("INVALID_CSRF_TOKEN"));
