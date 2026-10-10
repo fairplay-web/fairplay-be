@@ -266,7 +266,8 @@ V6→V7 이전 테스트는 별도 스키마에서 UTC와 America/New_York 연�
 - 기간 변경은 required `expectedVersion`(0 이상), 시작 < 종료, 종료 > 현재를 검사합니다.
   nullable 기간 제거는 제공하지 않습니다. 버전과 updatedAt 변경 및 감사 기록을 같은 트랜잭션으로 저장합니다.
 - 코드 발급·재발급·조회는 `{spaceId,code,createdAt,expiresAt}`로 통일했습니다.
-  가입은 기존 204에서 **200 `{spaceId,role,joinedAt}`**으로 변경했습니다.
+  가입은 **200 SpaceResponse**를 반환하며 생성·상세·팀빌딩 기간 변경과 동일한 13개 필드를 사용합니다.
+  응답의 `id`는 스페이스 ID, `myRole`은 가입자의 역할입니다. `joinedAt`은 내 스페이스 목록에서 제공합니다.
   입력은 대문자 16진수 8자리이며 공백 제거·자동 대문자 변환을 하지 않습니다.
 - 스페이스당 현재 코드 하나를 DB 제약으로 보장합니다. 발급·재발급·철회·가입은 같은 스페이스 잠금으로 처리하고,
   가입은 잠금을 얻은 뒤 코드를 다시 조회합니다. 전역 코드 충돌은 트랜잭션을 중단하지 않는 INSERT로 재생성합니다.
@@ -351,7 +352,7 @@ Google 응답은 테스트에서 대체하며 실제 계정 로그인과 운영 
 
 생성 요청의 `completionReviewerId`(UUID)는 필수입니다. 비담당 리더 → 비담당 부리더 → 비담당 팀원은
 화면의 추천 순서이며 적격 후보 중 자유롭게 선택할 수 있습니다. 선택한 승인자를 저장하고 자동 재배정하지 않습니다.
-프론트는 기존 팀원 목록의 isLeader/isDeputy와 작성 중 담당 배분으로 후보를 구성해야 합니다. 선택 UI는 후속 연동입니다.
+팀원 목록은 `userId`, `name`, `role(LEADER/DEPUTY/MEMBER)`을 제공합니다. 프론트는 역할과 작성 중 담당 배분으로 승인자 후보를 구성합니다.
 
 - 승인된 비담당 팀원이 있으면 승인된 비담당자만 선택할 수 있습니다.
 - 모든 APPROVED 팀원이 담당자인 경우에만 담당 리더/부리더도 선택할 수 있습니다. 일반 담당 팀원은 이 예외에 해당하지 않습니다.
@@ -523,3 +524,10 @@ V20은 산출물의 sha256 열을 제거하고 TEXT/FILE 저장 제약을 갱신
 스페이스 생성·참여·상세 조회·기간 수정은 SpaceResponse를 반환합니다. 팀 생성·부리더 변경·상세 조회는 TeamDetailResponse를 반환하며 목록은 요약 응답을 유지합니다.
 
 미구현 평가 회차의 마감과 작업 집계 기준은 FINAL closesAt 하나를 사용합니다. 리포트는 모든 입력 확정 후 POST /api/teams/{teamId}/report로 한 번 생성하며, 반복 요청은 저장된 결과를 반환합니다. GET의 같은 경로에서 상세를 조회하고, 관리자가 POST /api/reports/{reportId}/publish로 공개합니다. 리포트 상태는 UNPUBLISHED/PUBLISHED이며 생성 결과는 불변입니다. 리포트 재계산·리포트 버전·공개 요청 본문은 제공하지 않습니다. 평가 회차와 작업·산출물의 수정 버전 검사는 유지합니다.
+
+## 팀·평가 응답 계약
+
+- 팀원 역할은 `role: LEADER / DEPUTY / MEMBER` 하나로 표현합니다. 팀 상세의 leaderId/deputyId와 일치합니다.
+- 팀 삭제 요청 응답은 `id`, `teamId`, `status`, `version`, `requestedBy`, `requestedAt`, `canDelete`, `taskCount`, `deliverableCount`, `members`, `workFrozen`입니다. 동의 대상 수와 동의 수, 본인 동의 여부는 같은 응답의 `members[].decision`에서 계산합니다. `canDelete`는 호출자의 리더 권한과 구성 동결까지 서버가 판단합니다.
+- AI 평가 항목 응답은 `code`, `maxPoints`, `points`, `reason`, `evidence`입니다. 모델의 내부 평가 단계는 0~4이며 서버 점수 계산은 그대로 유지합니다. 사용자 화면에는 점수와 배점을 표시합니다.
+- 중간 피드백 목표 응답은 `roundId`, `teamId`, `asOf`, `members`입니다. 마감 후 불변인 피드백 조회에는 회차 버전을 제공하지 않습니다. 평가 회차 일정 수정의 version/expectedVersion은 유지합니다. 중간 피드백 백엔드 API는 아직 미구현입니다.
