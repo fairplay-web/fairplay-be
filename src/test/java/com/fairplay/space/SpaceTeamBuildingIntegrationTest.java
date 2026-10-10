@@ -388,8 +388,8 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         for (UUID caller : List.of(f.leader(), f.manager())) {
             mvc.perform(get("/api/teams/" + f.team().id() + "/members").with(as(caller)))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
-                    .andExpect(jsonPath("$[0].name").value("leader")).andExpect(jsonPath("$[0].isLeader").value(true))
-                    .andExpect(jsonPath("$[0].isDeputy").value(false)).andExpect(jsonPath("$[0].email").doesNotExist())
+                    .andExpect(jsonPath("$[0].name").value("leader")).andExpect(jsonPath("$[0].role").value("LEADER"))
+                    .andExpect(jsonPath("$[0].email").doesNotExist())
                     .andExpect(jsonPath("$[0].googleSubject").doesNotExist());
         }
         for (UUID caller : List.of(f.manager(), f.applicant())) {
@@ -445,7 +445,7 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"" + f.applicant() + "\"}"))
                 .andExpect(status().isOk());
         mvc.perform(get("/api/teams/" + f.team().id() + "/members").with(as(f.leader())))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[0].isDeputy").value(true));
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].role").value("DEPUTY"));
         mvc.perform(get("/api/teams/" + f.team().id()).with(as(f.applicant())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.canCreateTask").value(true))
                 .andExpect(jsonPath("$.canApply").value(false));
