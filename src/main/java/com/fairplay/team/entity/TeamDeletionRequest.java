@@ -24,8 +24,6 @@ public class TeamDeletionRequest {
     private OffsetDateTime requestedAt;
     @Column(nullable = false)
     private Long targetMembershipVersion;
-    @Column(nullable = false, length = 64)
-    private String scopeHash;
     @Column(nullable = false)
     private int taskCount;
     @Column(nullable = false)
@@ -34,21 +32,17 @@ public class TeamDeletionRequest {
     private Long version;
 
     @Column(nullable = false)
-    private boolean invalidated;
-
-    @Column(nullable = false)
     private boolean cancelled;
 
     protected TeamDeletionRequest() { }
 
     public TeamDeletionRequest(Long teamId, UUID requestedBy, OffsetDateTime requestedAt,
-                               Long targetMembershipVersion, String scopeHash, int taskCount,
+                               Long targetMembershipVersion, int taskCount,
                                int deliverableCount) {
         this.teamId = teamId;
         this.requestedBy = requestedBy;
         this.requestedAt = requestedAt;
         this.targetMembershipVersion = targetMembershipVersion;
-        this.scopeHash = scopeHash;
         this.taskCount = taskCount;
         this.deliverableCount = deliverableCount;
         this.version = 0L;

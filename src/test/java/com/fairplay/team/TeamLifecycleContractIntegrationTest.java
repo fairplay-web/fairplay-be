@@ -160,48 +160,19 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    void outOfBandMutationInvalidatesRequestAndRecreationDoesNotReusePreviousConsents() {
+    void membershipLeaveAndRejoinInvalidatePreviousDeletionConsent() {
         Fixture f = fixture();
-        long task = createTask(f);
         var request = ready(f);
-        assertCode(() -> createTask(f), "TEAM_DELETION_IN_PROGRESS");
-        // The DB trigger still protects against writes outside the application gate.
-        jdbc.update("UPDATE tasks SET title='외부 수정', version=version+1 WHERE id=?", task);
-        assertThat(teams.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.INVALIDATED);
-        assertCode(() -> teams.updateDeletionConsent(f.member, request.id(), true), "TEAM_DELETION_REQUEST_INVALIDATED");
-        assertCode(() -> teams.deleteTeam(f.leader, f.team, request.id(), request.version()), "TEAM_DELETION_REQUEST_INVALIDATED");
-        var replacement = teams.createDeletionRequest(f.leader, f.team);
-        assertThat(replacement.created()).isTrue();
-        assertThat(replacement.response().id()).isNotEqualTo(request.id());
-        assertThat(replacement.response().agreedCount()).isZero();
-        assertThat(replacement.response().taskCount()).isEqualTo(1);
-        assertCode(() -> teams.deleteTeam(f.leader, f.team, request.id(), request.version()), "TEAM_DELETION_REQUEST_INVALIDATED");
-        assertCode(() -> teams.updateDeletionConsent(f.member, request.id(), true), "TEAM_DELETION_REQUEST_NOT_FOUND");
-        assertCode(() -> tasks.updateTask(f.member, task, new UpdateTaskRequest(1L, "수정", null, null, null, null, null, null)), "TEAM_DELETION_IN_PROGRESS");
-        jdbc.update("UPDATE tasks SET title='다시 외부 수정', version=version+1 WHERE id=?", task);
-        assertThat(teams.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.INVALIDATED);
-    }
-
-    @Test
-    void deliverableChangesAndMembershipLeaveRejoinInvalidateTheOriginalRequest() {
-        Fixture f = fixture();
-        deliverables.create(f.member, f.team, new CreateDeliverableRequest(null, "자료", null,
-                DeliverableCategory.OTHER, DeliverableType.TEXT, "내용"));
-        var request = ready(f);
-        long id = jdbc.queryForObject("SELECT id FROM deliverables WHERE team_id=?", Long.class, f.team);
-        assertCode(() -> deliverables.delete(f.member, id, 0L), "TEAM_DELETION_IN_PROGRESS");
-        jdbc.update("UPDATE deliverables SET title='외부 자료 수정', version=version+1 WHERE id=?", id);
-        assertThat(teams.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.INVALIDATED);
-        // The author must remove the unlinked original before leaving.
-        assertCode(() -> teams.leaveTeam(f.member, f.team, null), "TEAM_LEAVE_HAS_DEPENDENCIES");
-        deliverables.delete(f.member, id, 1L);
-        request = ready(f);
-        var originalId = request.id();
         teams.leaveTeam(f.member, f.team, null);
         assertThat(teams.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.INVALIDATED);
         approveMember(f, f.member);
         assertThat(teams.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.INVALIDATED);
-        assertCode(() -> teams.updateDeletionConsent(f.member, originalId, true), "TEAM_DELETION_REQUEST_INVALIDATED");
+        assertCode(() -> teams.updateDeletionConsent(f.member, request.id(), true), "TEAM_DELETION_REQUEST_INVALIDATED");
+        var replacement = teams.createDeletionRequest(f.leader, f.team);
+        assertThat(replacement.created()).isTrue();
+        assertThat(replacement.response().agreedCount()).isZero();
+        assertThat(replacement.response().id()).isNotEqualTo(request.id());
+        assertCode(() -> teams.deleteTeam(f.leader, f.team, request.id(), request.version()), "TEAM_DELETION_REQUEST_INVALIDATED");
     }
 
     @Test
@@ -217,15 +188,6 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         // Rejection only cancels the request; it must remain possible to release a work freeze after MID.
         assertThat(teams.updateDeletionConsent(f.member, request.id(), false).status()).isEqualTo(TeamDeletionRequestStatus.CANCELLED);
         assertThat(teams.getDeletionRequest(f.leader, f.team).workFrozen()).isFalse();
-    }
-
-    @Test
-    void removingAnAddedTaskDoesNotRestoreConsentForThePreviousScope() {
-        Fixture f = fixture();
-        ready(f);
-        long task = insertTaskOutsideApi(f);
-        jdbc.update("DELETE FROM tasks WHERE id=?", task);
-        assertThat(teams.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.INVALIDATED);
     }
 
     @Test
@@ -269,19 +231,17 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
 
 
     @Test
-    void completionTransitionsKeepConsentValidAndTeamDeletionCascadesApprovalAndOutbox() {
+    void pendingReviewIsFrozenAndTeamDeletionCascadesApprovalAndOutbox() {
         Fixture f = fixture();
         long task = createTask(f);
         tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
         deliverables.create(f.member, f.team, new CreateDeliverableRequest(task, "원본", null,
                 DeliverableCategory.DEVELOPMENT, DeliverableType.TEXT, "내용"));
-        long scopeVersion = jdbc.queryForObject("SELECT deletion_scope_version FROM tasks WHERE id=?", Long.class, task);
         var approval = approvals.requestCompletion(f.member, task, 2L);
         var frozen = ready(f);
         assertCode(() -> approvals.approve(f.leader, approval.id()), "TEAM_DELETION_IN_PROGRESS");
         teams.updateDeletionConsent(f.member, frozen.id(), false);
         approvals.approve(f.leader, approval.id());
-        assertThat(jdbc.queryForObject("SELECT deletion_scope_version FROM tasks WHERE id=?", Long.class, task)).isEqualTo(scopeVersion);
         var request = ready(f);
         assertCode(() -> teams.leaveTeam(f.member, f.team, null), "TEAM_LEAVE_HAS_DEPENDENCIES");
         teams.deleteTeam(f.leader, f.team, request.id(), request.version());
@@ -303,8 +263,8 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                             .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,"+change+"}"))
                     .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSUFFICIENT_TEAM_MEMBERS"));
         }
-        mvc.perform(patch("/api/tasks/{id}/completion-reviewer", task).with(as(f.member)).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,\"reviewerId\":\""+f.member+"\"}"))
+        mvc.perform(patch("/api/tasks/{id}", task).with(as(f.member)).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,\"completionReviewerId\":\""+f.member+"\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSUFFICIENT_TEAM_MEMBERS"));
         mvc.perform(patch("/api/tasks/{id}/contribution", task).with(as(f.member)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,\"contributionDescription\":\"최소 인원 검증 설명\"}"))
@@ -339,7 +299,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSUFFICIENT_TEAM_MEMBERS"));
         mvc.perform(multipart("/api/teams/{teamId}/deliverables/files", f.team)
                         .file(new MockMultipartFile("file", "new.txt", "text/plain", "새 파일".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
-                        .param("taskId", Long.toString(task)).param("title", "새 파일").param("category", "OTHER")
+                        .file(new MockMultipartFile("metadata", "", "application/json", mapper.writeValueAsBytes(new UploadDeliverableRequest(task, "새 파일", null, DeliverableCategory.OTHER))))
                         .with(as(f.member)).with(csrf().asHeader()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSUFFICIENT_TEAM_MEMBERS"));
         for (long id : List.of(linkedText.id(), linkedFile.id())) {
@@ -375,10 +335,10 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         long task = createTask(f);
         jdbc.update("UPDATE tasks SET completion_reviewer_id=? WHERE id=?", f.member, task);
         teams.leaveTeam(f.leader, f.team, f.member);
-        assertCode(() -> tasks.assignCompletionReviewer(f.member, task, f.member, 0L), "INSUFFICIENT_TEAM_MEMBERS");
+        assertCode(() -> tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, null, null, f.member)), "INSUFFICIENT_TEAM_MEMBERS");
         long application = teams.apply(f.leader, f.team).getId();
         teams.decideApplication(f.member, application, TeamMembershipStatus.APPROVED);
-        tasks.assignCompletionReviewer(f.member, task, f.leader, 0L);
+        tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, null, null, f.leader));
         tasks.updateTask(f.member, task, new UpdateTaskRequest(1L, "다시 수정", null, null, null, TaskStatus.IN_PROGRESS, null, null));
         var created = deliverables.create(f.member, f.team, new CreateDeliverableRequest(task, "다시 등록", null,
                 DeliverableCategory.OTHER, DeliverableType.TEXT, "내용"));
@@ -506,7 +466,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                 () -> createTask(f),
                 () -> tasks.updateTask(f.member, task, new UpdateTaskRequest(3L, "수정", null, null, null, null, null, null)),
                 () -> tasks.updateTask(f.member, task, new UpdateTaskRequest(3L, null, null, null, null, TaskStatus.TODO, null, null)),
-                () -> tasks.assignCompletionReviewer(f.member, task, f.leader, 3L),
+                () -> tasks.updateTask(f.member, task, new UpdateTaskRequest(3L, null, null, null, null, null, null, f.leader)),
                 () -> tasks.deleteTask(f.leader, task, 3L),
                 () -> approvals.requestCompletion(f.member, task, 3L),
                 () -> approvals.approve(f.leader, pending.id()),
@@ -735,15 +695,6 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     private long createTask(Fixture f) {
         return tasks.createTask(f.member, f.team, new CreateTaskRequest("작업", "설명", 3,
                 OffsetDateTime.now(ZoneOffset.UTC).plusDays(5), List.of(new TaskAssigneeRequest(f.member, 100)), f.leader)).id();
-    }
-
-    private long insertTaskOutsideApi(Fixture f) {
-        var now = OffsetDateTime.now(ZoneOffset.UTC);
-        return jdbc.queryForObject("""
-                INSERT INTO tasks (team_id, title, description, weight, due_at, status, version,
-                    created_at, updated_at, last_activity_at, completion_reviewer_id)
-                VALUES (?, '외부 작업', '설명', 3, ?, 'TODO', 0, ?, ?, ?, ?) RETURNING id
-                """, Long.class, f.team, now.plusDays(5), now, now, now, f.leader);
     }
 
     private TeamDeletionRequestResponse ready(Fixture f) {

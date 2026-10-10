@@ -34,7 +34,7 @@ public interface AiEvaluationOutboxRepository extends JpaRepository<AiEvaluation
     @Query(value = """
             UPDATE outbox_events SET status='QUEUED',attempts=0,available_at=:now,
                 lease_token=null,lease_until=null,updated_at=:now
-            WHERE id=:outboxId AND event_type='TASK_APPROVED' AND status='FINISHED'
+            WHERE id=:outboxId AND status='FINISHED'
             """, nativeQuery = true)
     int requeueForManualRetry(@Param("outboxId") Long outboxId, @Param("now") OffsetDateTime now);
 
@@ -43,10 +43,10 @@ public interface AiEvaluationOutboxRepository extends JpaRepository<AiEvaluation
             JOIN task_approvals a ON a.id=o.approval_id JOIN tasks t ON t.id=a.task_id
             JOIN teams team ON team.id=t.team_id
             JOIN task_ai_evaluations evaluation ON evaluation.approval_id=o.approval_id AND evaluation.status='PENDING'
-            WHERE o.event_type='TASK_APPROVED' AND o.status='QUEUED' AND o.available_at<=:now
+            WHERE o.status='QUEUED' AND o.available_at<=:now
                 AND a.status='APPROVED' AND t.status='DONE'
                 AND NOT EXISTS(SELECT 1 FROM team_deletion_requests r WHERE r.team_id=team.id
-                    AND NOT r.cancelled AND NOT r.invalidated AND r.target_membership_version=team.membership_version)
+                    AND NOT r.cancelled AND r.target_membership_version=team.membership_version)
             ORDER BY o.available_at,o.id LIMIT 1
             """, nativeQuery = true)
     Optional<Long> findReadyId(@Param("now") OffsetDateTime now);
@@ -58,7 +58,7 @@ public interface AiEvaluationOutboxRepository extends JpaRepository<AiEvaluation
             WHERE o.id=:outboxId AND o.status='QUEUED' AND o.available_at<=:now AND o.attempts<3
                 AND a.status='APPROVED' AND t.status='DONE'
                 AND NOT EXISTS(SELECT 1 FROM team_deletion_requests r WHERE r.team_id=team.id
-                    AND NOT r.cancelled AND NOT r.invalidated AND r.target_membership_version=team.membership_version)
+                    AND NOT r.cancelled AND r.target_membership_version=team.membership_version)
             FOR UPDATE OF o SKIP LOCKED
             """, nativeQuery = true)
     Optional<Long> findReadyIdForUpdate(@Param("outboxId") Long outboxId, @Param("now") OffsetDateTime now);
@@ -81,7 +81,7 @@ public interface AiEvaluationOutboxRepository extends JpaRepository<AiEvaluation
     Optional<ClaimedEvaluation> findClaimedEvaluation(@Param("outboxId") Long outboxId, @Param("token") UUID token);
 
     @Query(value = """
-            SELECT id FROM outbox_events WHERE event_type='TASK_APPROVED' AND status='PROCESSING'
+            SELECT id FROM outbox_events WHERE status='PROCESSING'
                 AND lease_until<=:now ORDER BY id LIMIT 20
             """, nativeQuery = true)
     List<Long> findExpiredIds(@Param("now") OffsetDateTime now);

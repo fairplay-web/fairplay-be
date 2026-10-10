@@ -37,9 +37,6 @@ import com.fairplay.task.entity.Task;
 import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.repository.TaskAssignmentRepository;
 import com.fairplay.task.repository.TaskRepository;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.time.Clock;
@@ -219,9 +216,10 @@ public class TeamService {
             deletionRequests.flush();
         }
         List<TeamMembership> approved = approvedMemberships(teamId);
-        Scope scope = scope(team, approved);
+        int taskCount = tasks.findByTeamIdOrderByCreatedAtDescIdDesc(teamId).size();
+        int deliverableCount = teamDeliverables(teamId).size();
         TeamDeletionRequest request = deletionRequests.saveAndFlush(new TeamDeletionRequest(teamId, userId,
-                OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS), team.getMembershipVersion(), scope.hash(), scope.taskCount(), scope.deliverableCount()));
+                OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS), team.getMembershipVersion(), taskCount, deliverableCount));
         deletionConsents.saveAll(approved.stream()
                 .map(member -> new TeamDeletionConsent(request.getId(), member.getUserId(), false, null)).toList());
         return new DeletionRequestCreation(deletionResponse(request, team, userId), true);
@@ -358,35 +356,13 @@ public class TeamService {
     }
 
     private boolean isCurrent(TeamDeletionRequest request, Team team) {
-        if (request.isCancelled() || request.isInvalidated()) return false;
-        if (!request.getTargetMembershipVersion().equals(team.getMembershipVersion())) return false;
-        return request.getScopeHash().equals(scope(team, approvedMemberships(team.getId())).hash());
-    }
-
-    private Scope scope(Team team, List<TeamMembership> approved) {
-        List<Task> teamTasks = tasks.findByTeamIdOrderByCreatedAtDescIdDesc(team.getId());
-        List<Deliverable> teamDeliverables = teamDeliverables(team.getId());
-        String source = "members=" + approved.stream().map(TeamMembership::getUserId).map(UUID::toString).sorted()
-                .collect(Collectors.joining(",")) + ";tasks=" + deletionRequests.findTaskDeletionScope(team.getId())
-                + ";deliverables=" + teamDeliverables.stream()
-                .map(deliverable -> deliverable.getId() + ":" + deliverable.getVersion()).collect(Collectors.joining(","));
-        return new Scope(sha256(source), teamTasks.size(), teamDeliverables.size());
+        return !request.isCancelled()
+                && request.getTargetMembershipVersion().equals(team.getMembershipVersion());
     }
 
     private List<Deliverable> teamDeliverables(Long teamId) {
         return deliverables.findByTeamIdOrderByCreatedAtDescIdDesc(teamId, Pageable.unpaged()).stream()
                 .sorted(Comparator.comparing(Deliverable::getId)).toList();
-    }
-
-    private String sha256(String source) {
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(source.getBytes(StandardCharsets.UTF_8));
-            StringBuilder result = new StringBuilder(64);
-            for (byte value : digest) result.append(String.format("%02x", value));
-            return result.toString();
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256을 사용할 수 없습니다.", exception);
-        }
     }
 
     private List<TeamMembership> approvedMemberships(Long teamId) {
@@ -396,8 +372,6 @@ public class TeamService {
     private void requireMembershipUnlocked(Space space) {
         if (space.getMembershipLockedAt() != null) throw SpaceException.membershipLocked();
     }
-
-    private record Scope(String hash, int taskCount, int deliverableCount) { }
 
     public record DeletionRequestCreation(TeamDeletionRequestResponse response, boolean created) { }
 

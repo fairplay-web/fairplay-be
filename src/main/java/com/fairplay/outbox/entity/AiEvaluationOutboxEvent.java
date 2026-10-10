@@ -19,8 +19,6 @@ public class AiEvaluationOutboxEvent {
     @Column(nullable = false, unique = true)
     private Long approvalId;
     @Column(nullable = false, length = 32)
-    private String eventType;
-    @Column(nullable = false, length = 32)
     private String status;
     @Column(nullable = false)
     private int attempts;
@@ -38,7 +36,6 @@ public class AiEvaluationOutboxEvent {
 
     public AiEvaluationOutboxEvent(Long approvalId, OffsetDateTime now) {
         this.approvalId = approvalId;
-        this.eventType = "TASK_APPROVED";
         this.status = "QUEUED";
         this.availableAt = now;
         this.createdAt = now;

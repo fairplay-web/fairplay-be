@@ -464,8 +464,8 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
     void pausesAndCascadesDeletion() {
         Long taskId = approvedTask();
         jdbc.update("""
-                INSERT INTO team_deletion_requests(team_id,requested_by,target_membership_version,requested_at,scope_hash,task_count,deliverable_count)
-                SELECT id,leader_id,membership_version,now(),repeat('a',64),1,1 FROM teams WHERE id=?
+                INSERT INTO team_deletion_requests(team_id,requested_by,target_membership_version,requested_at,task_count,deliverable_count)
+                SELECT id,leader_id,membership_version,now(),1,1 FROM teams WHERE id=?
                 """, teamId);
         assertThat(executions.claim()).isNull();
         jdbc.update("DELETE FROM team_deletion_requests WHERE team_id=?", teamId);
