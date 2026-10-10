@@ -120,7 +120,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         for (UUID userId : List.of(leader, assignee, reviewer, ordinary, pending)) {
             spaceMembers.save(new SpaceMembership(spaceId, userId, SpaceMemberRole.USER));
         }
-        teamId = teams.createTeam(leader, spaceId, "팀").getId();
+        teamId = teams.createTeam(leader, spaceId, "팀").id();
         for (UUID userId : List.of(assignee, reviewer, ordinary)) {
             members.save(new TeamMembership(teamId, spaceId, userId, TeamMembershipStatus.APPROVED));
         }

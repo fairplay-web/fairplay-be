@@ -106,15 +106,16 @@ public class SpaceService {
         spaceJoinCodeRepository.deleteBySpaceId(spaceId);
     }
 
-    public SpaceMembership joinSpace(UUID userId, String code) {
+    public SpaceResponse joinSpace(UUID userId, String code) {
         Long spaceId = spaceJoinCodeRepository.findSpaceIdByCode(code).orElseThrow(SpaceException::invalidJoinCode);
-        lockSpace(spaceId);
+        Space space = lockSpace(spaceId);
         // Reload after rotation/revocation's lock; do not cache the code entity before locking.
         SpaceJoinCode joinCode = spaceJoinCodeRepository.findByCode(code).orElseThrow(SpaceException::invalidJoinCode);
         OffsetDateTime now = OffsetDateTime.now(clock);
         if (!now.isBefore(joinCode.getExpiresAt())) throw SpaceException.joinCodeExpired();
         if (spaceMembershipRepository.existsBySpaceIdAndUserId(spaceId, userId)) throw SpaceException.alreadySpaceMember();
-        return spaceMembershipRepository.save(new SpaceMembership(spaceId, userId, SpaceMemberRole.USER, now));
+        spaceMembershipRepository.save(new SpaceMembership(spaceId, userId, SpaceMemberRole.USER, now));
+        return SpaceResponse.from(space, SpaceMemberRole.USER, now);
     }
 
     private SpaceJoinCode saveJoinCode(Long spaceId, Long expirationMinutes, String previous) {

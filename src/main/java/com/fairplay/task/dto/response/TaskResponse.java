@@ -20,7 +20,6 @@ public record TaskResponse(
         OffsetDateTime lastActivityAt,
         UUID completionReviewerId,
         List<TaskAssigneeResponse> assignees,
-        boolean canRequestCompletion,
         CompletionBlockReason completionBlockReason
 ) {
 
@@ -39,7 +38,6 @@ public record TaskResponse(
                 task.getLastActivityAt(),
                 task.getCompletionReviewerId(),
                 assignees,
-                reason == null,
                 reason
         );
     }

@@ -71,7 +71,10 @@ class SpaceTeamHttpIntegrationTest extends PostgresIntegrationTest {
         assertThat(leader.request("GET", "/api/spaces/" + spaceId + "/join-code", null, 200)).isEqualTo(code);
         JsonNode membership = applicant.request("POST", "/api/spaces/join",
                 "{\"code\":\"" + code.get("code").asText() + "\"}", 200);
-        assertThat(membership.get("role").asText()).isEqualTo("USER");
+        assertThat(membership.get("myRole").asText()).isEqualTo("USER");
+        assertThat(membership.get("id").asText()).isEqualTo(spaceId);
+        assertThat(membership.properties()).extracting(Entry::getKey)
+                .containsExactlyInAnyOrderElementsOf(space.properties().stream().map(Entry::getKey).toList());
         assertThat(applicant.request("GET", "/api/spaces/" + spaceId, null, 200).get("myRole").asText()).isEqualTo("USER");
         assertThat(applicant.request("GET", "/api/spaces", null, 200).get(0).get("name").asText()).isEqualTo("HTTP 공간");
 
@@ -91,6 +94,12 @@ class SpaceTeamHttpIntegrationTest extends PostgresIntegrationTest {
         assertThat(configured.get("myRole").asText()).isEqualTo("MANAGER");
         assertThat(configured.get("version").asLong()).isEqualTo(1);
         JsonNode team = leader.request("POST", "/api/spaces/" + spaceId + "/teams", "{\"name\":\"HTTP 팀\"}", 201);
+        assertThat(team.properties()).extracting(Entry::getKey).containsExactlyInAnyOrder(
+                "id", "spaceId", "name", "leaderId", "deputyId", "createdAt", "myMembershipStatus",
+                "approvedMemberCount", "teamBuildingStatus", "canApply", "canCreateTask");
+        assertThat(team.get("myMembershipStatus").asText()).isEqualTo("APPROVED");
+        assertThat(team.get("approvedMemberCount").asInt()).isEqualTo(1);
+        assertThat(team.get("canCreateTask").asBoolean()).isFalse();
         String teamId = team.get("id").asText();
         JsonNode application = applicant.request("POST", "/api/teams/" + teamId + "/applications", "{}", 201);
         assertThat(application.properties()).extracting(Entry::getKey).containsExactlyInAnyOrder(
@@ -105,10 +114,15 @@ class SpaceTeamHttpIntegrationTest extends PostgresIntegrationTest {
         assertThat(decided.properties()).extracting(Entry::getKey)
                 .containsExactlyInAnyOrderElementsOf(application.properties().stream().map(Entry::getKey).toList());
         assertThat(decided.get("canApprove").asBoolean()).isFalse();
-        leader.request("PATCH", "/api/teams/" + teamId + "/deputy",
+        JsonNode deputy = leader.request("PATCH", "/api/teams/" + teamId + "/deputy",
                 "{\"userId\":\"" + applicantUser.get("id").asText() + "\"}", 200);
         assertThat(applicant.request("GET", "/api/teams/" + teamId + "/members", null, 200).size()).isEqualTo(2);
         JsonNode detail = applicant.request("GET", "/api/teams/" + teamId, null, 200);
+        assertThat(deputy.properties()).extracting(Entry::getKey)
+                .containsExactlyInAnyOrderElementsOf(team.properties().stream().map(Entry::getKey).toList());
+        assertThat(detail.properties()).extracting(Entry::getKey)
+                .containsExactlyInAnyOrderElementsOf(team.properties().stream().map(Entry::getKey).toList());
+        assertThat(deputy.get("deputyId")).isEqualTo(applicantUser.get("id"));
         assertThat(detail.get("canCreateTask").asBoolean()).isTrue();
         assertThat(detail.get("approvedMemberCount").asInt()).isEqualTo(2);
 

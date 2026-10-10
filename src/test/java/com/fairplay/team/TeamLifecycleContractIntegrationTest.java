@@ -675,7 +675,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         Space space = spaces.createSpace(leader, "팀 계약", null, now.minusDays(1), now.plusDays(30));
         spaces.updateTeamBuildingPeriod(leader, space.getId(), now.minusHours(1), now.plusDays(1), 0L);
         spaceMembers.save(new SpaceMembership(space.getId(), member, SpaceMemberRole.USER));
-        long team = teams.createTeam(leader, space.getId(), "팀").getId();
+        long team = teams.createTeam(leader, space.getId(), "팀").id();
         Fixture f = new Fixture(leader, member, space.getId(), team);
         approveMember(f, member);
         return f;
