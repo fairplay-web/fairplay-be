@@ -88,7 +88,6 @@ public class DeliverableService {
     }
 
     public DeliverableResponse create(UUID currentUserId, Long teamId, CreateDeliverableRequest request) {
-        if (request.type() != DeliverableType.TEXT) throw DeliverableException.invalidRequest();
         validateText(request.text());
         return transactionTemplate.execute(transactionStatus -> {
             lifecycleGuard.work(teamId);
@@ -97,7 +96,7 @@ public class DeliverableService {
             if (task != null) requireTaskDeliverableModificationPermission(task, currentUserId);
             lifecycleGuard.requireWorkUnlocked(teamId);
             Deliverable deliverable = deliverableRepository.saveAndFlush(new Deliverable(teamId, request.taskId(), currentUserId, request.title(),
-                    request.description(), request.category(), request.type(), request.text(), null, now()));
+                    request.description(), request.category(), DeliverableType.TEXT, request.text(), null, now()));
             updateLinkedTaskAfterDeliverableChange(task, true);
             return DeliverableResponse.from(deliverable);
         });
