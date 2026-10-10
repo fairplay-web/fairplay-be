@@ -9,7 +9,7 @@ import com.fairplay.space.entity.SpaceMembership;
 import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.space.service.SpaceService;
 import com.fairplay.support.PostgresIntegrationTest;
-import com.fairplay.team.entity.Team;
+import com.fairplay.team.dto.response.TeamDetailResponse;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
@@ -60,10 +60,10 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
     void approvedTeamMemberCanCreateViewAndUpdateTask() throws Exception {
         TeamFixture fixture = createTeamFixture();
 
-        long taskId = createTask(fixture.leaderId(), fixture.team().getId(),
+        long taskId = createTask(fixture.leaderId(), fixture.team().id(),
                 assignments(fixture.leaderId(), 60, fixture.memberId(), 40));
 
-        mvc.perform(get("/api/teams/{teamId}/tasks", fixture.team().getId())
+        mvc.perform(get("/api/teams/{teamId}/tasks", fixture.team().id())
                         .with(authenticated(fixture.memberId())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(taskId))
@@ -101,15 +101,15 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
         spaceMembershipRepository.save(new SpaceMembership(
                 fixture.space().getId(), spaceOnlyMember, SpaceMemberRole.USER));
 
-        mvc.perform(get("/api/teams/{teamId}/tasks", fixture.team().getId())
+        mvc.perform(get("/api/teams/{teamId}/tasks", fixture.team().id())
                         .with(authenticated(spaceOnlyMember)))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
 
-        mvc.perform(post("/api/teams/{teamId}/tasks", fixture.team().getId())
+        mvc.perform(post("/api/teams/{teamId}/tasks", fixture.team().id())
                         .with(authenticated(spaceOnlyMember)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(createTaskBody(fixture.team().getId(), assignments(fixture.leaderId(), 100))))
+                        .content(createTaskBody(fixture.team().id(), assignments(fixture.leaderId(), 100))))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
     }
@@ -119,7 +119,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
     void taskCreationValidatesWeightAndAssigneeAllocation() throws Exception {
         TeamFixture fixture = createTeamFixture();
 
-        mvc.perform(post("/api/teams/{teamId}/tasks", fixture.team().getId())
+        mvc.perform(post("/api/teams/{teamId}/tasks", fixture.team().id())
                         .with(authenticated(fixture.leaderId())).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -135,10 +135,10 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_TASK_WEIGHT"));
 
-        mvc.perform(post("/api/teams/{teamId}/tasks", fixture.team().getId())
+        mvc.perform(post("/api/teams/{teamId}/tasks", fixture.team().id())
                         .with(authenticated(fixture.leaderId())).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(createTaskBody(fixture.team().getId(), assignments(fixture.leaderId(), 70))))
+                        .content(createTaskBody(fixture.team().id(), assignments(fixture.leaderId(), 70))))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_TASK_ASSIGNEES"));
     }
@@ -148,12 +148,12 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
     void taskApisRequireAnAuthenticatedSessionAndDoNotAllowApprovalStates() throws Exception {
         TeamFixture fixture = createTeamFixture();
 
-        mvc.perform(post("/api/teams/{teamId}/tasks", fixture.team().getId()).with(csrf())
+        mvc.perform(post("/api/teams/{teamId}/tasks", fixture.team().id()).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(createTaskBody(fixture.team().getId(), assignments(fixture.leaderId(), 100))))
+                        .content(createTaskBody(fixture.team().id(), assignments(fixture.leaderId(), 100))))
                 .andExpect(status().isUnauthorized());
 
-        long taskId = createTask(fixture.leaderId(), fixture.team().getId(),
+        long taskId = createTask(fixture.leaderId(), fixture.team().id(),
                 assignments(fixture.leaderId(), 100));
         mvc.perform(patch("/api/tasks/{taskId}", taskId)
                         .with(authenticated(fixture.leaderId())).with(csrf())
@@ -167,7 +167,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("부분 수정은 생략 필드를 보존하고 빈 문자열과 빈 요청을 거절한다")
     void partialStringAndDueDateUpdateRetainsOtherFieldsAndRejectsBlankStrings() throws Exception {
         TeamFixture fixture = createTeamFixture();
-        long task = createTask(fixture.leaderId(), fixture.team().getId(), assignments(fixture.leaderId(), 100));
+        long task = createTask(fixture.leaderId(), fixture.team().id(), assignments(fixture.leaderId(), 100));
         mvc.perform(patch("/api/tasks/" + task).with(authenticated(fixture.leaderId())).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"expectedVersion\":0,\"title\":\"수정한 제목\",\"dueAt\":\"2026-10-10T18:00:00+09:00\"}"))
@@ -190,9 +190,9 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("null 담당자와 없는 작업을 공통 오류로 처리한다")
     void nullAssigneeIsRejectedAndMissingTaskReturnsJsonNotFound() throws Exception {
         TeamFixture fixture = createTeamFixture();
-        var request = mapper.readTree(createTaskBody(fixture.team().getId(), assignments(fixture.leaderId(), 100)));
+        var request = mapper.readTree(createTaskBody(fixture.team().id(), assignments(fixture.leaderId(), 100)));
         ((com.fasterxml.jackson.databind.node.ArrayNode) request.get("assignees")).removeAll().addNull();
-        mvc.perform(post("/api/teams/" + fixture.team().getId() + "/tasks")
+        mvc.perform(post("/api/teams/" + fixture.team().id() + "/tasks")
                         .with(authenticated(fixture.leaderId())).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
@@ -215,9 +215,9 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                 OffsetDateTime.now(ZoneOffset.UTC).minusDays(1),
                 OffsetDateTime.now(ZoneOffset.UTC).plusDays(1), 0L);
         spaceMembershipRepository.save(new SpaceMembership(space.getId(), memberId, SpaceMemberRole.USER));
-        Team team = teamService.createTeam(leaderId, space.getId(), "공정한 팀");
+        TeamDetailResponse team = teamService.createTeam(leaderId, space.getId(), "공정한 팀");
         teamMembershipRepository.save(new TeamMembership(
-                team.getId(), space.getId(), memberId, TeamMembershipStatus.APPROVED));
+                team.id(), space.getId(), memberId, TeamMembershipStatus.APPROVED));
         return new TeamFixture(space, team, leaderId, memberId);
     }
 
@@ -273,7 +273,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                 userId.toString(), null, List.of(new SimpleGrantedAuthority("ROLE_USER"))));
     }
 
-    private record TeamFixture(Space space, Team team, UUID leaderId, UUID memberId) {
+    private record TeamFixture(Space space, TeamDetailResponse team, UUID leaderId, UUID memberId) {
     }
 
     private record Assignment(UUID userId, int allocationPercent) {

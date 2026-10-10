@@ -8,7 +8,6 @@ import com.fairplay.space.dto.request.UpdateTeamBuildingPeriodRequest;
 import com.fairplay.space.dto.response.SpaceResponse;
 import com.fairplay.space.dto.response.MySpaceSummaryResponse;
 import com.fairplay.space.dto.response.SpaceJoinCodeResponse;
-import com.fairplay.space.dto.response.SpaceMembershipResponse;
 import com.fairplay.space.entity.Space;
 import com.fairplay.space.entity.SpaceJoinCode;
 import com.fairplay.space.service.SpaceService;
@@ -52,12 +51,11 @@ public class SpaceController {
     }
 
     @PostMapping("/join")
-    public ResponseEntity<SpaceMembershipResponse> joinSpace(
+    public ResponseEntity<SpaceResponse> joinSpace(
             Principal principal,
             @Valid @RequestBody JoinSpaceRequest request
     ) {
-        return ResponseEntity.ok(SpaceMembershipResponse.from(
-                spaceService.joinSpace(CurrentUser.id(principal), request.code())));
+        return ResponseEntity.ok(spaceService.joinSpace(CurrentUser.id(principal), request.code()));
     }
 
     @PostMapping("/{spaceId}/join-code")

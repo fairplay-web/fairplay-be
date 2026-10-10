@@ -8,7 +8,7 @@ import com.fairplay.space.entity.SpaceMembership;
 import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.space.service.SpaceService;
 import com.fairplay.support.PostgresIntegrationTest;
-import com.fairplay.team.entity.Team;
+import com.fairplay.team.dto.response.TeamDetailResponse;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.service.TeamService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -144,20 +144,20 @@ class ApiContractIntegrationTest extends PostgresIntegrationTest {
         Space space = space(manager);
         memberships.save(new SpaceMembership(space.getId(), leader, SpaceMemberRole.USER));
         memberships.save(new SpaceMembership(space.getId(), applicant, SpaceMemberRole.USER));
-        Team team = teams.createTeam(leader, space.getId(), "팀");
-        long application = teams.apply(applicant, team.getId()).getId();
+        TeamDetailResponse team = teams.createTeam(leader, space.getId(), "팀");
+        long application = teams.apply(applicant, team.id()).getId();
         for (UUID user : List.of(manager, applicant)) {
-            mvc.perform(get("/api/teams/" + team.getId() + "/tasks").with(as(user)))
+            mvc.perform(get("/api/teams/" + team.id() + "/tasks").with(as(user)))
                     .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
             mvc.perform(patch("/api/team-applications/" + application).with(as(user)).with(csrf())
                             .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"APPROVED\"}"))
                     .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
-            mvc.perform(patch("/api/teams/" + team.getId() + "/deputy").with(as(user)).with(csrf())
+            mvc.perform(patch("/api/teams/" + team.id() + "/deputy").with(as(user)).with(csrf())
                             .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"" + applicant + "\"}"))
                     .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
         }
         teams.decideApplication(leader, application, TeamMembershipStatus.REJECTED);
-        mvc.perform(get("/api/teams/" + team.getId() + "/tasks").with(as(applicant)))
+        mvc.perform(get("/api/teams/" + team.id() + "/tasks").with(as(applicant)))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
     }
 
@@ -167,11 +167,11 @@ class ApiContractIntegrationTest extends PostgresIntegrationTest {
         UUID applicant = user("applicant");
         Space space = space(leader);
         memberships.save(new SpaceMembership(space.getId(), applicant, SpaceMemberRole.USER));
-        Team team = teams.createTeam(leader, space.getId(), "팀");
-        long application = teams.apply(applicant, team.getId()).getId();
+        TeamDetailResponse team = teams.createTeam(leader, space.getId(), "팀");
+        long application = teams.apply(applicant, team.id()).getId();
         mvc.perform(post("/api/teams/999999/applications").with(as(applicant)).with(csrf()))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TEAM_NOT_FOUND"));
-        mvc.perform(post("/api/teams/" + team.getId() + "/applications").with(as(applicant)).with(csrf()))
+        mvc.perform(post("/api/teams/" + team.id() + "/applications").with(as(applicant)).with(csrf()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("APPLICATION_CONFLICT"));
         mvc.perform(post("/api/spaces/" + space.getId() + "/teams").with(as(leader)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"새 팀\"}"))
@@ -182,7 +182,7 @@ class ApiContractIntegrationTest extends PostgresIntegrationTest {
         mvc.perform(patch("/api/team-applications/" + application).with(as(leader)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"PENDING\"}"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-        mvc.perform(patch("/api/teams/" + team.getId() + "/deputy").with(as(leader)).with(csrf())
+        mvc.perform(patch("/api/teams/" + team.id() + "/deputy").with(as(leader)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"" + applicant + "\"}"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_DEPUTY"));
         teams.decideApplication(leader, application, TeamMembershipStatus.REJECTED);

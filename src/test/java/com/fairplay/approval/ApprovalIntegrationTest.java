@@ -100,12 +100,12 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
         }
         var team = teams.createTeam(leader, space.getId(), "팀");
         for (UUID userId : List.of(deputy, member, reviewer)) {
-            teamMembers.save(new TeamMembership(team.getId(), space.getId(), userId, TeamMembershipStatus.APPROVED));
+            teamMembers.save(new TeamMembership(team.id(), space.getId(), userId, TeamMembershipStatus.APPROVED));
         }
-        teamMembers.save(new TeamMembership(team.getId(), space.getId(), pending, TeamMembershipStatus.PENDING));
-        teams.assignDeputy(leader, team.getId(), deputy);
+        teamMembers.save(new TeamMembership(team.id(), space.getId(), pending, TeamMembershipStatus.PENDING));
+        teams.assignDeputy(leader, team.id(), deputy);
         var otherTeam = teams.createTeam(outsider, space.getId(), "다른 팀");
-        fixture = new Fixture(space.getId(), team.getId(), otherTeam.getId(), manager, leader, deputy, member, reviewer, pending, outsider);
+        fixture = new Fixture(space.getId(), team.id(), otherTeam.id(), manager, leader, deputy, member, reviewer, pending, outsider);
     }
 
     @Test @DisplayName("완료 요청·승인은 작업 상태·버전·기본 이력·AI 예약을 연결한다")
@@ -185,7 +185,7 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
         contribute(fixture.member, joint.id(), "실제 로그인 API와 오류 처리를 구현했습니다");
         assertCode(() -> approvals.requestCompletion(fixture.member, joint.id(), current(joint.id()).version()), "CONTRIBUTION_DESCRIPTION_REQUIRED");
         contribute(fixture.deputy, joint.id(), "통합 테스트와 정책 검증을 수행했습니다");
-        assertThat(current(joint.id()).canRequestCompletion()).isTrue();
+        assertThat(current(joint.id()).completionBlockReason()).isNull();
         approvals.requestCompletion(fixture.member, joint.id(), current(joint.id()).version());
         TaskResponse single = activeTask(fixture.member);
         approvals.requestCompletion(fixture.member, single.id(), single.version());

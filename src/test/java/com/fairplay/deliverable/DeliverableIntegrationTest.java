@@ -108,11 +108,11 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         spaces.updateTeamBuildingPeriod(manager, space.getId(), at("2026-10-02T00:00:00Z"), at("2026-10-04T00:00:00Z"), 0L);
         for (UUID id : List.of(leader, member, other, pending, outsider)) spaceMembers.save(new SpaceMembership(space.getId(), id, SpaceMemberRole.USER));
         var team = teams.createTeam(leader, space.getId(), "팀");
-        teamMembers.save(new TeamMembership(team.getId(), space.getId(), member, TeamMembershipStatus.APPROVED));
-        teamMembers.save(new TeamMembership(team.getId(), space.getId(), other, TeamMembershipStatus.APPROVED));
-        teamMembers.save(new TeamMembership(team.getId(), space.getId(), pending, TeamMembershipStatus.PENDING));
+        teamMembers.save(new TeamMembership(team.id(), space.getId(), member, TeamMembershipStatus.APPROVED));
+        teamMembers.save(new TeamMembership(team.id(), space.getId(), other, TeamMembershipStatus.APPROVED));
+        teamMembers.save(new TeamMembership(team.id(), space.getId(), pending, TeamMembershipStatus.PENDING));
         var another = teams.createTeam(outsider, space.getId(), "다른 팀");
-        f = new Fixture(team.getId(), another.getId(), manager, leader, member, other, pending, outsider);
+        f = new Fixture(team.id(), another.id(), manager, leader, member, other, pending, outsider);
     }
 
     @Test @DisplayName("TEXT 등록·목록은 같은 DTO로 반환하고 MANAGER는 조회만 허용한다")

@@ -11,7 +11,7 @@ import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.space.repository.SpaceRepository;
 import com.fairplay.space.service.SpaceService;
 import com.fairplay.support.PostgresIntegrationTest;
-import com.fairplay.team.entity.Team;
+import com.fairplay.team.dto.response.TeamDetailResponse;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.service.TeamService;
@@ -323,32 +323,32 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         setBuilding(space.getId(), "LOCKED");
         mvc.perform(post("/api/spaces/join").with(as(member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"code\":\"" + code + "\"}"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.role").value("USER"))
-                .andExpect(jsonPath("$.spaceId").value(space.getId())).andExpect(jsonPath("$.joinedAt").value(NOW.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.myRole").value("USER"))
+                .andExpect(jsonPath("$.id").value(space.getId())).andExpect(jsonPath("$.teamBuildingStatus").value("LOCKED"));
     }
 
     @Test
     @DisplayName("종료 후 대기 신청은 유지하며 거절 가능하고 연장 후 같은 행으로 재신청·승인할 수 있다")
     void pendingRejectionReapplicationAndExtension() throws Exception {
         Fixture f = fixture();
-        TeamMembership application = teams.apply(f.applicant(), f.team().getId());
+        TeamMembership application = teams.apply(f.applicant(), f.team().id());
         setBuilding(f.space().getId(), "CLOSED");
-        mvc.perform(get("/api/teams/" + f.team().getId() + "/applications").with(as(f.leader())))
+        mvc.perform(get("/api/teams/" + f.team().id() + "/applications").with(as(f.leader())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].canApprove").value(false));
         assertCode(() -> teams.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.APPROVED),
                 "TEAM_BUILDING_CLOSED");
         teams.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.REJECTED);
-        assertCode(() -> teams.apply(f.applicant(), f.team().getId()), "TEAM_BUILDING_CLOSED");
+        assertCode(() -> teams.apply(f.applicant(), f.team().id()), "TEAM_BUILDING_CLOSED");
         spaces.updateTeamBuildingPeriod(f.manager(), f.space().getId(), NOW.minusHours(1), NOW.plusHours(2), 0L);
         jdbc.update("UPDATE team_memberships SET requested_at = ? WHERE id = ?", NOW.minusDays(1), application.getId());
-        TeamMembership reapplied = teams.apply(f.applicant(), f.team().getId());
+        TeamMembership reapplied = teams.apply(f.applicant(), f.team().id());
         assertThat(reapplied.getId()).isEqualTo(application.getId());
         assertThat(reapplied.getRequestedAt()).isEqualTo(NOW);
         assertThat(reapplied.getDecidedAt()).isNull();
-        mvc.perform(get("/api/teams/" + f.team().getId() + "/applications").with(as(f.leader())))
+        mvc.perform(get("/api/teams/" + f.team().id() + "/applications").with(as(f.leader())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].canApprove").value(true));
         teams.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.APPROVED);
-        assertCode(() -> teams.apply(f.applicant(), f.team().getId()), "APPLICATION_CONFLICT");
+        assertCode(() -> teams.apply(f.applicant(), f.team().id()), "APPLICATION_CONFLICT");
         assertThat(count("team_memberships")).isEqualTo(2);
     }
 
@@ -356,16 +356,16 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("기간 연장만으로 기존 대기 신청을 다시 승인할 수 있고 동결 후에는 거절만 가능하다")
     void preservedPendingAndFrozenRejection() {
         Fixture f = fixture();
-        TeamMembership application = teams.apply(f.applicant(), f.team().getId());
+        TeamMembership application = teams.apply(f.applicant(), f.team().id());
         setBuilding(f.space().getId(), "CLOSED");
         spaces.updateTeamBuildingPeriod(f.manager(), f.space().getId(), NOW.minusHours(1), NOW.plusHours(2), 0L);
         assertThat(teams.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.APPROVED).getStatus())
                 .isEqualTo(TeamMembershipStatus.APPROVED);
         UUID other = user("other");
         memberships.save(new SpaceMembership(f.space().getId(), other, SpaceMemberRole.USER));
-        TeamMembership pending = teams.apply(other, f.team().getId());
+        TeamMembership pending = teams.apply(other, f.team().id());
         setBuilding(f.space().getId(), "LOCKED");
-        assertCode(() -> teams.apply(other, f.team().getId()), "MEMBERSHIP_LOCKED");
+        assertCode(() -> teams.apply(other, f.team().id()), "MEMBERSHIP_LOCKED");
         assertCode(() -> teams.decideApplication(f.leader(), pending.getId(), TeamMembershipStatus.APPROVED), "MEMBERSHIP_LOCKED");
         assertThat(teams.decideApplication(f.leader(), pending.getId(), TeamMembershipStatus.REJECTED).getStatus())
                 .isEqualTo(TeamMembershipStatus.REJECTED);
@@ -375,30 +375,30 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("스페이스 관리자에게 팀 운영 권한을 부여하지 않고 승인 팀원 개인정보만 제한적으로 조회한다")
     void teamDetailMemberAndApplicationPrivacy() throws Exception {
         Fixture f = fixture();
-        teams.apply(f.applicant(), f.team().getId());
-        mvc.perform(get("/api/teams/" + f.team().getId()).with(as(f.manager())))
+        teams.apply(f.applicant(), f.team().id());
+        mvc.perform(get("/api/teams/" + f.team().id()).with(as(f.manager())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.myMembershipStatus").isEmpty())
                 .andExpect(jsonPath("$.canCreateTask").value(false))
                 .andExpect(jsonPath("$.approvedMemberCount").value(1));
-        mvc.perform(get("/api/teams/" + f.team().getId()).with(as(f.applicant())))
+        mvc.perform(get("/api/teams/" + f.team().id()).with(as(f.applicant())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.myMembershipStatus").value("PENDING"))
                 .andExpect(jsonPath("$.canApply").value(false)).andExpect(jsonPath("$.canCreateTask").value(false));
-        mvc.perform(get("/api/teams/" + f.team().getId() + "/members").with(as(f.applicant())))
+        mvc.perform(get("/api/teams/" + f.team().id() + "/members").with(as(f.applicant())))
                 .andExpect(status().isForbidden());
         for (UUID caller : List.of(f.leader(), f.manager())) {
-            mvc.perform(get("/api/teams/" + f.team().getId() + "/members").with(as(caller)))
+            mvc.perform(get("/api/teams/" + f.team().id() + "/members").with(as(caller)))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
                     .andExpect(jsonPath("$[0].name").value("leader")).andExpect(jsonPath("$[0].isLeader").value(true))
                     .andExpect(jsonPath("$[0].isDeputy").value(false)).andExpect(jsonPath("$[0].email").doesNotExist())
                     .andExpect(jsonPath("$[0].googleSubject").doesNotExist());
         }
         for (UUID caller : List.of(f.manager(), f.applicant())) {
-            mvc.perform(get("/api/teams/" + f.team().getId() + "/applications").with(as(caller)))
+            mvc.perform(get("/api/teams/" + f.team().id() + "/applications").with(as(caller)))
                     .andExpect(status().isForbidden());
         }
-        mvc.perform(get("/api/teams/" + f.team().getId() + "/applications?status=INVALID").with(as(f.leader())))
+        mvc.perform(get("/api/teams/" + f.team().id() + "/applications?status=INVALID").with(as(f.leader())))
                 .andExpect(status().isBadRequest());
-        mvc.perform(get("/api/teams/" + f.team().getId() + "/applications?status=REJECTED").with(as(f.leader())))
+        mvc.perform(get("/api/teams/" + f.team().id() + "/applications?status=REJECTED").with(as(f.leader())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
         mvc.perform(get("/api/teams/99999999").with(as(f.leader())))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TEAM_NOT_FOUND"));
@@ -412,9 +412,9 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         Fixture f = fixture();
         UUID leader2 = user("leader2");
         memberships.save(new SpaceMembership(f.space().getId(), leader2, SpaceMemberRole.USER));
-        Team second = teams.createTeam(leader2, f.space().getId(), "다른 팀");
-        TeamMembership a = teams.apply(f.applicant(), f.team().getId());
-        TeamMembership b = teams.apply(f.applicant(), second.getId());
+        TeamDetailResponse second = teams.createTeam(leader2, f.space().getId(), "다른 팀");
+        TeamMembership a = teams.apply(f.applicant(), f.team().id());
+        TeamMembership b = teams.apply(f.applicant(), second.id());
         assertThat(race(() -> teams.decideApplication(f.leader(), a.getId(), TeamMembershipStatus.APPROVED),
                 () -> teams.decideApplication(leader2, b.getId(), TeamMembershipStatus.APPROVED)))
                 .containsExactlyInAnyOrder("OK", "ALREADY_TEAM_MEMBER");
@@ -422,7 +422,7 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
                 Long.class, f.applicant())).isEqualTo(1);
         Long pendingTeam = jdbc.queryForObject("SELECT team_id FROM team_memberships WHERE user_id = ? AND status = 'PENDING'",
                 Long.class, f.applicant());
-        UUID pendingLeader = pendingTeam.equals(f.team().getId()) ? f.leader() : leader2;
+        UUID pendingLeader = pendingTeam.equals(f.team().id()) ? f.leader() : leader2;
         mvc.perform(get("/api/teams/" + pendingTeam + "/applications").with(as(pendingLeader)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].canApprove").value(false));
         assertCode(() -> teams.createTeam(f.applicant(), f.space().getId(), "세 번째"), "ALREADY_TEAM_MEMBER");
@@ -432,21 +432,21 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("동일 신청의 동시 승인·거절은 하나만 처리하고 부리더 변경은 기간 밖에서도 감사 기록과 함께 처리한다")
     void concurrentDecisionAndDeputyAudit() throws Exception {
         Fixture f = fixture();
-        TeamMembership a = teams.apply(f.applicant(), f.team().getId());
+        TeamMembership a = teams.apply(f.applicant(), f.team().id());
         assertThat(race(() -> teams.decideApplication(f.leader(), a.getId(), TeamMembershipStatus.APPROVED),
                 () -> teams.decideApplication(f.leader(), a.getId(), TeamMembershipStatus.REJECTED)))
                 .containsExactlyInAnyOrder("OK", "APPLICATION_ALREADY_DECIDED");
         if (jdbc.queryForObject("SELECT status FROM team_memberships WHERE id = ?", String.class, a.getId()).equals("REJECTED")) {
-            teams.apply(f.applicant(), f.team().getId());
+            teams.apply(f.applicant(), f.team().id());
             teams.decideApplication(f.leader(), a.getId(), TeamMembershipStatus.APPROVED);
         }
         setBuilding(f.space().getId(), "LOCKED");
-        mvc.perform(patch("/api/teams/" + f.team().getId() + "/deputy").with(as(f.leader())).with(csrf())
+        mvc.perform(patch("/api/teams/" + f.team().id() + "/deputy").with(as(f.leader())).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"" + f.applicant() + "\"}"))
                 .andExpect(status().isOk());
-        mvc.perform(get("/api/teams/" + f.team().getId() + "/members").with(as(f.leader())))
+        mvc.perform(get("/api/teams/" + f.team().id() + "/members").with(as(f.leader())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].isDeputy").value(true));
-        mvc.perform(get("/api/teams/" + f.team().getId()).with(as(f.applicant())))
+        mvc.perform(get("/api/teams/" + f.team().id()).with(as(f.applicant())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.canCreateTask").value(true))
                 .andExpect(jsonPath("$.canApply").value(false));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs WHERE action = 'TEAM_DEPUTY_ASSIGNED'", Long.class))
@@ -457,41 +457,41 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("동시 부리더 변경의 감사 기록은 앞선 변경 결과를 다음 변경 이전 값으로 보존한다")
     void concurrentDeputyChangesPreserveAuditChain() throws Exception {
         Fixture f = fixture();
-        TeamMembership application = teams.apply(f.applicant(), f.team().getId());
+        TeamMembership application = teams.apply(f.applicant(), f.team().id());
         teams.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.APPROVED);
         UUID other = user("other-deputy");
         memberships.save(new SpaceMembership(f.space().getId(), other, SpaceMemberRole.USER));
-        TeamMembership second = teams.apply(other, f.team().getId());
+        TeamMembership second = teams.apply(other, f.team().id());
         teams.decideApplication(f.leader(), second.getId(), TeamMembershipStatus.APPROVED);
 
-        assertThat(race(() -> teams.assignDeputy(f.leader(), f.team().getId(), f.applicant()),
-                () -> teams.assignDeputy(f.leader(), f.team().getId(), other)))
+        assertThat(race(() -> teams.assignDeputy(f.leader(), f.team().id(), f.applicant()),
+                () -> teams.assignDeputy(f.leader(), f.team().id(), other)))
                 .containsExactly("OK", "OK");
 
         var logs = jdbc.queryForList("""
                 SELECT before_json->>'deputyId' AS previous, after_json->>'deputyId' AS current
                 FROM activity_logs WHERE action = 'TEAM_DEPUTY_ASSIGNED' AND target_id = ? ORDER BY id
-                """, f.team().getId());
+                """, f.team().id());
         assertThat(logs).hasSize(2);
         assertThat(logs.get(0).get("previous")).isNull();
         assertThat(logs.get(1).get("previous")).isEqualTo(logs.get(0).get("current"));
         assertThat(jdbc.queryForObject("SELECT deputy_id::text FROM teams WHERE id = ?", String.class,
-                f.team().getId())).isEqualTo(logs.get(1).get("current"));
+                f.team().id())).isEqualTo(logs.get(1).get("current"));
     }
 
     @Test
     @DisplayName("부리더 변경은 스페이스 잠금을 기다리지 않는다")
     void deputyChangeDoesNotWaitForSpaceLock() {
         Fixture f = fixture();
-        TeamMembership application = teams.apply(f.applicant(), f.team().getId());
+        TeamMembership application = teams.apply(f.applicant(), f.team().id());
         teams.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.APPROVED);
         var executor = Executors.newSingleThreadExecutor();
         try {
             new TransactionTemplate(transactions).executeWithoutResult(tx -> {
                 spaceRepository.findByIdForUpdate(f.space().getId()).orElseThrow();
-                var change = executor.submit(() -> teams.assignDeputy(f.leader(), f.team().getId(), f.applicant()));
+                var change = executor.submit(() -> teams.assignDeputy(f.leader(), f.team().id(), f.applicant()));
                 try {
-                    assertThat(change.get(5, TimeUnit.SECONDS).getDeputyId()).isEqualTo(f.applicant());
+                    assertThat(change.get(5, TimeUnit.SECONDS).deputyId()).isEqualTo(f.applicant());
                 } catch (Exception exception) {
                     throw new IllegalStateException("부리더 변경이 스페이스 잠금을 기다리면 안 됩니다", exception);
                 }
@@ -517,7 +517,7 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("스페이스 잠금을 기다린 가입 승인은 변경된 마감 상태를 검사한다")
     void approvalRechecksPeriodAfterLock() throws Exception {
         Fixture f = fixture();
-        TeamMembership application = teams.apply(f.applicant(), f.team().getId());
+        TeamMembership application = teams.apply(f.applicant(), f.team().id());
         var executor = Executors.newSingleThreadExecutor();
         CountDownLatch entered = new CountDownLatch(1);
         try {
@@ -547,17 +547,17 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         Fixture f = fixture();
         UUID other = user("other");
         memberships.save(new SpaceMembership(f.space().getId(), other, SpaceMemberRole.USER));
-        Team second = teams.createTeam(other, f.space().getId(), "두 번째");
+        TeamDetailResponse second = teams.createTeam(other, f.space().getId(), "두 번째");
         mvc.perform(get("/api/spaces/" + f.space().getId() + "/teams").with(as(f.manager())))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(second.getId()));
-        mvc.perform(get("/api/teams/" + f.team().getId()).with(as(f.applicant())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(second.id()));
+        mvc.perform(get("/api/teams/" + f.team().id()).with(as(f.applicant())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.canApply").value(true))
                 .andExpect(jsonPath("$.myMembershipStatus").isEmpty());
-        teams.apply(f.applicant(), f.team().getId());
+        teams.apply(f.applicant(), f.team().id());
         UUID later = user("later");
         memberships.save(new SpaceMembership(f.space().getId(), later, SpaceMemberRole.USER));
-        teams.apply(later, f.team().getId());
-        mvc.perform(get("/api/teams/" + f.team().getId() + "/applications").with(as(f.leader())))
+        teams.apply(later, f.team().id());
+        mvc.perform(get("/api/teams/" + f.team().id() + "/applications").with(as(f.leader())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].name").value("later"))
                 .andExpect(jsonPath("$[1].name").value("applicant"))
                 .andExpect(jsonPath("$[0].canApprove").value(true))
@@ -669,6 +669,6 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         }
     }
 
-    private record Fixture(UUID manager, UUID leader, UUID applicant, Space space, Team team) {
+    private record Fixture(UUID manager, UUID leader, UUID applicant, Space space, TeamDetailResponse team) {
     }
 }

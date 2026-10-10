@@ -302,7 +302,7 @@ Google 응답은 테스트에서 대체하며 실제 계정 로그인과 운영 
 ## 작업 계약 — 3단계
 
 기존 생성·보드·수정 응답에 `lastActivityAt`, `completionReviewerId`,
-`canRequestCompletion`, `completionBlockReason`을 추가했습니다.
+`completionBlockReason`으로 완료 요청 가능 여부를 제공합니다. null이면 요청 가능하며, 값이 있으면 해당 사유로 차단합니다.
 작업 생성은 리더를 포함한 APPROVED 팀원이 2명 이상일 때만 허용합니다. PENDING/REJECTED 인원은 제외하며,
 2명 미만이면 409 `INSUFFICIENT_TEAM_MEMBERS`를 반환하고 작업·배분을 저장하지 않습니다.
 팀 상세의 `canCreateTask`도 호출자가 APPROVED이고 승인 팀원이 2명 이상일 때만 true입니다.
@@ -517,3 +517,9 @@ V18은 AI 평가와 스페이스 정책의 프롬프트·평가 기준 버전 �
 V19는 평가 입력 목록·스페이스별 정책·시도별 상세 이력과 아웃박스 payload_json/idempotency_key를 제거합니다. 새 평가는 서비스 공통 모델·입력 설정을 사용하며, 기존 예약과 자동 재시도는 예약 당시 모델·입력 한도를 유지합니다. 중복 예약은 approval_id UNIQUE로 차단하고 재시도 횟수·대기 시각·lease·최종 실패 사유는 유지합니다. PDF 업로드 테스트는 정적 PDF 파일을 사용하며 PDFBox 의존성은 없습니다.
 
 V20은 산출물의 sha256 열을 제거하고 TEXT/FILE 저장 제약을 갱신합니다. 업로드와 AI 평가에서 파일 해시를 계산·저장·비교하지 않으며 응답에도 포함하지 않습니다. 평가 입력을 읽을 때 파일 접근 가능 여부와 실제 크기가 저장된 크기와 같은지 확인합니다.
+
+## 리소스 응답과 리포트 생성 계약
+
+스페이스 생성·참여·상세 조회·기간 수정은 SpaceResponse를 반환합니다. 팀 생성·부리더 변경·상세 조회는 TeamDetailResponse를 반환하며 목록은 요약 응답을 유지합니다.
+
+미구현 평가 회차의 마감과 작업 집계 기준은 FINAL closesAt 하나를 사용합니다. 리포트는 모든 입력 확정 후 POST /api/teams/{teamId}/report로 한 번 생성하며, 반복 요청은 저장된 결과를 반환합니다. GET의 같은 경로에서 상세를 조회하고, 관리자가 POST /api/reports/{reportId}/publish로 공개합니다. 리포트 상태는 UNPUBLISHED/PUBLISHED이며 생성 결과는 불변입니다. 리포트 재계산·리포트 버전·공개 요청 본문은 제공하지 않습니다. 평가 회차와 작업·산출물의 수정 버전 검사는 유지합니다.

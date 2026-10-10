@@ -18,7 +18,7 @@ import com.fairplay.task.dto.response.TaskResponse;
 import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.service.TaskService;
 import com.fairplay.task.repository.TaskRepository;
-import com.fairplay.team.entity.Team;
+import com.fairplay.team.dto.response.TeamDetailResponse;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
@@ -154,7 +154,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
                 TaskStatus.IN_PROGRESS, List.of(new TaskAssigneeRequest(f.member(), 50),
                 new TaskAssigneeRequest(f.reviewer(), 50)), f.leader()));
         assertThat(changed.completionReviewerId()).isEqualTo(f.leader());
-        assertThat(changed.canRequestCompletion()).isFalse();
+        assertThat(changed.completionBlockReason()).isNotNull();
         assertThat(changed.completionBlockReason()).isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
         assertThat(changed.version()).isEqualTo(2);
         assertThat(taskLogCount(task.id())).isEqualTo(2);
@@ -178,7 +178,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         Fixture f = fixture();
         TaskResponse task = create(f, f.member());
         for (UUID actor : List.of(f.manager(), f.pending(), f.outsider())) {
-            mvc.perform(get("/api/teams/" + f.team().getId() + "/tasks").with(as(actor)))
+            mvc.perform(get("/api/teams/" + f.team().id() + "/tasks").with(as(actor)))
                     .andExpect(status().isForbidden());
             mvc.perform(get("/api/tasks/" + task.id()).with(as(actor))).andExpect(status().isForbidden());
             change(actor, task.id(), "{\"expectedVersion\":0,\"title\":\"변경\"}")
@@ -360,7 +360,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         Fixture f = fixture();
         TaskResponse first = create(f, f.member());
         TaskResponse second = create(f, f.leader());
-        assertThat(tasks.getTasks(f.member(), f.team().getId())).extracting(TaskResponse::id)
+        assertThat(tasks.getTasks(f.member(), f.team().id())).extracting(TaskResponse::id)
                 .containsExactly(second.id(), first.id());
         mvc.perform(get("/api/tasks/" + first.id()).with(as(f.member())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.task.id").value(first.id()))
@@ -382,12 +382,12 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         assertThat(tasks.getTask(f.member(), task.id()).task().completionBlockReason())
                 .isEqualTo(CompletionBlockReason.INVALID_TASK_STATE);
         tasks.updateTask(f.member(), task.id(), statusChange(0));
-        assertThat(tasks.getTask(f.member(), task.id()).task().canRequestCompletion()).isTrue();
+        assertThat(tasks.getTask(f.member(), task.id()).task().completionBlockReason()).isNull();
         TaskResponse leadersTask = create(f, f.leader(), f.member());
         tasks.updateTask(f.member(), leadersTask.id(), statusChange(0));
         assertThat(tasks.getTask(f.member(), leadersTask.id()).task().completionBlockReason())
                 .isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
-        teams.assignDeputy(f.leader(), f.team().getId(), f.member());
+        teams.assignDeputy(f.leader(), f.team().id(), f.member());
         TaskResponse retained = tasks.getTask(f.member(), leadersTask.id()).task();
         assertThat(retained.completionBlockReason()).isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
         assertThat(retained.completionReviewerId()).isEqualTo(f.deputy());
@@ -402,19 +402,19 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
                  "assignees":[{"userId":"%s","allocationPercent":100}]%s}
                 """;
         for (String field : List.of("", ",\"completionReviewerId\":null", ",\"completionReviewerId\":\"bad\"")) {
-            mvc.perform(post("/api/teams/" + f.team().getId() + "/tasks").with(as(f.member())).with(csrf())
+            mvc.perform(post("/api/teams/" + f.team().id() + "/tasks").with(as(f.member())).with(csrf())
                             .contentType(MediaType.APPLICATION_JSON).content(base.formatted(f.member(), field)))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
         for (UUID invalid : List.of(f.member(), f.pending(), f.manager(), f.outsider())) {
-            mvc.perform(post("/api/teams/" + f.team().getId() + "/tasks").with(as(f.member())).with(csrf())
+            mvc.perform(post("/api/teams/" + f.team().id() + "/tasks").with(as(f.member())).with(csrf())
                             .contentType(MediaType.APPLICATION_JSON)
                             .content(base.formatted(f.member(), ",\"completionReviewerId\":\"" + invalid + "\"")))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REVIEWER"));
         }
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tasks", Long.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM task_assignments", Long.class)).isZero();
-        mvc.perform(post("/api/teams/" + f.team().getId() + "/tasks").with(as(f.member())).with(csrf())
+        mvc.perform(post("/api/teams/" + f.team().id() + "/tasks").with(as(f.member())).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(base.formatted(f.member(), ",\"completionReviewerId\":\"" + f.reviewer() + "\"")))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.completionReviewerId").value(f.reviewer().toString()));
@@ -427,7 +427,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = create(f, f.leader(), f.deputy(), f.member(), f.reviewer());
         tasks.updateTask(f.member(), task.id(), new UpdateTaskRequest(0L, null, null, null, null, null, null, f.deputy()));
         tasks.updateTask(f.member(), task.id(), statusChange(1));
-        teams.assignDeputy(f.leader(), f.team().getId(), f.member());
+        teams.assignDeputy(f.leader(), f.team().id(), f.member());
         TaskResponse invalid = tasks.getTask(f.reviewer(), task.id()).task();
         assertThat(invalid.completionReviewerId()).isEqualTo(f.deputy());
         assertThat(invalid.completionBlockReason()).isEqualTo(CompletionBlockReason.REVIEWER_UNAVAILABLE);
@@ -445,7 +445,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         Fixture f = fixture();
         TaskResponse task = create(f, f.leader(), f.deputy(), f.member(), f.reviewer());
         tasks.updateTask(f.member(), task.id(), statusChange(0));
-        TeamMembership pending = teamMembers.findByTeamIdAndUserId(f.team().getId(), f.pending()).orElseThrow();
+        TeamMembership pending = teamMembers.findByTeamIdAndUserId(f.team().id(), f.pending()).orElseThrow();
         teams.decideApplication(f.leader(), pending.getId(), TeamMembershipStatus.APPROVED);
         TaskResponse changedTeam = tasks.getTask(f.member(), task.id()).task();
         assertThat(changedTeam.completionReviewerId()).isEqualTo(f.leader());
@@ -469,29 +469,29 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("작업 생성은 승인 팀원 2명부터 허용하고 대기·거절 인원은 제외하며 실패 시 작업·배분을 저장하지 않는다")
     void requiresTwoApprovedMembersBeforeCreatingTask() {
         Fixture f = fixture();
-        Team solo = teams.createTeam(f.manager(), f.space().getId(), "1인 팀");
+        TeamDetailResponse solo = teams.createTeam(f.manager(), f.space().getId(), "1인 팀");
         CreateTaskRequest request = new CreateTaskRequest("작업", "설명", 1,
                 OffsetDateTime.parse("2026-01-01T00:00:00Z"), List.of(new TaskAssigneeRequest(f.manager(), 100)), f.pending());
-        assertThatThrownBy(() -> tasks.createTask(f.manager(), solo.getId(), request))
+        assertThatThrownBy(() -> tasks.createTask(f.manager(), solo.id(), request))
                 .isInstanceOf(ApiException.class).extracting("code").isEqualTo("INSUFFICIENT_TEAM_MEMBERS");
-        assertThat(teams.getTeamDetail(f.manager(), solo.getId()).canCreateTask()).isFalse();
-        TeamMembership pending = teams.apply(f.pending(), solo.getId());
+        assertThat(teams.getTeamDetail(f.manager(), solo.id()).canCreateTask()).isFalse();
+        TeamMembership pending = teams.apply(f.pending(), solo.id());
         UUID rejectedUser = user("rejected");
         spaceMembers.save(new SpaceMembership(f.space().getId(), rejectedUser, SpaceMemberRole.USER));
-        TeamMembership rejected = teams.apply(rejectedUser, solo.getId());
+        TeamMembership rejected = teams.apply(rejectedUser, solo.id());
         teams.decideApplication(f.manager(), rejected.getId(), TeamMembershipStatus.REJECTED);
-        assertThatThrownBy(() -> tasks.createTask(f.manager(), solo.getId(), request))
+        assertThatThrownBy(() -> tasks.createTask(f.manager(), solo.id(), request))
                 .isInstanceOf(ApiException.class).extracting("code").isEqualTo("INSUFFICIENT_TEAM_MEMBERS");
-        assertThat(teams.getTeamDetail(f.manager(), solo.getId()).approvedMemberCount()).isEqualTo(1);
-        assertThat(teams.getTeamDetail(f.pending(), solo.getId()).canCreateTask()).isFalse();
+        assertThat(teams.getTeamDetail(f.manager(), solo.id()).approvedMemberCount()).isEqualTo(1);
+        assertThat(teams.getTeamDetail(f.pending(), solo.id()).canCreateTask()).isFalse();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tasks", Long.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM task_assignments", Long.class)).isZero();
 
         teams.decideApplication(f.manager(), pending.getId(), TeamMembershipStatus.APPROVED);
-        assertThat(teams.getTeamDetail(f.manager(), solo.getId()).canCreateTask()).isTrue();
-        assertThat(teams.getTeamDetail(f.pending(), solo.getId()).canCreateTask()).isTrue();
-        assertThat(teams.getTeamDetail(rejectedUser, solo.getId()).canCreateTask()).isFalse();
-        assertThat(tasks.createTask(f.manager(), solo.getId(), request).id()).isNotNull();
+        assertThat(teams.getTeamDetail(f.manager(), solo.id()).canCreateTask()).isTrue();
+        assertThat(teams.getTeamDetail(f.pending(), solo.id()).canCreateTask()).isTrue();
+        assertThat(teams.getTeamDetail(rejectedUser, solo.id()).canCreateTask()).isFalse();
+        assertThat(tasks.createTask(f.manager(), solo.id(), request).id()).isNotNull();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tasks", Long.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM task_assignments", Long.class)).isEqualTo(1);
     }
@@ -613,7 +613,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         try {
             new TransactionTemplate(transactions).executeWithoutResult(tx -> {
                 spaceRepository.findByIdForUpdate(f.space().getId()).orElseThrow();
-                teamRepository.findByIdForUpdate(f.team().getId()).orElseThrow();
+                teamRepository.findByIdForUpdate(f.team().id()).orElseThrow();
                 var writes = pool.submit(() -> {
                     TaskResponse task = create(f, f.member());
                     tasks.updateTask(f.deputy(), task.id(), update(0, "수정", f.member()));
@@ -671,7 +671,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
                         WHERE datname = current_database() AND wait_event_type = 'Lock'
                           AND query LIKE '%tasks%'
                         """, Long.class) > 0);
-                teams.assignDeputy(f.leader(), f.team().getId(), f.reviewer());
+                teams.assignDeputy(f.leader(), f.team().id(), f.reviewer());
                 return waiting;
             });
             assertThat(edit.get(5, TimeUnit.SECONDS)).isEqualTo("FORBIDDEN");
@@ -689,7 +689,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         var pool = Executors.newSingleThreadExecutor();
         try {
             new TransactionTemplate(transactions).executeWithoutResult(tx -> {
-                teams.assignDeputy(f.leader(), f.team().getId(), f.reviewer());
+                teams.assignDeputy(f.leader(), f.team().id(), f.reviewer());
                 var edit = pool.submit(() -> tasks.updateTask(f.deputy(), task.id(), update(0, "검증 시점 부리더", f.member())));
                 try {
                     assertThat(edit.get(5, TimeUnit.SECONDS).version()).isEqualTo(1L);
@@ -716,12 +716,12 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         }
         spaceMembers.save(new SpaceMembership(space.getId(), outsider, SpaceMemberRole.USER));
         teams.createTeam(outsider, space.getId(), "다른 팀");
-        Team team = teams.createTeam(leader, space.getId(), "팀");
+        TeamDetailResponse team = teams.createTeam(leader, space.getId(), "팀");
         for (UUID id : List.of(deputy, member, reviewer)) {
-            teamMembers.save(new TeamMembership(team.getId(), space.getId(), id, TeamMembershipStatus.APPROVED));
+            teamMembers.save(new TeamMembership(team.id(), space.getId(), id, TeamMembershipStatus.APPROVED));
         }
-        teamMembers.save(new TeamMembership(team.getId(), space.getId(), pending, TeamMembershipStatus.PENDING));
-        teams.assignDeputy(leader, team.getId(), deputy);
+        teamMembers.save(new TeamMembership(team.id(), space.getId(), pending, TeamMembershipStatus.PENDING));
+        teams.assignDeputy(leader, team.id(), deputy);
         return new Fixture(space, team, manager, leader, deputy, member, reviewer, pending, outsider);
     }
 
@@ -732,7 +732,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     private TaskResponse create(Fixture f, UUID... assignees) {
         UUID selected = List.of(f.leader(), f.deputy(), f.member(), f.reviewer()).stream()
                 .filter(candidate -> !List.of(assignees).contains(candidate)).findFirst().orElse(f.leader());
-        return tasks.createTask(f.leader(), f.team().getId(), new CreateTaskRequest("작업", "설명", 3,
+        return tasks.createTask(f.leader(), f.team().id(), new CreateTaskRequest("작업", "설명", 3,
                 OffsetDateTime.parse("2026-01-01T00:00:00Z"), IntStream.range(0, assignees.length)
                 .mapToObj(i -> new TaskAssigneeRequest(assignees[i], i == assignees.length - 1
                         ? 100 - (assignees.length - 1) * (100 / assignees.length) : 100 / assignees.length)).toList(), selected));
@@ -792,7 +792,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         }
     }
 
-    private record Fixture(Space space, Team team, UUID manager, UUID leader, UUID deputy, UUID member,
+    private record Fixture(Space space, TeamDetailResponse team, UUID manager, UUID leader, UUID deputy, UUID member,
                            UUID reviewer, UUID pending, UUID outsider) {
     }
 }

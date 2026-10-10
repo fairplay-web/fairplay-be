@@ -83,7 +83,7 @@ public class TeamService {
         return teamRepository.findBySpaceIdOrderByCreatedAtDescIdDesc(spaceId);
     }
 
-    public Team createTeam(UUID userId, Long spaceId, String name) {
+    public TeamDetailResponse createTeam(UUID userId, Long spaceId, String name) {
         Space space = lockSpace(spaceId);
         access.requireSpaceMember(spaceId, userId);
         OffsetDateTime now = OffsetDateTime.now(clock);
@@ -92,7 +92,7 @@ public class TeamService {
         Team savedTeam = teamRepository.save(new Team(spaceId, name, userId, now));
         teamMembershipRepository.save(new TeamMembership(
                 savedTeam.getId(), spaceId, userId, TeamMembershipStatus.APPROVED, now));
-        return savedTeam;
+        return teamDetailResponse(savedTeam, userId);
     }
 
     public TeamMembership apply(UUID userId, Long teamId) {
@@ -140,7 +140,7 @@ public class TeamService {
         return application;
     }
 
-    public Team assignDeputy(UUID leaderId, Long teamId, UUID deputyId) {
+    public TeamDetailResponse assignDeputy(UUID leaderId, Long teamId, UUID deputyId) {
         Team team = teamRepository.findByIdForUpdate(teamId).orElseThrow(TeamException::teamNotFound);
         access.requireTeamLeader(team, leaderId);
         if (team.getLeaderId().equals(deputyId)
@@ -153,13 +153,18 @@ public class TeamService {
         teamRepository.flush();
         activityLogs.record(leaderId, "TEAM_DEPUTY_ASSIGNED", "TEAM", teamId,
                 before, Map.of("deputyId", deputyId), OffsetDateTime.now(clock));
-        return team;
+        return teamDetailResponse(team, leaderId);
     }
 
     @Transactional(readOnly = true)
     public TeamDetailResponse getTeamDetail(UUID userId, Long teamId) {
         Team team = getTeam(teamId);
         access.requireSpaceMember(team.getSpaceId(), userId);
+        return teamDetailResponse(team, userId);
+    }
+
+    private TeamDetailResponse teamDetailResponse(Team team, UUID userId) {
+        Long teamId = team.getId();
         Space space = getSpace(team.getSpaceId());
         TeamMembershipStatus membership = teamMembershipRepository.findByTeamIdAndUserId(teamId, userId)
                 .map(TeamMembership::getStatus).orElse(null);

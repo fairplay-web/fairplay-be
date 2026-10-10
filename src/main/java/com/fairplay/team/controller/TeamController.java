@@ -62,14 +62,12 @@ public class TeamController {
     }
 
     @PostMapping("/spaces/{spaceId}/teams")
-    public ResponseEntity<TeamResponse> createTeam(
+    public ResponseEntity<TeamDetailResponse> createTeam(
             Principal principal,
             @Positive @PathVariable Long spaceId,
             @Valid @RequestBody CreateTeamRequest request
     ) {
-        TeamResponse response = TeamResponse.from(
-                teamService.createTeam(CurrentUser.id(principal), spaceId, request.name())
-        );
+        TeamDetailResponse response = teamService.createTeam(CurrentUser.id(principal), spaceId, request.name());
 
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
@@ -117,14 +115,12 @@ public class TeamController {
     }
 
     @PatchMapping("/teams/{teamId}/deputy")
-    public ResponseEntity<TeamResponse> assignDeputy(
+    public ResponseEntity<TeamDetailResponse> assignDeputy(
             Principal principal,
             @Positive @PathVariable Long teamId,
             @Valid @RequestBody AssignDeputyRequest request
     ) {
-        TeamResponse response = TeamResponse.from(
-                teamService.assignDeputy(CurrentUser.id(principal), teamId, request.userId())
-        );
+        TeamDetailResponse response = teamService.assignDeputy(CurrentUser.id(principal), teamId, request.userId());
 
         return ResponseEntity.ok(response);
     }

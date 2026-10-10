@@ -11,6 +11,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.Map.Entry;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -82,10 +83,12 @@ class TaskHttpIntegrationTest extends PostgresIntegrationTest {
         assertThat(task.get("version").asLong()).isZero();
         assertThat(task.get("lastActivityAt")).isEqualTo(task.get("createdAt"));
         assertThat(task.get("dueAt").asText()).isEqualTo("2026-10-10T09:00:00Z");
+        assertThat(task.properties()).extracting(Entry::getKey).containsExactlyInAnyOrder(
+                "id", "teamId", "title", "description", "weight", "dueAt", "status", "version",
+                "createdAt", "updatedAt", "lastActivityAt", "completionReviewerId", "assignees", "completionBlockReason");
         assertThat(task.get("completionBlockReason").asText()).isEqualTo("INVALID_TASK_STATE");
         JsonNode active = member.request("PATCH", "/api/tasks/" + taskId,
                 "{\"expectedVersion\":0,\"status\":\"IN_PROGRESS\"}", 200);
-        assertThat(active.get("canRequestCompletion").asBoolean()).isTrue();
         assertThat(active.get("completionBlockReason").isNull()).isTrue();
         JsonNode assigneeEdit = member.request("PATCH", "/api/tasks/" + taskId, """
                 {"expectedVersion":1,"title":"담당자 수정","description":"범위 조정","weight":5,
@@ -115,10 +118,8 @@ class TaskHttpIntegrationTest extends PostgresIntegrationTest {
                 .get("code").asText()).isEqualTo("INVALID_REVIEWER");
         JsonNode fullActive = member.request("PATCH", "/api/tasks/" + full.get("id").asText(),
                 "{\"expectedVersion\":0,\"status\":\"IN_PROGRESS\"}", 200);
-        assertThat(fullActive.get("canRequestCompletion").asBoolean()).isFalse();
         assertThat(fullActive.get("completionBlockReason").asText()).isEqualTo("CONTRIBUTION_DESCRIPTION_REQUIRED");
         JsonNode ownReview = leader.request("GET", "/api/tasks/" + full.get("id").asText(), null, 200).get("task");
-        assertThat(ownReview.get("canRequestCompletion").asBoolean()).isFalse();
         assertThat(ownReview.get("completionBlockReason").asText()).isEqualTo("REVIEWER_IS_REQUESTER");
         leader.request("DELETE", "/api/tasks/" + full.get("id").asText() + "?expectedVersion=1", null, 204);
         member.request("DELETE", "/api/tasks/" + taskId + "?expectedVersion=3", null, 403);
