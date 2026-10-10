@@ -5,6 +5,7 @@ import com.fairplay.auth.oauth.GoogleOAuthClient;
 import com.fairplay.support.PostgresIntegrationTest;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.Map.Entry;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.URI;
@@ -55,6 +56,11 @@ class SpaceTeamHttpIntegrationTest extends PostgresIntegrationTest {
         JsonNode space = leader.request("POST", "/api/spaces", """
                 {"name":"HTTP 공간","startAt":"2026-11-01T00:00:00Z","endAt":"2026-12-01T00:00:00Z"}
                 """, 201);
+        assertThat(space.properties()).extracting(Entry::getKey).containsExactlyInAnyOrder(
+                "id", "name", "description", "startAt", "endAt", "teamBuildingOpensAt",
+                "teamBuildingClosesAt", "teamBuildingStatus", "membershipLockedAt", "version",
+                "createdAt", "updatedAt", "myRole");
+        assertThat(space.get("myRole").asText()).isEqualTo("MANAGER");
         String spaceId = space.get("id").asText();
         assertThat(space.get("status")).isNull();
         assertThat(space.get("teamBuildingOpensAt").isNull()).isTrue();
@@ -80,14 +86,25 @@ class SpaceTeamHttpIntegrationTest extends PostgresIntegrationTest {
                  "teamBuildingClosesAt":"2026-10-04T00:00:00Z","expectedVersion":0}
                 """, 200);
         assertThat(configured.get("teamBuildingStatus").asText()).isEqualTo("OPEN");
+        assertThat(configured.properties()).extracting(Entry::getKey)
+                .containsExactlyInAnyOrderElementsOf(space.properties().stream().map(Entry::getKey).toList());
+        assertThat(configured.get("myRole").asText()).isEqualTo("MANAGER");
         assertThat(configured.get("version").asLong()).isEqualTo(1);
         JsonNode team = leader.request("POST", "/api/spaces/" + spaceId + "/teams", "{\"name\":\"HTTP 팀\"}", 201);
         String teamId = team.get("id").asText();
         JsonNode application = applicant.request("POST", "/api/teams/" + teamId + "/applications", "{}", 201);
-        assertThat(leader.request("GET", "/api/teams/" + teamId + "/applications", null, 200)
-                .get(0).get("canApprove").asBoolean()).isTrue();
+        assertThat(application.properties()).extracting(Entry::getKey).containsExactlyInAnyOrder(
+                "id", "teamId", "userId", "status", "requestedAt", "decidedAt", "name", "canApprove");
+        assertThat(application.get("canApprove").asBoolean()).isFalse();
+        JsonNode listedApplication = leader.request("GET", "/api/teams/" + teamId + "/applications", null, 200).get(0);
+        assertThat(listedApplication.properties()).extracting(Entry::getKey)
+                .containsExactlyInAnyOrderElementsOf(application.properties().stream().map(Entry::getKey).toList());
+        assertThat(listedApplication.get("canApprove").asBoolean()).isTrue();
         applicant.request("GET", "/api/teams/" + teamId + "/members", null, 403);
-        leader.request("PATCH", "/api/team-applications/" + application.get("id").asText(), "{\"status\":\"APPROVED\"}", 200);
+        JsonNode decided = leader.request("PATCH", "/api/team-applications/" + application.get("id").asText(), "{\"status\":\"APPROVED\"}", 200);
+        assertThat(decided.properties()).extracting(Entry::getKey)
+                .containsExactlyInAnyOrderElementsOf(application.properties().stream().map(Entry::getKey).toList());
+        assertThat(decided.get("canApprove").asBoolean()).isFalse();
         leader.request("PATCH", "/api/teams/" + teamId + "/deputy",
                 "{\"userId\":\"" + applicantUser.get("id").asText() + "\"}", 200);
         assertThat(applicant.request("GET", "/api/teams/" + teamId + "/members", null, 200).size()).isEqualTo(2);
@@ -100,8 +117,8 @@ class SpaceTeamHttpIntegrationTest extends PostgresIntegrationTest {
                  "teamBuildingClosesAt":"2026-10-05T00:00:00Z","expectedVersion":1}
                 """, 200);
         assertThat(updated.get("version").asLong()).isEqualTo(2);
-        JsonNode rotated = leader.request("POST", "/api/spaces/" + spaceId + "/join-code/rotate",
-                "{\"expirationMinutes\":30}", 200);
+        JsonNode rotated = leader.request("POST", "/api/spaces/" + spaceId + "/join-code",
+                "{\"expirationMinutes\":30}", 201);
         assertThat(rotated.get("code")).isNotEqualTo(code.get("code"));
         leader.request("POST", "/api/spaces/" + spaceId + "/join-code/revoke", "{}", 204);
         leader.request("GET", "/api/spaces/" + spaceId + "/join-code", null, 404);

@@ -18,6 +18,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.DisplayName;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -29,6 +30,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -96,21 +98,22 @@ class ApiContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    void nonManagerCannotIssueOrRotateCodesAndDuplicateIssueReturnsConflict() throws Exception {
+    @DisplayName("관리자만 매번 새 코드를 발급하고 이전 코드는 참여에 사용할 수 없다")
+    void onlyManagerIssuesFreshCodesAndPreviousCodeCannotJoin() throws Exception {
         UUID manager = user("manager");
         UUID member = user("member");
         Space space = space(manager);
         memberships.save(new SpaceMembership(space.getId(), member, SpaceMemberRole.USER));
-        for (String suffix : List.of("", "/rotate")) {
-            mvc.perform(post("/api/spaces/" + space.getId() + "/join-code" + suffix)
-                            .with(as(member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                            .content("{\"expirationMinutes\":60}"))
-                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
-        }
-        spaces.createJoinCode(manager, space.getId(), 60L);
+        mvc.perform(post("/api/spaces/" + space.getId() + "/join-code")
+                        .with(as(member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expirationMinutes\":60}"))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        String previousCode = spaces.createJoinCode(manager, space.getId(), 60L).getCode();
         mvc.perform(post("/api/spaces/" + space.getId() + "/join-code").with(as(manager)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expirationMinutes\":60}"))
-                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("JOIN_CODE_ALREADY_EXISTS"));
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.code").value(not(previousCode)));
+        join(user("new-member"), previousCode, 400, "INVALID_JOIN_CODE");
         mvc.perform(post("/api/spaces/999999/join-code").with(as(manager)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expirationMinutes\":60}"))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("SPACE_NOT_FOUND"));

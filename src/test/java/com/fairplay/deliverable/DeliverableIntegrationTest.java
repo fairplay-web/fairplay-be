@@ -229,7 +229,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
             code(() -> service.delete(f.member, d.id(), 0L), "TASK_LOCKED");
         }
         code(() -> service.create(f.outsider, f.another, new CreateDeliverableRequest(task.id(), "자료", null,
-                DeliverableCategory.OTHER, DeliverableType.TEXT, "내용")), "TASK_TEAM_MISMATCH");
+                DeliverableCategory.OTHER, "내용")), "TASK_TEAM_MISMATCH");
         code(() -> service.list(f.outsider, f.another, task.id(), 0, 20), "TASK_TEAM_MISMATCH");
     }
 
@@ -471,7 +471,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
                 java.util.stream.IntStream.range(0, users.length).mapToObj(i -> new TaskAssigneeRequest(users[i], 100/users.length)).toList(), f.leader));
     }
     private DeliverableResponse create(UUID user, Long taskId, String title, String content) { return service.create(user, f.team,
-            new CreateDeliverableRequest(taskId, title, "설명", DeliverableCategory.DEVELOPMENT, DeliverableType.TEXT, content)); }
+            new CreateDeliverableRequest(taskId, title, "설명", DeliverableCategory.DEVELOPMENT, content)); }
     private DeliverableResponse upload(UUID user, Long taskId, MockMultipartFile file) { return service.upload(user, f.team,
             new UploadDeliverableRequest(taskId, "파일", "설명", DeliverableCategory.DEVELOPMENT), file); }
     private MockMultipartFile text(String filename, String content) { return new MockMultipartFile("file", filename, "application/octet-stream", content.getBytes(java.nio.charset.StandardCharsets.UTF_8)); }

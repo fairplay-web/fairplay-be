@@ -770,7 +770,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
     }
     private void text(Long taskId) {
         deliverables.create(assignee, teamId, new CreateDeliverableRequest(taskId, "결과", null,
-                DeliverableCategory.OTHER, DeliverableType.TEXT, "결과 내용"));
+                DeliverableCategory.OTHER, "결과 내용"));
     }
     private Long taskWithText() { Long taskId = activeTask(); text(taskId); return taskId; }
     private Long request(Long taskId) { return approvals.requestCompletion(assignee, taskId, tasks.getTask(assignee, taskId).task().version()).id(); }

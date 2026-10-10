@@ -58,8 +58,8 @@ class SpaceAuthenticationIntegrationTest extends PostgresIntegrationTest {
 
         mvc.perform(get("/api/spaces").with(authenticated(memberId)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].spaceId").value(spaceId))
-                .andExpect(jsonPath("$[0].role").value("USER"));
+                .andExpect(jsonPath("$[0].id").value(spaceId))
+                .andExpect(jsonPath("$[0].myRole").value("USER"));
 
         assertThat(jdbc.queryForObject("SELECT manager_id FROM spaces WHERE id = ?", UUID.class, spaceId))
                 .isEqualTo(managerId);
