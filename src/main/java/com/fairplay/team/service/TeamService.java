@@ -189,7 +189,9 @@ public class TeamService {
                 .findByTeamIdAndStatusOrderByRequestedAtDescIdDesc(teamId, TeamMembershipStatus.APPROVED);
         Map<UUID, String> names = namesOf(memberships);
         return memberships.stream().map(m -> new TeamMemberResponse(m.getUserId(), names.get(m.getUserId()),
-                team.getLeaderId().equals(m.getUserId()), m.getUserId().equals(team.getDeputyId()))).toList();
+                team.getLeaderId().equals(m.getUserId()) ? TeamMemberResponse.Role.LEADER
+                        : m.getUserId().equals(team.getDeputyId()) ? TeamMemberResponse.Role.DEPUTY
+                        : TeamMemberResponse.Role.MEMBER)).toList();
     }
 
     @Transactional(readOnly = true)
@@ -365,10 +367,8 @@ public class TeamService {
                 : agreedCount == consents.size() ? TeamDeletionRequestStatus.READY : TeamDeletionRequestStatus.PENDING;
         boolean canDelete = status == TeamDeletionRequestStatus.READY && team.getLeaderId().equals(callerId)
                 && getSpace(team.getSpaceId()).getMembershipLockedAt() == null;
-        TeamDeletionConsent callerConsent = consentByUser.get(callerId);
         return new TeamDeletionRequestResponse(request.getId(), request.getTeamId(), status, request.getVersion(),
-                request.getRequestedBy(), request.getRequestedAt(), consents.size(), agreedCount,
-                callerConsent != null && callerConsent.isAgreed(), canDelete, request.getTaskCount(),
+                request.getRequestedBy(), request.getRequestedAt(), canDelete, request.getTaskCount(),
                 request.getDeliverableCount(), members, current);
     }
 

@@ -278,7 +278,13 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
         mvc.perform(get("/api/tasks/{id}/ai-evaluation", taskId).with(as(assignee)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.score").value(0))
                 .andExpect(jsonPath("$.criteria[0].evidence[0].quote").value("결과 내용"))
-                .andExpect(jsonPath("$.criteria[0].evidence[0].sourceType").value("TEXT"));
+                .andExpect(jsonPath("$.criteria[0].evidence[0].sourceType").value("TEXT"))
+                .andExpect(jsonPath("$.criteria[0].points").value(0))
+                .andExpect(jsonPath("$.criteria[0].maxPoints").value(40));
+        var response = mapper.readTree(mvc.perform(get("/api/tasks/{id}/ai-evaluation", taskId).with(as(assignee)))
+                .andReturn().getResponse().getContentAsString());
+        assertThat(response.path("criteria").get(0).properties()).extracting(entry -> entry.getKey())
+                .containsExactlyInAnyOrder("code", "maxPoints", "points", "reason", "evidence");
         assertThat(worker.processOne(client)).isFalse();
         verify(client, times(1)).evaluate(any(), anyString());
     }

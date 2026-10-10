@@ -64,7 +64,7 @@ public class EvaluationResultValidator {
                 BigDecimal points = criterion.level() == null ? null : BigDecimal.valueOf(criterion.code().maxPoints())
                         .multiply(BigDecimal.valueOf(criterion.level())).divide(BigDecimal.valueOf(4));
                 if (points != null) score = score.add(points);
-                criteria.add(new Criterion(criterion.code(), criterion.level(), criterion.code().maxPoints(), points,
+                criteria.add(new Criterion(criterion.code(), criterion.code().maxPoints(), points,
                         criterion.reason(), criterion.evidence()));
             }
             criteria.sort(java.util.Comparator.comparing(Criterion::code));

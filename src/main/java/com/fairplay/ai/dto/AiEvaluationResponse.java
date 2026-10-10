@@ -19,7 +19,7 @@ public record AiEvaluationResponse(Long id, Long taskId, Long approvalId, Status
         CriterionCode(int maxPoints) { this.maxPoints = maxPoints; }
         public int maxPoints() { return maxPoints; }
     }
-    public record Criterion(CriterionCode code, Integer level, Integer maxPoints, BigDecimal points,
+    public record Criterion(CriterionCode code, Integer maxPoints, BigDecimal points,
                             String reason, List<Evidence> evidence) {}
     public enum SourceType { TEXT, FILE }
     public enum EvidenceKind { TEXT_QUOTE, PAGE_OBSERVATION }

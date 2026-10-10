@@ -26,6 +26,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.everyItem;
+import static org.hamcrest.Matchers.is;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -58,15 +60,18 @@ class TeamDeletionIntegrationTest extends PostgresIntegrationTest {
                         .with(authenticated(leader)).with(csrf()))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("PENDING"))
-                .andExpect(jsonPath("$.requiredCount").value(2))
-                .andExpect(jsonPath("$.agreedCount").value(0))
+                .andExpect(jsonPath("$.members.length()").value(2))
+                .andExpect(jsonPath("$.members[*].decision").value(everyItem(is("UNANSWERED"))))
                 .andReturn().getResponse().getContentAsString());
+        assertThat(created.properties()).extracting(entry -> entry.getKey()).containsExactlyInAnyOrder(
+                "id", "teamId", "status", "version", "requestedBy", "requestedAt", "canDelete",
+                "taskCount", "deliverableCount", "members", "workFrozen");
         long requestId = created.get("id").asLong();
 
         mvc.perform(get("/api/teams/{teamId}/deletion-request", teamId).with(authenticated(member)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(requestId))
-                .andExpect(jsonPath("$.myConsented").value(false));
+                .andExpect(jsonPath("$.members[*].decision").value(everyItem(is("UNANSWERED"))));
 
         mvc.perform(put("/api/team-deletion-requests/{requestId}/consent", requestId)
                         .with(authenticated(member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
