@@ -4,7 +4,6 @@ import com.fairplay.activity.service.ActivityLogService;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.space.dto.response.MySpaceSummaryResponse;
-import com.fairplay.space.dto.response.SpaceDetailResponse;
 import com.fairplay.space.dto.response.SpaceResponse;
 import com.fairplay.space.entity.Space;
 import com.fairplay.space.entity.SpaceJoinCode;
@@ -47,16 +46,12 @@ public class SpaceService {
         return space;
     }
 
-    public SpaceResponse toResponse(Space space) {
-        return SpaceResponse.from(space, OffsetDateTime.now(clock));
-    }
-
     @Transactional(readOnly = true)
-    public SpaceDetailResponse getSpace(UUID userId, Long spaceId) {
+    public SpaceResponse getSpace(UUID userId, Long spaceId) {
         Space space = getExistingSpace(spaceId);
         SpaceMembership membership = spaceMembershipRepository.findBySpaceIdAndUserId(spaceId, userId)
                 .orElseThrow(ApiException::forbidden);
-        return SpaceDetailResponse.from(space, membership.getRole(), OffsetDateTime.now(clock));
+        return SpaceResponse.from(space, membership.getRole(), OffsetDateTime.now(clock));
     }
 
     @Transactional(readOnly = true)
@@ -85,17 +80,10 @@ public class SpaceService {
         space = getExistingSpace(spaceId);
         activityLogs.record(userId, "TEAM_BUILDING_PERIOD_UPDATED", "SPACE", spaceId,
                 before, periodSnapshot(space), now);
-        return SpaceResponse.from(space, now);
+        return SpaceResponse.from(space, SpaceMemberRole.MANAGER, now);
     }
 
     public SpaceJoinCode createJoinCode(UUID managerId, Long spaceId, Long expirationMinutes) {
-        lockSpace(spaceId);
-        access.requireSpaceManager(spaceId, managerId);
-        if (spaceJoinCodeRepository.existsBySpaceId(spaceId)) throw SpaceException.joinCodeAlreadyExists();
-        return saveJoinCode(spaceId, expirationMinutes, null);
-    }
-
-    public SpaceJoinCode rotateJoinCode(UUID managerId, Long spaceId, Long expirationMinutes) {
         lockSpace(spaceId);
         access.requireSpaceManager(spaceId, managerId);
         String previous = spaceJoinCodeRepository.findBySpaceId(spaceId).map(SpaceJoinCode::getCode).orElse(null);

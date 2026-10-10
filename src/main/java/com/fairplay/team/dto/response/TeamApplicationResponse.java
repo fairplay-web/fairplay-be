@@ -6,21 +6,11 @@ import java.time.OffsetDateTime;
 import java.util.UUID;
 
 public record TeamApplicationResponse(
-        Long id,
-        Long teamId,
-        UUID userId,
-        TeamMembershipStatus status,
-        OffsetDateTime requestedAt,
-        OffsetDateTime decidedAt
+        Long id, Long teamId, UUID userId, TeamMembershipStatus status, OffsetDateTime requestedAt,
+        OffsetDateTime decidedAt, String name, boolean canApprove
 ) {
-    public static TeamApplicationResponse from(TeamMembership membership) {
-        return new TeamApplicationResponse(
-                membership.getId(),
-                membership.getTeamId(),
-                membership.getUserId(),
-                membership.getStatus(),
-                membership.getRequestedAt(),
-                membership.getDecidedAt()
-        );
+    public static TeamApplicationResponse from(TeamMembership membership, String name, boolean canApprove) {
+        return new TeamApplicationResponse(membership.getId(), membership.getTeamId(), membership.getUserId(), membership.getStatus(),
+                membership.getRequestedAt(), membership.getDecidedAt(), name, canApprove);
     }
 }

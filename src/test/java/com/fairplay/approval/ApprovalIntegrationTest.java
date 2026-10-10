@@ -258,7 +258,7 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
     void retainsHistoryAcrossRejectionAndResubmission() throws Exception {
         TaskResponse task = activeTask(fixture.member);
         var deliverable = deliverables.create(fixture.member, fixture.team, new CreateDeliverableRequest(task.id(), "결과", null,
-                DeliverableCategory.DEVELOPMENT, DeliverableType.TEXT, "현재 결과"));
+                DeliverableCategory.DEVELOPMENT, "현재 결과"));
         Long first = approvals.requestCompletion(fixture.member, task.id(), current(task.id()).version()).id();
         approvals.reject(fixture.reviewer, first, "  완료 조건과 오류 처리를 보완해주세요  ");
         deliverables.update(fixture.member, deliverable.id(), mapper.readValue("{\"expectedVersion\":0,\"text\":\"보완 결과\"}", UpdateDeliverableRequest.class), null);
@@ -328,7 +328,7 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
     void locksCurrentReviewMaterials() throws Exception {
         TaskResponse task = activeTask(fixture.member);
         var deliverable = deliverables.create(fixture.member, fixture.team, new CreateDeliverableRequest(task.id(), "결과", null,
-                DeliverableCategory.DEVELOPMENT, DeliverableType.TEXT, "현재 결과"));
+                DeliverableCategory.DEVELOPMENT, "현재 결과"));
         Long approvalId = approvals.requestCompletion(fixture.member, task.id(), current(task.id()).version()).id();
         for (boolean approved : List.of(false, true)) {
             if (approved) approvals.approve(fixture.reviewer, approvalId);
@@ -337,7 +337,7 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
                     "변경", null, null, null, null, null, null)), "TASK_LOCKED");
             assertCode(() -> tasks.updateTask(fixture.member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, null, null, null, null, fixture.leader)), "TASK_LOCKED");
             assertCode(() -> deliverables.create(fixture.member, fixture.team, new CreateDeliverableRequest(task.id(), "추가", null,
-                    DeliverableCategory.DEVELOPMENT, DeliverableType.TEXT, "추가 자료")), "TASK_LOCKED");
+                    DeliverableCategory.DEVELOPMENT, "추가 자료")), "TASK_LOCKED");
             assertCode(() -> deliverables.update(fixture.member, deliverable.id(), mapper.readValue("{\"expectedVersion\":0,\"title\":\"수정\"}", UpdateDeliverableRequest.class), null), "TASK_LOCKED");
             assertCode(() -> deliverables.delete(fixture.member, deliverable.id(), 0L), "TASK_LOCKED");
         }
@@ -426,7 +426,7 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
     void serializesDeliverableAndCompletion() throws Exception {
         TaskResponse task = activeTask(fixture.member);
         var deliverable = deliverables.create(fixture.member, fixture.team, new CreateDeliverableRequest(task.id(), "결과", null,
-                DeliverableCategory.DEVELOPMENT, DeliverableType.TEXT, "원본"));
+                DeliverableCategory.DEVELOPMENT, "원본"));
         Long version = current(task.id()).version();
         var update = mapper.readValue("{\"expectedVersion\":0,\"text\":\"검토 전 변경\"}", UpdateDeliverableRequest.class);
         List<String> results = race(() -> approvals.requestCompletion(fixture.member, task.id(), version),

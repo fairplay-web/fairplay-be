@@ -142,9 +142,9 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("SPACE_NOT_FOUND"));
         mvc.perform(get("/api/spaces").with(as(member)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
-                .andExpect(jsonPath("$[0].spaceId").value(newer.getId()))
-                .andExpect(jsonPath("$[1].spaceId").value(older.getId()))
-                .andExpect(jsonPath("$[0].name").value("공간")).andExpect(jsonPath("$[0].role").value("USER"));
+                .andExpect(jsonPath("$[0].id").value(newer.getId()))
+                .andExpect(jsonPath("$[1].id").value(older.getId()))
+                .andExpect(jsonPath("$[0].name").value("공간")).andExpect(jsonPath("$[0].myRole").value("USER"));
         mvc.perform(get("/api/spaces").with(as(outsider)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
     }
@@ -237,14 +237,14 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("동시 참여 코드 발급과 중복 가입은 하나씩만 성공하며 응답 형식이 같다")
+    @DisplayName("동시 발급은 현재 코드 하나만 유지하고 중복 가입은 한 번만 성공한다")
     void concurrentCodeIssueAndJoin() throws Exception {
         UUID manager = user("manager");
         UUID member = user("member");
         Space space = openSpace(manager);
         assertThat(race(() -> spaces.createJoinCode(manager, space.getId(), 60L),
                 () -> spaces.createJoinCode(manager, space.getId(), 60L)))
-                .containsExactlyInAnyOrder("OK", "JOIN_CODE_ALREADY_EXISTS");
+                .containsExactly("OK", "OK");
         String code = spaces.getActiveJoinCode(manager, space.getId()).getCode();
         assertThat(race(() -> spaces.joinSpace(member, code), () -> spaces.joinSpace(member, code)))
                 .containsExactlyInAnyOrder("OK", "ALREADY_SPACE_MEMBER");
@@ -275,7 +275,7 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         UUID manager = user("manager");
         Space space = openSpace(manager);
         for (boolean rotate : List.of(true, false)) {
-            String code = spaces.rotateJoinCode(manager, space.getId(), 60L).getCode();
+            String code = spaces.createJoinCode(manager, space.getId(), 60L).getCode();
             UUID applicant = user("applicant-" + rotate);
             var executor = Executors.newSingleThreadExecutor();
             CountDownLatch entered = new CountDownLatch(1);
@@ -287,7 +287,7 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
                         return outcome(() -> spaces.joinSpace(applicant, code));
                     });
                     await(entered);
-                    if (rotate) spaces.rotateJoinCode(manager, space.getId(), 60L);
+                    if (rotate) spaces.createJoinCode(manager, space.getId(), 60L);
                     else spaces.revokeJoinCode(manager, space.getId());
                     return waiting;
                 });

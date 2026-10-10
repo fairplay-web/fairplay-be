@@ -11,7 +11,6 @@ import org.springframework.data.repository.query.Param;
 public interface SpaceJoinCodeRepository extends JpaRepository<SpaceJoinCode, Long> {
     Optional<SpaceJoinCode> findByCode(String code);
     Optional<SpaceJoinCode> findBySpaceId(Long spaceId);
-    boolean existsBySpaceId(Long spaceId);
 
     @Query("select c.spaceId from SpaceJoinCode c where c.code = :code")
     Optional<Long> findSpaceIdByCode(@Param("code") String code);

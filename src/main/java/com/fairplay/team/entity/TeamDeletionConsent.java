@@ -2,6 +2,8 @@ package com.fairplay.team.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.IdClass;
 import jakarta.persistence.Table;
@@ -18,31 +20,29 @@ import lombok.Getter;
 public class TeamDeletionConsent {
     @Id @Column(name = "request_id") private Long requestId;
     @Id @Column(name = "user_id") private UUID userId;
-    @Column(nullable = false) private boolean agreed;
-    @Column(nullable = false) private boolean responded;
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 16) private TeamDeletionConsentDecision decision;
     private OffsetDateTime consentedAt;
 
     protected TeamDeletionConsent() { }
 
-    public TeamDeletionConsent(Long requestId, UUID userId, boolean agreed, OffsetDateTime now) {
+    public TeamDeletionConsent(Long requestId, UUID userId) {
         this.requestId = requestId;
         this.userId = userId;
-        this.agreed = agreed;
-        this.responded = agreed;
-        this.consentedAt = agreed ? now : null;
+        this.decision = TeamDeletionConsentDecision.UNANSWERED;
     }
 
-    public boolean setAgreed(boolean agreed, OffsetDateTime now) {
-        if (responded && this.agreed == agreed) return false;
-        this.responded = true;
-        this.agreed = agreed;
-        this.consentedAt = agreed ? now : null;
+    public boolean isAgreed() {
+        return decision == TeamDeletionConsentDecision.AGREED;
+    }
+
+    public boolean setAgreed(boolean agree, OffsetDateTime now) {
+        TeamDeletionConsentDecision nextDecision = agree
+                ? TeamDeletionConsentDecision.AGREED : TeamDeletionConsentDecision.REJECTED;
+        if (decision == nextDecision) return false;
+        decision = nextDecision;
+        consentedAt = agree ? now : null;
         return true;
-    }
-
-    public TeamDeletionConsentDecision getDecision() {
-        return !responded ? TeamDeletionConsentDecision.UNANSWERED
-                : agreed ? TeamDeletionConsentDecision.AGREED : TeamDeletionConsentDecision.REJECTED;
     }
 
     public static class Key implements Serializable {

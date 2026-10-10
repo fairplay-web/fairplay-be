@@ -1,6 +1,7 @@
 package com.fairplay.space.dto.response;
 
 import com.fairplay.space.entity.Space;
+import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.TeamBuildingStatus;
 import java.time.OffsetDateTime;
 
@@ -16,9 +17,10 @@ public record SpaceResponse(
         OffsetDateTime membershipLockedAt,
         Long version,
         OffsetDateTime createdAt,
-        OffsetDateTime updatedAt
+        OffsetDateTime updatedAt,
+        SpaceMemberRole myRole
 ) {
-    public static SpaceResponse from(Space space, OffsetDateTime now) {
+    public static SpaceResponse from(Space space, SpaceMemberRole role, OffsetDateTime now) {
         return new SpaceResponse(
                 space.getId(),
                 space.getName(),
@@ -31,7 +33,8 @@ public record SpaceResponse(
                 space.getMembershipLockedAt(),
                 space.getVersion(),
                 space.getCreatedAt(),
-                space.getUpdatedAt()
+                space.getUpdatedAt(),
+                role
         );
     }
 }

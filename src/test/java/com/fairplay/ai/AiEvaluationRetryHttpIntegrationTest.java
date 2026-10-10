@@ -79,7 +79,7 @@ class AiEvaluationRetryHttpIntegrationTest extends PostgresIntegrationTest {
                 """.formatted(memberId, leaderId), 201).path("id").asText();
         member.request("PATCH", "/api/tasks/" + taskId, "{\"expectedVersion\":0,\"status\":\"IN_PROGRESS\"}", 200);
         member.request("POST", "/api/teams/" + teamId + "/deliverables", """
-                {"taskId":%s,"title":"설문 결과","category":"OTHER","type":"TEXT","text":"문항별 집계와 개선안"}
+                {"taskId":%s,"title":"설문 결과","category":"OTHER","text":"문항별 집계와 개선안"}
                 """.formatted(taskId), 201);
         String approvalId = member.request("POST", "/api/tasks/" + taskId + "/completion-requests",
                 "{\"expectedVersion\":2}", 201).path("id").asText();

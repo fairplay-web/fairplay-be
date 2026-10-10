@@ -7,7 +7,7 @@ import com.fairplay.space.entity.TeamBuildingStatus;
 import java.time.OffsetDateTime;
 
 public record MySpaceSummaryResponse(
-        Long spaceId,
+        Long id,
         String name,
         String description,
         OffsetDateTime startAt,
@@ -17,7 +17,7 @@ public record MySpaceSummaryResponse(
         TeamBuildingStatus teamBuildingStatus,
         OffsetDateTime membershipLockedAt,
         Long version,
-        SpaceMemberRole role,
+        SpaceMemberRole myRole,
         OffsetDateTime joinedAt
 ) {
     public static MySpaceSummaryResponse from(Space space, SpaceMembership membership, OffsetDateTime now) {
