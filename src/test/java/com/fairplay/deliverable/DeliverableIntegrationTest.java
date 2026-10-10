@@ -250,7 +250,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("평문 파일 업로드·인증 다운로드는 원본만 반환하고 저장 키를 노출하지 않는다")
     void uploadAndDownload() throws Exception {
         var uploadResponse = mvc.perform(multipart("/api/teams/"+f.team+"/deliverables/files").file(text("문서.md", "# 기획"))
-                .param("title", "기획").param("category", "PLANNING").with(as(f.member)).with(csrf().asHeader()))
+                .file(new MockMultipartFile("metadata", "", "application/json", mapper.writeValueAsBytes(new UploadDeliverableRequest(null, "기획", null, DeliverableCategory.PLANNING)))).with(as(f.member)).with(csrf().asHeader()))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.type").value("FILE"))
                 .andExpect(jsonPath("$.file.contentType").value("text/markdown")).andReturn();
         var uploadBody = mapper.readTree(uploadResponse.getResponse().getContentAsString());
@@ -430,7 +430,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         var d = create(f.member, null, "제목", "내용");
         mvc.perform(delete("/api/deliverables/"+d.id()).param("expectedVersion", "0").with(as(f.member)))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("INVALID_CSRF_TOKEN"));
-        mvc.perform(multipart("/api/teams/"+f.team+"/deliverables/files").param("title", "파일").param("category", "OTHER").with(as(f.member)).with(csrf().asHeader()))
+        mvc.perform(multipart("/api/teams/"+f.team+"/deliverables/files").file(new MockMultipartFile("metadata", "", "application/json", mapper.writeValueAsBytes(new UploadDeliverableRequest(null, "파일", null, DeliverableCategory.OTHER)))).with(as(f.member)).with(csrf().asHeader()))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
     }
 
