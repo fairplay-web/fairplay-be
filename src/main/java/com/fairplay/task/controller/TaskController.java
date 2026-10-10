@@ -1,12 +1,10 @@
 package com.fairplay.task.controller;
 
 import com.fairplay.auth.security.CurrentUser;
-import com.fairplay.task.dto.request.AssignCompletionReviewerRequest;
 import com.fairplay.task.dto.request.CreateTaskRequest;
 import com.fairplay.task.dto.request.UpdateTaskRequest;
 import com.fairplay.task.dto.request.UpdateTaskContributionRequest;
 import com.fairplay.task.dto.response.TaskContributionResponse;
-import com.fairplay.task.dto.response.CompletionReviewerResponse;
 import com.fairplay.task.dto.response.TaskDetailResponse;
 import com.fairplay.task.dto.response.TaskResponse;
 import com.fairplay.task.service.TaskService;
@@ -61,15 +59,6 @@ public class TaskController {
     public ResponseEntity<TaskResponse> updateTask(Principal principal, @Positive @PathVariable Long taskId,
                                                   @Valid @RequestBody UpdateTaskRequest request) {
         return ResponseEntity.ok(taskService.updateTask(CurrentUser.id(principal), taskId, request));
-    }
-
-    @PatchMapping("/tasks/{taskId}/completion-reviewer")
-    public ResponseEntity<CompletionReviewerResponse> assignCompletionReviewer(
-            Principal principal, @Positive @PathVariable Long taskId,
-            @Valid @RequestBody AssignCompletionReviewerRequest request
-    ) {
-        return ResponseEntity.ok(taskService.assignCompletionReviewer(
-                CurrentUser.id(principal), taskId, request.reviewerId(), request.expectedVersion()));
     }
 
     @DeleteMapping("/tasks/{taskId}")

@@ -4,6 +4,8 @@ import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.oauth.GoogleOAuthClient;
 import com.fairplay.deliverable.storage.FileCleanupService;
 import com.fairplay.support.PostgresIntegrationTest;
+import com.fairplay.deliverable.dto.UploadDeliverableRequest;
+import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.ByteArrayOutputStream;
@@ -65,8 +67,7 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
                 """.formatted(task), 201).get("id").asText();
         member.json("PATCH", "/api/deliverables/"+text, "{\"expectedVersion\":0,\"description\":null}", 200);
         JsonNode file = member.multipart("POST", "/api/teams/"+f.team+"/deliverables/files", List.of(
-                part("title", null, "text/plain", "보고서"), part("category", null, "text/plain", "DEVELOPMENT"),
-                part("taskId", null, "text/plain", task), part("file", "결과.md", "application/octet-stream", "# 결과")), 201);
+                metadata("보고서", "DEVELOPMENT", task), part("file", "결과.md", "application/octet-stream", "# 결과")), 201);
         String id = file.get("id").asText();
         assertThat(file.get("file").get("contentType").asText()).isEqualTo("text/markdown");
         member.multipart("PATCH", "/api/deliverables/"+id, List.of(
@@ -91,21 +92,18 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
     void transportErrorsAndLimits() throws Exception {
         var f = fixture(); String path = "/api/teams/"+f.team+"/deliverables/files";
         byte[] bytes = new byte[10485760]; java.util.Arrays.fill(bytes, (byte)'a');
-        JsonNode file = f.member.multipart("POST", path, List.of(part("title", null, "text/plain", "큰 파일"),
-                part("category", null, "text/plain", "OTHER"), new Part("file", "big.txt", "text/plain", bytes)), 201);
+        JsonNode file = f.member.multipart("POST", path, List.of(metadata("큰 파일", "OTHER", null), new Part("file", "big.txt", "text/plain", bytes)), 201);
         assertThat(file.get("file").get("sizeBytes").asLong()).isEqualTo(10485760);
-        assertThat(f.member.multipart("POST", path, List.of(part("title", null, "text/plain", "초과"),
-                part("category", null, "text/plain", "OTHER"), new Part("file", "big.txt", "text/plain", new byte[10485761])), 413)
+        assertThat(f.member.multipart("POST", path, List.of(metadata("초과", "OTHER", null), new Part("file", "big.txt", "text/plain", new byte[10485761])), 413)
                 .get("code").asText()).isEqualTo("FILE_TOO_LARGE");
         assertThat(f.member.multipart("POST", path, List.of(new Part("file", "big.txt", "text/plain", new byte[12582913])), 413)
                 .get("code").asText()).isEqualTo("FILE_TOO_LARGE");
-        assertThat(f.member.multipart("POST", path, List.of(part("title", null, "text/plain", "누락"), part("category", null, "text/plain", "OTHER")), 400)
+        assertThat(f.member.multipart("POST", path, List.of(metadata("누락", "OTHER", null)), 400)
                 .get("code").asText()).isEqualTo("INVALID_REQUEST");
         String id = file.get("id").asText();
         assertThat(f.member.multipart("PATCH", "/api/deliverables/"+id, List.of(part("metadata", null, "application/json", "{broken}"),
                 part("file", "new.txt", "text/plain", "새 파일")), 400).get("code").asText()).isEqualTo("INVALID_REQUEST");
-        assertThat(f.member.multipart("POST", path, List.of(part("title", null, "text/plain", "두 파일"),
-                part("category", null, "text/plain", "OTHER"),part("file", "a.txt", "text/plain", "a"),part("file", "b.txt", "text/plain", "b")), 400)
+        assertThat(f.member.multipart("POST", path, List.of(metadata("두 파일", "OTHER", null),part("file", "a.txt", "text/plain", "a"),part("file", "b.txt", "text/plain", "b")), 400)
                 .get("code").asText()).isEqualTo("INVALID_REQUEST");
         assertThat(f.member.multipart("PATCH", "/api/deliverables/"+id, List.of(part("metadata", null, "application/json", "{\"expectedVersion\":0}"),
                 part("file", "a.txt", "text/plain", "a"),part("title", null, "text/plain", "혼합")), 400).get("code").asText()).isEqualTo("INVALID_REQUEST");
@@ -119,7 +117,7 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
         var fixture = fixture();
         String uploadPath = "/api/teams/" + fixture.team + "/deliverables/files";
         JsonNode original = fixture.member.multipart("POST", uploadPath, List.of(
-                part("title", null, "text/plain", "보고서"), part("category", null, "text/plain", "OTHER"),
+                metadata("보고서", "OTHER", null),
                 part("file", "report.txt", "text/plain", "기존 원본")), 201);
         String deliverableId = original.get("id").asText();
         List<Part> unsupportedFiles = List.of(
@@ -129,7 +127,7 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
 
         for (Part unsupportedFile : unsupportedFiles) {
             assertThat(fixture.member.multipart("POST", uploadPath, List.of(
-                    part("title", null, "text/plain", "새 보고서"), part("category", null, "text/plain", "OTHER"),
+                    metadata("새 보고서", "OTHER", null),
                     unsupportedFile), 400).get("code").asText()).isEqualTo("INVALID_DELIVERABLE_FILE");
             assertThat(fixture.member.multipart("PATCH", "/api/deliverables/" + deliverableId, List.of(
                     part("metadata", null, "application/json", "{\"expectedVersion\":0,\"title\":\"교체 보고서\"}"),
@@ -154,7 +152,7 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
                 ? new byte[]{(byte)0xd0,(byte)0xcf,0x11,(byte)0xe0,(byte)0xa1,(byte)0xb1,0x1a,(byte)0xe1,1}
                 : new byte[]{'P','K',3,4,1};
         JsonNode uploaded = fixture.member.multipart("POST", uploadPath, List.of(
-                part("title", null, "text/plain", "워드 보고서"), part("category", null, "text/plain", "OTHER"),
+                metadata("워드 보고서", "OTHER", null),
                 new Part("file", "report." + extension, "application/octet-stream", originalBytes)), 201);
         String deliverableId = uploaded.get("id").asText();
         assertThat(uploaded.get("file").get("contentType").asText()).isEqualTo(contentType);
@@ -171,7 +169,7 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
 
         Part invalidFile = new Part("file", "invalid." + extension, contentType, new byte[]{1,2,3});
         assertThat(fixture.member.multipart("POST", uploadPath, List.of(
-                part("title", null, "text/plain", "새 보고서"), part("category", null, "text/plain", "OTHER"),
+                metadata("새 보고서", "OTHER", null),
                 invalidFile), 400).get("code").asText()).isEqualTo("INVALID_DELIVERABLE_FILE");
         assertThat(fixture.member.multipart("PATCH", "/api/deliverables/" + deliverableId, List.of(
                 part("metadata", null, "application/json", "{\"expectedVersion\":1,\"title\":\"잘못된 교체\"}"),
@@ -182,6 +180,13 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
         assertThat(remaining.get(0).get("title").asText()).isEqualTo("보완 보고서");
         assertThat(fixture.member.raw("GET", "/api/deliverables/" + deliverableId + "/file",
                 null, null, true, 200).body()).isEqualTo(replacementBytes);
+    }
+
+    private Part metadata(String title, String category, String taskId) throws Exception {
+        return part("metadata", null, "application/json", mapper.writeValueAsString(
+                new UploadDeliverableRequest(
+                        taskId == null ? null : Long.valueOf(taskId), title, null,
+                        DeliverableCategory.valueOf(category))));
     }
 
     @BeforeEach void clearStoredFiles() throws Exception {

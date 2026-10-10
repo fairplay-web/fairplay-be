@@ -89,7 +89,8 @@ class ApprovalHttpIntegrationTest extends PostgresIntegrationTest {
                 .isEqualTo("REVIEWER_IS_REQUESTER");
         var requested = member.request("POST", requestPath, "{\"expectedVersion\":4}", 201);
         String approvalId = requested.get("id").asText();
-        assertThat(requested.size()).isEqualTo(5);
+        assertThat(requested.properties()).extracting(entry -> entry.getKey()).containsExactlyInAnyOrder(
+                "id", "taskId", "status", "requesterId", "reviewerId", "reason", "requestedAt", "decidedAt");
         assertThat(member.request("GET", "/api/teams/" + teamId + "/approvals", null, 200)).isEmpty();
         assertThat(leader.request("GET", "/api/teams/" + teamId + "/approvals", null, 200).size()).isEqualTo(1);
         member.request("POST", "/api/approvals/" + approvalId + "/approve", null, 403);
@@ -136,7 +137,9 @@ class ApprovalHttpIntegrationTest extends PostgresIntegrationTest {
         }
 
         JsonNode upload(String teamId, String taskId) throws Exception {
-            String body = field("taskId", taskId) + field("title", "산출물") + field("category", "DEVELOPMENT")
+            String body = "--fairplay-boundary\r\nContent-Disposition: form-data; name=\"metadata\"\r\n"
+                    + "Content-Type: application/json\r\n\r\n{\"taskId\":" + taskId
+                    + ",\"title\":\"산출물\",\"category\":\"DEVELOPMENT\"}\r\n"
                     + filePart("최초 파일") + "--fairplay-boundary--\r\n";
             HttpResponse<String> response = send("POST", "/api/teams/" + teamId + "/deliverables/files", body,
                     "multipart/form-data; boundary=fairplay-boundary", true);
@@ -160,10 +163,6 @@ class ApprovalHttpIntegrationTest extends PostgresIntegrationTest {
             if (contentType != null) request.header("Content-Type", contentType);
             return client.send(request.method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body))
                     .build(), HttpResponse.BodyHandlers.ofString());
-        }
-
-        private String field(String name, String value) {
-            return "--fairplay-boundary\r\nContent-Disposition: form-data; name=\"" + name + "\"\r\n\r\n" + value + "\r\n";
         }
 
         private String filePart(String content) {

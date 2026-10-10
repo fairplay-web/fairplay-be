@@ -27,7 +27,6 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -62,9 +61,9 @@ public class DeliverableController {
 
     @PostMapping(value = "/teams/{teamId}/deliverables/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<DeliverableResponse> upload(Principal principal, @Positive @PathVariable Long teamId,
-            @Valid @ModelAttribute UploadDeliverableRequest request, @RequestPart MultipartFile file, HttpServletRequest servletRequest) {
-        validateMultipartParts(servletRequest, false);
-        return ResponseEntity.status(201).body(deliverableService.upload(CurrentUser.id(principal), teamId, request, file));
+            @Valid @RequestPart("metadata") UploadDeliverableRequest metadata, @RequestPart MultipartFile file, HttpServletRequest servletRequest) {
+        validateMultipartParts(servletRequest);
+        return ResponseEntity.status(201).body(deliverableService.upload(CurrentUser.id(principal), teamId, metadata, file));
     }
 
     @PatchMapping(value = "/deliverables/{deliverableId}", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -76,7 +75,7 @@ public class DeliverableController {
     @PatchMapping(value = "/deliverables/{deliverableId}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public DeliverableResponse replaceDeliverableFile(Principal principal, @Positive @PathVariable Long deliverableId,
             @Valid @RequestPart UpdateDeliverableRequest metadata, @RequestPart MultipartFile file, HttpServletRequest servletRequest) {
-        validateMultipartParts(servletRequest, true);
+        validateMultipartParts(servletRequest);
         return deliverableService.update(CurrentUser.id(principal), deliverableId, metadata, file);
     }
 
@@ -96,8 +95,8 @@ public class DeliverableController {
                 .body(new InputStreamResource(file.stream()));
     }
 
-    private void validateMultipartParts(HttpServletRequest request, boolean isFileReplacement) {
-        Set<String> allowedPartNames = isFileReplacement ? Set.of("metadata", "file") : Set.of("taskId", "title", "description", "category", "file");
+    private void validateMultipartParts(HttpServletRequest request) {
+        Set<String> allowedPartNames = Set.of("metadata", "file");
         try {
             var parts = request.getParts();
             var multipartRequest = WebUtils.getNativeRequest(request, MultipartHttpServletRequest.class);
@@ -105,7 +104,7 @@ public class DeliverableController {
             if (parts.stream().anyMatch(part -> !allowedPartNames.contains(part.getName()))
                     || multipartRequest.getFiles("file").size() != 1
                     || multipartRequest.getMultiFileMap().keySet().stream().anyMatch(partName -> !allowedPartNames.contains(partName))
-                    || (isFileReplacement && Math.max(parts.stream().filter(part -> part.getName().equals("metadata")).count(),
+                    || (Math.max(parts.stream().filter(part -> part.getName().equals("metadata")).count(),
                         multipartRequest.getFiles("metadata").size()) != 1)
                     || request.getParameterMap().keySet().stream().anyMatch(partName -> !allowedPartNames.contains(partName))) {
                 throw DeliverableException.invalidRequest();

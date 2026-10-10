@@ -39,7 +39,7 @@ public class TeamLifecycleGuard {
         Boolean frozen = jdbc.queryForObject("""
                 SELECT EXISTS (
                     SELECT 1 FROM team_deletion_requests r JOIN teams t ON t.id=r.team_id
-                    WHERE r.team_id=? AND NOT r.cancelled AND NOT r.invalidated
+                    WHERE r.team_id=? AND NOT r.cancelled
                         AND r.target_membership_version=t.membership_version
                 )
                 """, Boolean.class, teamId);

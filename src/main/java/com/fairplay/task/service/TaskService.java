@@ -13,7 +13,6 @@ import com.fairplay.task.dto.request.UpdateTaskRequest;
 import com.fairplay.task.dto.request.UpdateTaskContributionRequest;
 import com.fairplay.task.dto.response.TaskContributionResponse;
 import com.fairplay.task.dto.response.CompletionBlockReason;
-import com.fairplay.task.dto.response.CompletionReviewerResponse;
 import com.fairplay.task.dto.response.TaskAssigneeResponse;
 import com.fairplay.task.dto.response.TaskDetailResponse;
 import com.fairplay.task.dto.response.TaskResponse;
@@ -178,30 +177,6 @@ public class TaskService {
         Task updated = getExistingTask(taskId);
         recordChanges(userId, "TASK_UPDATED", taskId, before, snapshot(updated, current), now);
         return response(updated, current, userId, context);
-    }
-
-    public CompletionReviewerResponse assignCompletionReviewer(UUID userId, Long taskId, UUID reviewerId, Long expectedVersion) {
-        LockedTask locked = lockTask(taskId);
-        Task task = locked.task();
-        TeamContext context = locked.context();
-        access.requireApprovedTeamMember(task.getTeamId(), userId);
-        List<TaskAssignment> current = taskAssignments(taskId);
-        if (!assigneeIds(current).contains(userId)) requireTeamEditor(context.team(), userId);
-        requireVersion(task, expectedVersion);
-        requireMutable(task);
-        Set<UUID> assigned = assigneeIds(current);
-        lifecycleGuard.requireWorkUnlocked(task.getTeamId());
-        if (context.approved().size() < 2) throw TaskException.insufficientTeamMembers();
-        if (!eligible(reviewerId, context, assigned)) throw TaskException.invalidReviewer();
-        Map<String, Object> before = snapshot(task, current);
-        OffsetDateTime now = OffsetDateTime.now(clock);
-        OffsetDateTime lastActivityAt = reviewerId.equals(task.getCompletionReviewerId()) ? task.getLastActivityAt() : now;
-        if (tasks.assignCompletionReviewer(taskId, reviewerId, now, lastActivityAt, expectedVersion) != 1) {
-            throw TaskException.versionConflict();
-        }
-        Task updated = getExistingTask(taskId);
-        recordChanges(userId, "TASK_COMPLETION_REVIEWER_ASSIGNED", taskId, before, snapshot(updated, current), now);
-        return new CompletionReviewerResponse(taskId, updated.getCompletionReviewerId(), updated.getVersion());
     }
 
     public void deleteTask(UUID userId, Long taskId, Long expectedVersion) {
