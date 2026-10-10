@@ -4,9 +4,6 @@ import com.fairplay.activity.service.ActivityLogService;
 import com.fairplay.ai.service.EvaluationInputService;
 import com.fairplay.ai.exception.AiEvaluationException;
 import com.fairplay.approval.dto.ApprovalResponse;
-import com.fairplay.approval.dto.ApproveCompletionResponse;
-import com.fairplay.approval.dto.CompletionRequestResponse;
-import com.fairplay.approval.dto.RejectCompletionResponse;
 import com.fairplay.approval.entity.ApprovalStatus;
 import com.fairplay.approval.entity.ReviewerSelectionType;
 import com.fairplay.approval.entity.TaskApproval;
@@ -55,7 +52,7 @@ public class ApprovalService {
     private final TeamLifecycleGuard lifecycleGuard;
     private final EvaluationInputService evaluationInputs;
 
-    public CompletionRequestResponse requestCompletion(UUID requesterId, Long taskId, Long expectedVersion) {
+    public ApprovalResponse requestCompletion(UUID requesterId, Long taskId, Long expectedVersion) {
         lifecycleGuard.workForTask(taskId);
         Task task = tasks.findByIdForUpdate(taskId).orElseThrow(TaskException::notFound);
         access.requireApprovedTeamMember(task.getTeamId(), requesterId);
@@ -84,21 +81,20 @@ public class ApprovalService {
                 task.getCompletionReviewerId(), selectionType, task.getVersion(), now));
         transitionTask(task, TaskStatus.PENDING_APPROVAL, now);
         recordDecision(requesterId, "TASK_COMPLETION_REQUESTED", approval, ApprovalStatus.PENDING, now);
-        return CompletionRequestResponse.from(approval);
+        return ApprovalResponse.from(approval);
     }
 
-    public ApproveCompletionResponse approve(UUID reviewerId, Long approvalId) {
+    public ApprovalResponse approve(UUID reviewerId, Long approvalId) {
         TaskApproval approval = decide(reviewerId, approvalId, ApprovalStatus.APPROVED, null);
-        return new ApproveCompletionResponse(approval.getId(), approval.getStatus(), approval.getDecidedAt(), TaskStatus.DONE);
+        return ApprovalResponse.from(approval);
     }
 
-    public RejectCompletionResponse reject(UUID reviewerId, Long approvalId, String reason) {
+    public ApprovalResponse reject(UUID reviewerId, Long approvalId, String reason) {
         if (reason == null || reason.strip().length() < 10 || reason.strip().length() > 500) {
             throw ApiException.invalidRequest();
         }
         TaskApproval approval = decide(reviewerId, approvalId, ApprovalStatus.REJECTED, reason.strip());
-        // 반복 반려 응답은 이후 작업 수정/재요청과 관계없이 원래 결정 결과를 반환한다.
-        return new RejectCompletionResponse(approval.getId(), approval.getStatus(), approval.getReason(), TaskStatus.IN_PROGRESS);
+        return ApprovalResponse.from(approval);
     }
 
     @Transactional(readOnly = true)

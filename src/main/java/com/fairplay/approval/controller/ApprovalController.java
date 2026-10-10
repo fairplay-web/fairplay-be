@@ -1,10 +1,7 @@
 package com.fairplay.approval.controller;
 
 import com.fairplay.approval.dto.ApprovalResponse;
-import com.fairplay.approval.dto.ApproveCompletionResponse;
-import com.fairplay.approval.dto.CompletionRequestResponse;
 import com.fairplay.approval.dto.RejectCompletionRequest;
-import com.fairplay.approval.dto.RejectCompletionResponse;
 import com.fairplay.approval.dto.RequestCompletionRequest;
 import com.fairplay.approval.entity.ApprovalStatus;
 import com.fairplay.approval.service.ApprovalService;
@@ -31,19 +28,19 @@ public class ApprovalController {
     private final ApprovalService approvals;
 
     @PostMapping("/tasks/{taskId}/completion-requests")
-    public ResponseEntity<CompletionRequestResponse> requestCompletion(Principal principal, @Positive @PathVariable Long taskId,
+    public ResponseEntity<ApprovalResponse> requestCompletion(Principal principal, @Positive @PathVariable Long taskId,
                                                                       @Valid @RequestBody RequestCompletionRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(approvals.requestCompletion(CurrentUser.id(principal), taskId, request.expectedVersion()));
     }
 
     @PostMapping("/approvals/{approvalId}/approve")
-    public ApproveCompletionResponse approve(Principal principal, @Positive @PathVariable Long approvalId) {
+    public ApprovalResponse approve(Principal principal, @Positive @PathVariable Long approvalId) {
         return approvals.approve(CurrentUser.id(principal), approvalId);
     }
 
     @PostMapping("/approvals/{approvalId}/reject")
-    public RejectCompletionResponse reject(Principal principal, @Positive @PathVariable Long approvalId,
+    public ApprovalResponse reject(Principal principal, @Positive @PathVariable Long approvalId,
                                            @Valid @RequestBody RejectCompletionRequest request) {
         return approvals.reject(CurrentUser.id(principal), approvalId, request.reason());
     }

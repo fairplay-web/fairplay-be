@@ -53,13 +53,5 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
                    @Param("now") OffsetDateTime now, @Param("lastActivityAt") OffsetDateTime lastActivityAt,
                    @Param("expectedVersion") Long expectedVersion);
 
-    @Modifying(flushAutomatically = true, clearAutomatically = true)
-    @Query(value = """
-            UPDATE tasks SET completion_reviewer_id = :reviewerId, updated_at = :now,
-                last_activity_at = :lastActivityAt, version = version + 1
-            WHERE id = :id AND version = :expectedVersion
-            """, nativeQuery = true)
-    int assignCompletionReviewer(@Param("id") Long id, @Param("reviewerId") UUID reviewerId,
-                                  @Param("now") OffsetDateTime now, @Param("lastActivityAt") OffsetDateTime lastActivityAt,
-                                  @Param("expectedVersion") Long expectedVersion);
+
 }

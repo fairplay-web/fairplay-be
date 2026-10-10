@@ -135,10 +135,10 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
             change(f.member(), task.id(), "{\"expectedVersion\":1," + field + "}")
                     .andExpect(status().isForbidden());
         }
-        String audit = jdbc.queryForObject("SELECT after_json::text FROM activity_logs WHERE action='TASK_UPDATED' AND target_id=?",
+        String audit = jdbc.queryForObject("SELECT after_json::text FROM activity_logs WHERE action='TASK_UPDATED' AND target_id=? ORDER BY id DESC LIMIT 1",
                 String.class, task.id());
         assertThat(audit).contains("title", "description", "weight", "dueAt", "assignees", "status");
-        assertThat(jdbc.queryForObject("SELECT actor_id FROM activity_logs WHERE action='TASK_UPDATED' AND target_id=?",
+        assertThat(jdbc.queryForObject("SELECT actor_id FROM activity_logs WHERE action='TASK_UPDATED' AND target_id=? ORDER BY id DESC LIMIT 1",
                 UUID.class, task.id())).isEqualTo(f.member());
         change(f.reviewer(), task.id(), "{\"expectedVersion\":1,\"title\":\"새 담당자 수정\"}")
                 .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(2));
@@ -149,7 +149,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     void assigneeReassignmentRevalidatesReviewer() {
         Fixture f = fixture();
         TaskResponse task = create(f, f.leader(), f.deputy(), f.member());
-        tasks.assignCompletionReviewer(f.leader(), task.id(), f.reviewer(), 0L);
+        tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(0L, null, null, null, null, null, null, f.reviewer()));
         TaskResponse changed = tasks.updateTask(f.member(), task.id(), new UpdateTaskRequest(1L, null, null, null, null,
                 TaskStatus.IN_PROGRESS, List.of(new TaskAssigneeRequest(f.member(), 50),
                 new TaskAssigneeRequest(f.reviewer(), 50)), f.leader()));
@@ -425,7 +425,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     void revalidatesAllAssignedReviewerAfterRoleChange() {
         Fixture f = fixture();
         TaskResponse task = create(f, f.leader(), f.deputy(), f.member(), f.reviewer());
-        tasks.assignCompletionReviewer(f.member(), task.id(), f.deputy(), 0L);
+        tasks.updateTask(f.member(), task.id(), new UpdateTaskRequest(0L, null, null, null, null, null, null, f.deputy()));
         tasks.updateTask(f.member(), task.id(), statusChange(1));
         teams.assignDeputy(f.leader(), f.team().getId(), f.member());
         TaskResponse invalid = tasks.getTask(f.reviewer(), task.id()).task();
@@ -434,7 +434,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         assertThatThrownBy(() -> tasks.updateTask(f.member(), task.id(),
                 new UpdateTaskRequest(2L, "변경", null, null, null, null, null, null)))
                 .isInstanceOf(ApiException.class).extracting("code").isEqualTo("INVALID_REVIEWER");
-        tasks.assignCompletionReviewer(f.reviewer(), task.id(), f.leader(), 2L);
+        tasks.updateTask(f.reviewer(), task.id(), new UpdateTaskRequest(2L, null, null, null, null, null, null, f.leader()));
         assertThat(tasks.getTask(f.reviewer(), task.id()).task().completionBlockReason())
                 .isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
     }
@@ -450,7 +450,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         TaskResponse changedTeam = tasks.getTask(f.member(), task.id()).task();
         assertThat(changedTeam.completionReviewerId()).isEqualTo(f.leader());
         assertThat(changedTeam.completionBlockReason()).isEqualTo(CompletionBlockReason.REVIEWER_UNAVAILABLE);
-        tasks.assignCompletionReviewer(f.member(), task.id(), f.pending(), 1L);
+        tasks.updateTask(f.member(), task.id(), new UpdateTaskRequest(1L, null, null, null, null, null, null, f.pending()));
         assertThat(tasks.getTask(f.member(), task.id()).task().completionBlockReason())
                 .isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
     }
@@ -504,8 +504,8 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         reviewer(f.deputy(), task.id(), f.reviewer(), 0).andExpect(status().isOk());
         reviewer(f.member(), task.id(), f.reviewer(), 0).andExpect(status().isForbidden());
         reviewer(f.leader(), task.id(), f.reviewer(), 1).andExpect(status().isOk())
-                .andExpect(jsonPath("$.taskId").value(task.id())).andExpect(jsonPath("$.version").value(2))
-                .andExpect(jsonPath("$.reviewerId").value(f.reviewer().toString()));
+                .andExpect(jsonPath("$.id").value(task.id())).andExpect(jsonPath("$.version").value(2))
+                .andExpect(jsonPath("$.completionReviewerId").value(f.reviewer().toString()));
         TaskResponse active = tasks.updateTask(f.leader(), task.id(), statusChange(2));
         assertThat(active.completionBlockReason()).isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
         assertThat(active.completionReviewerId()).isEqualTo(f.reviewer());
@@ -541,16 +541,16 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     void validatesFallbackRequest() throws Exception {
         Fixture f = fixture();
         TaskResponse task = create(f, f.leader(), f.deputy());
-        for (String body : List.of("{}", "{\"reviewerId\":\"bad\",\"expectedVersion\":0}",
-                "{\"reviewerId\":null,\"expectedVersion\":0}",
-                "{\"reviewerId\":\"" + f.reviewer() + "\",\"expectedVersion\":-1}")) {
-            mvc.perform(patch("/api/tasks/" + task.id() + "/completion-reviewer").with(as(f.leader())).with(csrf())
+        for (String body : List.of("{}", "{\"completionReviewerId\":\"bad\",\"expectedVersion\":0}",
+                "{\"completionReviewerId\":null,\"expectedVersion\":0}",
+                "{\"completionReviewerId\":\"" + f.reviewer() + "\",\"expectedVersion\":-1}")) {
+            mvc.perform(patch("/api/tasks/" + task.id()).with(as(f.leader())).with(csrf())
                             .contentType(MediaType.APPLICATION_JSON).content(body))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
-        mvc.perform(patch("/api/tasks/" + task.id() + "/completion-reviewer").with(as(f.leader()))
+        mvc.perform(patch("/api/tasks/" + task.id()).with(as(f.leader()))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"reviewerId\":\"" + f.reviewer() + "\",\"expectedVersion\":0}"))
+                        .content("{\"completionReviewerId\":\"" + f.reviewer() + "\",\"expectedVersion\":0}"))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("INVALID_CSRF_TOKEN"));
     }
 
@@ -559,7 +559,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     void reassignmentRequiresValidReviewerAtomically() {
         Fixture f = fixture();
         TaskResponse task = create(f, f.leader(), f.deputy());
-        tasks.assignCompletionReviewer(f.leader(), task.id(), f.reviewer(), 0L);
+        tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(0L, null, null, null, null, null, null, f.reviewer()));
         when(clock.instant()).thenReturn(NOW.plusSeconds(30));
         List<TaskAssigneeRequest> assigned = List.of(new TaskAssigneeRequest(f.leader(), 25),
                 new TaskAssigneeRequest(f.deputy(), 25), new TaskAssigneeRequest(f.reviewer(), 50));
@@ -573,7 +573,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
                 new UpdateTaskRequest(1L, null, null, null, null, null, assigned, f.member()));
         assertThat(changed.completionReviewerId()).isEqualTo(f.member());
         assertThat(changed.lastActivityAt().toInstant()).isEqualTo(NOW.plusSeconds(30));
-        String after = jdbc.queryForObject("SELECT after_json::text FROM activity_logs WHERE action='TASK_UPDATED' AND target_id=?",
+        String after = jdbc.queryForObject("SELECT after_json::text FROM activity_logs WHERE action='TASK_UPDATED' AND target_id=? ORDER BY id DESC LIMIT 1",
                 String.class, task.id());
         assertThat(after).contains(f.member().toString(), "completionReviewerId", "assignees");
     }
@@ -583,9 +583,9 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     void sameFallbackDoesNotCountAsActivity() {
         Fixture f = fixture();
         TaskResponse task = create(f, f.leader(), f.deputy());
-        tasks.assignCompletionReviewer(f.leader(), task.id(), f.reviewer(), 0L);
+        tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(0L, null, null, null, null, null, null, f.reviewer()));
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
-        tasks.assignCompletionReviewer(f.leader(), task.id(), f.reviewer(), 1L);
+        tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(1L, null, null, null, null, null, null, f.reviewer()));
         TaskResponse updated = tasks.getTask(f.leader(), task.id()).task();
         assertThat(updated.version()).isEqualTo(2);
         assertThat(updated.lastActivityAt().toInstant()).isEqualTo(NOW);
@@ -617,7 +617,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
                 var writes = pool.submit(() -> {
                     TaskResponse task = create(f, f.member());
                     tasks.updateTask(f.deputy(), task.id(), update(0, "수정", f.member()));
-                    tasks.assignCompletionReviewer(f.member(), task.id(), f.reviewer(), 1L);
+                    tasks.updateTask(f.member(), task.id(), new UpdateTaskRequest(1L, null, null, null, null, null, null, f.reviewer()));
                     tasks.deleteTask(f.deputy(), task.id(), 2L);
                     return jdbc.queryForObject("SELECT COUNT(*) FROM tasks WHERE id=?", Long.class, task.id());
                 });
@@ -756,9 +756,9 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     private ResultActions reviewer(UUID actor, long task, UUID reviewer, long version) throws Exception {
-        return mvc.perform(patch("/api/tasks/" + task + "/completion-reviewer").with(as(actor)).with(csrf())
+        return mvc.perform(patch("/api/tasks/" + task).with(as(actor)).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"reviewerId\":\"" + reviewer + "\",\"expectedVersion\":" + version + "}"));
+                .content("{\"completionReviewerId\":\"" + reviewer + "\",\"expectedVersion\":" + version + "}"));
     }
 
     private RequestPostProcessor as(UUID actor) {

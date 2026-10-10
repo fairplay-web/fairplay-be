@@ -110,8 +110,8 @@ class TaskHttpIntegrationTest extends PostgresIntegrationTest {
                  "assignees":[{"userId":"%s","allocationPercent":50},{"userId":"%s","allocationPercent":50}],
                  "completionReviewerId":"%s"}
                 """.formatted(leaderUser.get("id").asText(), memberUser.get("id").asText(), leaderUser.get("id").asText()), 201);
-        assertThat(leader.request("PATCH", "/api/tasks/" + full.get("id").asText() + "/completion-reviewer",
-                "{\"reviewerId\":\"" + memberUser.get("id").asText() + "\",\"expectedVersion\":0}", 400)
+        assertThat(leader.request("PATCH", "/api/tasks/" + full.get("id").asText(),
+                "{\"completionReviewerId\":\"" + memberUser.get("id").asText() + "\",\"expectedVersion\":0}", 400)
                 .get("code").asText()).isEqualTo("INVALID_REVIEWER");
         JsonNode fullActive = member.request("PATCH", "/api/tasks/" + full.get("id").asText(),
                 "{\"expectedVersion\":0,\"status\":\"IN_PROGRESS\"}", 200);

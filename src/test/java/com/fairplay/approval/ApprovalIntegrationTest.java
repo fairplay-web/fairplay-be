@@ -117,16 +117,18 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("PENDING"))
                 .andExpect(jsonPath("$.reviewerId").value(fixture.reviewer.toString())).andReturn();
         var request = mapper.readTree(requested.getResponse().getContentAsString());
-        assertThat(request.size()).isEqualTo(5);
+        assertThat(request.properties()).extracting(entry -> entry.getKey()).containsExactlyInAnyOrder(
+                "id", "taskId", "status", "requesterId", "reviewerId", "reason", "requestedAt", "decidedAt");
         Long approvalId = request.get("id").asLong();
         mvc.perform(get("/api/tasks/" + task.id()).with(as(fixture.member)))
                 .andExpect(jsonPath("$.approvalStatus").value("PENDING"))
                 .andExpect(jsonPath("$.task.status").value("PENDING_APPROVAL"))
                 .andExpect(jsonPath("$.task.version").value(2));
         var approved = mvc.perform(post("/api/approvals/" + approvalId + "/approve").with(as(fixture.reviewer)).with(csrf()))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.taskStatus").value("DONE"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"))
                 .andExpect(jsonPath("$.decidedAt").value("2026-10-03T12:00:00Z")).andReturn();
-        assertThat(mapper.readTree(approved.getResponse().getContentAsString()).size()).isEqualTo(4);
+        assertThat(mapper.readTree(approved.getResponse().getContentAsString()).properties()).extracting(entry -> entry.getKey()).containsExactlyInAnyOrder(
+                "id", "taskId", "status", "requesterId", "reviewerId", "reason", "requestedAt", "decidedAt");
         assertThat(current(task.id()).status()).isEqualTo(TaskStatus.DONE);
         assertThat(current(task.id()).version()).isEqualTo(3);
         assertThat(count("outbox_events")).isZero();
@@ -160,7 +162,7 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
         assertThat(approvals.getReviewRequests(fixture.reviewer, fixture.team, ApprovalStatus.PENDING)).isEmpty();
         assertThat(jdbc.queryForObject("SELECT reviewer_selection_type FROM task_approvals", String.class))
                 .isEqualTo("ALL_ASSIGNED_DEPUTY");
-        assertThat(approvals.approve(fixture.deputy, approvalId).taskStatus()).isEqualTo(TaskStatus.DONE);
+        assertThat(approvals.approve(fixture.deputy, approvalId).status()).isEqualTo(ApprovalStatus.APPROVED);
     }
 
     @Test @DisplayName("전원 담당 리더 예외에서도 다른 담당자만 요청하며 담당 일반 팀원은 예외 승인이 불가하다")
@@ -333,7 +335,7 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
             assertCode(() -> contribute(fixture.member, task.id(), "검토 도중 수행 내용을 변경합니다"), "TASK_LOCKED");
             assertCode(() -> tasks.updateTask(fixture.member, task.id(), new UpdateTaskRequest(current(task.id()).version(),
                     "변경", null, null, null, null, null, null)), "TASK_LOCKED");
-            assertCode(() -> tasks.assignCompletionReviewer(fixture.member, task.id(), fixture.leader, current(task.id()).version()), "TASK_LOCKED");
+            assertCode(() -> tasks.updateTask(fixture.member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, null, null, null, null, fixture.leader)), "TASK_LOCKED");
             assertCode(() -> deliverables.create(fixture.member, fixture.team, new CreateDeliverableRequest(task.id(), "추가", null,
                     DeliverableCategory.DEVELOPMENT, DeliverableType.TEXT, "추가 자료")), "TASK_LOCKED");
             assertCode(() -> deliverables.update(fixture.member, deliverable.id(), mapper.readValue("{\"expectedVersion\":0,\"title\":\"수정\"}", UpdateDeliverableRequest.class), null), "TASK_LOCKED");
@@ -461,7 +463,7 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
                     return approvals.approve(fixture.reviewer, approvalId);
                 });
                 try {
-                    assertThat(result.get(5, TimeUnit.SECONDS).taskStatus()).isEqualTo(TaskStatus.DONE);
+                    assertThat(result.get(5, TimeUnit.SECONDS).status()).isEqualTo(ApprovalStatus.APPROVED);
                 } catch (Exception exception) {
                     throw new IllegalStateException("승인 처리가 스페이스·팀 잠금을 기다리면 안 됩니다.", exception);
                 }
