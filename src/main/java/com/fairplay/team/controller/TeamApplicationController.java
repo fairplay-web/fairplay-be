@@ -3,7 +3,6 @@ package com.fairplay.team.controller;
 import com.fairplay.auth.security.CurrentUser;
 import com.fairplay.team.dto.request.UpdateTeamApplicationRequest;
 import com.fairplay.team.dto.response.TeamApplicationResponse;
-import com.fairplay.team.dto.response.TeamApplicationSummaryResponse;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.service.TeamService;
 import jakarta.validation.Valid;
@@ -30,7 +29,7 @@ public class TeamApplicationController {
     private final TeamService teamService;
 
     @GetMapping("/teams/{teamId}/applications")
-    public ResponseEntity<List<TeamApplicationSummaryResponse>> getApplications(
+    public ResponseEntity<List<TeamApplicationResponse>> getApplications(
             Principal principal, @Positive @PathVariable Long teamId,
             @RequestParam(defaultValue = "PENDING") TeamMembershipStatus status
     ) {
@@ -42,7 +41,7 @@ public class TeamApplicationController {
             Principal principal,
             @Positive @PathVariable Long teamId
     ) {
-        TeamApplicationResponse response = TeamApplicationResponse.from(
+        TeamApplicationResponse response = teamService.applicationResponse(CurrentUser.id(principal),
                 teamService.apply(CurrentUser.id(principal), teamId)
         );
 
@@ -55,7 +54,7 @@ public class TeamApplicationController {
             @Positive @PathVariable Long applicationId,
             @Valid @RequestBody UpdateTeamApplicationRequest request
     ) {
-        TeamApplicationResponse response = TeamApplicationResponse.from(
+        TeamApplicationResponse response = teamService.applicationResponse(CurrentUser.id(principal),
                 teamService.decideApplication(CurrentUser.id(principal), applicationId, request.status())
         );
 

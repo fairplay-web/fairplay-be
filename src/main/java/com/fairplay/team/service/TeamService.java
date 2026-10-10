@@ -16,7 +16,7 @@ import com.fairplay.space.entity.TeamBuildingStatus;
 import com.fairplay.space.exception.SpaceException;
 import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.space.repository.SpaceRepository;
-import com.fairplay.team.dto.response.TeamApplicationSummaryResponse;
+import com.fairplay.team.dto.response.TeamApplicationResponse;
 import com.fairplay.team.dto.response.TeamDeletionConsentSummaryResponse;
 import com.fairplay.team.dto.response.TeamDeletionRequestResponse;
 import com.fairplay.team.dto.response.TeamDetailResponse;
@@ -188,7 +188,7 @@ public class TeamService {
     }
 
     @Transactional(readOnly = true)
-    public List<TeamApplicationSummaryResponse> getApplications(UUID userId, Long teamId, TeamMembershipStatus status) {
+    public List<TeamApplicationResponse> getApplications(UUID userId, Long teamId, TeamMembershipStatus status) {
         Team team = getTeam(teamId);
         access.requireTeamLeader(team, userId);
         boolean open = getSpace(team.getSpaceId()).teamBuildingStatus(OffsetDateTime.now(clock)) == TeamBuildingStatus.OPEN;
@@ -197,8 +197,20 @@ public class TeamService {
         Map<UUID, String> names = namesOf(memberships);
         Set<UUID> approved = new HashSet<>(teamMembershipRepository
                 .findUserIdsBySpaceIdAndStatus(team.getSpaceId(), TeamMembershipStatus.APPROVED));
-        return memberships.stream().map(m -> TeamApplicationSummaryResponse.from(m, names.get(m.getUserId()),
+        return memberships.stream().map(m -> TeamApplicationResponse.from(m, names.get(m.getUserId()),
                 m.getStatus() == TeamMembershipStatus.PENDING && open && !approved.contains(m.getUserId()))).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public TeamApplicationResponse applicationResponse(UUID callerId, TeamMembership membership) {
+        Team team = getTeam(membership.getTeamId());
+        boolean canApprove = team.getLeaderId().equals(callerId)
+                && membership.getStatus() == TeamMembershipStatus.PENDING
+                && getSpace(team.getSpaceId()).teamBuildingStatus(OffsetDateTime.now(clock)) == TeamBuildingStatus.OPEN
+                && !teamMembershipRepository.existsBySpaceIdAndUserIdAndStatus(team.getSpaceId(),
+                    membership.getUserId(), TeamMembershipStatus.APPROVED);
+        String name = users.findById(membership.getUserId()).orElseThrow().getName();
+        return TeamApplicationResponse.from(membership, name, canApprove);
     }
 
     public DeletionRequestCreation createDeletionRequest(UUID userId, Long teamId) {
@@ -221,7 +233,7 @@ public class TeamService {
         TeamDeletionRequest request = deletionRequests.saveAndFlush(new TeamDeletionRequest(teamId, userId,
                 OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS), team.getMembershipVersion(), taskCount, deliverableCount));
         deletionConsents.saveAll(approved.stream()
-                .map(member -> new TeamDeletionConsent(request.getId(), member.getUserId(), false, null)).toList());
+                .map(member -> new TeamDeletionConsent(request.getId(), member.getUserId())).toList());
         return new DeletionRequestCreation(deletionResponse(request, team, userId), true);
     }
 
@@ -340,7 +352,7 @@ public class TeamService {
         List<TeamDeletionConsentSummaryResponse> members = new ArrayList<>(consents.stream()
                 .sorted(Comparator.comparing(consent -> consent.getUserId().toString()))
                 .map(consent -> new TeamDeletionConsentSummaryResponse(consent.getUserId(), names.get(consent.getUserId()),
-                        consent.isAgreed(), consent.getConsentedAt(), consent.getDecision())).toList());
+                        consent.getConsentedAt(), consent.getDecision())).toList());
         boolean current = isCurrent(request, team);
         int agreedCount = (int) consents.stream().filter(TeamDeletionConsent::isAgreed).count();
         TeamDeletionRequestStatus status = request.isCancelled() ? TeamDeletionRequestStatus.CANCELLED
