@@ -32,9 +32,6 @@ public class SpaceException extends ApiException {
         return new SpaceException(HttpStatus.NOT_FOUND, "JOIN_CODE_NOT_FOUND", "활성 참여 코드를 찾을 수 없습니다.");
     }
 
-    public static SpaceException joinCodeAlreadyExists() {
-        return new SpaceException(HttpStatus.CONFLICT, "JOIN_CODE_ALREADY_EXISTS", "이미 발급된 참여 코드가 있습니다.");
-    }
 
     public static SpaceException invalidJoinCode() {
         return new SpaceException(HttpStatus.BAD_REQUEST, "INVALID_JOIN_CODE", "유효하지 않은 참여 코드입니다.");

@@ -6,7 +6,6 @@ import com.fairplay.space.dto.request.CreateSpaceRequest;
 import com.fairplay.space.dto.request.JoinSpaceRequest;
 import com.fairplay.space.dto.request.UpdateTeamBuildingPeriodRequest;
 import com.fairplay.space.dto.response.SpaceResponse;
-import com.fairplay.space.dto.response.SpaceDetailResponse;
 import com.fairplay.space.dto.response.MySpaceSummaryResponse;
 import com.fairplay.space.dto.response.SpaceJoinCodeResponse;
 import com.fairplay.space.dto.response.SpaceMembershipResponse;
@@ -49,7 +48,7 @@ public class SpaceController {
         );
 
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(spaceService.toResponse(space));
+                .body(spaceService.getSpace(CurrentUser.id(principal), space.getId()));
     }
 
     @PostMapping("/join")
@@ -75,21 +74,6 @@ public class SpaceController {
 
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(SpaceJoinCodeResponse.from(joinCode));
-    }
-
-    @PostMapping("/{spaceId}/join-code/rotate")
-    public ResponseEntity<SpaceJoinCodeResponse> rotateJoinCode(
-            Principal principal,
-            @Positive @PathVariable Long spaceId,
-            @Valid @RequestBody CreateSpaceJoinCodeRequest request
-    ) {
-        SpaceJoinCode joinCode = spaceService.rotateJoinCode(
-                CurrentUser.id(principal),
-                spaceId,
-                request.expirationMinutes()
-        );
-
-        return ResponseEntity.ok(SpaceJoinCodeResponse.from(joinCode));
     }
 
     @GetMapping("/{spaceId}/join-code")
@@ -120,7 +104,7 @@ public class SpaceController {
     }
 
     @GetMapping("/{spaceId}")
-    public ResponseEntity<SpaceDetailResponse> getSpace(
+    public ResponseEntity<SpaceResponse> getSpace(
             Principal principal, @Positive @PathVariable Long spaceId
     ) {
         return ResponseEntity.ok(spaceService.getSpace(CurrentUser.id(principal), spaceId));
