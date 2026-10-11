@@ -9,6 +9,7 @@ import com.fairplay.team.dto.response.TeamResponse;
 import com.fairplay.team.dto.response.TeamDetailResponse;
 import com.fairplay.team.dto.response.TeamMemberResponse;
 import com.fairplay.team.service.TeamDeletionService;
+import com.fairplay.team.service.TeamLeaveService;
 import com.fairplay.team.service.TeamService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
@@ -35,6 +36,7 @@ public class TeamController {
 
     private final TeamService teamService;
     private final TeamDeletionService teamDeletionService;
+    private final TeamLeaveService teamLeaveService;
 
     @GetMapping("/teams/{teamId}")
     public ResponseEntity<TeamDetailResponse> getTeam(
@@ -112,7 +114,7 @@ public class TeamController {
             Principal principal, @Positive @PathVariable Long teamId,
             @RequestParam(required = false) java.util.UUID nextLeaderId
     ) {
-        teamService.leaveTeam(CurrentUser.id(principal), teamId, nextLeaderId);
+        teamLeaveService.leaveTeam(CurrentUser.id(principal), teamId, nextLeaderId);
         return ResponseEntity.noContent().build();
     }
 

@@ -28,6 +28,7 @@ import com.fairplay.team.entity.TeamDeletionRequestStatus;
 import com.fairplay.team.entity.TeamDeletionConsentDecision;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.service.TeamDeletionService;
+import com.fairplay.team.service.TeamLeaveService;
 import com.fairplay.team.service.TeamService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Files;
@@ -77,6 +78,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceService spaces;
     @Autowired TeamService teams;
     @Autowired TeamDeletionService teamDeletions;
+    @Autowired TeamLeaveService teamLeaves;
     @Autowired TaskService tasks;
     @Autowired ApprovalService approvals;
     @Autowired DeliverableService deliverables;
@@ -165,7 +167,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     void membershipLeaveAndRejoinInvalidatePreviousDeletionConsent() {
         Fixture f = fixture();
         var request = ready(f);
-        teams.leaveTeam(f.member, f.team, null);
+        teamLeaves.leaveTeam(f.member, f.team, null);
         assertThat(teamDeletions.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.INVALIDATED);
         approveMember(f, f.member);
         assertThat(teamDeletions.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.INVALIDATED);
@@ -186,7 +188,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         assertCode(() -> teamDeletions.createDeletionRequest(f.leader, f.team), "MEMBERSHIP_LOCKED");
         assertCode(() -> teamDeletions.updateDeletionConsent(f.member, request.id(), true), "MEMBERSHIP_LOCKED");
         assertCode(() -> teamDeletions.deleteTeam(f.leader, f.team, request.id(), request.version()), "MEMBERSHIP_LOCKED");
-        assertCode(() -> teams.leaveTeam(f.member, f.team, null), "MEMBERSHIP_LOCKED");
+        assertCode(() -> teamLeaves.leaveTeam(f.member, f.team, null), "MEMBERSHIP_LOCKED");
         // Rejection only cancels the request; it must remain possible to release a work freeze after MID.
         assertThat(teamDeletions.updateDeletionConsent(f.member, request.id(), false).status()).isEqualTo(TeamDeletionRequestStatus.CANCELLED);
         assertThat(teamDeletions.getDeletionRequest(f.leader, f.team).workFrozen()).isFalse();
@@ -195,8 +197,8 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     @Test
     void aSingleMemberMustUseExplicitConsentAndTeamDeletion() {
         Fixture f = fixture();
-        teams.leaveTeam(f.member, f.team, null);
-        assertCode(() -> teams.leaveTeam(f.leader, f.team, null), "LAST_MEMBER_MUST_DELETE_TEAM");
+        teamLeaves.leaveTeam(f.member, f.team, null);
+        assertCode(() -> teamLeaves.leaveTeam(f.leader, f.team, null), "LAST_MEMBER_MUST_DELETE_TEAM");
         var request = teamDeletions.createDeletionRequest(f.leader, f.team).response();
         assertThat(request.members()).hasSize(1);
         assertCode(() -> teamDeletions.deleteTeam(f.leader, f.team, request.id(), request.version()), "TEAM_DELETION_CONSENT_INCOMPLETE");
@@ -210,10 +212,10 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     void deputySuccessionAndRegularMemberInputKeepRolesConsistent() {
         Fixture f = fixture();
         teams.assignDeputy(f.leader, f.team, f.member);
-        assertCode(() -> teams.leaveTeam(f.member, f.team, f.leader), "INVALID_REQUEST");
-        assertCode(() -> teams.leaveTeam(f.leader, f.team, f.leader), "INVALID_NEXT_LEADER");
-        assertCode(() -> teams.leaveTeam(f.leader, f.team, UUID.randomUUID()), "INVALID_NEXT_LEADER");
-        teams.leaveTeam(f.leader, f.team, f.member);
+        assertCode(() -> teamLeaves.leaveTeam(f.member, f.team, f.leader), "INVALID_REQUEST");
+        assertCode(() -> teamLeaves.leaveTeam(f.leader, f.team, f.leader), "INVALID_NEXT_LEADER");
+        assertCode(() -> teamLeaves.leaveTeam(f.leader, f.team, UUID.randomUUID()), "INVALID_NEXT_LEADER");
+        teamLeaves.leaveTeam(f.leader, f.team, f.member);
         assertThat(jdbc.queryForObject("SELECT leader_id FROM teams WHERE id=?", UUID.class, f.team)).isEqualTo(f.member);
         assertThat(jdbc.queryForObject("SELECT deputy_id FROM teams WHERE id=?", UUID.class, f.team)).isNull();
     }
@@ -225,9 +227,9 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         spaceMembers.save(new SpaceMembership(f.space, successor, SpaceMemberRole.USER));
         approveMember(f, successor);
         teams.assignDeputy(f.leader, f.team, f.member);
-        teams.leaveTeam(f.leader, f.team, successor);
+        teamLeaves.leaveTeam(f.leader, f.team, successor);
         assertThat(jdbc.queryForObject("SELECT deputy_id FROM teams WHERE id=?", UUID.class, f.team)).isEqualTo(f.member);
-        teams.leaveTeam(f.member, f.team, null);
+        teamLeaves.leaveTeam(f.member, f.team, null);
         assertThat(jdbc.queryForObject("SELECT deputy_id FROM teams WHERE id=?", UUID.class, f.team)).isNull();
     }
 
@@ -245,7 +247,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         teamDeletions.updateDeletionConsent(f.member, frozen.id(), false);
         approvals.approve(f.leader, approval.id());
         var request = ready(f);
-        assertCode(() -> teams.leaveTeam(f.member, f.team, null), "TEAM_LEAVE_HAS_DEPENDENCIES");
+        assertCode(() -> teamLeaves.leaveTeam(f.member, f.team, null), "TEAM_LEAVE_HAS_DEPENDENCIES");
         teamDeletions.deleteTeam(f.leader, f.team, request.id(), request.version());
         for (String table : List.of("teams", "team_memberships", "tasks", "task_assignments", "deliverables",
                 "task_approvals", "outbox_events", "team_deletion_requests", "team_deletion_consents")) {
@@ -259,7 +261,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         Fixture f = fixture();
         long task = createTask(f);
         jdbc.update("UPDATE tasks SET completion_reviewer_id=?, status='IN_PROGRESS' WHERE id=?", f.member, task);
-        teams.leaveTeam(f.leader, f.team, f.member);
+        teamLeaves.leaveTeam(f.leader, f.team, f.member);
         for (String change : List.of("\"title\":\"수정\"", "\"status\":\"TODO\"")) {
             mvc.perform(patch("/api/tasks/{id}", task).with(as(f.member)).with(csrf())
                             .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,"+change+"}"))
@@ -295,7 +297,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                 DeliverableCategory.OTHER), new MockMultipartFile("file", "old.txt", "text/plain", "원본 파일".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         String originalKey = jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, linkedFile.id());
         jdbc.update("UPDATE tasks SET completion_reviewer_id=? WHERE id=?", f.member, task);
-        teams.leaveTeam(f.leader, f.team, f.member);
+        teamLeaves.leaveTeam(f.leader, f.team, f.member);
         mvc.perform(post("/api/teams/{teamId}/deliverables", f.team).with(as(f.member)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"taskId\":"+task+",\"title\":\"자료\",\"category\":\"OTHER\",\"text\":\"내용\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSUFFICIENT_TEAM_MEMBERS"));
@@ -336,7 +338,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         Fixture f = fixture();
         long task = createTask(f);
         jdbc.update("UPDATE tasks SET completion_reviewer_id=? WHERE id=?", f.member, task);
-        teams.leaveTeam(f.leader, f.team, f.member);
+        teamLeaves.leaveTeam(f.leader, f.team, f.member);
         assertCode(() -> tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, null, null, f.member)), "INSUFFICIENT_TEAM_MEMBERS");
         long application = teams.apply(f.leader, f.team).getId();
         teams.decideApplication(f.member, application, TeamMembershipStatus.APPROVED);
@@ -356,9 +358,9 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         long task = createTask(f);
         tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
         var request = approvals.requestCompletion(f.member, task, 1L);
-        assertCode(() -> teams.leaveTeam(f.leader, f.team, f.member), "TEAM_LEAVE_HAS_DEPENDENCIES");
+        assertCode(() -> teamLeaves.leaveTeam(f.leader, f.team, f.member), "TEAM_LEAVE_HAS_DEPENDENCIES");
         approvals.approve(f.leader, request.id());
-        teams.leaveTeam(f.leader, f.team, f.member);
+        teamLeaves.leaveTeam(f.leader, f.team, f.member);
         assertThat(tasks.getTask(f.member, task).task().status()).isEqualTo(TaskStatus.DONE);
     }
 
@@ -623,7 +625,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
             var leave = new TransactionTemplate(transactions).execute(status -> {
                 tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, null,
                         List.of(new TaskAssigneeRequest(f.member, 50), new TaskAssigneeRequest(departing, 50)), null));
-                var future = executor.submit(() -> { leaving.countDown(); assertCode(() -> teams.leaveTeam(departing, f.team, null), "TEAM_LEAVE_HAS_DEPENDENCIES"); });
+                var future = executor.submit(() -> { leaving.countDown(); assertCode(() -> teamLeaves.leaveTeam(departing, f.team, null), "TEAM_LEAVE_HAS_DEPENDENCIES"); });
                 awaitLatch(leaving);
                 assertThatThrownBy(() -> future.get(250, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
                 return future;
@@ -644,7 +646,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         CountDownLatch assigning = new CountDownLatch(1);
         try {
             var assignment = new TransactionTemplate(transactions).execute(status -> {
-                teams.leaveTeam(departing, f.team, null);
+                teamLeaves.leaveTeam(departing, f.team, null);
                 var future = executor.submit(() -> {
                     assigning.countDown();
                     assertCode(() -> tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, null,
