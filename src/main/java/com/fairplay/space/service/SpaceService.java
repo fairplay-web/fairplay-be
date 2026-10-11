@@ -68,8 +68,7 @@ public class SpaceService {
                                                   OffsetDateTime closesAt, Long expectedVersion) {
         Space space = lockSpace(spaceId);
         access.requireSpaceManager(spaceId, userId);
-        if (!space.getVersion().equals(expectedVersion)) throw SpaceException.versionConflict();
-        if (space.getMembershipLockedAt() != null) throw SpaceException.membershipLocked();
+        space.requireTeamBuildingPeriodEditable(expectedVersion);
         OffsetDateTime now = OffsetDateTime.now(clock);
         validateTeamBuildingPeriod(opensAt, closesAt);
         if (!closesAt.isAfter(now)) throw SpaceException.invalidPeriod();
@@ -97,7 +96,7 @@ public class SpaceService {
         access.requireSpaceManager(spaceId, userId);
         OffsetDateTime now = OffsetDateTime.now(clock);
         return spaceJoinCodeRepository.findBySpaceId(spaceId)
-                .filter(code -> now.isBefore(code.getExpiresAt())).orElseThrow(SpaceException::joinCodeNotFound);
+                .filter(joinCode -> joinCode.isActiveAt(now)).orElseThrow(SpaceException::joinCodeNotFound);
     }
 
     public void revokeJoinCode(UUID userId, Long spaceId) {
@@ -112,7 +111,7 @@ public class SpaceService {
         // Reload after rotation/revocation's lock; do not cache the code entity before locking.
         SpaceJoinCode joinCode = spaceJoinCodeRepository.findByCode(code).orElseThrow(SpaceException::invalidJoinCode);
         OffsetDateTime now = OffsetDateTime.now(clock);
-        if (!now.isBefore(joinCode.getExpiresAt())) throw SpaceException.joinCodeExpired();
+        if (!joinCode.isActiveAt(now)) throw SpaceException.joinCodeExpired();
         if (spaceMembershipRepository.existsBySpaceIdAndUserId(spaceId, userId)) throw SpaceException.alreadySpaceMember();
         spaceMembershipRepository.save(new SpaceMembership(spaceId, userId, SpaceMemberRole.USER, now));
         return SpaceResponse.from(space, SpaceMemberRole.USER, now);
