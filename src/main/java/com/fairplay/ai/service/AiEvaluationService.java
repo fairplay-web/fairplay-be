@@ -170,8 +170,4 @@ public class AiEvaluationService {
             case PROVIDER_REQUEST_REJECTED -> "AI 요청이 거절되었습니다. 서비스 운영자가 설정·권한·잔액 또는 요청을 확인해야 합니다.";
         };
     }
-    public String json(Object value) {
-        try { return objectMapper.writeValueAsString(value); }
-        catch (Exception failure) { throw new IllegalStateException("평가 데이터 직렬화 실패", failure); }
-    }
 }
