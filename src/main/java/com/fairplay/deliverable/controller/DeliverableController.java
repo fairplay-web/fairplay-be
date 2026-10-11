@@ -88,27 +88,34 @@ public class DeliverableController {
 
     @GetMapping("/deliverables/{deliverableId}/file")
     public ResponseEntity<InputStreamResource> download(Principal principal, @Positive @PathVariable Long deliverableId) {
-        var file = deliverableService.download(CurrentUser.id(principal), deliverableId);
-        return ResponseEntity.ok().contentType(MediaType.parseMediaType(file.contentType())).contentLength(file.sizeBytes())
-                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(file.filename(), StandardCharsets.UTF_8).build().toString())
+        var download = deliverableService.download(CurrentUser.id(principal), deliverableId);
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType(download.contentType())).contentLength(download.sizeBytes())
+                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(download.filename(), StandardCharsets.UTF_8).build().toString())
                 .header("X-Content-Type-Options", "nosniff").header(HttpHeaders.CACHE_CONTROL, "private, no-store")
-                .body(new InputStreamResource(file.stream()));
+                .body(new InputStreamResource(download.stream()));
     }
 
     private void validateMultipartParts(HttpServletRequest request) {
         Set<String> allowedPartNames = Set.of("metadata", "file");
         try {
-            var parts = request.getParts();
+            var requestParts = request.getParts();
             var multipartRequest = WebUtils.getNativeRequest(request, MultipartHttpServletRequest.class);
             if (multipartRequest == null) throw DeliverableException.invalidRequest();
-            if (parts.stream().anyMatch(part -> !allowedPartNames.contains(part.getName()))
-                    || multipartRequest.getFiles("file").size() != 1
-                    || multipartRequest.getMultiFileMap().keySet().stream().anyMatch(partName -> !allowedPartNames.contains(partName))
-                    || (Math.max(parts.stream().filter(part -> part.getName().equals("metadata")).count(),
-                        multipartRequest.getFiles("metadata").size()) != 1)
-                    || request.getParameterMap().keySet().stream().anyMatch(partName -> !allowedPartNames.contains(partName))) {
+            if (requestParts.stream().anyMatch(part -> !allowedPartNames.contains(part.getName()))) {
                 throw DeliverableException.invalidRequest();
             }
-        } catch (IOException | ServletException exception) { throw DeliverableException.invalidRequest(); }
+            if (multipartRequest.getFiles("file").size() != 1) throw DeliverableException.invalidRequest();
+            if (multipartRequest.getMultiFileMap().keySet().stream().anyMatch(partName -> !allowedPartNames.contains(partName))) {
+                throw DeliverableException.invalidRequest();
+            }
+            long metadataPartCount = Math.max(requestParts.stream().filter(part -> part.getName().equals("metadata")).count(),
+                    multipartRequest.getFiles("metadata").size());
+            if (metadataPartCount != 1) throw DeliverableException.invalidRequest();
+            if (request.getParameterMap().keySet().stream().anyMatch(partName -> !allowedPartNames.contains(partName))) {
+                throw DeliverableException.invalidRequest();
+            }
+        } catch (IOException | ServletException exception) {
+            throw DeliverableException.invalidRequest();
+        }
     }
 }
