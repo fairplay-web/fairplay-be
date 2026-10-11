@@ -13,14 +13,14 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class AiEvaluationOutboxService {
-    private final AiEvaluationOutboxRepository outbox;
-    private final AiEvaluationService evaluations;
+    private final AiEvaluationOutboxRepository outboxRepository;
+    private final AiEvaluationService aiEvaluationService;
     private final AiEvaluationProperties properties;
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void enqueueApprovedTask(Long approvalId, Long taskId, OffsetDateTime now) {
         if (!properties.enabled()) return;
-        evaluations.reserve(approvalId, taskId, now);
-        outbox.saveAndFlush(new AiEvaluationOutboxEvent(approvalId, now));
+        aiEvaluationService.reserve(approvalId, taskId, now);
+        outboxRepository.saveAndFlush(new AiEvaluationOutboxEvent(approvalId, now));
     }
 }

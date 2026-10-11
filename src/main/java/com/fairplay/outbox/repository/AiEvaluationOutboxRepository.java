@@ -100,7 +100,9 @@ public interface AiEvaluationOutboxRepository extends JpaRepository<AiEvaluation
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             select event from AiEvaluationOutboxEvent event
-            where event.id = :outboxId and event.status = 'PROCESSING' and event.leaseToken = :token
+            where event.id = :outboxId
+                and event.status = com.fairplay.outbox.entity.AiEvaluationOutboxStatus.PROCESSING
+                and event.leaseToken = :token
             """)
     Optional<AiEvaluationOutboxEvent> findActiveForUpdate(@Param("outboxId") Long outboxId, @Param("token") UUID token);
 
