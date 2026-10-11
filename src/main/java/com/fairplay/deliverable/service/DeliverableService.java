@@ -7,6 +7,7 @@ import com.fairplay.deliverable.dto.DeliverableResponse;
 import com.fairplay.deliverable.dto.UpdateDeliverableRequest;
 import com.fairplay.deliverable.dto.UploadDeliverableRequest;
 import com.fairplay.deliverable.entity.Deliverable;
+import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.entity.DeliverableType;
 import com.fairplay.deliverable.exception.DeliverableException;
 import com.fairplay.deliverable.repository.DeliverableRepository;
@@ -55,13 +56,13 @@ public class DeliverableService {
     private final LocalFileStore localFileStore;
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
-    private final TeamMembershipRepository teamMemberships;
+    private final TeamMembershipRepository teamMembershipRepository;
     private final TeamLifecycleGuard lifecycleGuard;
 
     public DeliverableService(DeliverableRepository deliverableRepository, TaskRepository taskRepository, TeamRepository teamRepository,
             TaskAssignmentRepository taskAssignmentRepository, MembershipAccess membershipAccess, SpaceMembershipRepository spaceMembershipRepository,
             FilePreparationService filePreparationService, FileCleanupService fileCleanupService, LocalFileStore localFileStore, Clock clock,
-            PlatformTransactionManager transactionManager, TeamMembershipRepository teamMemberships,
+            PlatformTransactionManager transactionManager, TeamMembershipRepository teamMembershipRepository,
             TeamLifecycleGuard lifecycleGuard) {
         this.deliverableRepository = deliverableRepository;
         this.taskRepository = taskRepository;
@@ -74,13 +75,14 @@ public class DeliverableService {
         this.localFileStore = localFileStore;
         this.clock = clock;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
-        this.teamMemberships = teamMemberships;
+        this.teamMembershipRepository = teamMembershipRepository;
         this.lifecycleGuard = lifecycleGuard;
     }
 
     @Transactional(readOnly = true)
     public List<DeliverableResponse> list(UUID currentUserId, Long teamId, Long taskId, int page, int size) {
-        Team team = getExistingTeam(teamId); requireDeliverableReadPermission(currentUserId, team);
+        Team team = getExistingTeam(teamId);
+        requireDeliverableReadPermission(currentUserId, team);
         if (taskId != null) requireSameTeam(taskRepository.findById(taskId).orElseThrow(TaskException::notFound), teamId);
         var deliverablePage = taskId == null ? deliverableRepository.findByTeamIdOrderByCreatedAtDescIdDesc(teamId, PageRequest.of(page, size))
                 : deliverableRepository.findByTeamIdAndTaskIdOrderByCreatedAtDescIdDesc(teamId, taskId, PageRequest.of(page, size));
@@ -92,7 +94,8 @@ public class DeliverableService {
         return transactionTemplate.execute(transactionStatus -> {
             lifecycleGuard.work(teamId);
             Task task = lockTask(request.taskId(), teamId);
-            getExistingTeam(teamId); membershipAccess.requireApprovedTeamMember(teamId, currentUserId);
+            getExistingTeam(teamId);
+            membershipAccess.requireApprovedTeamMember(teamId, currentUserId);
             if (task != null) requireTaskDeliverableModificationPermission(task, currentUserId);
             lifecycleGuard.requireWorkUnlocked(teamId);
             Deliverable deliverable = deliverableRepository.saveAndFlush(new Deliverable(teamId, request.taskId(), currentUserId, request.title(),
@@ -104,7 +107,8 @@ public class DeliverableService {
 
     public DeliverableResponse upload(UUID currentUserId, Long teamId, UploadDeliverableRequest request, MultipartFile file) {
         // 검사/준비 저장 전에 기본 권한을 확인하고 DB 잠금 이후에도 다시 검사한다.
-        getExistingTeam(teamId); membershipAccess.requireApprovedTeamMember(teamId, currentUserId);
+        getExistingTeam(teamId);
+        membershipAccess.requireApprovedTeamMember(teamId, currentUserId);
         PreparedFile preparedFile = filePreparationService.prepare(file);
         try {
             return transactionTemplate.execute(transactionStatus -> {
@@ -121,50 +125,69 @@ public class DeliverableService {
                 updateLinkedTaskAfterDeliverableChange(task, true);
                 return DeliverableResponse.from(deliverable);
             });
-        } catch (RuntimeException exception) { fileCleanupService.schedulePreparedFileCleanupNow(preparedFile.fileKey()); throw exception; }
+        } catch (RuntimeException exception) {
+            fileCleanupService.schedulePreparedFileCleanupNow(preparedFile.fileKey());
+            throw exception;
+        }
     }
 
     public DeliverableResponse update(UUID currentUserId, Long deliverableId, UpdateDeliverableRequest request, MultipartFile file) {
         if (!request.hasChanges() && file == null) throw DeliverableException.invalidRequest();
-        PreparedFile preparedFile = null;
-        if (file != null) {
-            var deliverableContext = deliverableRepository.findContextById(deliverableId).orElseThrow(DeliverableException::notFound);
-            membershipAccess.requireApprovedTeamMember(deliverableContext.getTeamId(), currentUserId);
-            if (deliverableContext.getType() != DeliverableType.FILE || request.getText() != null) throw DeliverableException.invalidRequest();
-            preparedFile = filePreparationService.prepare(file);
-        }
-        PreparedFile replacementFile = preparedFile;
+        PreparedFile replacementFile = prepareReplacementFile(currentUserId, deliverableId, request, file);
         try {
-            return transactionTemplate.execute(transactionStatus -> {
-                var deliverableContext = deliverableRepository.findContextById(deliverableId).orElseThrow(DeliverableException::notFound);
-                lifecycleGuard.work(deliverableContext.getTeamId());
-                Task task = lockTask(deliverableContext.getTaskId(), deliverableContext.getTeamId());
-                if (replacementFile != null) teamRepository.findByIdForUpdate(deliverableContext.getTeamId()).orElseThrow(TeamException::teamNotFound);
-                Deliverable deliverable = deliverableRepository.findByIdForUpdate(deliverableId).orElseThrow(DeliverableException::notFound);
-                requireDeliverableModificationPermission(currentUserId, deliverable, task, request, replacementFile != null, false);
-                requireMatchingVersion(deliverable, request.getExpectedVersion());
-                lifecycleGuard.requireWorkUnlocked(deliverable.getTeamId());
-                String title = request.getTitle() == null ? deliverable.getTitle() : request.getTitle();
-                String description = request.isDescriptionPresent() ? request.getDescription() : deliverable.getDescription();
-                var category = request.getCategory() == null ? deliverable.getCategory() : request.getCategory();
-                String text = request.getText() == null ? deliverable.getText() : request.getText();
-                if (deliverable.getType() == DeliverableType.FILE) {
-                    if (request.getText() != null) throw DeliverableException.invalidRequest();
-                } else { if (replacementFile != null) throw DeliverableException.invalidRequest(); validateText(text); }
-                if (replacementFile != null) {
-                    requireAvailableTeamFileCapacity(deliverable.getTeamId(), deliverable.getSizeBytes(), replacementFile.sizeBytes());
-                    fileCleanupService.claimPreparedFileForDeliverable(replacementFile.fileKey());
-                    fileCleanupService.enqueueFileCleanup(deliverable.getFileKey());
-                }
-                boolean hasActualChanges = deliverable.revise(title, description, category, text, replacementFile, now());
-                deliverableRepository.flush();
-                updateLinkedTaskAfterDeliverableChange(task, hasActualChanges);
-                return DeliverableResponse.from(deliverable);
-            });
+            return transactionTemplate.execute(transactionStatus ->
+                    updateDeliverable(currentUserId, deliverableId, request, replacementFile));
         } catch (RuntimeException exception) {
             if (replacementFile != null) fileCleanupService.schedulePreparedFileCleanupNow(replacementFile.fileKey());
             throw exception;
         }
+    }
+
+    private PreparedFile prepareReplacementFile(UUID currentUserId, Long deliverableId,
+            UpdateDeliverableRequest request, MultipartFile file) {
+        if (file == null) return null;
+        var deliverableContext = deliverableRepository.findContextById(deliverableId).orElseThrow(DeliverableException::notFound);
+        membershipAccess.requireApprovedTeamMember(deliverableContext.getTeamId(), currentUserId);
+        if (deliverableContext.getType() != DeliverableType.FILE || request.getText() != null) {
+            throw DeliverableException.invalidRequest();
+        }
+        return filePreparationService.prepare(file);
+    }
+
+    private DeliverableResponse updateDeliverable(UUID currentUserId, Long deliverableId,
+            UpdateDeliverableRequest request, PreparedFile replacementFile) {
+        var deliverableContext = deliverableRepository.findContextById(deliverableId).orElseThrow(DeliverableException::notFound);
+        lifecycleGuard.work(deliverableContext.getTeamId());
+        Task task = lockTask(deliverableContext.getTaskId(), deliverableContext.getTeamId());
+        if (replacementFile != null) {
+            teamRepository.findByIdForUpdate(deliverableContext.getTeamId()).orElseThrow(TeamException::teamNotFound);
+        }
+        Deliverable deliverable = deliverableRepository.findByIdForUpdate(deliverableId).orElseThrow(DeliverableException::notFound);
+        requireDeliverableUpdatePermission(currentUserId, deliverable, task, request, replacementFile);
+        requireMatchingVersion(deliverable, request.getExpectedVersion());
+        lifecycleGuard.requireWorkUnlocked(deliverable.getTeamId());
+        DeliverableUpdateValues proposedValues = DeliverableUpdateValues.from(deliverable, request);
+        validateUpdatedContent(deliverable, request, replacementFile, proposedValues.text());
+        if (replacementFile != null) {
+            requireAvailableTeamFileCapacity(deliverable.getTeamId(), deliverable.getSizeBytes(), replacementFile.sizeBytes());
+            fileCleanupService.claimPreparedFileForDeliverable(replacementFile.fileKey());
+            fileCleanupService.enqueueFileCleanup(deliverable.getFileKey());
+        }
+        boolean hasActualChanges = deliverable.revise(proposedValues.title(), proposedValues.description(),
+                proposedValues.category(), proposedValues.text(), replacementFile, now());
+        deliverableRepository.flush();
+        updateLinkedTaskAfterDeliverableChange(task, hasActualChanges);
+        return DeliverableResponse.from(deliverable);
+    }
+
+    private void validateUpdatedContent(Deliverable deliverable, UpdateDeliverableRequest request,
+            PreparedFile replacementFile, String text) {
+        if (deliverable.getType() == DeliverableType.FILE) {
+            if (request.getText() != null) throw DeliverableException.invalidRequest();
+            return;
+        }
+        if (replacementFile != null) throw DeliverableException.invalidRequest();
+        validateText(text);
     }
 
     public void delete(UUID currentUserId, Long deliverableId, Long expectedVersion) {
@@ -174,11 +197,12 @@ public class DeliverableService {
             Task task = lockTask(deliverableContext.getTaskId(), deliverableContext.getTeamId());
             if (deliverableContext.getType() == DeliverableType.FILE) teamRepository.findByIdForUpdate(deliverableContext.getTeamId()).orElseThrow(TeamException::teamNotFound);
             Deliverable deliverable = deliverableRepository.findByIdForUpdate(deliverableId).orElseThrow(DeliverableException::notFound);
-            requireDeliverableModificationPermission(currentUserId, deliverable, task, null, false, true);
+            requireDeliverableDeletePermission(currentUserId, deliverable, task);
             requireMatchingVersion(deliverable, expectedVersion);
             lifecycleGuard.requireWorkUnlocked(deliverable.getTeamId());
             fileCleanupService.enqueueFileCleanup(deliverable.getFileKey());
-            deliverableRepository.delete(deliverable); deliverableRepository.flush();
+            deliverableRepository.delete(deliverable);
+            deliverableRepository.flush();
             updateLinkedTaskAfterDeliverableChange(task, true);
         });
     }
@@ -192,7 +216,8 @@ public class DeliverableService {
         }
         List<Deliverable> linkedDeliverables = deliverableRepository.findByTaskIdForUpdate(task.getId());
         for (Deliverable deliverable : linkedDeliverables) fileCleanupService.enqueueFileCleanup(deliverable.getFileKey());
-        deliverableRepository.deleteAll(linkedDeliverables); deliverableRepository.flush();
+        deliverableRepository.deleteAll(linkedDeliverables);
+        deliverableRepository.flush();
     }
 
     @Transactional(readOnly = true)
@@ -204,14 +229,30 @@ public class DeliverableService {
     }
     public record Download(InputStream stream, String filename, String contentType, long sizeBytes) {}
 
-    private void requireDeliverableModificationPermission(UUID currentUserId, Deliverable deliverable, Task task,
-            UpdateDeliverableRequest request, boolean hasReplacementFile, boolean isDeleteRequest) {
+    private void requireDeliverableUpdatePermission(UUID currentUserId, Deliverable deliverable, Task task,
+            UpdateDeliverableRequest request, PreparedFile replacementFile) {
         membershipAccess.requireApprovedTeamMember(deliverable.getTeamId(), currentUserId);
-        if (task != null) { requireTaskDeliverableModificationPermission(task, currentUserId, !isDeleteRequest); return; }
+        if (task != null) {
+            requireTaskDeliverableModificationPermission(task, currentUserId);
+            return;
+        }
         if (currentUserId.equals(deliverable.getAuthorId())) return;
         Team team = getExistingTeam(deliverable.getTeamId());
-        if (isDeleteRequest || hasReplacementFile || request.isDescriptionPresent() || request.getText() != null
-                || (!currentUserId.equals(team.getLeaderId()) && !currentUserId.equals(team.getDeputyId()))) throw ApiException.forbidden();
+        if (replacementFile != null || request.isDescriptionPresent() || request.getText() != null) {
+            throw ApiException.forbidden();
+        }
+        if (!currentUserId.equals(team.getLeaderId()) && !currentUserId.equals(team.getDeputyId())) {
+            throw ApiException.forbidden();
+        }
+    }
+
+    private void requireDeliverableDeletePermission(UUID currentUserId, Deliverable deliverable, Task task) {
+        membershipAccess.requireApprovedTeamMember(deliverable.getTeamId(), currentUserId);
+        if (task != null) {
+            requireTaskAssigneeWithEditableState(task, currentUserId);
+            return;
+        }
+        if (!currentUserId.equals(deliverable.getAuthorId())) throw ApiException.forbidden();
     }
     private void requireDeliverableReadPermission(UUID currentUserId, Team team) {
         if (spaceMembershipRepository.existsBySpaceIdAndUserIdAndRole(team.getSpaceId(), currentUserId, SpaceMemberRole.MANAGER)) return;
@@ -220,17 +261,24 @@ public class DeliverableService {
     private Task lockTask(Long taskId, Long teamId) {
         if (taskId == null) return null;
         Task task = taskRepository.findByIdForUpdate(taskId).orElseThrow(TaskException::notFound);
-        requireSameTeam(task, teamId); return task;
+        requireSameTeam(task, teamId);
+        return task;
     }
     private void requireSameTeam(Task task, Long teamId) { if (!teamId.equals(task.getTeamId())) throw DeliverableException.teamMismatch(); }
     private void requireTaskDeliverableModificationPermission(Task task, UUID currentUserId) {
-        requireTaskDeliverableModificationPermission(task, currentUserId, true);
-    }
-    private void requireTaskDeliverableModificationPermission(Task task, UUID currentUserId, boolean requireMinimumMembers) {
-        if (taskAssignmentRepository.findByTaskIdOrderByIdAsc(task.getId()).stream().noneMatch(assignment -> currentUserId.equals(assignment.getUserId()))) throw ApiException.forbidden();
-        if (task.getStatus() != TaskStatus.TODO && task.getStatus() != TaskStatus.IN_PROGRESS) throw TaskException.locked();
-        if (requireMinimumMembers && teamMemberships.countByTeamIdAndStatus(task.getTeamId(), TeamMembershipStatus.APPROVED) < 2) {
+        requireTaskAssigneeWithEditableState(task, currentUserId);
+        if (teamMembershipRepository.countByTeamIdAndStatus(task.getTeamId(), TeamMembershipStatus.APPROVED) < 2) {
             throw TaskException.insufficientTeamMembers();
+        }
+    }
+
+    private void requireTaskAssigneeWithEditableState(Task task, UUID currentUserId) {
+        if (taskAssignmentRepository.findByTaskIdOrderByIdAsc(task.getId()).stream()
+                .noneMatch(assignment -> currentUserId.equals(assignment.getUserId()))) {
+            throw ApiException.forbidden();
+        }
+        if (task.getStatus() != TaskStatus.TODO && task.getStatus() != TaskStatus.IN_PROGRESS) {
+            throw TaskException.locked();
         }
     }
     private void requireMatchingVersion(Deliverable deliverable, Long expectedVersion) { if (!Objects.equals(expectedVersion, deliverable.getVersion())) throw TaskException.versionConflict(); }
@@ -244,5 +292,15 @@ public class DeliverableService {
     private OffsetDateTime now() { return OffsetDateTime.now(clock); }
     private void validateText(String text) {
         if (text == null || text.isBlank() || text.length() > 20000) throw DeliverableException.invalidRequest();
+    }
+
+    private record DeliverableUpdateValues(String title, String description, DeliverableCategory category, String text) {
+        private static DeliverableUpdateValues from(Deliverable deliverable, UpdateDeliverableRequest request) {
+            return new DeliverableUpdateValues(
+                    request.getTitle() == null ? deliverable.getTitle() : request.getTitle(),
+                    request.isDescriptionPresent() ? request.getDescription() : deliverable.getDescription(),
+                    request.getCategory() == null ? deliverable.getCategory() : request.getCategory(),
+                    request.getText() == null ? deliverable.getText() : request.getText());
+        }
     }
 }

@@ -42,27 +42,29 @@ public class Deliverable {
 
     public Deliverable(Long teamId, Long taskId, UUID authorId, String title, String description,
                        DeliverableCategory category, DeliverableType type, String text,
-                       PreparedFile file, OffsetDateTime now) {
+                       PreparedFile preparedFile, OffsetDateTime now) {
         this.teamId = teamId; this.taskId = taskId; this.authorId = authorId;
         this.title = title; this.description = description; this.category = category;
         this.type = type; this.text = text;
-        if (file != null) setFile(file);
+        if (preparedFile != null) applyPreparedFileMetadata(preparedFile);
         this.version = 0L; this.createdAt = now; this.updatedAt = now;
     }
 
     public boolean revise(String title, String description, DeliverableCategory category, String text,
-                          PreparedFile file, OffsetDateTime now) {
-        boolean changed = !Objects.equals(this.title, title) || !Objects.equals(this.description, description)
+                          PreparedFile replacementFile, OffsetDateTime now) {
+        boolean hasActualChanges = !Objects.equals(this.title, title) || !Objects.equals(this.description, description)
                 || this.category != category || !Objects.equals(this.text, text)
-                || file != null;
+                || replacementFile != null;
         this.title = title; this.description = description; this.category = category; this.text = text;
-        if (file != null) setFile(file);
+        if (replacementFile != null) applyPreparedFileMetadata(replacementFile);
         this.version++; this.updatedAt = now;
-        return changed;
+        return hasActualChanges;
     }
 
-    private void setFile(PreparedFile file) {
-        fileKey = file.fileKey(); originalFilename = file.originalFilename(); contentType = file.contentType();
-        sizeBytes = file.sizeBytes();
+    private void applyPreparedFileMetadata(PreparedFile preparedFile) {
+        fileKey = preparedFile.fileKey();
+        originalFilename = preparedFile.originalFilename();
+        contentType = preparedFile.contentType();
+        sizeBytes = preparedFile.sizeBytes();
     }
 }

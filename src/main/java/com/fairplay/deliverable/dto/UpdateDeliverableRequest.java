@@ -24,12 +24,11 @@ public class UpdateDeliverableRequest {
     @JsonIgnore private boolean descriptionPresent;
 
     @JsonSetter("description")
-    public void setDescription(String value) { description = value; descriptionPresent = true; }
-    @JsonSetter("type")
-    public void rejectType(Object value) { throw DeliverableException.invalidRequest(); }
-    @JsonSetter("taskId")
-    public void rejectTaskId(Object value) { throw DeliverableException.invalidRequest(); }
+    public void setDescription(String description) {
+        this.description = description;
+        descriptionPresent = true;
+    }
     @JsonAnySetter
-    public void rejectUnknown(String name, Object value) { throw DeliverableException.invalidRequest(); }
+    public void rejectUnknownField(String field, Object value) { throw DeliverableException.invalidRequest(); }
     public boolean hasChanges() { return title != null || descriptionPresent || category != null || text != null; }
 }
