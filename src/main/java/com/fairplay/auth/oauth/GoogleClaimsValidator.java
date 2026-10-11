@@ -18,19 +18,27 @@ public class GoogleClaimsValidator implements OAuth2TokenValidator<Jwt> {
         List<String> audience = token.getAudience();
         Object authorizedParty = token.getClaims().get("azp");
         Object issuer = token.getClaims().get("iss");
-        boolean valid = issuer instanceof String && ISSUERS.contains(issuer)
+        boolean isValidIdentity = issuer instanceof String && ISSUERS.contains(issuer)
                 && token.getExpiresAt() != null
-                && audience != null && audience.contains(clientId)
-                && (authorizedParty == null ? audience.size() == 1 : clientId.equals(authorizedParty))
-                && validText(token.getClaims().get("sub"), 255)
-                && validText(token.getClaims().get("email"), 320)
-                && Boolean.TRUE.equals(token.getClaims().get("email_verified"))
-                && (token.getClaims().get("name") == null || validText(token.getClaims().get("name"), 255));
-        return valid ? OAuth2TokenValidatorResult.success()
+                && hasValidAudience(audience, authorizedParty)
+                && hasValidProfile(token);
+        return isValidIdentity ? OAuth2TokenValidatorResult.success()
                 : OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token", "Invalid Google identity", null));
     }
 
-    private boolean validText(Object value, int maxLength) {
+    private boolean hasValidAudience(List<String> audience, Object authorizedParty) {
+        return audience != null && audience.contains(clientId)
+                && (authorizedParty == null ? audience.size() == 1 : clientId.equals(authorizedParty));
+    }
+
+    private boolean hasValidProfile(Jwt token) {
+        return isValidText(token.getClaims().get("sub"), 255)
+                && isValidText(token.getClaims().get("email"), 320)
+                && Boolean.TRUE.equals(token.getClaims().get("email_verified"))
+                && (token.getClaims().get("name") == null || isValidText(token.getClaims().get("name"), 255));
+    }
+
+    private boolean isValidText(Object value, int maxLength) {
         return value instanceof String text && !text.isBlank() && text.length() <= maxLength;
     }
 }

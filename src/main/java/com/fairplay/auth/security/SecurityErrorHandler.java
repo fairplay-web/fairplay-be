@@ -22,7 +22,7 @@ public class SecurityErrorHandler implements AuthenticationEntryPoint, AccessDen
     @Override
     public void commence(HttpServletRequest request, HttpServletResponse response,
                          AuthenticationException exception) throws IOException {
-        write(response, 401, new ApiError("UNAUTHORIZED", "로그인이 필요합니다."));
+        writeErrorResponse(response, 401, new ApiError("UNAUTHORIZED", "로그인이 필요합니다."));
     }
 
     @Override
@@ -31,10 +31,10 @@ public class SecurityErrorHandler implements AuthenticationEntryPoint, AccessDen
         ApiError error = exception instanceof CsrfException
                 ? new ApiError("INVALID_CSRF_TOKEN", "CSRF 토큰을 다시 발급받아주세요.")
                 : new ApiError("FORBIDDEN", "접근 권한이 없습니다.");
-        write(response, 403, error);
+        writeErrorResponse(response, 403, error);
     }
 
-    private void write(HttpServletResponse response, int status, ApiError error) throws IOException {
+    private void writeErrorResponse(HttpServletResponse response, int status, ApiError error) throws IOException {
         response.setStatus(status);
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
         response.setCharacterEncoding("UTF-8");

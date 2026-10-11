@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api")
 @RequiredArgsConstructor
 public class CurrentUserController {
-    private final UserRepository users;
+    private final UserRepository userRepository;
 
     @GetMapping("/auth/csrf")
     public CsrfResponse csrf(CsrfToken csrfToken) {
@@ -26,7 +26,7 @@ public class CurrentUserController {
 
     @GetMapping("/me")
     public UserResponse me(Principal principal, HttpServletRequest request) {
-        return users.findById(CurrentUser.id(principal))
+        return userRepository.findById(CurrentUser.id(principal))
                 .map(UserResponse::from)
                 .orElseThrow(() -> {
                     request.getSession().invalidate();

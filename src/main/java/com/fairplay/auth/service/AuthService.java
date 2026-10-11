@@ -11,11 +11,11 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class AuthService {
-    private final UserRepository users;
+    private final UserRepository userRepository;
 
     @Transactional
     public UserResponse login(GoogleIdentity identity) {
-        users.upsertGoogleUser(UUID.randomUUID(), identity.subject(), identity.email(), identity.name());
-        return UserResponse.from(users.findByGoogleSubject(identity.subject()).orElseThrow());
+        userRepository.upsertGoogleUser(UUID.randomUUID(), identity.subject(), identity.email(), identity.name());
+        return UserResponse.from(userRepository.findByGoogleSubject(identity.subject()).orElseThrow());
     }
 }
