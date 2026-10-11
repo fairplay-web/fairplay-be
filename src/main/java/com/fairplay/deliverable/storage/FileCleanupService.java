@@ -29,7 +29,7 @@ public class FileCleanupService {
     public void claimPreparedFileForDeliverable(String fileKey) {
         List<String> reservedFileKeys = jdbcTemplate.queryForList("SELECT file_key FROM file_cleanup_jobs WHERE file_key=? FOR UPDATE", String.class, fileKey);
         if (reservedFileKeys.isEmpty() || !localFileStore.exists(fileKey)) throw DeliverableException.storageFailure();
-        jdbcTemplate.update("DELETE FROM file_cleanup_jobs WHERE file_key=?", fileKey);
+        deleteCleanupJob(fileKey);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -51,19 +51,30 @@ public class FileCleanupService {
                 SELECT file_key FROM file_cleanup_jobs WHERE not_before <= ?
                 ORDER BY not_before, file_key LIMIT 100 FOR UPDATE SKIP LOCKED
                 """, String.class, now);
-        for (String fileKey : dueFileKeys) {
-            // 정상 참조가 있는 원본은 정리하지 않는다.
-            if (Boolean.TRUE.equals(jdbcTemplate.queryForObject("SELECT EXISTS(SELECT 1 FROM deliverables WHERE file_key=?)", Boolean.class, fileKey))) {
-                jdbcTemplate.update("DELETE FROM file_cleanup_jobs WHERE file_key=?", fileKey);
-                continue;
-            }
-            try {
-                localFileStore.delete(fileKey);
-                jdbcTemplate.update("DELETE FROM file_cleanup_jobs WHERE file_key=?", fileKey);
-            } catch (RuntimeException exception) {
-                jdbcTemplate.update("UPDATE file_cleanup_jobs SET attempts=attempts+1,not_before=? WHERE file_key=?", now.plusMinutes(1), fileKey);
-                log.warn("산출물 파일 정리 실패; 다음 주기에 재시도합니다.");
-            }
+        for (String fileKey : dueFileKeys) processFileCleanupJob(fileKey, now);
+    }
+
+    private void processFileCleanupJob(String fileKey, OffsetDateTime now) {
+        // 정상 참조가 있는 원본은 정리하지 않는다.
+        if (isReferencedByDeliverable(fileKey)) {
+            deleteCleanupJob(fileKey);
+            return;
         }
+        try {
+            localFileStore.delete(fileKey);
+            deleteCleanupJob(fileKey);
+        } catch (RuntimeException exception) {
+            jdbcTemplate.update("UPDATE file_cleanup_jobs SET attempts=attempts+1,not_before=? WHERE file_key=?", now.plusMinutes(1), fileKey);
+            log.warn("산출물 파일 정리 실패; 다음 주기에 재시도합니다.");
+        }
+    }
+
+    private boolean isReferencedByDeliverable(String fileKey) {
+        return Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+                "SELECT EXISTS(SELECT 1 FROM deliverables WHERE file_key=?)", Boolean.class, fileKey));
+    }
+
+    private void deleteCleanupJob(String fileKey) {
+        jdbcTemplate.update("DELETE FROM file_cleanup_jobs WHERE file_key=?", fileKey);
     }
 }
