@@ -6,8 +6,8 @@ import com.fairplay.auth.config.GoogleOAuthProperties;
 import com.fairplay.auth.exception.AuthException;
 import java.io.IOException;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.ClientHttpResponse;
 import org.springframework.security.oauth2.jwt.BadJwtException;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
@@ -22,73 +22,81 @@ import org.springframework.web.client.RestClientException;
 @Component
 public class GoogleOAuthClient {
     private final RestClient restClient;
-    private final JwtDecoder decoder;
+    private final JwtDecoder idTokenDecoder;
     private final GoogleOAuthProperties properties;
     private final ObjectMapper objectMapper;
 
     public GoogleOAuthClient(@Qualifier("googleRestClient") RestClient restClient,
-            @Qualifier("googleIdTokenDecoder") JwtDecoder decoder,
+            @Qualifier("googleIdTokenDecoder") JwtDecoder idTokenDecoder,
             GoogleOAuthProperties properties, ObjectMapper objectMapper) {
         this.restClient = restClient;
-        this.decoder = decoder;
+        this.idTokenDecoder = idTokenDecoder;
         this.properties = properties;
         this.objectMapper = objectMapper;
     }
 
     public GoogleIdentity authenticate(String code) {
-        MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
-        form.add("code", code);
-        form.add("client_id", properties.clientId());
-        form.add("client_secret", properties.clientSecret());
-        form.add("redirect_uri", properties.redirectUri());
-        form.add("grant_type", "authorization_code");
+        MultiValueMap<String, String> tokenExchangeForm = createTokenExchangeForm(code);
         try {
-            JsonNode response = restClient.post().uri("https://oauth2.googleapis.com/token")
-                    .contentType(MediaType.APPLICATION_FORM_URLENCODED).body(form)
-                    .retrieve()
-                    .onStatus(status -> status.isError(), (request, error) -> {
-                        if (error.getStatusCode().value() == 400) {
-                            JsonNode body;
-                            try {
-                                body = objectMapper.readTree(error.getBody());
-                            } catch (IOException malformedResponse) {
-                                throw upstreamFailure();
-                            }
-                            if (body != null && "invalid_grant".equals(body.path("error").asText())) {
-                                throw invalidIdentity();
-                            }
-                        }
-                        if (error.getStatusCode().is5xxServerError() || error.getStatusCode().value() == 429) {
-                            throw unavailable();
-                        }
-                        throw upstreamFailure();
-                    }).body(JsonNode.class);
-            if (response == null || !response.path("id_token").isTextual()
-                    || response.path("id_token").asText().isBlank()) {
-                throw upstreamFailure();
-            }
-            Jwt token = decoder.decode(response.get("id_token").asText());
-            String name = token.getClaimAsString("name");
-            return new GoogleIdentity(token.getSubject(), token.getClaimAsString("email"),
-                    name == null ? "" : name);
+            JsonNode tokenResponse = exchangeAuthorizationCode(tokenExchangeForm);
+            return decodeIdentity(requireIdToken(tokenResponse));
         } catch (BadJwtException exception) {
-            throw invalidIdentity();
+            throw AuthException.googleAuthenticationFailed();
         } catch (JwtException | ResourceAccessException exception) {
-            throw unavailable();
+            throw AuthException.googleUnavailable();
         } catch (RestClientException exception) {
-            throw upstreamFailure();
+            throw AuthException.googleUpstreamError();
         }
     }
 
-    private static AuthException invalidIdentity() {
-        return new AuthException(HttpStatus.UNAUTHORIZED, "GOOGLE_AUTH_FAILED", "Google 로그인을 다시 시도해주세요.");
+    private MultiValueMap<String, String> createTokenExchangeForm(String code) {
+        MultiValueMap<String, String> tokenExchangeForm = new LinkedMultiValueMap<>();
+        tokenExchangeForm.add("code", code);
+        tokenExchangeForm.add("client_id", properties.clientId());
+        tokenExchangeForm.add("client_secret", properties.clientSecret());
+        tokenExchangeForm.add("redirect_uri", properties.redirectUri());
+        tokenExchangeForm.add("grant_type", "authorization_code");
+        return tokenExchangeForm;
     }
 
-    private static AuthException unavailable() {
-        return new AuthException(HttpStatus.SERVICE_UNAVAILABLE, "GOOGLE_UNAVAILABLE", "잠시 후 다시 시도해주세요.");
+    private JsonNode exchangeAuthorizationCode(MultiValueMap<String, String> tokenExchangeForm) {
+        return restClient.post().uri("https://oauth2.googleapis.com/token")
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED).body(tokenExchangeForm)
+                .retrieve()
+                .onStatus(status -> status.isError(), (request, errorResponse) ->
+                        handleTokenExchangeFailure(errorResponse))
+                .body(JsonNode.class);
     }
 
-    private static AuthException upstreamFailure() {
-        return new AuthException(HttpStatus.BAD_GATEWAY, "GOOGLE_UPSTREAM_ERROR", "Google 로그인 연동에 실패했습니다.");
+    private void handleTokenExchangeFailure(ClientHttpResponse errorResponse) throws IOException {
+        if (errorResponse.getStatusCode().value() == 400) {
+            JsonNode errorBody;
+            try {
+                errorBody = objectMapper.readTree(errorResponse.getBody());
+            } catch (IOException malformedResponse) {
+                throw AuthException.googleUpstreamError();
+            }
+            if (errorBody != null && "invalid_grant".equals(errorBody.path("error").asText())) {
+                throw AuthException.googleAuthenticationFailed();
+            }
+        }
+        if (errorResponse.getStatusCode().is5xxServerError() || errorResponse.getStatusCode().value() == 429) {
+            throw AuthException.googleUnavailable();
+        }
+        throw AuthException.googleUpstreamError();
+    }
+
+    private String requireIdToken(JsonNode tokenResponse) {
+        if (tokenResponse == null || !tokenResponse.path("id_token").isTextual()
+                || tokenResponse.path("id_token").asText().isBlank()) {
+            throw AuthException.googleUpstreamError();
+        }
+        return tokenResponse.get("id_token").asText();
+    }
+
+    private GoogleIdentity decodeIdentity(String idToken) {
+        Jwt token = idTokenDecoder.decode(idToken);
+        String name = token.getClaimAsString("name");
+        return new GoogleIdentity(token.getSubject(), token.getClaimAsString("email"), name == null ? "" : name);
     }
 }
