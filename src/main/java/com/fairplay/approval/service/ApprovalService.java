@@ -68,8 +68,8 @@ public class ApprovalService {
         OffsetDateTime now = OffsetDateTime.now(clock);
         TaskApproval approval = taskApprovalRepository.saveAndFlush(new TaskApproval(taskId, requesterId,
                 task.getCompletionReviewerId(), selectionType, task.getVersion(), now));
-        transitionTask(task, TaskStatus.PENDING_APPROVAL, now);
-        recordDecision(requesterId, "TASK_COMPLETION_REQUESTED", approval, ApprovalStatus.PENDING, now);
+        transitionTaskStatus(task, TaskStatus.PENDING_APPROVAL, now);
+        recordApprovalActivity(requesterId, "TASK_COMPLETION_REQUESTED", approval, now);
         return ApprovalResponse.from(approval);
     }
 
@@ -102,15 +102,32 @@ public class ApprovalService {
     }
 
     public ApprovalResponse approve(UUID reviewerId, Long approvalId) {
-        TaskApproval approval = decide(reviewerId, approvalId, ApprovalStatus.APPROVED, null);
+        LockedApproval locked = lockApproval(approvalId);
+        TaskApproval approval = locked.approval();
+        requireReviewer(locked.task(), approval, reviewerId);
+        if (approval.getStatus() == ApprovalStatus.APPROVED) return ApprovalResponse.from(approval);
+        validatePendingDecision(locked.task(), approval, reviewerId);
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        approval.approve(now);
+        taskApprovalRepository.flush();
+        transitionTaskStatus(locked.task(), TaskStatus.DONE, now);
+        aiEvaluationOutboxService.enqueueApprovedTask(approvalId, approval.getTaskId(), now);
+        recordApprovalActivity(reviewerId, "TASK_COMPLETION_APPROVED", approval, now);
         return ApprovalResponse.from(approval);
     }
 
     public ApprovalResponse reject(UUID reviewerId, Long approvalId, String reason) {
-        if (reason == null || reason.strip().length() < 10 || reason.strip().length() > 500) {
-            throw ApiException.invalidRequest();
-        }
-        TaskApproval approval = decide(reviewerId, approvalId, ApprovalStatus.REJECTED, reason.strip());
+        String rejectionReason = normalizeRejectionReason(reason);
+        LockedApproval locked = lockApproval(approvalId);
+        TaskApproval approval = locked.approval();
+        requireReviewer(locked.task(), approval, reviewerId);
+        if (approval.getStatus() == ApprovalStatus.REJECTED) return ApprovalResponse.from(approval);
+        validatePendingDecision(locked.task(), approval, reviewerId);
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        approval.reject(rejectionReason, now);
+        taskApprovalRepository.flush();
+        transitionTaskStatus(locked.task(), TaskStatus.IN_PROGRESS, now);
+        recordApprovalActivity(reviewerId, "TASK_COMPLETION_REJECTED", approval, now);
         return ApprovalResponse.from(approval);
     }
 
@@ -128,44 +145,52 @@ public class ApprovalService {
         return taskApprovalRepository.findByTaskIdOrderByRequestedAtDescIdDesc(taskId).stream().map(ApprovalResponse::from).toList();
     }
 
-    private TaskApproval decide(UUID reviewerId, Long approvalId, ApprovalStatus decision, String reason) {
+    private LockedApproval lockApproval(Long approvalId) {
         // 작업을 먼저 잠근 뒤 승인 행을 읽어 같은 작업의 수정/요청/결정을 직렬화한다.
         Long taskId = taskApprovalRepository.findTaskIdById(approvalId).orElseThrow(ApprovalException::notFound);
         teamLifecycleGuard.workForTask(taskId, ApprovalException::notFound);
         Task task = taskRepository.findByIdForUpdate(taskId).orElseThrow(ApprovalException::notFound);
         TaskApproval approval = taskApprovalRepository.findById(approvalId).orElseThrow(ApprovalException::notFound);
+        return new LockedApproval(task, approval);
+    }
+
+    private void requireReviewer(Task task, TaskApproval approval, UUID reviewerId) {
         membershipAccess.requireApprovedTeamMember(task.getTeamId(), reviewerId);
         if (!reviewerId.equals(approval.getReviewerId()) || reviewerId.equals(approval.getRequesterId())) {
             throw ApiException.forbidden();
         }
-        if (approval.getStatus() == decision) return approval;
+    }
+
+    private void validatePendingDecision(Task task, TaskApproval approval, UUID reviewerId) {
         if (approval.getStatus() != ApprovalStatus.PENDING) throw ApprovalException.alreadyDecided();
         teamLifecycleGuard.requireWorkUnlocked(task.getTeamId());
         if (approval.getReviewerSelectionType() == ReviewerSelectionType.NON_ASSIGNEE
-                && taskAssignmentRepository.findByTaskIdOrderByIdAsc(taskId).stream()
+                && taskAssignmentRepository.findByTaskIdOrderByIdAsc(task.getId()).stream()
                     .anyMatch(assignment -> reviewerId.equals(assignment.getUserId()))) throw ApiException.forbidden();
         if (task.getStatus() != TaskStatus.PENDING_APPROVAL || task.getVersion() != approval.getTaskVersion() + 1) {
             throw ApprovalException.invalidApprovalState();
         }
-        OffsetDateTime now = OffsetDateTime.now(clock);
-        approval.decide(decision, reason, now);
-        taskApprovalRepository.flush();
-        transitionTask(task, decision == ApprovalStatus.APPROVED ? TaskStatus.DONE : TaskStatus.IN_PROGRESS, now);
-        if (decision == ApprovalStatus.APPROVED) aiEvaluationOutboxService.enqueueApprovedTask(approvalId, taskId, now);
-        recordDecision(reviewerId, decision == ApprovalStatus.APPROVED ? "TASK_COMPLETION_APPROVED" : "TASK_COMPLETION_REJECTED",
-                approval, decision, now);
-        return approval;
     }
 
-    private void transitionTask(Task task, TaskStatus status, OffsetDateTime now) {
+    private String normalizeRejectionReason(String reason) {
+        if (reason == null) throw ApiException.invalidRequest();
+        String rejectionReason = reason.strip();
+        if (rejectionReason.length() < 10 || rejectionReason.length() > 500) throw ApiException.invalidRequest();
+        return rejectionReason;
+    }
+
+    private void transitionTaskStatus(Task task, TaskStatus status, OffsetDateTime now) {
         if (taskRepository.transitionApprovalStatus(task.getId(), status.name(), now, task.getVersion()) != 1) {
             throw TaskException.versionConflict();
         }
     }
 
-    private void recordDecision(UUID actorId, String action, TaskApproval approval, ApprovalStatus status, OffsetDateTime now) {
+    private void recordApprovalActivity(UUID actorId, String action, TaskApproval approval, OffsetDateTime now) {
         activityLogService.record(actorId, action, "TASK_APPROVAL", approval.getId(), Map.of(),
-                Map.of("taskId", approval.getTaskId(), "approvalId", approval.getId(), "status", status,
+                Map.of("taskId", approval.getTaskId(), "approvalId", approval.getId(), "status", approval.getStatus(),
                         "requesterId", approval.getRequesterId(), "reviewerId", approval.getReviewerId()), now);
+    }
+
+    private record LockedApproval(Task task, TaskApproval approval) {
     }
 }
