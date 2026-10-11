@@ -70,4 +70,9 @@ public class Space {
         }
     }
 
+    public void requireTeamBuildingPeriodEditable(Long expectedVersion) {
+        if (!version.equals(expectedVersion)) throw SpaceException.versionConflict();
+        if (membershipLockedAt != null) throw SpaceException.membershipLocked();
+    }
+
 }

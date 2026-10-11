@@ -33,4 +33,8 @@ public class SpaceJoinCode {
     protected SpaceJoinCode() {
     }
 
+    public boolean isActiveAt(OffsetDateTime now) {
+        return now.isBefore(expiresAt);
+    }
+
 }

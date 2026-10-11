@@ -12,11 +12,11 @@ public interface SpaceJoinCodeRepository extends JpaRepository<SpaceJoinCode, Lo
     Optional<SpaceJoinCode> findByCode(String code);
     Optional<SpaceJoinCode> findBySpaceId(Long spaceId);
 
-    @Query("select c.spaceId from SpaceJoinCode c where c.code = :code")
+    @Query("select joinCode.spaceId from SpaceJoinCode joinCode where joinCode.code = :code")
     Optional<Long> findSpaceIdByCode(@Param("code") String code);
 
     @Modifying
-    @Query("delete from SpaceJoinCode c where c.spaceId = :spaceId")
+    @Query("delete from SpaceJoinCode joinCode where joinCode.spaceId = :spaceId")
     void deleteBySpaceId(@Param("spaceId") Long spaceId);
 
     // ON CONFLICT keeps the transaction usable when another space generates the same code.
