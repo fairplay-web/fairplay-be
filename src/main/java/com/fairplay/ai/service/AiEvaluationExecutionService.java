@@ -1,5 +1,6 @@
 package com.fairplay.ai.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fairplay.ai.client.EvaluationFailure;
 import com.fairplay.ai.client.EvaluationInput;
 import com.fairplay.ai.config.AiEvaluationProperties;
@@ -22,12 +23,12 @@ import org.springframework.transaction.annotation.Transactional;
 public class AiEvaluationExecutionService {
     private final AiEvaluationRepository evaluationRepository;
     private final AiEvaluationOutboxRepository outboxRepository;
-    private final AiEvaluationService evaluations;
-    private final EvaluationInputService inputs;
-    private final TaskRepository tasks;
+    private final ObjectMapper objectMapper;
+    private final EvaluationInputService evaluationInputService;
+    private final TaskRepository taskRepository;
     private final AiEvaluationProperties properties;
     private final Clock clock;
-    private final TeamLifecycleGuard lifecycleGuard;
+    private final TeamLifecycleGuard teamLifecycleGuard;
 
     public record Execution(Long outboxId, Long evaluationId, Long taskId, UUID token, int attempt,
                             EvaluationInputService.Policy policy) {}
@@ -35,8 +36,9 @@ public class AiEvaluationExecutionService {
     @Transactional
     public Execution claim() {
         Long outboxId = outboxRepository.findReadyId(OffsetDateTime.now(clock)).orElse(null);
-        if (outboxId == null || !lockTeamForOutbox(outboxId)
-                || outboxRepository.findReadyIdForUpdate(outboxId, OffsetDateTime.now(clock)).isEmpty()) return null;
+        if (outboxId == null) return null;
+        if (!lockTeamForOutbox(outboxId)) return null;
+        if (outboxRepository.findReadyIdForUpdate(outboxId, OffsetDateTime.now(clock)).isEmpty()) return null;
         OffsetDateTime now = OffsetDateTime.now(clock);
         UUID token = UUID.randomUUID();
         outboxRepository.markProcessing(outboxId, token, now.plus(properties.leaseDuration()), now);
@@ -55,16 +57,16 @@ public class AiEvaluationExecutionService {
 
     @Transactional(readOnly = true)
     public EvaluationInput loadInput(Execution execution) {
-        var task = tasks.findById(execution.taskId()).orElseThrow(() -> new EvaluationFailure(FailureCode.DOCUMENT_UNREADABLE));
+        var task = taskRepository.findById(execution.taskId()).orElseThrow(() -> new EvaluationFailure(FailureCode.DOCUMENT_UNREADABLE));
         if (task.getStatus() != TaskStatus.DONE) throw new EvaluationFailure(FailureCode.DOCUMENT_UNREADABLE);
-        return inputs.load(task, execution.policy());
+        return evaluationInputService.load(task, execution.policy());
     }
 
     @Transactional
     public boolean complete(Execution execution, EvaluationResultValidator.ValidatedResult result) {
         OffsetDateTime now = lockAndValidateExecution(execution);
         if (now == null) return false;
-        evaluationRepository.saveResult(execution.evaluationId(), result.status().name(), result.score(), evaluations.json(result),
+        evaluationRepository.saveResult(execution.evaluationId(), result.status().name(), result.score(), serializeResult(result),
                 result.failureCode() == null ? null : result.failureCode().name(), now);
         outboxRepository.markFinished(execution.outboxId(), now);
         return true;
@@ -102,7 +104,7 @@ public class AiEvaluationExecutionService {
         Long teamId = outboxRepository.findTeamId(outboxId).orElse(null);
         if (teamId == null) return false;
         // Match lifecycle writes: team gate first, then outbox/result rows. Never hold it across the external call.
-        lifecycleGuard.work(teamId);
+        teamLifecycleGuard.work(teamId);
         return true;
     }
 
@@ -110,9 +112,17 @@ public class AiEvaluationExecutionService {
         if (failure.retryable() && attempt < 3) {
             evaluationRepository.markPendingForRetry(evaluationId, now);
             outboxRepository.scheduleRetry(outboxId, now.plusMinutes(attempt == 1 ? 1 : 5), now);
-        } else {
-            evaluationRepository.markNeedsReview(evaluationId, failure.code().name(), now);
-            outboxRepository.markFinished(outboxId, now);
+            return;
+        }
+        evaluationRepository.markNeedsReview(evaluationId, failure.code().name(), now);
+        outboxRepository.markFinished(outboxId, now);
+    }
+
+    private String serializeResult(EvaluationResultValidator.ValidatedResult result) {
+        try {
+            return objectMapper.writeValueAsString(result);
+        } catch (Exception serializationFailure) {
+            throw new IllegalStateException("평가 데이터 직렬화 실패", serializationFailure);
         }
     }
 }

@@ -2,6 +2,7 @@ package com.fairplay.ai.service;
 
 import com.fairplay.ai.client.EvaluationClient;
 import com.fairplay.ai.client.EvaluationFailure;
+import com.fairplay.ai.client.EvaluationInput;
 import com.fairplay.ai.config.AiEvaluationProperties;
 import com.fairplay.ai.dto.AiEvaluationResponse.FailureCode;
 import org.springframework.beans.factory.ObjectProvider;
@@ -17,54 +18,62 @@ import lombok.extern.slf4j.Slf4j;
 @Component
 @Slf4j
 public class AiEvaluationWorker {
-    private final AiEvaluationExecutionService executions;
-    private final EvaluationResultValidator validator;
+    private final AiEvaluationExecutionService executionService;
+    private final EvaluationResultValidator resultValidator;
     private final AiEvaluationProperties properties;
-    private final ObjectProvider<EvaluationClient> clients;
-    private final ThreadPoolTaskExecutor executor;
-    public AiEvaluationWorker(AiEvaluationExecutionService executions, EvaluationResultValidator validator,
-            AiEvaluationProperties properties, ObjectProvider<EvaluationClient> clients,
-            @Qualifier("aiEvaluationExecutor") ThreadPoolTaskExecutor executor) {
-        this.executions = executions; this.validator = validator; this.properties = properties; this.clients = clients;
-        this.executor = executor;
+    private final ObjectProvider<EvaluationClient> evaluationClients;
+    private final ThreadPoolTaskExecutor evaluationExecutor;
+    public AiEvaluationWorker(AiEvaluationExecutionService executionService, EvaluationResultValidator resultValidator,
+            AiEvaluationProperties properties, ObjectProvider<EvaluationClient> evaluationClients,
+            @Qualifier("aiEvaluationExecutor") ThreadPoolTaskExecutor evaluationExecutor) {
+        this.executionService = executionService;
+        this.resultValidator = resultValidator;
+        this.properties = properties;
+        this.evaluationClients = evaluationClients;
+        this.evaluationExecutor = evaluationExecutor;
     }
     @Scheduled(scheduler = "aiEvaluationScheduler", initialDelay = 10000, fixedDelay = 5000)
     public void tick() {
         if (!properties.enabled() || !properties.schedulingEnabled()) return;
-        EvaluationClient client = clients.getIfAvailable();
+        EvaluationClient client = evaluationClients.getIfAvailable();
         if (client == null) return;
-        executions.recoverExpired();
+        executionService.recoverExpired();
         processOne(client);
     }
     public boolean processOne(EvaluationClient client) {
-        if (!properties.enabled() || executor.getActiveCount() > 0) return false;
-        var execution = executions.claim();
+        if (!properties.enabled() || evaluationExecutor.getActiveCount() > 0) return false;
+        var execution = executionService.claim();
         if (execution == null) return false;
         try {
-            var input = executions.loadInput(execution);
-            // There is no transaction spanning this external call.
-            var future = executor.submit(() -> client.evaluate(input, execution.policy().model()));
-            String response;
-            try { response = future.get(properties.requestTimeout().toMillis(), TimeUnit.MILLISECONDS); }
-            catch (TimeoutException failure) {
-                future.cancel(true);
-                throw new EvaluationFailure(FailureCode.UPSTREAM_UNAVAILABLE);
-            } catch (InterruptedException failure) {
-                future.cancel(true);
-                Thread.currentThread().interrupt();
-                throw new EvaluationFailure(FailureCode.UPSTREAM_UNAVAILABLE);
-            } catch (ExecutionException failure) {
-                if (failure.getCause() instanceof EvaluationFailure classified) throw classified;
-                logUnexpectedFailure(execution, failure.getCause());
-                throw new EvaluationFailure(FailureCode.UPSTREAM_UNAVAILABLE);
-            }
-            executions.complete(execution, validator.validate(response, input));
-        } catch (EvaluationFailure failure) { executions.fail(execution, failure); }
+            var input = executionService.loadInput(execution);
+            String response = requestEvaluation(client, execution, input);
+            executionService.complete(execution, resultValidator.validate(response, input));
+        } catch (EvaluationFailure failure) { executionService.fail(execution, failure); }
         catch (RuntimeException failure) {
             logUnexpectedFailure(execution, failure);
-            executions.fail(execution, new EvaluationFailure(FailureCode.UPSTREAM_UNAVAILABLE));
+            executionService.fail(execution, new EvaluationFailure(FailureCode.UPSTREAM_UNAVAILABLE));
         }
         return true;
+    }
+
+    private String requestEvaluation(EvaluationClient client, AiEvaluationExecutionService.Execution execution,
+            EvaluationInput input) {
+        // There is no transaction spanning this external call.
+        var evaluationFuture = evaluationExecutor.submit(() -> client.evaluate(input, execution.policy().model()));
+        try {
+            return evaluationFuture.get(properties.requestTimeout().toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException timeout) {
+            evaluationFuture.cancel(true);
+            throw new EvaluationFailure(FailureCode.UPSTREAM_UNAVAILABLE);
+        } catch (InterruptedException interrupted) {
+            evaluationFuture.cancel(true);
+            Thread.currentThread().interrupt();
+            throw new EvaluationFailure(FailureCode.UPSTREAM_UNAVAILABLE);
+        } catch (ExecutionException executionFailure) {
+            if (executionFailure.getCause() instanceof EvaluationFailure classifiedFailure) throw classifiedFailure;
+            logUnexpectedFailure(execution, executionFailure.getCause());
+            throw new EvaluationFailure(FailureCode.UPSTREAM_UNAVAILABLE);
+        }
     }
 
     private void logUnexpectedFailure(AiEvaluationExecutionService.Execution execution, Throwable failure) {

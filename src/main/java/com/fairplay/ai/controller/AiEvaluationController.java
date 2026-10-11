@@ -17,14 +17,14 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 @RequestMapping("/api/tasks")
 public class AiEvaluationController {
-    private final AiEvaluationService evaluations;
+    private final AiEvaluationService aiEvaluationService;
     @GetMapping("/{taskId}/ai-evaluation")
     public AiEvaluationResponse get(Principal principal, @Positive @PathVariable Long taskId) {
-        return evaluations.get(CurrentUser.id(principal), taskId);
+        return aiEvaluationService.get(CurrentUser.id(principal), taskId);
     }
 
     @PostMapping("/{taskId}/ai-evaluation/retry")
     public ResponseEntity<AiEvaluationResponse> retry(Principal principal, @Positive @PathVariable Long taskId) {
-        return ResponseEntity.accepted().body(evaluations.retry(CurrentUser.id(principal), taskId));
+        return ResponseEntity.accepted().body(aiEvaluationService.retry(CurrentUser.id(principal), taskId));
     }
 }
