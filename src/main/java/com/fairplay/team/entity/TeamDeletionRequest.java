@@ -50,4 +50,8 @@ public class TeamDeletionRequest {
 
     public void incrementVersion() { version++; }
     public void cancel() { cancelled = true; }
+
+    public boolean isCurrentFor(Long membershipVersion) {
+        return !cancelled && targetMembershipVersion.equals(membershipVersion);
+    }
 }

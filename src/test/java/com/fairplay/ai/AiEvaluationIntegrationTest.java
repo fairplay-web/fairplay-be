@@ -36,6 +36,7 @@ import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamService;
+import com.fairplay.team.service.TeamDeletionService;
 import com.fairplay.team.service.TeamLifecycleGuard;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
@@ -88,6 +89,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
     @Autowired AuthService auth;
     @Autowired SpaceService spaces;
     @Autowired TeamService teams;
+    @Autowired TeamDeletionService teamDeletions;
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository members;
     @Autowired TaskService tasks;
@@ -729,7 +731,7 @@ class AiEvaluationIntegrationTest extends PostgresIntegrationTest {
                     Thread.currentThread().interrupt();
                     throw new IllegalStateException(failure);
                 }
-                teams.createDeletionRequest(leader, teamId);
+                teamDeletions.createDeletionRequest(leader, teamId);
             });
             assertThat(pendingRetry.get().get(5, TimeUnit.SECONDS)).isEqualTo("TEAM_DELETION_IN_PROGRESS");
             assertThat(evaluations.get(assignee, taskId).status()).isEqualTo(Status.NEEDS_REVIEW);

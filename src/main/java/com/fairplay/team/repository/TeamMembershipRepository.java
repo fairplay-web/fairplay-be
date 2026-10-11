@@ -11,8 +11,6 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface TeamMembershipRepository extends JpaRepository<TeamMembership, Long> {
 
-    boolean existsByTeamIdAndUserId(Long teamId, UUID userId);
-
     boolean existsByTeamIdAndUserIdAndStatus(Long teamId, UUID userId, TeamMembershipStatus status);
 
     boolean existsBySpaceIdAndUserIdAndStatus(Long spaceId, UUID userId, TeamMembershipStatus status);
