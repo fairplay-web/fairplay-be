@@ -18,6 +18,7 @@ import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.exception.TaskException;
 import com.fairplay.task.repository.TaskAssignmentRepository;
 import com.fairplay.task.repository.TaskRepository;
+import com.fairplay.task.service.CompletionReviewerPolicy;
 import com.fairplay.team.entity.Team;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
@@ -51,6 +52,7 @@ public class ApprovalService {
     private final Clock clock;
     private final TeamLifecycleGuard lifecycleGuard;
     private final EvaluationInputService evaluationInputs;
+    private final CompletionReviewerPolicy completionReviewerPolicy;
 
     public ApprovalResponse requestCompletion(UUID requesterId, Long taskId, Long expectedVersion) {
         lifecycleGuard.workForTask(taskId);
@@ -69,7 +71,9 @@ public class ApprovalService {
         Set<UUID> approved = memberships.findByTeamIdAndStatus(task.getTeamId(), TeamMembershipStatus.APPROVED)
                 .stream().map(TeamMembership::getUserId).collect(Collectors.toSet());
         if (approved.size() < 2) throw TaskException.insufficientTeamMembers();
-        ReviewerSelectionType selectionType = selectReviewerType(task.getCompletionReviewerId(), team, approved, assigned);
+        ReviewerSelectionType selectionType = completionReviewerPolicy
+                .selectionType(task.getCompletionReviewerId(), team, approved, assigned)
+                .orElseThrow(ApprovalException::reviewerUnavailable);
         if (requesterId.equals(task.getCompletionReviewerId())) throw ApprovalException.reviewerIsRequester();
         if (current.size() >= 2 && current.stream().anyMatch(assignment -> assignment.getContributionDescription() == null)) {
             throw ApprovalException.contributionRequired();
@@ -138,16 +142,6 @@ public class ApprovalService {
         recordDecision(reviewerId, decision == ApprovalStatus.APPROVED ? "TASK_COMPLETION_APPROVED" : "TASK_COMPLETION_REJECTED",
                 approval, decision, now);
         return approval;
-    }
-
-    private ReviewerSelectionType selectReviewerType(UUID reviewerId, Team team, Set<UUID> approved, Set<UUID> assigned) {
-        if (reviewerId == null || !approved.contains(reviewerId)) throw ApprovalException.reviewerUnavailable();
-        if (!assigned.contains(reviewerId)) return ReviewerSelectionType.NON_ASSIGNEE;
-        if (approved.equals(assigned)) {
-            if (reviewerId.equals(team.getLeaderId())) return ReviewerSelectionType.ALL_ASSIGNED_LEADER;
-            if (reviewerId.equals(team.getDeputyId())) return ReviewerSelectionType.ALL_ASSIGNED_DEPUTY;
-        }
-        throw ApprovalException.reviewerUnavailable();
     }
 
     private void transitionTask(Task task, TaskStatus status, OffsetDateTime now) {

@@ -47,8 +47,7 @@ public class UpdateTaskRequest {
     private UUID completionReviewerId;
 
     public boolean hasNoChanges() {
-        return title == null && description == null && weight == null && dueAt == null
-                && status == null && assignees == null && completionReviewerId == null;
+        return !changesDetails() && status == null;
     }
 
     public boolean changesDetails() {

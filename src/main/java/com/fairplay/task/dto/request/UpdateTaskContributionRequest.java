@@ -31,8 +31,9 @@ public class UpdateTaskContributionRequest {
 
     @AssertTrue @JsonIgnore
     public boolean isValidDescription() {
-        return contributionDescriptionPresent && (contributionDescription == null
-                || contributionDescription.length() >= 10 && contributionDescription.length() <= 1000);
+        if (!contributionDescriptionPresent) return false;
+        if (contributionDescription == null) return true;
+        return contributionDescription.length() >= 10 && contributionDescription.length() <= 1000;
     }
 
     @JsonAnySetter

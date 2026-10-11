@@ -10,6 +10,4 @@ public interface TaskAssignmentRepository extends JpaRepository<TaskAssignment, 
     List<TaskAssignment> findByTaskIdInOrderByIdAsc(Collection<Long> taskIds);
 
     List<TaskAssignment> findByTaskIdOrderByIdAsc(Long taskId);
-
-    void deleteByTaskId(Long taskId);
 }
