@@ -39,19 +39,25 @@ public class TaskApproval {
     protected TaskApproval() {
     }
 
-    public TaskApproval(Long taskId, UUID requesterId, UUID reviewerId, ReviewerSelectionType selectionType,
+    public TaskApproval(Long taskId, UUID requesterId, UUID reviewerId, ReviewerSelectionType reviewerSelectionType,
                         Long taskVersion, OffsetDateTime requestedAt) {
         this.taskId = taskId;
         this.requesterId = requesterId;
         this.reviewerId = reviewerId;
-        this.reviewerSelectionType = selectionType;
+        this.reviewerSelectionType = reviewerSelectionType;
         this.taskVersion = taskVersion;
         this.status = ApprovalStatus.PENDING;
         this.requestedAt = requestedAt;
     }
 
-    public void decide(ApprovalStatus status, String reason, OffsetDateTime decidedAt) {
-        this.status = status;
+    public void approve(OffsetDateTime decidedAt) {
+        this.status = ApprovalStatus.APPROVED;
+        this.reason = null;
+        this.decidedAt = decidedAt;
+    }
+
+    public void reject(String reason, OffsetDateTime decidedAt) {
+        this.status = ApprovalStatus.REJECTED;
         this.reason = reason;
         this.decidedAt = decidedAt;
     }
