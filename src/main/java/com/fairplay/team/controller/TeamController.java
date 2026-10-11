@@ -8,6 +8,7 @@ import com.fairplay.team.dto.response.TeamDeletionRequestResponse;
 import com.fairplay.team.dto.response.TeamResponse;
 import com.fairplay.team.dto.response.TeamDetailResponse;
 import com.fairplay.team.dto.response.TeamMemberResponse;
+import com.fairplay.team.service.TeamDeletionService;
 import com.fairplay.team.service.TeamService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
@@ -33,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class TeamController {
 
     private final TeamService teamService;
+    private final TeamDeletionService teamDeletionService;
 
     @GetMapping("/teams/{teamId}")
     public ResponseEntity<TeamDetailResponse> getTeam(
@@ -76,7 +78,7 @@ public class TeamController {
     public ResponseEntity<TeamDeletionRequestResponse> createDeletionRequest(
             Principal principal, @Positive @PathVariable Long teamId
     ) {
-        TeamService.DeletionRequestCreation result = teamService.createDeletionRequest(CurrentUser.id(principal), teamId);
+        TeamDeletionService.DeletionRequestCreation result = teamDeletionService.createDeletionRequest(CurrentUser.id(principal), teamId);
         return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK).body(result.response());
     }
 
@@ -84,7 +86,7 @@ public class TeamController {
     public ResponseEntity<TeamDeletionRequestResponse> getDeletionRequest(
             Principal principal, @Positive @PathVariable Long teamId
     ) {
-        return ResponseEntity.ok(teamService.getDeletionRequest(CurrentUser.id(principal), teamId));
+        return ResponseEntity.ok(teamDeletionService.getDeletionRequest(CurrentUser.id(principal), teamId));
     }
 
     @PutMapping("/team-deletion-requests/{requestId}/consent")
@@ -92,7 +94,7 @@ public class TeamController {
             Principal principal, @Positive @PathVariable Long requestId,
             @Valid @RequestBody TeamDeletionConsentRequest request
     ) {
-        return ResponseEntity.ok(teamService.updateDeletionConsent(CurrentUser.id(principal), requestId, request.agree()));
+        return ResponseEntity.ok(teamDeletionService.updateDeletionConsent(CurrentUser.id(principal), requestId, request.agree()));
     }
 
     @DeleteMapping("/teams/{teamId}")
@@ -101,7 +103,7 @@ public class TeamController {
             @Positive @RequestParam Long deletionRequestId,
             @RequestParam @jakarta.validation.constraints.PositiveOrZero Long expectedVersion
     ) {
-        teamService.deleteTeam(CurrentUser.id(principal), teamId, deletionRequestId, expectedVersion);
+        teamDeletionService.deleteTeam(CurrentUser.id(principal), teamId, deletionRequestId, expectedVersion);
         return ResponseEntity.noContent().build();
     }
 

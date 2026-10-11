@@ -27,6 +27,7 @@ import com.fairplay.team.dto.response.TeamDeletionRequestResponse;
 import com.fairplay.team.entity.TeamDeletionRequestStatus;
 import com.fairplay.team.entity.TeamDeletionConsentDecision;
 import com.fairplay.team.entity.TeamMembershipStatus;
+import com.fairplay.team.service.TeamDeletionService;
 import com.fairplay.team.service.TeamService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Files;
@@ -75,6 +76,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     @Autowired AuthService auth;
     @Autowired SpaceService spaces;
     @Autowired TeamService teams;
+    @Autowired TeamDeletionService teamDeletions;
     @Autowired TaskService tasks;
     @Autowired ApprovalService approvals;
     @Autowired DeliverableService deliverables;
@@ -87,7 +89,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     @Test
     void unansweredVotesFreezeWorkAndWithdrawalCancelsWithoutReusingVotes() throws Exception {
         Fixture f = fixture();
-        var created = teams.createDeletionRequest(f.leader, f.team);
+        var created = teamDeletions.createDeletionRequest(f.leader, f.team);
         assertThat(created.created()).isTrue();
         var request = created.response();
         assertThat(request.members()).allSatisfy(member -> assertThat(member.decision()).isEqualTo(TeamDeletionConsentDecision.UNANSWERED));
@@ -98,22 +100,22 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         });
         mvc.perform(post("/api/teams/{id}/deletion-requests", f.team).with(as(f.leader)).with(csrf()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(request.id()));
-        var consented = teams.updateDeletionConsent(f.member, request.id(), true);
-        var repeated = teams.updateDeletionConsent(f.member, request.id(), true);
+        var consented = teamDeletions.updateDeletionConsent(f.member, request.id(), true);
+        var repeated = teamDeletions.updateDeletionConsent(f.member, request.id(), true);
         assertThat(repeated).isEqualTo(consented);
-        teams.updateDeletionConsent(f.leader, request.id(), true);
-        assertThat(teams.getDeletionRequest(f.member, f.team).canDelete()).isFalse();
-        assertCode(() -> teams.deleteTeam(f.leader, f.team, request.id(), 0L), "VERSION_CONFLICT");
-        var withdrawn = teams.updateDeletionConsent(f.member, request.id(), false);
+        teamDeletions.updateDeletionConsent(f.leader, request.id(), true);
+        assertThat(teamDeletions.getDeletionRequest(f.member, f.team).canDelete()).isFalse();
+        assertCode(() -> teamDeletions.deleteTeam(f.leader, f.team, request.id(), 0L), "VERSION_CONFLICT");
+        var withdrawn = teamDeletions.updateDeletionConsent(f.member, request.id(), false);
         assertThat(withdrawn.status()).isEqualTo(TeamDeletionRequestStatus.CANCELLED);
         assertThat(withdrawn.workFrozen()).isFalse();
         assertThat(withdrawn.members()).filteredOn(member -> member.userId().equals(f.member))
                 .singleElement().satisfies(member -> assertThat(member.decision()).isEqualTo(TeamDeletionConsentDecision.REJECTED));
         assertThat(withdrawn.members().stream().filter(m -> m.userId().equals(f.member)).findFirst().orElseThrow().consentedAt()).isNull();
-        assertThat(teams.updateDeletionConsent(f.member, request.id(), false)).isEqualTo(withdrawn);
-        assertCode(() -> teams.deleteTeam(f.leader, f.team, request.id(), withdrawn.version()), "TEAM_DELETION_REQUEST_CANCELLED");
-        assertCode(() -> teams.updateDeletionConsent(f.member, request.id(), true), "TEAM_DELETION_REQUEST_CANCELLED");
-        var replacement = teams.createDeletionRequest(f.leader, f.team);
+        assertThat(teamDeletions.updateDeletionConsent(f.member, request.id(), false)).isEqualTo(withdrawn);
+        assertCode(() -> teamDeletions.deleteTeam(f.leader, f.team, request.id(), withdrawn.version()), "TEAM_DELETION_REQUEST_CANCELLED");
+        assertCode(() -> teamDeletions.updateDeletionConsent(f.member, request.id(), true), "TEAM_DELETION_REQUEST_CANCELLED");
+        var replacement = teamDeletions.createDeletionRequest(f.leader, f.team);
         assertThat(replacement.created()).isTrue();
         assertThat(replacement.response().id()).isNotEqualTo(request.id());
         assertThat(replacement.response().members()).allSatisfy(member -> assertThat(member.decision()).isEqualTo(TeamDeletionConsentDecision.UNANSWERED));
@@ -129,7 +131,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         UUID pending = user();
         spaceMembers.save(new SpaceMembership(f.space, pending, SpaceMemberRole.USER));
         teams.apply(pending, f.team);
-        var request = teams.createDeletionRequest(f.leader, f.team).response();
+        var request = teamDeletions.createDeletionRequest(f.leader, f.team).response();
         for (UUID denied : List.of(manager, pending)) {
             mvc.perform(get("/api/teams/{id}/deletion-request", f.team).with(as(denied)))
                     .andExpect(status().isForbidden());
@@ -164,15 +166,15 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         Fixture f = fixture();
         var request = ready(f);
         teams.leaveTeam(f.member, f.team, null);
-        assertThat(teams.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.INVALIDATED);
+        assertThat(teamDeletions.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.INVALIDATED);
         approveMember(f, f.member);
-        assertThat(teams.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.INVALIDATED);
-        assertCode(() -> teams.updateDeletionConsent(f.member, request.id(), true), "TEAM_DELETION_REQUEST_INVALIDATED");
-        var replacement = teams.createDeletionRequest(f.leader, f.team);
+        assertThat(teamDeletions.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.INVALIDATED);
+        assertCode(() -> teamDeletions.updateDeletionConsent(f.member, request.id(), true), "TEAM_DELETION_REQUEST_INVALIDATED");
+        var replacement = teamDeletions.createDeletionRequest(f.leader, f.team);
         assertThat(replacement.created()).isTrue();
         assertThat(replacement.response().members()).allSatisfy(member -> assertThat(member.decision()).isEqualTo(TeamDeletionConsentDecision.UNANSWERED));
         assertThat(replacement.response().id()).isNotEqualTo(request.id());
-        assertCode(() -> teams.deleteTeam(f.leader, f.team, request.id(), request.version()), "TEAM_DELETION_REQUEST_INVALIDATED");
+        assertCode(() -> teamDeletions.deleteTeam(f.leader, f.team, request.id(), request.version()), "TEAM_DELETION_REQUEST_INVALIDATED");
     }
 
     @Test
@@ -180,14 +182,14 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         Fixture f = fixture();
         var request = ready(f);
         jdbc.update("UPDATE spaces SET membership_locked_at=? WHERE id=?", OffsetDateTime.now(ZoneOffset.UTC), f.space);
-        assertThat(teams.getDeletionRequest(f.leader, f.team).canDelete()).isFalse();
-        assertCode(() -> teams.createDeletionRequest(f.leader, f.team), "MEMBERSHIP_LOCKED");
-        assertCode(() -> teams.updateDeletionConsent(f.member, request.id(), true), "MEMBERSHIP_LOCKED");
-        assertCode(() -> teams.deleteTeam(f.leader, f.team, request.id(), request.version()), "MEMBERSHIP_LOCKED");
+        assertThat(teamDeletions.getDeletionRequest(f.leader, f.team).canDelete()).isFalse();
+        assertCode(() -> teamDeletions.createDeletionRequest(f.leader, f.team), "MEMBERSHIP_LOCKED");
+        assertCode(() -> teamDeletions.updateDeletionConsent(f.member, request.id(), true), "MEMBERSHIP_LOCKED");
+        assertCode(() -> teamDeletions.deleteTeam(f.leader, f.team, request.id(), request.version()), "MEMBERSHIP_LOCKED");
         assertCode(() -> teams.leaveTeam(f.member, f.team, null), "MEMBERSHIP_LOCKED");
         // Rejection only cancels the request; it must remain possible to release a work freeze after MID.
-        assertThat(teams.updateDeletionConsent(f.member, request.id(), false).status()).isEqualTo(TeamDeletionRequestStatus.CANCELLED);
-        assertThat(teams.getDeletionRequest(f.leader, f.team).workFrozen()).isFalse();
+        assertThat(teamDeletions.updateDeletionConsent(f.member, request.id(), false).status()).isEqualTo(TeamDeletionRequestStatus.CANCELLED);
+        assertThat(teamDeletions.getDeletionRequest(f.leader, f.team).workFrozen()).isFalse();
     }
 
     @Test
@@ -195,11 +197,11 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         Fixture f = fixture();
         teams.leaveTeam(f.member, f.team, null);
         assertCode(() -> teams.leaveTeam(f.leader, f.team, null), "LAST_MEMBER_MUST_DELETE_TEAM");
-        var request = teams.createDeletionRequest(f.leader, f.team).response();
+        var request = teamDeletions.createDeletionRequest(f.leader, f.team).response();
         assertThat(request.members()).hasSize(1);
-        assertCode(() -> teams.deleteTeam(f.leader, f.team, request.id(), request.version()), "TEAM_DELETION_CONSENT_INCOMPLETE");
-        var consented = teams.updateDeletionConsent(f.leader, request.id(), true);
-        teams.deleteTeam(f.leader, f.team, request.id(), consented.version());
+        assertCode(() -> teamDeletions.deleteTeam(f.leader, f.team, request.id(), request.version()), "TEAM_DELETION_CONSENT_INCOMPLETE");
+        var consented = teamDeletions.updateDeletionConsent(f.leader, request.id(), true);
+        teamDeletions.deleteTeam(f.leader, f.team, request.id(), consented.version());
         assertThat(jdbc.queryForObject("SELECT count(*) FROM users", Integer.class)).isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM space_memberships", Integer.class)).isEqualTo(2);
     }
@@ -240,11 +242,11 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         var approval = approvals.requestCompletion(f.member, task, 2L);
         var frozen = ready(f);
         assertCode(() -> approvals.approve(f.leader, approval.id()), "TEAM_DELETION_IN_PROGRESS");
-        teams.updateDeletionConsent(f.member, frozen.id(), false);
+        teamDeletions.updateDeletionConsent(f.member, frozen.id(), false);
         approvals.approve(f.leader, approval.id());
         var request = ready(f);
         assertCode(() -> teams.leaveTeam(f.member, f.team, null), "TEAM_LEAVE_HAS_DEPENDENCIES");
-        teams.deleteTeam(f.leader, f.team, request.id(), request.version());
+        teamDeletions.deleteTeam(f.leader, f.team, request.id(), request.version());
         for (String table : List.of("teams", "team_memberships", "tasks", "task_assignments", "deliverables",
                 "task_approvals", "outbox_events", "team_deletion_requests", "team_deletion_consents")) {
             assertThat(jdbc.queryForObject("SELECT count(*) FROM " + table, Integer.class)).as(table).isZero();
@@ -369,14 +371,14 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         var request = ready(f);
         jdbc.execute("ALTER TABLE activity_logs ADD CONSTRAINT reject_team_delete_audit CHECK (action <> 'TEAM_DELETED')");
         try {
-            assertThatThrownBy(() -> teams.deleteTeam(f.leader, f.team, request.id(), request.version())).isInstanceOf(RuntimeException.class);
+            assertThatThrownBy(() -> teamDeletions.deleteTeam(f.leader, f.team, request.id(), request.version())).isInstanceOf(RuntimeException.class);
         } finally {
             jdbc.execute("ALTER TABLE activity_logs DROP CONSTRAINT reject_team_delete_audit");
         }
         assertThat(files.exists(key)).isTrue();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM teams WHERE id=?", Integer.class, f.team)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM file_cleanup_jobs", Integer.class)).isZero();
-        teams.deleteTeam(f.leader, f.team, request.id(), request.version());
+        teamDeletions.deleteTeam(f.leader, f.team, request.id(), request.version());
         assertThat(files.exists(key)).isTrue();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM file_cleanup_jobs", Integer.class)).isEqualTo(1);
         cleanup.processDueFileCleanupJobs();
@@ -387,16 +389,16 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     @Test
     void concurrentConsentsDoNotLoseVotesOrVersionChanges() throws Exception {
         Fixture f = fixture();
-        var request = teams.createDeletionRequest(f.leader, f.team).response();
+        var request = teamDeletions.createDeletionRequest(f.leader, f.team).response();
         var executor = Executors.newFixedThreadPool(2);
         CountDownLatch start = new CountDownLatch(1);
         try {
-            var first = executor.submit(() -> { start.await(); return teams.updateDeletionConsent(f.leader, request.id(), true); });
-            var second = executor.submit(() -> { start.await(); return teams.updateDeletionConsent(f.member, request.id(), true); });
+            var first = executor.submit(() -> { start.await(); return teamDeletions.updateDeletionConsent(f.leader, request.id(), true); });
+            var second = executor.submit(() -> { start.await(); return teamDeletions.updateDeletionConsent(f.member, request.id(), true); });
             start.countDown();
             first.get(10, TimeUnit.SECONDS);
             second.get(10, TimeUnit.SECONDS);
-            var result = teams.getDeletionRequest(f.leader, f.team);
+            var result = teamDeletions.getDeletionRequest(f.leader, f.team);
             assertThat(result.members()).hasSize(2).allSatisfy(member -> assertThat(member.decision()).isEqualTo(TeamDeletionConsentDecision.AGREED));
             assertThat(result.version()).isEqualTo(2L);
             assertThat(result.canDelete()).isTrue();
@@ -412,14 +414,14 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         try {
             var deletion = new TransactionTemplate(transactions).execute(status -> {
                 jdbc.queryForObject("SELECT id FROM spaces WHERE id=? FOR UPDATE", Long.class, f.space);
-                teams.updateDeletionConsent(f.member, request.id(), false);
+                teamDeletions.updateDeletionConsent(f.member, request.id(), false);
                 var future = executor.submit(() -> assertCode(
-                        () -> teams.deleteTeam(f.leader, f.team, request.id(), request.version()), "TEAM_DELETION_REQUEST_CANCELLED"));
+                        () -> teamDeletions.deleteTeam(f.leader, f.team, request.id(), request.version()), "TEAM_DELETION_REQUEST_CANCELLED"));
                 assertThatThrownBy(() -> future.get(250, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
                 return future;
             });
             deletion.get(10, TimeUnit.SECONDS);
-            assertThat(teams.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.CANCELLED);
+            assertThat(teamDeletions.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.CANCELLED);
         } finally { executor.shutdownNow(); }
     }
 
@@ -430,9 +432,9 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         var executor = Executors.newSingleThreadExecutor();
         try {
             var consent = new TransactionTemplate(transactions).execute(status -> {
-                teams.deleteTeam(f.leader, f.team, request.id(), request.version());
+                teamDeletions.deleteTeam(f.leader, f.team, request.id(), request.version());
                 var future = executor.submit(() -> assertCode(
-                        () -> teams.updateDeletionConsent(f.member, request.id(), false), "TEAM_DELETION_REQUEST_NOT_FOUND"));
+                        () -> teamDeletions.updateDeletionConsent(f.member, request.id(), false), "TEAM_DELETION_REQUEST_NOT_FOUND"));
                 assertThatThrownBy(() -> future.get(250, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
                 return future;
             });
@@ -455,7 +457,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         long pendingTask = createTask(f);
         tasks.updateTask(f.member, pendingTask, new UpdateTaskRequest(0L, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
         var pending = approvals.requestCompletion(f.member, pendingTask, 1L);
-        var request = teams.createDeletionRequest(f.leader, f.team).response();
+        var request = teamDeletions.createDeletionRequest(f.leader, f.team).response();
         assertThat(request.workFrozen()).isTrue();
         assertThat(request.canDelete()).isFalse();
         mvc.perform(get("/api/teams/{id}/deletion-request", f.team).with(as(f.member)))
@@ -489,16 +491,16 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         assertThat(tasks.getTask(f.member, task).task().version()).isEqualTo(3L);
         assertThat(deliverables.list(f.member, f.team, null, 0, 20)).hasSize(3);
         try (var stream = deliverables.download(f.member, file.id()).stream()) { assertThat(stream.readAllBytes()).isNotEmpty(); }
-        var partial = teams.updateDeletionConsent(f.member, request.id(), true);
+        var partial = teamDeletions.updateDeletionConsent(f.member, request.id(), true);
         assertThat(partial.status()).isEqualTo(TeamDeletionRequestStatus.PENDING);
         assertThat(partial.workFrozen()).isTrue();
         assertCode(() -> createTask(f), "TEAM_DELETION_IN_PROGRESS");
-        var ready = teams.updateDeletionConsent(f.leader, request.id(), true);
+        var ready = teamDeletions.updateDeletionConsent(f.leader, request.id(), true);
         assertThat(ready.status()).isEqualTo(TeamDeletionRequestStatus.READY);
         assertThat(ready.canDelete()).isTrue();
         assertThat(ready.workFrozen()).isTrue();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM teams WHERE id=?", Integer.class, f.team)).isEqualTo(1);
-        assertThat(teams.updateDeletionConsent(f.member, request.id(), false).workFrozen()).isFalse();
+        assertThat(teamDeletions.updateDeletionConsent(f.member, request.id(), false).workFrozen()).isFalse();
         tasks.updateTask(f.member, task, new UpdateTaskRequest(3L, "동결 해제 후 수정", null, null, null, null, null, null));
         approvals.approve(f.leader, pending.id());
         deliverables.delete(f.member, shared.id(), 0L);
@@ -507,8 +509,8 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     @Test
     void theFirstNegativeResponseCancelsImmediatelyAndRequiresAFreshRequest() {
         Fixture f = fixture();
-        var request = teams.createDeletionRequest(f.leader, f.team).response();
-        var rejected = teams.updateDeletionConsent(f.member, request.id(), false);
+        var request = teamDeletions.createDeletionRequest(f.leader, f.team).response();
+        var rejected = teamDeletions.updateDeletionConsent(f.member, request.id(), false);
         assertThat(rejected.version()).isEqualTo(1L);
         assertThat(rejected.status()).isEqualTo(TeamDeletionRequestStatus.CANCELLED);
         assertThat(rejected.workFrozen()).isFalse();
@@ -517,10 +519,10 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                 .isEqualTo(TeamDeletionConsentDecision.REJECTED);
         assertThat(rejected.members().stream().filter(m -> m.userId().equals(f.leader)).findFirst().orElseThrow().decision())
                 .isEqualTo(TeamDeletionConsentDecision.UNANSWERED);
-        assertThat(teams.updateDeletionConsent(f.member, request.id(), false)).isEqualTo(rejected);
+        assertThat(teamDeletions.updateDeletionConsent(f.member, request.id(), false)).isEqualTo(rejected);
         createTask(f);
-        assertCode(() -> teams.updateDeletionConsent(f.leader, request.id(), true), "TEAM_DELETION_REQUEST_CANCELLED");
-        var replacement = teams.createDeletionRequest(f.leader, f.team).response();
+        assertCode(() -> teamDeletions.updateDeletionConsent(f.leader, request.id(), true), "TEAM_DELETION_REQUEST_CANCELLED");
+        var replacement = teamDeletions.createDeletionRequest(f.leader, f.team).response();
         assertThat(replacement.id()).isNotEqualTo(request.id());
         assertThat(replacement.members()).allSatisfy(member -> assertThat(member.decision()).isEqualTo(TeamDeletionConsentDecision.UNANSWERED));
         assertThat(replacement.workFrozen()).isTrue();
@@ -531,16 +533,16 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     void rolledBackRequestAndRejectionDoNotLeakFreezeState() {
         Fixture f = fixture();
         assertThatThrownBy(() -> new TransactionTemplate(transactions).execute(status -> {
-            teams.createDeletionRequest(f.leader, f.team);
+            teamDeletions.createDeletionRequest(f.leader, f.team);
             throw new IllegalStateException("rollback");
         })).isInstanceOf(IllegalStateException.class);
         long task = createTask(f);
-        var request = teams.createDeletionRequest(f.leader, f.team).response();
+        var request = teamDeletions.createDeletionRequest(f.leader, f.team).response();
         assertThatThrownBy(() -> new TransactionTemplate(transactions).execute(status -> {
-            teams.updateDeletionConsent(f.member, request.id(), false);
+            teamDeletions.updateDeletionConsent(f.member, request.id(), false);
             throw new IllegalStateException("rollback");
         })).isInstanceOf(IllegalStateException.class);
-        var current = teams.getDeletionRequest(f.leader, f.team);
+        var current = teamDeletions.getDeletionRequest(f.leader, f.team);
         assertThat(current.status()).isEqualTo(TeamDeletionRequestStatus.PENDING);
         assertThat(current.version()).isZero();
         assertThat(current.workFrozen()).isTrue();
@@ -551,12 +553,12 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     @Test
     void aNewlyApprovedMemberCannotVoteOnAnObsoleteMembershipScope() {
         Fixture f = fixture();
-        var request = teams.createDeletionRequest(f.leader, f.team).response();
+        var request = teamDeletions.createDeletionRequest(f.leader, f.team).response();
         UUID newcomer = user();
         spaceMembers.save(new SpaceMembership(f.space, newcomer, SpaceMemberRole.USER));
         approveMember(f, newcomer);
-        assertCode(() -> teams.updateDeletionConsent(newcomer, request.id(), true), "TEAM_DELETION_REQUEST_INVALIDATED");
-        var current = teams.getDeletionRequest(f.leader, f.team);
+        assertCode(() -> teamDeletions.updateDeletionConsent(newcomer, request.id(), true), "TEAM_DELETION_REQUEST_INVALIDATED");
+        var current = teamDeletions.getDeletionRequest(f.leader, f.team);
         assertThat(current.status()).isEqualTo(TeamDeletionRequestStatus.INVALIDATED);
         assertThat(current.workFrozen()).isFalse();
         createTask(f);
@@ -574,7 +576,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                 changed.countDown(); awaitLatch(release); return true;
             }));
             assertThat(changed.await(5, TimeUnit.SECONDS)).isTrue();
-            var creation = executor.submit(() -> { requesting.countDown(); return teams.createDeletionRequest(f.leader, f.team).response(); });
+            var creation = executor.submit(() -> { requesting.countDown(); return teamDeletions.createDeletionRequest(f.leader, f.team).response(); });
             assertThat(requesting.await(5, TimeUnit.SECONDS)).isTrue();
             assertThatThrownBy(() -> creation.get(250, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
             release.countDown(); work.get(10, TimeUnit.SECONDS);
@@ -594,7 +596,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         CountDownLatch working = new CountDownLatch(1);
         try {
             var work = new TransactionTemplate(transactions).execute(status -> {
-                teams.createDeletionRequest(f.leader, f.team);
+                teamDeletions.createDeletionRequest(f.leader, f.team);
                 var future = executor.submit(() -> {
                     working.countDown();
                     assertCode(() -> tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, "수정", null, null, null, null, null, null)), "TEAM_DELETION_IN_PROGRESS");
@@ -698,9 +700,9 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     private TeamDeletionRequestResponse ready(Fixture f) {
-        var request = teams.createDeletionRequest(f.leader, f.team).response();
-        teams.updateDeletionConsent(f.leader, request.id(), true);
-        return teams.updateDeletionConsent(f.member, request.id(), true);
+        var request = teamDeletions.createDeletionRequest(f.leader, f.team).response();
+        teamDeletions.updateDeletionConsent(f.leader, request.id(), true);
+        return teamDeletions.updateDeletionConsent(f.member, request.id(), true);
     }
 
     private void assertCode(Runnable action, String code) {
