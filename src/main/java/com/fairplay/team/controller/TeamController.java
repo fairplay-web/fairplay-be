@@ -13,8 +13,10 @@ import com.fairplay.team.service.TeamLeaveService;
 import com.fairplay.team.service.TeamService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.PositiveOrZero;
 import java.security.Principal;
 import java.util.List;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -103,7 +105,7 @@ public class TeamController {
     public ResponseEntity<Void> deleteTeam(
             Principal principal, @Positive @PathVariable Long teamId,
             @Positive @RequestParam Long deletionRequestId,
-            @RequestParam @jakarta.validation.constraints.PositiveOrZero Long expectedVersion
+            @RequestParam @PositiveOrZero Long expectedVersion
     ) {
         teamDeletionService.deleteTeam(CurrentUser.id(principal), teamId, deletionRequestId, expectedVersion);
         return ResponseEntity.noContent().build();
@@ -112,7 +114,7 @@ public class TeamController {
     @DeleteMapping("/teams/{teamId}/members/me")
     public ResponseEntity<Void> leaveTeam(
             Principal principal, @Positive @PathVariable Long teamId,
-            @RequestParam(required = false) java.util.UUID nextLeaderId
+            @RequestParam(required = false) UUID nextLeaderId
     ) {
         teamLeaveService.leaveTeam(CurrentUser.id(principal), teamId, nextLeaderId);
         return ResponseEntity.noContent().build();

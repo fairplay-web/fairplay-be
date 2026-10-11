@@ -39,35 +39,35 @@ public class TeamService {
     private final TeamRepository teamRepository;
     private final TeamMembershipRepository teamMembershipRepository;
     private final TeamLifecycleGuard lifecycleGuard;
-    private final MembershipAccess access;
-    private final SpaceRepository spaces;
-    private final SpaceMembershipRepository spaceMemberships;
-    private final UserRepository users;
+    private final MembershipAccess membershipAccess;
+    private final SpaceRepository spaceRepository;
+    private final SpaceMembershipRepository spaceMembershipRepository;
+    private final UserRepository userRepository;
     private final ActivityLogService activityLogs;
     private final Clock clock;
 
     @Transactional(readOnly = true)
     public List<Team> getTeams(UUID userId, Long spaceId) {
         getSpace(spaceId);
-        access.requireSpaceMember(spaceId, userId);
+        membershipAccess.requireSpaceMember(spaceId, userId);
         return teamRepository.findBySpaceIdOrderByCreatedAtDescIdDesc(spaceId);
     }
 
     public TeamDetailResponse createTeam(UUID userId, Long spaceId, String name) {
         Space space = lockSpace(spaceId);
-        access.requireSpaceMember(spaceId, userId);
+        membershipAccess.requireSpaceMember(spaceId, userId);
         OffsetDateTime now = OffsetDateTime.now(clock);
         space.requireTeamBuildingOpen(now);
         requireNoApprovedTeam(spaceId, userId);
         Team savedTeam = teamRepository.save(new Team(spaceId, name, userId, now));
         teamMembershipRepository.save(new TeamMembership(
                 savedTeam.getId(), spaceId, userId, TeamMembershipStatus.APPROVED, now));
-        return teamDetailResponse(savedTeam, userId);
+        return buildTeamDetailResponse(savedTeam, userId);
     }
 
     public TeamMembership apply(UUID userId, Long teamId) {
         Space space = lockTeamSpace(teamId);
-        access.requireSpaceMember(space.getId(), userId);
+        membershipAccess.requireSpaceMember(space.getId(), userId);
         OffsetDateTime now = OffsetDateTime.now(clock);
         space.requireTeamBuildingOpen(now);
         TeamMembership existing = teamMembershipRepository.findByTeamIdAndUserId(teamId, userId).orElse(null);
@@ -93,7 +93,7 @@ public class TeamService {
         Team team = status == TeamMembershipStatus.APPROVED
                 ? teamRepository.findByIdForUpdate(application.getTeamId()).orElseThrow(TeamException::teamNotFound)
                 : getTeam(application.getTeamId());
-        access.requireTeamLeader(team, leaderId);
+        membershipAccess.requireTeamLeader(team, leaderId);
         if (status == TeamMembershipStatus.PENDING) throw TeamException.invalidDecision();
         if (application.getStatus() != TeamMembershipStatus.PENDING) throw TeamException.alreadyDecided();
         OffsetDateTime now = OffsetDateTime.now(clock);
@@ -112,7 +112,7 @@ public class TeamService {
 
     public TeamDetailResponse assignDeputy(UUID leaderId, Long teamId, UUID deputyId) {
         Team team = teamRepository.findByIdForUpdate(teamId).orElseThrow(TeamException::teamNotFound);
-        access.requireTeamLeader(team, leaderId);
+        membershipAccess.requireTeamLeader(team, leaderId);
         if (team.getLeaderId().equals(deputyId)
                 || !teamMembershipRepository.existsByTeamIdAndUserIdAndStatus(teamId, deputyId, TeamMembershipStatus.APPROVED)) {
             throw TeamException.invalidDeputy();
@@ -123,59 +123,61 @@ public class TeamService {
         teamRepository.flush();
         activityLogs.record(leaderId, "TEAM_DEPUTY_ASSIGNED", "TEAM", teamId,
                 before, Map.of("deputyId", deputyId), OffsetDateTime.now(clock));
-        return teamDetailResponse(team, leaderId);
+        return buildTeamDetailResponse(team, leaderId);
     }
 
     @Transactional(readOnly = true)
     public TeamDetailResponse getTeamDetail(UUID userId, Long teamId) {
         Team team = getTeam(teamId);
-        access.requireSpaceMember(team.getSpaceId(), userId);
-        return teamDetailResponse(team, userId);
+        membershipAccess.requireSpaceMember(team.getSpaceId(), userId);
+        return buildTeamDetailResponse(team, userId);
     }
 
-    private TeamDetailResponse teamDetailResponse(Team team, UUID userId) {
+    private TeamDetailResponse buildTeamDetailResponse(Team team, UUID userId) {
         Long teamId = team.getId();
         Space space = getSpace(team.getSpaceId());
-        TeamMembershipStatus membership = teamMembershipRepository.findByTeamIdAndUserId(teamId, userId)
+        TeamMembershipStatus membershipStatus = teamMembershipRepository.findByTeamIdAndUserId(teamId, userId)
                 .map(TeamMembership::getStatus).orElse(null);
-        TeamBuildingStatus building = space.teamBuildingStatus(OffsetDateTime.now(clock));
-        boolean canApply = building == TeamBuildingStatus.OPEN
-                && (membership == null || membership == TeamMembershipStatus.REJECTED)
+        TeamBuildingStatus teamBuildingStatus = space.teamBuildingStatus(OffsetDateTime.now(clock));
+        boolean canApply = teamBuildingStatus == TeamBuildingStatus.OPEN
+                && (membershipStatus == null || membershipStatus == TeamMembershipStatus.REJECTED)
                 && !hasApprovedTeam(space.getId(), userId);
         long approvedMemberCount = teamMembershipRepository.countByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED);
         return new TeamDetailResponse(team.getId(), team.getSpaceId(), team.getName(), team.getLeaderId(),
-                team.getDeputyId(), team.getCreatedAt(), membership,
-                approvedMemberCount, building, canApply,
-                membership == TeamMembershipStatus.APPROVED && approvedMemberCount >= 2);
+                team.getDeputyId(), team.getCreatedAt(), membershipStatus,
+                approvedMemberCount, teamBuildingStatus, canApply,
+                membershipStatus == TeamMembershipStatus.APPROVED && approvedMemberCount >= 2);
     }
 
     @Transactional(readOnly = true)
     public List<TeamMemberResponse> getMembers(UUID userId, Long teamId) {
         Team team = getTeam(teamId);
-        if (!spaceMemberships.existsBySpaceIdAndUserIdAndRole(team.getSpaceId(), userId, SpaceMemberRole.MANAGER)) {
-            access.requireApprovedTeamMember(teamId, userId);
+        if (!spaceMembershipRepository.existsBySpaceIdAndUserIdAndRole(team.getSpaceId(), userId, SpaceMemberRole.MANAGER)) {
+            membershipAccess.requireApprovedTeamMember(teamId, userId);
         }
         List<TeamMembership> memberships = teamMembershipRepository
                 .findByTeamIdAndStatusOrderByRequestedAtDescIdDesc(teamId, TeamMembershipStatus.APPROVED);
-        Map<UUID, String> names = namesOf(memberships);
-        return memberships.stream().map(m -> new TeamMemberResponse(m.getUserId(), names.get(m.getUserId()),
-                team.getLeaderId().equals(m.getUserId()) ? TeamMemberResponse.Role.LEADER
-                        : m.getUserId().equals(team.getDeputyId()) ? TeamMemberResponse.Role.DEPUTY
-                        : TeamMemberResponse.Role.MEMBER)).toList();
+        Map<UUID, String> names = memberNamesByUserId(memberships);
+        return memberships.stream()
+                .map(membership -> TeamMemberResponse.from(team, membership, names.get(membership.getUserId())))
+                .toList();
     }
 
     @Transactional(readOnly = true)
     public List<TeamApplicationResponse> getApplications(UUID userId, Long teamId, TeamMembershipStatus status) {
         Team team = getTeam(teamId);
-        access.requireTeamLeader(team, userId);
-        boolean open = getSpace(team.getSpaceId()).teamBuildingStatus(OffsetDateTime.now(clock)) == TeamBuildingStatus.OPEN;
+        membershipAccess.requireTeamLeader(team, userId);
+        boolean teamBuildingOpen = getSpace(team.getSpaceId()).teamBuildingStatus(OffsetDateTime.now(clock)) == TeamBuildingStatus.OPEN;
         List<TeamMembership> memberships = teamMembershipRepository
                 .findByTeamIdAndStatusOrderByRequestedAtDescIdDesc(teamId, status);
-        Map<UUID, String> names = namesOf(memberships);
-        Set<UUID> approved = new HashSet<>(teamMembershipRepository
+        Map<UUID, String> names = memberNamesByUserId(memberships);
+        Set<UUID> approvedUserIds = new HashSet<>(teamMembershipRepository
                 .findUserIdsBySpaceIdAndStatus(team.getSpaceId(), TeamMembershipStatus.APPROVED));
-        return memberships.stream().map(m -> TeamApplicationResponse.from(m, names.get(m.getUserId()),
-                m.getStatus() == TeamMembershipStatus.PENDING && open && !approved.contains(m.getUserId()))).toList();
+        return memberships.stream()
+                .map(membership -> TeamApplicationResponse.from(membership, names.get(membership.getUserId()),
+                        membership.getStatus() == TeamMembershipStatus.PENDING && teamBuildingOpen
+                                && !approvedUserIds.contains(membership.getUserId())))
+                .toList();
     }
 
     @Transactional(readOnly = true)
@@ -186,12 +188,12 @@ public class TeamService {
                 && getSpace(team.getSpaceId()).teamBuildingStatus(OffsetDateTime.now(clock)) == TeamBuildingStatus.OPEN
                 && !teamMembershipRepository.existsBySpaceIdAndUserIdAndStatus(team.getSpaceId(),
                     membership.getUserId(), TeamMembershipStatus.APPROVED);
-        String name = users.findById(membership.getUserId()).orElseThrow().getName();
+        String name = userRepository.findById(membership.getUserId()).orElseThrow().getName();
         return TeamApplicationResponse.from(membership, name, canApprove);
     }
 
-    private Map<UUID, String> namesOf(List<TeamMembership> memberships) {
-        return users.findAllById(memberships.stream().map(TeamMembership::getUserId).toList()).stream()
+    private Map<UUID, String> memberNamesByUserId(List<TeamMembership> memberships) {
+        return userRepository.findAllById(memberships.stream().map(TeamMembership::getUserId).toList()).stream()
                 .collect(Collectors.toMap(User::getId, User::getName));
     }
 
@@ -208,11 +210,11 @@ public class TeamService {
     }
 
     private Space lockSpace(Long spaceId) {
-        return spaces.findByIdForUpdate(spaceId).orElseThrow(SpaceException::spaceNotFound);
+        return spaceRepository.findByIdForUpdate(spaceId).orElseThrow(SpaceException::spaceNotFound);
     }
 
     private Space getSpace(Long spaceId) {
-        return spaces.findById(spaceId).orElseThrow(SpaceException::spaceNotFound);
+        return spaceRepository.findById(spaceId).orElseThrow(SpaceException::spaceNotFound);
     }
 
     private Team getTeam(Long teamId) {

@@ -37,13 +37,13 @@ import org.springframework.transaction.annotation.Transactional;
 public class TeamLeaveService {
     private final TeamRepository teamRepository;
     private final TeamMembershipRepository teamMembershipRepository;
-    private final TaskRepository tasks;
-    private final TaskAssignmentRepository assignments;
-    private final TaskApprovalRepository approvals;
-    private final DeliverableRepository deliverables;
+    private final TaskRepository taskRepository;
+    private final TaskAssignmentRepository taskAssignmentRepository;
+    private final TaskApprovalRepository taskApprovalRepository;
+    private final DeliverableRepository deliverableRepository;
     private final TeamLifecycleGuard lifecycleGuard;
-    private final MembershipAccess access;
-    private final SpaceRepository spaces;
+    private final MembershipAccess membershipAccess;
+    private final SpaceRepository spaceRepository;
     private final ActivityLogService activityLogs;
     private final Clock clock;
 
@@ -51,19 +51,12 @@ public class TeamLeaveService {
         Space space = lockTeamSpace(teamId);
         lifecycleGuard.lifecycle(teamId);
         Team team = teamRepository.findByIdForUpdate(teamId).orElseThrow(TeamException::teamNotFound);
-        access.requireApprovedTeamMember(teamId, userId);
+        membershipAccess.requireApprovedTeamMember(teamId, userId);
         requireMembershipUnlocked(space);
-        List<TeamMembership> approved = approvedMemberships(teamId);
-        if (approved.size() == 1) throw TeamException.lastMemberMustDeleteTeam();
+        List<TeamMembership> approvedMembers = approvedMemberships(teamId);
+        if (approvedMembers.size() == 1) throw TeamException.lastMemberMustDeleteTeam();
+        requireValidNextLeader(team, userId, nextLeaderId, approvedMembers);
         boolean leaderLeaving = team.getLeaderId().equals(userId);
-        if (leaderLeaving) {
-            if (nextLeaderId == null || nextLeaderId.equals(userId)
-                    || approved.stream().noneMatch(member -> member.getUserId().equals(nextLeaderId))) {
-                throw TeamException.invalidNextLeader();
-            }
-        } else if (nextLeaderId != null) {
-            throw ApiException.invalidRequest();
-        }
         requireNoLeaveDependencies(teamId, userId);
         if (leaderLeaving) team.transferLeadership(nextLeaderId);
         else team.clearDeputyIf(userId);
@@ -74,16 +67,25 @@ public class TeamLeaveService {
                 Map.of("teamId", teamId, "leaderId", team.getLeaderId()), OffsetDateTime.now(clock));
     }
 
+    private void requireValidNextLeader(Team team, UUID userId, UUID nextLeaderId,
+                                       List<TeamMembership> approvedMembers) {
+        boolean leaderLeaving = team.getLeaderId().equals(userId);
+        if (leaderLeaving) {
+            if (nextLeaderId == null || nextLeaderId.equals(userId)
+                    || approvedMembers.stream().noneMatch(member -> member.getUserId().equals(nextLeaderId))) {
+                throw TeamException.invalidNextLeader();
+            }
+        } else if (nextLeaderId != null) {
+            throw ApiException.invalidRequest();
+        }
+    }
+
     private void requireNoLeaveDependencies(Long teamId, UUID userId) {
-        for (Task task : tasks.findByTeamIdOrderByCreatedAtDescIdDesc(teamId)) {
-            boolean assigned = assignments.findByTaskIdOrderByIdAsc(task.getId()).stream()
-                    .anyMatch(assignment -> assignment.getUserId().equals(userId));
-            boolean reviewer = (task.getStatus() == TaskStatus.TODO || task.getStatus() == TaskStatus.IN_PROGRESS)
-                    && userId.equals(task.getCompletionReviewerId());
-            boolean pendingApproval = approvals.findByTaskIdOrderByRequestedAtDescIdDesc(task.getId()).stream()
-                    .anyMatch(approval -> approval.getStatus() == ApprovalStatus.PENDING
-                            && (userId.equals(approval.getRequesterId()) || userId.equals(approval.getReviewerId())));
-            if (assigned || reviewer || pendingApproval) throw TeamException.leaveHasDependencies();
+        for (Task task : taskRepository.findByTeamIdOrderByCreatedAtDescIdDesc(teamId)) {
+            boolean hasAssignment = hasTaskAssignment(task, userId);
+            boolean isReviewer = isActiveCompletionReviewer(task, userId);
+            boolean hasPendingApproval = hasPendingApproval(task, userId);
+            if (hasAssignment || isReviewer || hasPendingApproval) throw TeamException.leaveHasDependencies();
         }
         if (teamDeliverables(teamId).stream()
                 .anyMatch(deliverable -> deliverable.getTaskId() == null && userId.equals(deliverable.getAuthorId()))) {
@@ -91,8 +93,24 @@ public class TeamLeaveService {
         }
     }
 
+    private boolean hasTaskAssignment(Task task, UUID userId) {
+        return taskAssignmentRepository.findByTaskIdOrderByIdAsc(task.getId()).stream()
+                .anyMatch(assignment -> assignment.getUserId().equals(userId));
+    }
+
+    private boolean isActiveCompletionReviewer(Task task, UUID userId) {
+        return (task.getStatus() == TaskStatus.TODO || task.getStatus() == TaskStatus.IN_PROGRESS)
+                && userId.equals(task.getCompletionReviewerId());
+    }
+
+    private boolean hasPendingApproval(Task task, UUID userId) {
+        return taskApprovalRepository.findByTaskIdOrderByRequestedAtDescIdDesc(task.getId()).stream()
+                .anyMatch(approval -> approval.getStatus() == ApprovalStatus.PENDING
+                        && (userId.equals(approval.getRequesterId()) || userId.equals(approval.getReviewerId())));
+    }
+
     private List<Deliverable> teamDeliverables(Long teamId) {
-        return deliverables.findByTeamIdOrderByCreatedAtDescIdDesc(teamId, Pageable.unpaged()).stream()
+        return deliverableRepository.findByTeamIdOrderByCreatedAtDescIdDesc(teamId, Pageable.unpaged()).stream()
                 .sorted(Comparator.comparing(Deliverable::getId)).toList();
     }
 
@@ -109,7 +127,6 @@ public class TeamLeaveService {
     }
 
     private Space lockSpace(Long spaceId) {
-        return spaces.findByIdForUpdate(spaceId).orElseThrow(SpaceException::spaceNotFound);
+        return spaceRepository.findByIdForUpdate(spaceId).orElseThrow(SpaceException::spaceNotFound);
     }
-
 }
