@@ -25,34 +25,34 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api")
 @RequiredArgsConstructor
 public class ApprovalController {
-    private final ApprovalService approvals;
+    private final ApprovalService approvalService;
 
     @PostMapping("/tasks/{taskId}/completion-requests")
     public ResponseEntity<ApprovalResponse> requestCompletion(Principal principal, @Positive @PathVariable Long taskId,
                                                                       @Valid @RequestBody RequestCompletionRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(approvals.requestCompletion(CurrentUser.id(principal), taskId, request.expectedVersion()));
+                .body(approvalService.requestCompletion(CurrentUser.id(principal), taskId, request.expectedVersion()));
     }
 
     @PostMapping("/approvals/{approvalId}/approve")
     public ApprovalResponse approve(Principal principal, @Positive @PathVariable Long approvalId) {
-        return approvals.approve(CurrentUser.id(principal), approvalId);
+        return approvalService.approve(CurrentUser.id(principal), approvalId);
     }
 
     @PostMapping("/approvals/{approvalId}/reject")
     public ApprovalResponse reject(Principal principal, @Positive @PathVariable Long approvalId,
                                            @Valid @RequestBody RejectCompletionRequest request) {
-        return approvals.reject(CurrentUser.id(principal), approvalId, request.reason());
+        return approvalService.reject(CurrentUser.id(principal), approvalId, request.reason());
     }
 
     @GetMapping("/teams/{teamId}/approvals")
     public List<ApprovalResponse> getReviewRequests(Principal principal, @Positive @PathVariable Long teamId,
                                                     @RequestParam(defaultValue = "PENDING") ApprovalStatus status) {
-        return approvals.getReviewRequests(CurrentUser.id(principal), teamId, status);
+        return approvalService.getReviewRequests(CurrentUser.id(principal), teamId, status);
     }
 
     @GetMapping("/tasks/{taskId}/approvals")
     public List<ApprovalResponse> getHistory(Principal principal, @Positive @PathVariable Long taskId) {
-        return approvals.getHistory(CurrentUser.id(principal), taskId);
+        return approvalService.getHistory(CurrentUser.id(principal), taskId);
     }
 }
