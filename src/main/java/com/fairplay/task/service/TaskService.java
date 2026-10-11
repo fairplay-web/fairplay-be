@@ -137,9 +137,36 @@ public class TaskService {
         TeamContext context = locked.context();
         access.requireApprovedTeamMember(task.getTeamId(), userId);
         List<TaskAssignment> previous = taskAssignments(taskId);
-        boolean currentAssignee = assigneeIds(previous).contains(userId);
-        if (request.changesDetails() && !currentAssignee) requireTeamEditor(context.team(), userId);
+        requireTaskUpdatePermission(userId, context.team(), request, previous);
+        validateTaskUpdate(task, context, request);
+
+        Map<String, Object> before = snapshot(task, previous);
+        TaskUpdateValues proposedValues = TaskUpdateValues.from(task, request);
+        Set<UUID> proposedIds = request.getAssignees() == null ? assigneeIds(previous)
+                : request.getAssignees().stream().map(TaskAssigneeRequest::userId).collect(Collectors.toSet());
+        if (!isEligibleReviewer(proposedValues.completionReviewerId(), context, proposedIds)) {
+            throw TaskException.invalidReviewer();
+        }
+        Map<UUID, Integer> proposedAllocation = request.getAssignees() == null ? allocation(previous)
+                : request.getAssignees().stream().collect(Collectors.toMap(
+                        TaskAssigneeRequest::userId, TaskAssigneeRequest::allocationPercent));
+        boolean hasActualChanges = proposedValues.hasChangesFrom(task) || !proposedAllocation.equals(allocation(previous));
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        persistTaskUpdate(task, request.getExpectedVersion(), proposedValues, hasActualChanges, now);
+        List<TaskAssignment> current = request.getAssignees() == null ? previous : replaceAssignments(taskId, request.getAssignees());
+        Task updated = getExistingTask(taskId);
+        recordChanges(userId, "TASK_UPDATED", taskId, before, snapshot(updated, current), now);
+        return response(updated, current, userId, context);
+    }
+
+    private void requireTaskUpdatePermission(UUID userId, Team team, UpdateTaskRequest request,
+                                             List<TaskAssignment> previousAssignments) {
+        boolean currentAssignee = assigneeIds(previousAssignments).contains(userId);
+        if (request.changesDetails() && !currentAssignee) requireTeamEditor(team, userId);
         if (request.getStatus() != null && !currentAssignee) throw ApiException.forbidden();
+    }
+
+    private void validateTaskUpdate(Task task, TeamContext context, UpdateTaskRequest request) {
         requireVersion(task, request.getExpectedVersion());
         requireMutable(task);
         if (request.hasNoChanges()) throw TaskException.noChanges();
@@ -150,34 +177,15 @@ public class TaskService {
             throw TaskException.invalidStatus();
         }
         if (request.getAssignees() != null) validateAssignees(context, request.getAssignees());
+    }
 
-        Map<String, Object> before = snapshot(task, previous);
-        String title = request.getTitle() == null ? task.getTitle() : request.getTitle();
-        String description = request.getDescription() == null ? task.getDescription() : request.getDescription();
-        int weight = request.getWeight() == null ? task.getWeight() : request.getWeight();
-        OffsetDateTime dueAt = request.getDueAt() == null ? task.getDueAt() : request.getDueAt();
-        TaskStatus status = request.getStatus() == null ? task.getStatus() : request.getStatus();
-        Set<UUID> proposedIds = request.getAssignees() == null ? assigneeIds(previous)
-                : request.getAssignees().stream().map(TaskAssigneeRequest::userId).collect(Collectors.toSet());
-        UUID reviewer = request.getCompletionReviewerId() == null
-                ? task.getCompletionReviewerId() : request.getCompletionReviewerId();
-        if (!isEligibleReviewer(reviewer, context, proposedIds)) throw TaskException.invalidReviewer();
-        Map<UUID, Integer> proposedAllocation = request.getAssignees() == null ? allocation(previous)
-                : request.getAssignees().stream().collect(Collectors.toMap(
-                        TaskAssigneeRequest::userId, TaskAssigneeRequest::allocationPercent));
-        boolean changed = !title.equals(task.getTitle()) || !description.equals(task.getDescription())
-                || weight != task.getWeight() || !dueAt.toInstant().equals(task.getDueAt().toInstant())
-                || status != task.getStatus() || !proposedAllocation.equals(allocation(previous))
-                || !Objects.equals(reviewer, task.getCompletionReviewerId());
-        OffsetDateTime now = OffsetDateTime.now(clock);
-        if (tasks.updateTask(taskId, title, description, weight, dueAt, status.name(), reviewer, now,
-                changed ? now : task.getLastActivityAt(), request.getExpectedVersion()) != 1) {
+    private void persistTaskUpdate(Task task, Long expectedVersion, TaskUpdateValues proposedValues,
+                                   boolean hasActualChanges, OffsetDateTime now) {
+        if (tasks.updateTask(task.getId(), proposedValues.title(), proposedValues.description(), proposedValues.weight(),
+                proposedValues.dueAt(), proposedValues.status().name(), proposedValues.completionReviewerId(), now,
+                hasActualChanges ? now : task.getLastActivityAt(), expectedVersion) != 1) {
             throw TaskException.versionConflict();
         }
-        List<TaskAssignment> current = request.getAssignees() == null ? previous : replaceAssignments(taskId, request.getAssignees());
-        Task updated = getExistingTask(taskId);
-        recordChanges(userId, "TASK_UPDATED", taskId, before, snapshot(updated, current), now);
-        return response(updated, current, userId, context);
     }
 
     public void deleteTask(UUID userId, Long taskId, Long expectedVersion) {
@@ -323,5 +331,25 @@ public class TaskService {
     }
 
     private record LockedTask(Task task, TeamContext context) {
+    }
+
+    private record TaskUpdateValues(String title, String description, int weight, OffsetDateTime dueAt,
+                                    TaskStatus status, UUID completionReviewerId) {
+        private static TaskUpdateValues from(Task task, UpdateTaskRequest request) {
+            return new TaskUpdateValues(
+                    request.getTitle() == null ? task.getTitle() : request.getTitle(),
+                    request.getDescription() == null ? task.getDescription() : request.getDescription(),
+                    request.getWeight() == null ? task.getWeight() : request.getWeight(),
+                    request.getDueAt() == null ? task.getDueAt() : request.getDueAt(),
+                    request.getStatus() == null ? task.getStatus() : request.getStatus(),
+                    request.getCompletionReviewerId() == null
+                            ? task.getCompletionReviewerId() : request.getCompletionReviewerId());
+        }
+
+        private boolean hasChangesFrom(Task task) {
+            return !title.equals(task.getTitle()) || !description.equals(task.getDescription())
+                    || weight != task.getWeight() || !dueAt.toInstant().equals(task.getDueAt().toInstant())
+                    || status != task.getStatus() || !Objects.equals(completionReviewerId, task.getCompletionReviewerId());
+        }
     }
 }
