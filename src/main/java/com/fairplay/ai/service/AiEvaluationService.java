@@ -15,6 +15,7 @@ import com.fairplay.activity.service.ActivityLogService;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.outbox.repository.AiEvaluationOutboxRepository;
 import com.fairplay.outbox.entity.AiEvaluationOutboxEvent;
+import com.fairplay.outbox.entity.AiEvaluationOutboxStatus;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.task.exception.TaskException;
@@ -125,7 +126,7 @@ public class AiEvaluationService {
                 || !List.of("UPSTREAM_UNAVAILABLE", "OUTPUT_VALIDATION_FAILED").contains(evaluation.getFailureCode())) {
             throw AiEvaluationException.notRetryable();
         }
-        if (event == null || !event.getStatus().equals("FINISHED")) {
+        if (event == null || event.getStatus() != AiEvaluationOutboxStatus.FINISHED) {
             throw new IllegalStateException("종료된 평가의 실행 예약이 없습니다.");
         }
     }
