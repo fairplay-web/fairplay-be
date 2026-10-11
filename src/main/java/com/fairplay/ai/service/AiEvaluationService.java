@@ -9,17 +9,21 @@ import com.fairplay.ai.exception.AiEvaluationException;
 import com.fairplay.ai.entity.AiEvaluation;
 import com.fairplay.ai.repository.AiEvaluationRepository;
 import com.fairplay.approval.entity.ApprovalStatus;
+import com.fairplay.approval.entity.TaskApproval;
 import com.fairplay.approval.repository.TaskApprovalRepository;
 import com.fairplay.activity.service.ActivityLogService;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.outbox.repository.AiEvaluationOutboxRepository;
+import com.fairplay.outbox.entity.AiEvaluationOutboxEvent;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.task.exception.TaskException;
 import com.fairplay.task.entity.TaskStatus;
+import com.fairplay.task.entity.Task;
 import com.fairplay.task.repository.TaskAssignmentRepository;
 import com.fairplay.task.repository.TaskRepository;
 import com.fairplay.team.entity.TeamMembershipStatus;
+import com.fairplay.team.entity.Team;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.repository.TeamRepository;
 import com.fairplay.team.service.TeamLifecycleGuard;
@@ -27,6 +31,7 @@ import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -36,61 +41,81 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class AiEvaluationService {
-    private final AiEvaluationRepository evaluations;
-    private final ObjectMapper mapper;
-    private final TaskRepository tasks;
-    private final TeamRepository teams;
-    private final TaskAssignmentRepository assignments;
-    private final TaskApprovalRepository approvals;
-    private final TeamMembershipRepository memberships;
-    private final SpaceMembershipRepository spaceMembers;
-    private final EvaluationInputService inputs;
-    private final AiEvaluationOutboxRepository outbox;
-    private final TeamLifecycleGuard lifecycleGuard;
-    private final ActivityLogService activityLogs;
+    private final AiEvaluationRepository evaluationRepository;
+    private final ObjectMapper objectMapper;
+    private final TaskRepository taskRepository;
+    private final TeamRepository teamRepository;
+    private final TaskAssignmentRepository taskAssignmentRepository;
+    private final TaskApprovalRepository taskApprovalRepository;
+    private final TeamMembershipRepository teamMembershipRepository;
+    private final SpaceMembershipRepository spaceMembershipRepository;
+    private final EvaluationInputService evaluationInputService;
+    private final AiEvaluationOutboxRepository outboxRepository;
+    private final TeamLifecycleGuard teamLifecycleGuard;
+    private final ActivityLogService activityLogService;
     private final Clock clock;
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void reserve(Long approvalId, Long taskId, OffsetDateTime now) {
-        var task = tasks.findById(taskId).orElseThrow(TaskException::notFound);
-        var policy = inputs.policy();
-        try { inputs.metadata(task, policy); }
+        var task = taskRepository.findById(taskId).orElseThrow(TaskException::notFound);
+        var policy = evaluationInputService.policy();
+        try { evaluationInputService.metadata(task, policy); }
         catch (EvaluationFailure failure) {
             throw AiEvaluationException.invalidInput(EvaluationInputService.completionBlockReason(failure.code()));
         }
-        evaluations.insertPending(taskId, approvalId, policy.model(), policy.extensions(), policy.maxBytes(), now);
+        evaluationRepository.insertPending(taskId, approvalId, policy.model(), policy.extensions(), policy.maxBytes(), now);
     }
 
     @Transactional(readOnly = true)
     public AiEvaluationResponse get(UUID userId, Long taskId) {
-        var task = tasks.findById(taskId).orElseThrow(TaskException::notFound);
-        var team = teams.findById(task.getTeamId()).orElseThrow(TaskException::notFound);
-        var approval = approvals.findByTaskIdOrderByRequestedAtDescIdDesc(taskId).stream()
-                .filter(current -> current.getStatus() == ApprovalStatus.APPROVED).findFirst().orElse(null);
-        boolean manager = spaceMembers.existsBySpaceIdAndUserIdAndRole(team.getSpaceId(), userId, SpaceMemberRole.MANAGER);
-        boolean approved = memberships.existsByTeamIdAndUserIdAndStatus(task.getTeamId(), userId, TeamMembershipStatus.APPROVED);
-        boolean assignee = assignments.findByTaskIdOrderByIdAsc(taskId).stream()
-                .anyMatch(assignment -> assignment.getUserId().equals(userId));
-        boolean reviewer = approval != null && approval.getReviewerId().equals(userId);
-        if (!manager && !(approved && (assignee || reviewer))) throw ApiException.forbidden();
+        var task = taskRepository.findById(taskId).orElseThrow(TaskException::notFound);
+        var team = teamRepository.findById(task.getTeamId()).orElseThrow(TaskException::notFound);
+        var approval = findLatestApprovedRequest(taskId).orElse(null);
+        requireEvaluationReadPermission(userId, task, team, approval);
         if (approval == null) throw AiEvaluationException.notFound();
-        return response(evaluations.findByApprovalId(approval.getId()).orElseThrow(AiEvaluationException::notFound));
+        return buildEvaluationResponse(evaluationRepository.findByApprovalId(approval.getId()).orElseThrow(AiEvaluationException::notFound));
     }
 
     @Transactional
     public AiEvaluationResponse retry(UUID userId, Long taskId) {
-        lifecycleGuard.workForTask(taskId);
-        var task = tasks.findById(taskId).orElseThrow(TaskException::notFound);
-        boolean approvedMember = memberships.existsByTeamIdAndUserIdAndStatus(task.getTeamId(), userId, TeamMembershipStatus.APPROVED);
-        boolean assignee = assignments.findByTaskIdOrderByIdAsc(taskId).stream()
+        teamLifecycleGuard.workForTask(taskId);
+        var task = taskRepository.findById(taskId).orElseThrow(TaskException::notFound);
+        requireManualRetryPermission(userId, task);
+        teamLifecycleGuard.requireWorkUnlocked(task.getTeamId());
+        var approval = findLatestApprovedRequest(taskId).orElseThrow(AiEvaluationException::notFound);
+        var event = outboxRepository.findByApprovalIdForUpdate(approval.getId()).orElse(null);
+        var evaluation = evaluationRepository.findByApprovalId(approval.getId()).orElseThrow(AiEvaluationException::notFound);
+        validateManualRetry(task, evaluation, event);
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        requeueManualRetry(evaluation, event, now);
+        activityLogService.record(userId, "AI_EVALUATION_RETRY_REQUESTED", "AI_EVALUATION", evaluation.getId(),
+                Map.of("status", "NEEDS_REVIEW", "failureCode", evaluation.getFailureCode()),
+                Map.of("status", "PENDING", "taskId", taskId, "approvalId", approval.getId()), now);
+        return buildEvaluationResponse(evaluationRepository.findById(evaluation.getId()).orElseThrow(AiEvaluationException::notFound));
+    }
+
+    private Optional<TaskApproval> findLatestApprovedRequest(Long taskId) {
+        return taskApprovalRepository.findByTaskIdOrderByRequestedAtDescIdDesc(taskId).stream()
+                .filter(approval -> approval.getStatus() == ApprovalStatus.APPROVED).findFirst();
+    }
+
+    private void requireEvaluationReadPermission(UUID userId, Task task, Team team, TaskApproval approval) {
+        boolean isManager = spaceMembershipRepository.existsBySpaceIdAndUserIdAndRole(team.getSpaceId(), userId, SpaceMemberRole.MANAGER);
+        boolean isApprovedMember = teamMembershipRepository.existsByTeamIdAndUserIdAndStatus(task.getTeamId(), userId, TeamMembershipStatus.APPROVED);
+        boolean isAssignee = taskAssignmentRepository.findByTaskIdOrderByIdAsc(task.getId()).stream()
                 .anyMatch(assignment -> assignment.getUserId().equals(userId));
-        if (!approvedMember || !assignee) throw ApiException.forbidden();
-        lifecycleGuard.requireWorkUnlocked(task.getTeamId());
-        var approval = approvals.findByTaskIdOrderByRequestedAtDescIdDesc(taskId).stream()
-                .filter(current -> current.getStatus() == ApprovalStatus.APPROVED).findFirst()
-                .orElseThrow(AiEvaluationException::notFound);
-        var event = outbox.findByApprovalIdForUpdate(approval.getId()).orElse(null);
-        var evaluation = evaluations.findByApprovalId(approval.getId()).orElseThrow(AiEvaluationException::notFound);
+        boolean isReviewer = approval != null && approval.getReviewerId().equals(userId);
+        if (!isManager && !(isApprovedMember && (isAssignee || isReviewer))) throw ApiException.forbidden();
+    }
+
+    private void requireManualRetryPermission(UUID userId, Task task) {
+        boolean isApprovedMember = teamMembershipRepository.existsByTeamIdAndUserIdAndStatus(task.getTeamId(), userId, TeamMembershipStatus.APPROVED);
+        boolean isAssignee = taskAssignmentRepository.findByTaskIdOrderByIdAsc(task.getId()).stream()
+                .anyMatch(assignment -> assignment.getUserId().equals(userId));
+        if (!isApprovedMember || !isAssignee) throw ApiException.forbidden();
+    }
+
+    private void validateManualRetry(Task task, AiEvaluation evaluation, AiEvaluationOutboxEvent event) {
         if (task.getStatus() != TaskStatus.DONE) throw AiEvaluationException.notRetryable();
         if (evaluation.getStatus().equals("PENDING") || evaluation.getStatus().equals("PROCESSING")) {
             throw AiEvaluationException.inProgress();
@@ -103,24 +128,17 @@ public class AiEvaluationService {
         if (event == null || !event.getStatus().equals("FINISHED")) {
             throw new IllegalStateException("종료된 평가의 실행 예약이 없습니다.");
         }
-        OffsetDateTime now = OffsetDateTime.now(clock);
-        if (evaluations.resetForManualRetry(evaluation.getId(), now) != 1
-                || outbox.requeueForManualRetry(event.getId(), now) != 1) {
-            throw new IllegalStateException("평가 재시도 예약 상태가 일치하지 않습니다.");
-        }
-        activityLogs.record(userId, "AI_EVALUATION_RETRY_REQUESTED", "AI_EVALUATION", evaluation.getId(),
-                Map.of("status", "NEEDS_REVIEW", "failureCode", evaluation.getFailureCode()),
-                Map.of("status", "PENDING", "taskId", taskId, "approvalId", approval.getId()), now);
-        return response(evaluations.findById(evaluation.getId()).orElseThrow(AiEvaluationException::notFound));
     }
 
-    private AiEvaluationResponse response(AiEvaluation evaluation) {
-        EvaluationResultValidator.ValidatedResult result = null;
-        String serialized = evaluation.getResultJson();
-        if (serialized != null) {
-            try { result = mapper.readValue(serialized, EvaluationResultValidator.ValidatedResult.class); }
-            catch (Exception invalidStoredResult) { throw new IllegalStateException("평가 저장 형식 오류", invalidStoredResult); }
+    private void requeueManualRetry(AiEvaluation evaluation, AiEvaluationOutboxEvent event, OffsetDateTime now) {
+        if (evaluationRepository.resetForManualRetry(evaluation.getId(), now) != 1
+                || outboxRepository.requeueForManualRetry(event.getId(), now) != 1) {
+            throw new IllegalStateException("평가 재시도 예약 상태가 일치하지 않습니다.");
         }
+    }
+
+    private AiEvaluationResponse buildEvaluationResponse(AiEvaluation evaluation) {
+        EvaluationResultValidator.ValidatedResult result = readStoredResult(evaluation);
         String failure = evaluation.getFailureCode();
         return new AiEvaluationResponse(evaluation.getId(), evaluation.getTaskId(), evaluation.getApprovalId(),
                 Status.valueOf(evaluation.getStatus()), evaluation.getScore(),
@@ -130,7 +148,17 @@ public class AiEvaluationService {
                 failure == null ? null : FailureCode.valueOf(failure), evaluation.getModel(),
                 evaluation.getCreatedAt(), evaluation.getUpdatedAt());
     }
-    public static String failureMessage(String failure) {
+    private EvaluationResultValidator.ValidatedResult readStoredResult(AiEvaluation evaluation) {
+        String serializedResult = evaluation.getResultJson();
+        if (serializedResult == null) return null;
+        try {
+            return objectMapper.readValue(serializedResult, EvaluationResultValidator.ValidatedResult.class);
+        } catch (Exception invalidStoredResult) {
+            throw new IllegalStateException("평가 저장 형식 오류", invalidStoredResult);
+        }
+    }
+
+    private static String failureMessage(String failure) {
         if (failure == null) return null;
         return switch (FailureCode.valueOf(failure)) {
             case EVALUATION_INPUT_INSUFFICIENT -> "평가할 자료가 부족합니다.";
@@ -143,7 +171,7 @@ public class AiEvaluationService {
         };
     }
     public String json(Object value) {
-        try { return mapper.writeValueAsString(value); }
+        try { return objectMapper.writeValueAsString(value); }
         catch (Exception failure) { throw new IllegalStateException("평가 데이터 직렬화 실패", failure); }
     }
 }
