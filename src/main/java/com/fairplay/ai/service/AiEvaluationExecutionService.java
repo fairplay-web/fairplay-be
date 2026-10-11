@@ -35,10 +35,10 @@ public class AiEvaluationExecutionService {
 
     @Transactional
     public Execution claim() {
-        Long outboxId = outboxRepository.findReadyId(OffsetDateTime.now(clock)).orElse(null);
+        Long outboxId = outboxRepository.findNextCandidateEventId(OffsetDateTime.now(clock)).orElse(null);
         if (outboxId == null) return null;
         if (!lockTeamForOutbox(outboxId)) return null;
-        if (outboxRepository.findReadyIdForUpdate(outboxId, OffsetDateTime.now(clock)).isEmpty()) return null;
+        if (outboxRepository.findReadyEventIdForUpdate(outboxId, OffsetDateTime.now(clock)).isEmpty()) return null;
         OffsetDateTime now = OffsetDateTime.now(clock);
         UUID token = UUID.randomUUID();
         outboxRepository.markProcessing(outboxId, token, now.plus(properties.leaseDuration()), now);
@@ -82,9 +82,9 @@ public class AiEvaluationExecutionService {
 
     @Transactional
     public void recoverExpired() {
-        for (Long outboxId : outboxRepository.findExpiredIds(OffsetDateTime.now(clock))) {
+        for (Long outboxId : outboxRepository.findLeaseExpiredEventIds(OffsetDateTime.now(clock))) {
             if (!lockTeamForOutbox(outboxId)
-                    || outboxRepository.findExpiredIdForUpdate(outboxId, OffsetDateTime.now(clock)).isEmpty()) continue;
+                    || outboxRepository.findLeaseExpiredEventIdForUpdate(outboxId, OffsetDateTime.now(clock)).isEmpty()) continue;
             OffsetDateTime now = OffsetDateTime.now(clock);
             var executionState = outboxRepository.findExecutionState(outboxId);
             Long evaluationId = evaluationRepository.findIdByApprovalId(executionState.getApprovalId())
@@ -95,13 +95,13 @@ public class AiEvaluationExecutionService {
 
     private OffsetDateTime lockAndValidateExecution(Execution execution) {
         if (!lockTeamForOutbox(execution.outboxId())) return null;
-        var activeEvent = outboxRepository.findActiveForUpdate(execution.outboxId(), execution.token()).orElse(null);
+        var activeEvent = outboxRepository.findProcessingEventForUpdate(execution.outboxId(), execution.token()).orElse(null);
         OffsetDateTime now = OffsetDateTime.now(clock);
         return activeEvent != null && activeEvent.getLeaseUntil().isAfter(now) ? now : null;
     }
 
     private boolean lockTeamForOutbox(Long outboxId) {
-        Long teamId = outboxRepository.findTeamId(outboxId).orElse(null);
+        Long teamId = outboxRepository.findTeamIdByEventId(outboxId).orElse(null);
         if (teamId == null) return false;
         // Match lifecycle writes: team gate first, then outbox/result rows. Never hold it across the external call.
         teamLifecycleGuard.work(teamId);
@@ -111,7 +111,7 @@ public class AiEvaluationExecutionService {
     private void retryOrFinish(Long outboxId, Long evaluationId, int attempt, EvaluationFailure failure, OffsetDateTime now) {
         if (failure.retryable() && attempt < 3) {
             evaluationRepository.markPendingForRetry(evaluationId, now);
-            outboxRepository.scheduleRetry(outboxId, now.plusMinutes(attempt == 1 ? 1 : 5), now);
+            outboxRepository.scheduleAutomaticRetry(outboxId, now.plusMinutes(attempt == 1 ? 1 : 5), now);
             return;
         }
         evaluationRepository.markNeedsReview(evaluationId, failure.code().name(), now);
