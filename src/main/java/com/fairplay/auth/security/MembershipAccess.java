@@ -13,23 +13,23 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class MembershipAccess {
-    private final SpaceMembershipRepository spaceMemberships;
-    private final TeamMembershipRepository teamMemberships;
+    private final SpaceMembershipRepository spaceMembershipRepository;
+    private final TeamMembershipRepository teamMembershipRepository;
 
     public void requireSpaceMember(Long spaceId, UUID userId) {
-        if (!spaceMemberships.existsBySpaceIdAndUserId(spaceId, userId)) {
+        if (!spaceMembershipRepository.existsBySpaceIdAndUserId(spaceId, userId)) {
             throw ApiException.forbidden();
         }
     }
 
     public void requireSpaceManager(Long spaceId, UUID userId) {
-        if (!spaceMemberships.existsBySpaceIdAndUserIdAndRole(spaceId, userId, SpaceMemberRole.MANAGER)) {
+        if (!spaceMembershipRepository.existsBySpaceIdAndUserIdAndRole(spaceId, userId, SpaceMemberRole.MANAGER)) {
             throw ApiException.forbidden();
         }
     }
 
     public void requireApprovedTeamMember(Long teamId, UUID userId) {
-        if (!teamMemberships.existsByTeamIdAndUserIdAndStatus(teamId, userId, TeamMembershipStatus.APPROVED)) {
+        if (!teamMembershipRepository.existsByTeamIdAndUserIdAndStatus(teamId, userId, TeamMembershipStatus.APPROVED)) {
             throw ApiException.forbidden();
         }
     }
