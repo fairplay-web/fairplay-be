@@ -12,7 +12,7 @@ import org.springframework.data.repository.query.Param;
 
 public interface SpaceRepository extends JpaRepository<Space, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select s from Space s where s.id = :id")
+    @Query("select space from Space space where space.id = :id")
     Optional<Space> findByIdForUpdate(@Param("id") Long id);
 
     @Modifying(flushAutomatically = true, clearAutomatically = true)
