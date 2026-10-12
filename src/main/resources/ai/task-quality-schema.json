@@ -23,10 +23,7 @@
             ]
           },
           "level": {
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": "integer"
           },
           "reason": {
             "type": "string"

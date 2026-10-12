@@ -46,14 +46,33 @@ class EvaluationResultValidatorTest {
             assertThatThrownBy(() -> validator.validate(invalid, input)).isInstanceOf(EvaluationFailure.class);
         }
     }
-    @Test @DisplayName("자료 읽기 불가 진단은 유효한 낮은 점수와 구분하여 null을 반환한다")
-    void returnsNullForNeedsReview() {
+    @ParameterizedTest
+    @ValueSource(strings = {"EVALUATION_INPUT_INSUFFICIENT", "INPUT_FORMAT_UNSUPPORTED",
+            "DOCUMENT_UNREADABLE", "INPUT_LIMIT_EXCEEDED"})
+    @DisplayName("자료 평가 불가는 항목 없이 사유·확인 한계를 제공하고 총점은 null이다")
+    void returnsNullForNeedsReview(String failureCode) {
         var result = validator.validate("""
-                {"status":"NEEDS_REVIEW","criteria":[],"reason":"핵심 표를 읽을 수 없습니다",
-                "unverified":[],"failureCode":"DOCUMENT_UNREADABLE"}
-                """, input);
+                {"status":"NEEDS_REVIEW","criteria":[],"reason":"핵심 자료를 평가할 수 없습니다",
+                "unverified":["핵심 자료 내용을 확인하지 못했습니다"],"failureCode":"%s"}
+                """.formatted(failureCode), input);
         assertThat(result.score()).isNull();
         assertThat(result.criteria()).isEmpty();
+        assertThat(result.reason()).isEqualTo("핵심 자료를 평가할 수 없습니다");
+        assertThat(result.unverified()).containsExactly("핵심 자료 내용을 확인하지 못했습니다");
+        assertThat(result.failureCode()).isEqualTo(FailureCode.valueOf(failureCode));
+    }
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "1", "4", "null"})
+    @DisplayName("평가 불가 응답에는 항목별 수준이나 부분 평가를 포함할 수 없다")
+    void rejectsCriteriaForNeedsReview(String level) {
+        String response = """
+                {"status":"NEEDS_REVIEW","criteria":[
+                {"code":"REQUIREMENT_FULFILLMENT","level":%s,"reason":"판단 불가","evidence":[]}],
+                "reason":"핵심 표를 읽을 수 없습니다","unverified":[],"failureCode":"DOCUMENT_UNREADABLE"}
+                """.formatted(level);
+        assertThatThrownBy(() -> validator.validate(response, input))
+                .isInstanceOfSatisfying(EvaluationFailure.class, failure ->
+                        assertThat(failure.code()).isEqualTo(FailureCode.OUTPUT_VALIDATION_FAILED));
     }
     @Test @DisplayName("모델은 자료 실패만 판단하며 연동·출력·제공자 거절 코드를 생성할 수 없다")
     void rejectsProviderFailuresFromModelOutput() {

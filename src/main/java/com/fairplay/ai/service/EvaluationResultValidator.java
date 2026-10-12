@@ -68,7 +68,7 @@ public class EvaluationResultValidator {
             if (result.failureCode() != null || result.criteria().size() != 4) throw invalidOutput();
             return;
         }
-        if (result.failureCode() == null || !Set.of(FailureCode.EVALUATION_INPUT_INSUFFICIENT,
+        if (!result.criteria().isEmpty() || result.failureCode() == null || !Set.of(FailureCode.EVALUATION_INPUT_INSUFFICIENT,
                 FailureCode.INPUT_FORMAT_UNSUPPORTED, FailureCode.DOCUMENT_UNREADABLE,
                 FailureCode.INPUT_LIMIT_EXCEEDED).contains(result.failureCode())) throw invalidOutput();
     }
@@ -79,8 +79,7 @@ public class EvaluationResultValidator {
         for (ModelCriterion criterion : result.criteria()) {
             if (criterion == null || criterion.code() == null || !seenCodes.add(criterion.code())
                     || !isValidText(criterion.reason(), 2000)
-                    || (criterion.level() == null && result.status() == Status.COMPLETED)
-                    || (criterion.level() != null && (criterion.level() < 0 || criterion.level() > 4))) throw invalidOutput();
+                    || criterion.level() == null || criterion.level() < 0 || criterion.level() > 4) throw invalidOutput();
             validateEvidence(criterion.evidence(), sourcesById);
             criteria.add(new Criterion(criterion.code(), criterion.code().maxPoints(), calculatePoints(criterion),
                     criterion.reason(), criterion.evidence()));
@@ -90,7 +89,6 @@ public class EvaluationResultValidator {
     }
 
     private BigDecimal calculatePoints(ModelCriterion criterion) {
-        if (criterion.level() == null) return null;
         return BigDecimal.valueOf(criterion.code().maxPoints())
                 .multiply(BigDecimal.valueOf(criterion.level())).divide(BigDecimal.valueOf(4));
     }
@@ -99,7 +97,7 @@ public class EvaluationResultValidator {
         if (status != Status.COMPLETED) return null;
         BigDecimal score = BigDecimal.ZERO;
         for (Criterion criterion : criteria) {
-            if (criterion.points() != null) score = score.add(criterion.points());
+            score = score.add(criterion.points());
         }
         return score;
     }
@@ -113,7 +111,7 @@ public class EvaluationResultValidator {
         for (JsonNode criterion : result.path("criteria")) {
             requireExactFields(criterion, Set.of("code", "level", "reason", "evidence"));
             if (!criterion.path("code").isTextual() || !criterion.path("reason").isTextual()
-                    || !(criterion.path("level").isNull() || criterion.path("level").isIntegralNumber())) throw invalidOutput();
+                    || !criterion.path("level").isIntegralNumber()) throw invalidOutput();
             validateEvidenceJsonTypes(criterion.path("evidence"));
         }
     }
