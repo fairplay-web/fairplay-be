@@ -29,8 +29,8 @@ final class EvaluationSamples {
         }
         ObjectMapper mapper = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
         List<Sample> samples = mapper.readValue(directory.resolve("inputs.json").toFile(), new TypeReference<>() {});
-        if (samples == null || samples.isEmpty() || samples.size() > 12) {
-            throw new IllegalArgumentException("입력은 1~12개 샘플이어야 합니다.");
+        if (samples == null || samples.isEmpty() || samples.size() > 50) {
+            throw new IllegalArgumentException("입력은 1~50개 샘플이어야 합니다.");
         }
         Set<String> sampleIds = new HashSet<>();
         List<PreparedSample> prepared = new ArrayList<>();

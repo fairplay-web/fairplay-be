@@ -1,10 +1,13 @@
 package com.fairplay.eval;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fairplay.ai.dto.AiEvaluationResponse.CriterionCode;
 import com.fairplay.ai.dto.AiEvaluationResponse.Status;
+import com.fairplay.ai.dto.AiEvaluationResponse.SourceType;
+import com.fairplay.eval.EvaluationSamples.PreparedSample;
 import com.fairplay.ai.service.EvaluationResultValidator.ValidatedResult;
 import java.io.IOException;
 import java.io.InputStream;
@@ -30,6 +33,7 @@ final class EvaluationRunReport {
     private final Path directory;
     private final Map<String, Object> settings = new LinkedHashMap<>();
     private final List<CallResult> calls = new ArrayList<>();
+    private final List<Map<String, Object>> textQuotes = new ArrayList<>();
     private final int plannedCalls;
     private String stopReason;
 
@@ -80,6 +84,28 @@ final class EvaluationRunReport {
         Files.writeString(directory.resolve(sampleId + "-" + repetition + "-rejected.txt"), response, StandardCharsets.UTF_8);
     }
 
+    void inspectTextQuotes(PreparedSample sample, String phase, int repetition, String response) {
+        JsonNode output;
+        try { output = mapper.readTree(response); }
+        catch (JsonProcessingException exception) { return; }
+        if (output == null) return;
+        for (JsonNode criterion : output.path("criteria")) {
+            for (JsonNode evidence : criterion.path("evidence")) {
+                if (!evidence.path("kind").asText().equals("TEXT_QUOTE")
+                        || !evidence.path("sourceType").asText().equals("TEXT")) continue;
+                var source = sample.input().sources().stream().filter(item -> item.type() == SourceType.TEXT
+                        && item.id().equals(evidence.path("deliverableId").asLong())).findFirst();
+                String quote = evidence.path("quote").asText("");
+                boolean matches = source.isPresent() && !quote.isBlank()
+                        && source.get().text().replace("\r\n", "\n").replace('\r', '\n')
+                        .contains(quote.replace("\r\n", "\n").replace('\r', '\n'));
+                textQuotes.add(Map.of("sampleId", sample.id(), "phase", phase, "repetition", repetition,
+                        "criterion", criterion.path("code").asText(), "deliverableId", evidence.path("deliverableId").asLong(),
+                        "quote", quote, "matches", matches));
+            }
+        }
+    }
+
     void save() throws IOException {
         Map<String, Object> report = new LinkedHashMap<>(settings);
         report.put("updatedAt", Instant.now().toString());
@@ -90,6 +116,11 @@ final class EvaluationRunReport {
         mapper.writerWithDefaultPrettyPrinter().writeValue(directory.resolve("results.json").toFile(), report);
         Files.writeString(directory.resolve("results.csv"), csv(), StandardCharsets.UTF_8);
         mapper.writerWithDefaultPrettyPrinter().writeValue(directory.resolve("summary.json").toFile(), summaries());
+        long matchedQuotes = textQuotes.stream().filter(quote -> Boolean.TRUE.equals(quote.get("matches"))).count();
+        mapper.writerWithDefaultPrettyPrinter().writeValue(directory.resolve("text-quote-audit.json").toFile(),
+                Map.of("scope", "smoke and repeat, including rejected outputs; line endings normalized only",
+                        "total", textQuotes.size(), "matched", matchedQuotes,
+                        "mismatched", textQuotes.size() - matchedQuotes, "quotes", textQuotes));
     }
 
     private String csv() {
@@ -118,6 +149,7 @@ final class EvaluationRunReport {
             String sampleId = reference.path("id").asText();
             List<CallResult> repetitions = calls.stream()
                     .filter(call -> call.phase().equals("repeat") && call.sampleId().equals(sampleId)).toList();
+            if (repetitions.isEmpty()) continue;
             List<String> flags = new ArrayList<>();
             List<BigDecimal> scores = repetitions.stream().filter(call -> call.result() != null)
                     .map(call -> call.result().score()).filter(score -> score != null).toList();

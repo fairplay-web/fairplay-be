@@ -5,6 +5,7 @@ import com.fairplay.ai.client.EvaluationFailure;
 import com.fairplay.ai.client.OpenAiEvaluationClient;
 import com.fairplay.ai.config.AiEvaluationProperties;
 import com.fairplay.ai.dto.AiEvaluationResponse.Status;
+import com.fairplay.ai.dto.AiEvaluationResponse.FailureCode;
 import com.fairplay.ai.service.EvaluationResultValidator;
 import com.fairplay.eval.EvaluationSamples.PreparedSample;
 import java.io.IOException;
@@ -32,6 +33,14 @@ public final class AiConsistencyEval {
         Properties environmentFile = loadEnvironmentFile();
         long maxInputBytes = Long.parseLong(setting(environmentFile, "AI_MAX_INPUT_BYTES", "10485760"));
         List<PreparedSample> samples = EvaluationSamples.load(SAMPLE_DIRECTORY, maxInputBytes);
+        PreparedSample smokeSample = samples.get(0);
+        if (!options.sampleIds().isEmpty()) {
+            Set<String> availableIds = new HashSet<>(samples.stream().map(PreparedSample::id).toList());
+            if (!availableIds.containsAll(options.sampleIds())) {
+                throw new IllegalArgumentException("--samples에 입력 목록에 없는 ID가 있습니다.");
+            }
+            samples = samples.stream().filter(sample -> options.sampleIds().contains(sample.id())).toList();
+        }
         if (options.dryRun()) {
             System.out.printf("입력 점검 완료: %d개 샘플. 모델 호출·DB 접속 없음.%n", samples.size());
             samples.forEach(sample -> System.out.printf("%s: %d개 산출물%n", sample.id(), sample.input().sources().size()));
@@ -50,12 +59,11 @@ public final class AiConsistencyEval {
         OpenAiEvaluationClient client = new OpenAiEvaluationClient(properties, mapper, apiKey, maxOutputTokens);
         EvaluationResultValidator validator = new EvaluationResultValidator(mapper);
         EvaluationRunReport report = new EvaluationRunReport(mapper, model, timeout, maxOutputTokens, maxInputBytes,
-                options.smoke() ? 1 : 1 + samples.size() * REPEAT_COUNT);
+                options.smoke() ? 1 : (options.skipSmoke() ? 0 : 1) + samples.size() * REPEAT_COUNT);
         System.out.printf("실제 평가 시작: 모델 %s, 최대 %d회 호출, 자동 재시도 없음.%n", model, report.plannedCalls());
         try {
-            PreparedSample first = samples.get(0);
-            if (!evaluate(first, "smoke", 0, client, validator, mapper, model, report)
-                    || report.lastResult().status() != Status.COMPLETED) {
+            if (!options.skipSmoke() && (!evaluate(smokeSample, "smoke", 0, client, validator, mapper, model, report)
+                    || report.lastResult() == null || report.lastResult().status() != Status.COMPLETED)) {
                 report.stop("연결 확인 실패 또는 첫 샘플 평가 미완료");
                 throw new IllegalStateException("연결 확인에서 중단했습니다. 저장된 결과를 확인해주세요.");
             }
@@ -81,6 +89,7 @@ public final class AiConsistencyEval {
         String response = null;
         try {
             response = client.evaluate(sample.input(), model);
+            report.inspectTextQuotes(sample, phase, repetition, response);
             var result = validator.validate(response, sample.input());
             report.add(sample.id(), phase, repetition, startedAt, mapper.readTree(response), result, null);
             System.out.printf("[%d/%d] %s #%d: %s / %s%n", report.callCount(), report.plannedCalls(),
@@ -92,7 +101,7 @@ public final class AiConsistencyEval {
             if (response != null) report.saveRejectedModelOutput(sample.id(), repetition, response);
             System.out.printf("[%d/%d] %s #%d: 기술 오류 %s%n", report.callCount(), report.plannedCalls(),
                     sample.id(), repetition, failure.code());
-            return false;
+            return response != null && failure.code() == FailureCode.OUTPUT_VALIDATION_FAILED && phase.equals("repeat");
         }
     }
 
@@ -111,14 +120,26 @@ public final class AiConsistencyEval {
         return environmentValue == null ? values.getProperty(name, defaultValue) : environmentValue;
     }
 
-    private record Options(boolean dryRun, boolean smoke, String model) {
+    private record Options(boolean dryRun, boolean smoke, boolean skipSmoke, String model, Set<String> sampleIds) {
         private static Options parse(String[] arguments) {
             Set<String> seenOptions = new HashSet<>();
             String model = null;
+            Set<String> sampleIds = Set.of();
             for (String argument : arguments) {
-                String name = argument.startsWith("--model=") ? "--model" : argument;
-                if (!Set.of("--dry-run", "--smoke", "--model").contains(name) || !seenOptions.add(name)) {
-                    throw new IllegalArgumentException("사용법: aiConsistencyEval --args='[--dry-run | --smoke] [--model=모델ID]'");
+                String name = argument.contains("=") ? argument.substring(0, argument.indexOf('=')) : argument;
+                if (!Set.of("--dry-run", "--smoke", "--skip-smoke", "--model", "--samples").contains(name) || !seenOptions.add(name)) {
+                    throw new IllegalArgumentException("사용법: aiConsistencyEval --args='[--dry-run | --smoke | --skip-smoke] [--model=모델ID] [--samples=ID,ID]'");
+                }
+                if (Set.of("--dry-run", "--smoke", "--skip-smoke").contains(name) && !argument.equals(name)) {
+                    throw new IllegalArgumentException("실행 모드에는 값을 지정할 수 없습니다.");
+                }
+                if (name.equals("--samples")) {
+                    if (!argument.startsWith("--samples=")) throw new IllegalArgumentException("--samples=ID,ID 형식으로 지정해주세요.");
+                    List<String> ids = Arrays.asList(argument.substring("--samples=".length()).split(",", -1));
+                    if (ids.stream().anyMatch(id -> !id.matches("[a-z0-9-]+")) || new HashSet<>(ids).size() != ids.size()) {
+                        throw new IllegalArgumentException("샘플 ID는 비어 있지 않고 중복되지 않아야 합니다.");
+                    }
+                    sampleIds = Set.copyOf(ids);
                 }
                 if (name.equals("--model")) {
                     if (!argument.startsWith("--model=")) {
@@ -131,10 +152,13 @@ public final class AiConsistencyEval {
                 }
             }
             List<String> options = Arrays.asList(arguments);
-            if (options.contains("--dry-run") && options.contains("--smoke")) {
-                throw new IllegalArgumentException("--dry-run과 --smoke는 함께 사용할 수 없습니다.");
+            if (options.stream().filter(option -> Set.of("--dry-run", "--smoke", "--skip-smoke").contains(option)).count() > 1) {
+                throw new IllegalArgumentException("실행 모드는 하나만 지정해주세요.");
             }
-            return new Options(options.contains("--dry-run"), options.contains("--smoke"), model);
+            if (options.contains("--smoke") && !sampleIds.isEmpty()) {
+                throw new IllegalArgumentException("--smoke는 고정 정상 샘플만 사용하므로 --samples와 함께 사용할 수 없습니다.");
+            }
+            return new Options(options.contains("--dry-run"), options.contains("--smoke"), options.contains("--skip-smoke"), model, sampleIds);
         }
     }
 }
