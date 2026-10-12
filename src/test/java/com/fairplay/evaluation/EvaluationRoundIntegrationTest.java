@@ -174,7 +174,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         Fixture fixture = fixture();
         TaskResponse task = tasks.createTask(fixture.leader(), fixture.team().id(), new CreateTaskRequest(
                 "작업", "설명", 3, NOW.plusDays(1), List.of(new TaskAssigneeRequest(fixture.leader(), 100)), fixture.member()));
-        OffsetDateTime midOpensAt = NOW.plusHours(1);
+        OffsetDateTime midOpensAt = NOW.plusDays(2);
         EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, midOpensAt, midOpensAt.plusHours(1)));
         EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.space().getId(),
