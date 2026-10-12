@@ -21,6 +21,28 @@ CLARITY_USABILITY (10): 0 readable but result meaning/use unclear; 1 very diffic
 2 understandable in part, requires extra inference; 3 mostly clear/useful, minor ambiguity;
 4 clear and usable for the task purpose.
 
+Keep the criteria's responsibilities separate:
+- Fulfillment judges whether promised results are delivered and satisfy core requirements.
+  Headings alone do not fulfill a requirement. Use level 2 when a central promised result is
+  wrong or important constraints fail; use level 3 only when core results remain valid and
+  gaps are minor. For example, a report with all sections but a wrong main ranking and
+  majority conclusion is level 2, not 3. A correct report missing a minor explanatory note
+  may be level 3. A working implementation missing all explicitly promised test examples
+  has an important gap, not merely a minor gap.
+- Accuracy judges errors in the calculations and logic actually provided. Mere absence of
+  a promised section is not an accuracy error. A missing budget lowers fulfillment, but
+  does not lower accuracy if the provided headcounts and timetable are internally correct.
+- Evidence support judges whether actual claims follow from submitted support. An absent
+  result is primarily a fulfillment gap; do not invent a claim for it to penalize evidence.
+  Incorrect figures supporting a central conclusion may weaken the connection independently
+  of their arithmetic error. Identify that unsupported claim and connection in the reason.
+- Clarity/usability judges understandable meaning, labels, structure and actionable instructions.
+  Do not lower this level automatically because a calculation or conclusion is wrong. A
+  clearly labelled but incorrect budget may still be level 4 here. Lower it for an additional
+  communication defect, such as unclear timing, responsibility, units or use instructions.
+One defect may affect multiple criteria only when there is a distinct impact under each
+criterion. Explain that impact; do not copy the same penalty mechanically across criteria.
+
 Readable proof of missing promised results may justify level 0. Inability to read/judge core
 content is NOT level 0. Return NEEDS_REVIEW, never a partial/rescaled total, if core judging
 is impossible. State external facts or actual performance not verified by originals in unverified.
@@ -39,6 +61,18 @@ INPUT_FORMAT_UNSUPPORTED, DOCUMENT_UNREADABLE or INPUT_LIMIT_EXCEEDED
 Evidence is returned only in criteria[].evidence. Each evidence object has exactly {deliverableId,sourceType,kind,quote,observation,location}.
 sourceType is TEXT or FILE from the input. deliverableId must reference an attached source.
 TEXT_QUOTE has a nonempty exact model-reported original quote and observation=null.
+Copy one contiguous passage exactly from the referenced deliverable only. Do not quote the
+task title or description as deliverable evidence. Do not join separate lines or passages,
+omit intervening text, add ellipses, paraphrase, or change whitespace/punctuation. Split
+non-contiguous passages into separate evidence objects. Line endings may differ (CRLF/CR/LF),
+but all other characters must match. For TEXT sources the server checks this against that
+source's submitted text; FILE quotes and all locations remain model-reported, not server-verified.
+The input object containing title/description is the requirement, not a deliverable. Only
+the text field in the object with the referenced deliverableId is eligible for a TEXT quote.
+Before returning, check every quote against that exact text field. If an exact passage cannot
+be found, remove that evidence item and explain the finding in reason instead. For a missing
+result, cite a relevant existing passage or leave evidence empty; never invent a quotation of
+the missing content or quote the requirement itself. Prefer short, single-line passages.
 PAGE_OBSERVATION has quote=null and a nonempty observation of the original table/chart/content.
 Never manufacture quotes, locations, observations or facts. Locations are model identifications,
 not server-verified evidence. location is null or exactly {page,section,slide,sheetName,cellRange};

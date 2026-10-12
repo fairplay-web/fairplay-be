@@ -1,6 +1,7 @@
 package com.fairplay.ai;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fairplay.ai.client.EvaluationFailure;
 import com.fairplay.ai.client.EvaluationInput;
 import com.fairplay.ai.dto.AiEvaluationResponse.FailureCode;
@@ -9,6 +10,8 @@ import com.fairplay.ai.service.EvaluationResultValidator;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import static org.assertj.core.api.Assertions.*;
 
 class EvaluationResultValidatorTest {
@@ -80,5 +83,36 @@ class EvaluationResultValidatorTest {
                 valid.replace("\"cellRange\":null", "\"cellRange\":\"A1\""))) {
             assertThatThrownBy(() -> validator.validate(invalid, input)).isInstanceOf(EvaluationFailure.class);
         }
+    }
+
+    @Test @DisplayName("TEXT 인용은 지정 산출물의 연속 원문을 보존하고 줄바꿈 형식 차이만 허용한다")
+    void acceptsContiguousTextQuotes() throws Exception {
+        var input = new EvaluationInput("집계", "분석", List.of(new EvaluationInput.Source(1L,
+                SourceType.TEXT, "집계\r\n속도: 10명\r메뉴: 6명\n끝", null, null, null)));
+        var response = responseWithQuote("속도: 10명\n메뉴: 6명");
+        assertThat(validator.validate(response, input).criteria().get(0).evidence().get(0).quote())
+                .isEqualTo("속도: 10명\n메뉴: 6명");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"작업 설명", "첫째\n셋째", "첫째 … 셋째", "첫째 셋째", "첫째!", "둘째  항목"})
+    @DisplayName("작업 설명·다른 산출물·생략·공백 변경은 TEXT 원문 인용으로 저장할 수 없다")
+    void rejectsQuotesOutsideReferencedText(String quote) throws Exception {
+        var input = new EvaluationInput("제목", "작업 설명", List.of(
+                new EvaluationInput.Source(1L, SourceType.TEXT, "첫째\n둘째 항목\n셋째", null, null, null),
+                new EvaluationInput.Source(2L, SourceType.TEXT, quote, null, null, null)));
+        String response = responseWithQuote(quote);
+        assertThatThrownBy(() -> validator.validate(response, input))
+                .isInstanceOfSatisfying(EvaluationFailure.class, failure ->
+                        assertThat(failure.code()).isEqualTo(FailureCode.OUTPUT_VALIDATION_FAILED));
+    }
+
+    private String responseWithQuote(String quote) throws Exception {
+        ObjectMapper mapper = new ObjectMapper();
+        var response = mapper.readTree(success(3));
+        var evidence = mapper.createObjectNode().put("deliverableId", 1L).put("sourceType", "TEXT")
+                .put("kind", "TEXT_QUOTE").put("quote", quote).putNull("observation").putNull("location");
+        ((ArrayNode) response.path("criteria").get(0).path("evidence")).add(evidence);
+        return response.toString();
     }
 }

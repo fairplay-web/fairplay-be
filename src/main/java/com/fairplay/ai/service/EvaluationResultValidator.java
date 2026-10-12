@@ -44,9 +44,9 @@ public class EvaluationResultValidator {
         try {
             ModelResult result = parseModelResult(json);
             validateResultContract(result);
-            Map<Long, SourceType> sourceTypesById = input.sources().stream()
-                    .collect(Collectors.toMap(EvaluationInput.Source::id, EvaluationInput.Source::type));
-            List<Criterion> criteria = validateCriteria(result, sourceTypesById);
+            Map<Long, EvaluationInput.Source> sourcesById = input.sources().stream()
+                    .collect(Collectors.toMap(EvaluationInput.Source::id, source -> source));
+            List<Criterion> criteria = validateCriteria(result, sourcesById);
             return new ValidatedResult(result.status(), calculateTotalScore(result.status(), criteria),
                     criteria, result.reason(), result.unverified(), result.failureCode());
         } catch (EvaluationFailure exception) { throw exception; }
@@ -73,7 +73,7 @@ public class EvaluationResultValidator {
                 FailureCode.INPUT_LIMIT_EXCEEDED).contains(result.failureCode())) throw invalidOutput();
     }
 
-    private List<Criterion> validateCriteria(ModelResult result, Map<Long, SourceType> sourceTypesById) {
+    private List<Criterion> validateCriteria(ModelResult result, Map<Long, EvaluationInput.Source> sourcesById) {
         EnumSet<CriterionCode> seenCodes = EnumSet.noneOf(CriterionCode.class);
         List<Criterion> criteria = new ArrayList<>();
         for (ModelCriterion criterion : result.criteria()) {
@@ -81,7 +81,7 @@ public class EvaluationResultValidator {
                     || !isValidText(criterion.reason(), 2000)
                     || (criterion.level() == null && result.status() == Status.COMPLETED)
                     || (criterion.level() != null && (criterion.level() < 0 || criterion.level() > 4))) throw invalidOutput();
-            validateEvidence(criterion.evidence(), sourceTypesById);
+            validateEvidence(criterion.evidence(), sourcesById);
             criteria.add(new Criterion(criterion.code(), criterion.code().maxPoints(), calculatePoints(criterion),
                     criterion.reason(), criterion.evidence()));
         }
@@ -143,17 +143,25 @@ public class EvaluationResultValidator {
         for (String field : expected) if (!value.has(field)) throw invalidOutput();
     }
 
-    private void validateEvidence(List<Evidence> evidence, Map<Long, SourceType> sourceTypesById) {
+    private void validateEvidence(List<Evidence> evidence, Map<Long, EvaluationInput.Source> sourcesById) {
         if (evidence == null || evidence.size() > 30) throw invalidOutput();
         for (Evidence item : evidence) {
             if (item == null || item.deliverableId() == null || item.sourceType() == null
-                    || sourceTypesById.get(item.deliverableId()) != item.sourceType() || item.kind() == null) throw invalidOutput();
+                    || item.kind() == null) throw invalidOutput();
+            EvaluationInput.Source source = sourcesById.get(item.deliverableId());
+            if (source == null || source.type() != item.sourceType()) throw invalidOutput();
             if (item.kind() == EvidenceKind.TEXT_QUOTE) {
                 if (!isValidText(item.quote(), 4000) || item.observation() != null) throw invalidOutput();
+                if (source.type() == SourceType.TEXT && (source.text() == null
+                        || !normalizeLineEndings(source.text()).contains(normalizeLineEndings(item.quote())))) {
+                    throw invalidOutput();
+                }
             } else if (!isValidText(item.observation(), 4000) || item.quote() != null) throw invalidOutput();
             validateEvidenceLocation(item.location());
         }
     }
+
+    private String normalizeLineEndings(String text) { return text.replace("\r\n", "\n").replace('\r', '\n'); }
 
     private void validateEvidenceLocation(Location location) {
         if (location == null) return;
