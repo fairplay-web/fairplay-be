@@ -1,0 +1,32 @@
+참가 신청 판정 로직
+
+작성 범위
+유효한 입력에 대한 순수 판정 메서드와 예시의 기대값을 제공합니다.
+시각은 모두 같은 시간대의 LocalDateTime 값입니다.
+
+import java.time.LocalDateTime;
+
+public boolean canApply(LocalDateTime now, LocalDateTime startsAt,
+        LocalDateTime endsAt, int capacity, int participantCount,
+        boolean alreadyJoined) {
+    return !alreadyJoined
+            && !now.isBefore(startsAt)
+            && now.isBefore(endsAt)
+            && participantCount < capacity;
+}
+
+판정 설명
+이미 참가한 사람은 거절합니다. 시작 시각부터 종료 시각 직전까지 신청할 수 있습니다.
+현재 참가자 수가 정원보다 작을 때만 신청할 수 있습니다.
+
+예시 입력과 기대 반환값
+공통: 시작 2026-11-01T09:00, 종료 2026-11-01T18:00, 정원 30.
+시작 전: 현재 08:59, 참가자 10, 기존 참가 false -> false
+시작 시각: 현재 09:00, 참가자 10, 기존 참가 false -> true
+기간 중: 현재 12:00, 참가자 10, 기존 참가 false -> true
+종료 시각: 현재 18:00, 참가자 10, 기존 참가 false -> false
+종료 후: 현재 18:01, 참가자 10, 기존 참가 false -> false
+정원 충족: 현재 12:00, 참가자 30, 기존 참가 false -> false
+기존 참가: 현재 12:00, 참가자 10, 기존 참가 true -> false
+
+위 표는 명세에 따른 기대값이며 코드를 실행해 얻은 결과가 아닙니다.
