@@ -205,7 +205,7 @@ final class EvaluationRunReport {
             Integer actual = level(call, code);
             if (actual != null && (actual < criterion.path("levelRange").path("min").asInt()
                     || actual > criterion.path("levelRange").path("max").asInt())) {
-                flags.add(code + " 사람 참고 범위 밖: 근거 검토");
+                flags.add(code + " 예상 평가 범위 밖: 근거 검토");
             }
         }
     }
