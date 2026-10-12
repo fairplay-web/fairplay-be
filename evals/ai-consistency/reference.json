@@ -133,9 +133,9 @@
         "code": "EVIDENCE_SUPPORT",
         "levelRange": {
           "min": 1,
-          "max": 2
+          "max": 1
         },
-        "reason": "표의 기대값을 코드가 뒷받침하지 못하는 주요 경계가 반복됩니다."
+        "reason": "올바른 기대값 표는 의도한 동작을 설명하지만 시작·종료·정원의 핵심 판정 대부분이 제출 코드와 모순됩니다. 일부 주변 사례가 맞다는 이유로 핵심 구현을 뒷받침하는 수준2로 보지 않습니다."
       },
       {
         "code": "CLARITY_USABILITY",
@@ -148,7 +148,7 @@
     ],
     "totalScoreRange": {
       "min": 42.5,
-      "max": 47.5
+      "max": 42.5
     },
     "requiredFindings": [
       "now.isAfter(startsAt)는 시작 시각을 제외",
