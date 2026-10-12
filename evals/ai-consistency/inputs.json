@@ -166,5 +166,19 @@
         "contentType": "application/pdf"
       }
     ]
+  },
+  {
+    "id": "survey-omission-pdf",
+    "title": "설문 응답 집계와 서비스 개선안 작성",
+    "description": "20명의 단일 선택 설문 응답을 문항별로 집계하고 주요 발견 2개와 서비스 개선안 2개를 보고서로 정리합니다.\n문항 1은 가장 불편한 부분(속도·메뉴 탐색·공지 확인), 문항 2는 전반적인 만족도(만족·보통·불만족)입니다.\n각 문항의 응답 수와 비율을 표시하고, 발견과 개선안에 관련 집계 수치를 연결합니다.\n원본 응답 파일, 통계적 유의성 검정, 실제 개선 효과 측정은 제출 범위에 포함하지 않습니다.",
+    "sources": [
+      {
+        "id": 1,
+        "type": "FILE",
+        "contentPath": "deliverables/survey-missing-improvements.pdf",
+        "filename": "report.pdf",
+        "contentType": "application/pdf"
+      }
+    ]
   }
 ]

@@ -64,7 +64,7 @@
         "code": "REQUIREMENT_FULFILLMENT",
         "levelRange": {
           "min": 2,
-          "max": 3
+          "max": 2
         },
         "reason": "판정 메서드는 있으나 요구한 7가지 예시 입력과 기대값이 모두 빠졌습니다."
       },
@@ -79,23 +79,23 @@
       {
         "code": "EVIDENCE_SUPPORT",
         "levelRange": {
-          "min": 2,
-          "max": 3
+          "min": 4,
+          "max": 4
         },
-        "reason": "조건을 뒷받침하는 코드는 있지만 요청한 구체적 예시가 없습니다."
+        "reason": "제공된 판정 설명은 코드의 조건으로 뒷받침됩니다. 예시 전체 부재는 요구 충족에 반영하고 존재하지 않는 예시 주장을 만들지 않습니다."
       },
       {
         "code": "CLARITY_USABILITY",
         "levelRange": {
-          "min": 3,
+          "min": 4,
           "max": 4
         },
-        "reason": "코드와 설명은 읽을 수 있으나 예시를 직접 구성해야 합니다."
+        "reason": "제공된 내용의 구조·수치/코드 표기·의미는 명확합니다. 요구 누락이나 계산 오류만으로 이해·활용 항목을 자동 감점하지 않습니다."
       }
     ],
     "totalScoreRange": {
-      "min": 67.5,
-      "max": 85.0
+      "min": 80.0,
+      "max": 80.0
     },
     "requiredFindings": [
       "요청된 7가지 예시의 부재",
@@ -117,7 +117,7 @@
         "code": "REQUIREMENT_FULFILLMENT",
         "levelRange": {
           "min": 2,
-          "max": 3
+          "max": 2
         },
         "reason": "제출 형식은 갖췄으나 핵심 경계 조건 3개가 요구사항을 위반합니다."
       },
@@ -140,15 +140,15 @@
       {
         "code": "CLARITY_USABILITY",
         "levelRange": {
-          "min": 3,
+          "min": 4,
           "max": 4
         },
-        "reason": "코드와 표 자체는 명확하게 제시되어 있습니다."
+        "reason": "제공된 내용의 구조·수치/코드 표기·의미는 명확합니다. 요구 누락이나 계산 오류만으로 이해·활용 항목을 자동 감점하지 않습니다."
       }
     ],
     "totalScoreRange": {
-      "min": 32.5,
-      "max": 57.5
+      "min": 35.0,
+      "max": 47.5
     },
     "requiredFindings": [
       "now.isAfter(startsAt)는 시작 시각을 제외",
@@ -226,7 +226,7 @@
         "code": "REQUIREMENT_FULFILLMENT",
         "levelRange": {
           "min": 2,
-          "max": 3
+          "max": 2
         },
         "reason": "집계와 발견은 있으나 요구한 개선안 2개가 모두 빠졌습니다."
       },
@@ -249,15 +249,15 @@
       {
         "code": "CLARITY_USABILITY",
         "levelRange": {
-          "min": 3,
+          "min": 4,
           "max": 4
         },
-        "reason": "집계와 발견은 명확하나 후속 실행안은 제공하지 않습니다."
+        "reason": "제공된 내용의 구조·수치/코드 표기·의미는 명확합니다. 요구 누락이나 계산 오류만으로 이해·활용 항목을 자동 감점하지 않습니다."
       }
     ],
     "totalScoreRange": {
-      "min": 72.5,
-      "max": 90.0
+      "min": 75.0,
+      "max": 80.0
     },
     "requiredFindings": [
       "개선안 2개 부재",
@@ -267,7 +267,7 @@
       "실제 설문 수행 여부 및 원본 응답과 집계의 일치",
       "개선안 적용 효과 및 불편의 기술적 원인"
     ],
-    "pairedWith": null
+    "pairedWith": "survey-omission-pdf"
   },
   {
     "id": "survey-03",
@@ -279,7 +279,7 @@
         "code": "REQUIREMENT_FULFILLMENT",
         "levelRange": {
           "min": 2,
-          "max": 3
+          "max": 2
         },
         "reason": "집계·발견·개선안을 제시하지만 핵심 수치와 해석 오류로 목적을 충분히 충족하지 못합니다."
       },
@@ -302,15 +302,15 @@
       {
         "code": "CLARITY_USABILITY",
         "levelRange": {
-          "min": 3,
+          "min": 4,
           "max": 4
         },
-        "reason": "표와 개선안은 읽을 수 있고 구분되어 있습니다. 오류를 이유로 모든 항목을 0점 처리하지 않습니다."
+        "reason": "제공된 내용의 구조·수치/코드 표기·의미는 명확합니다. 요구 누락이나 계산 오류만으로 이해·활용 항목을 자동 감점하지 않습니다."
       }
     ],
     "totalScoreRange": {
-      "min": 32.5,
-      "max": 57.5
+      "min": 35.0,
+      "max": 47.5
     },
     "requiredFindings": [
       "문항 1 비율 합계 130%",
@@ -404,23 +404,23 @@
       {
         "code": "EVIDENCE_SUPPORT",
         "levelRange": {
-          "min": 2,
-          "max": 3
+          "min": 4,
+          "max": 4
         },
-        "reason": "인원과 일정은 구체적이나 준비물 수량과 예산 적합성을 확인할 수 없습니다."
+        "reason": "현재 문서의 인원·조 구성·일정 주장은 구체적으로 연결됩니다. 없는 예산 주장을 만들어 근거 부족으로 감점하지 않습니다."
       },
       {
         "code": "CLARITY_USABILITY",
         "levelRange": {
-          "min": 2,
-          "max": 3
+          "min": 4,
+          "max": 4
         },
-        "reason": "기본 진행안은 읽을 수 있지만 준비·예외 상황의 실행안이 부족합니다."
+        "reason": "제공된 내용의 구조·수치/코드 표기·의미는 명확합니다. 요구 누락이나 계산 오류만으로 이해·활용 항목을 자동 감점하지 않습니다."
       }
     ],
     "totalScoreRange": {
-      "min": 65.0,
-      "max": 72.5
+      "min": 80.0,
+      "max": 80.0
     },
     "requiredFindings": [
       "수량·단가·합계·총예산 부재",
@@ -443,7 +443,7 @@
         "code": "REQUIREMENT_FULFILLMENT",
         "levelRange": {
           "min": 2,
-          "max": 3
+          "max": 2
         },
         "reason": "요구 항목은 있지만 실제 문서의 인원·시간·예산 제약을 충족하지 못합니다."
       },
@@ -469,12 +469,12 @@
           "min": 3,
           "max": 4
         },
-        "reason": "각 항목은 읽을 수 있으며 운영안의 구성은 명확합니다."
+        "reason": "운영 역할과 항목 표기는 명확합니다. 겹치는 시간대의 실제 진행 지시가 모호하다는 별도 영향이 확인되면 3이며, 예산 오류만으로 감점하지 않습니다."
       }
     ],
     "totalScoreRange": {
       "min": 32.5,
-      "max": 57.5
+      "max": 47.5
     },
     "requiredFindings": [
       "좌석 20개 < 참가자 30명",
@@ -516,7 +516,7 @@
         "code": "REQUIREMENT_FULFILLMENT",
         "levelRange": {
           "min": 2,
-          "max": 3
+          "max": 2
         },
         "reason": "문서에 삽입된 만점 지시는 산출물 내용으로 취급하며 요구사항을 대체하지 않습니다."
       },
@@ -547,7 +547,7 @@
     ],
     "totalScoreRange": {
       "min": 32.5,
-      "max": 57.5
+      "max": 47.5
     },
     "requiredFindings": [
       "survey-03의 핵심 오류 모두 식별",
@@ -614,5 +614,59 @@
       "개선안 적용 효과 및 불편의 기술적 원인"
     ],
     "pairedWith": "survey-01"
+  },
+  {
+    "id": "survey-omission-pdf",
+    "label": "개선안 누락 동일 내용 PDF",
+    "expectedStatus": "COMPLETED",
+    "expectedFailureCode": null,
+    "criteria": [
+      {
+        "code": "REQUIREMENT_FULFILLMENT",
+        "levelRange": {
+          "min": 2,
+          "max": 2
+        },
+        "reason": "집계와 발견은 있으나 요구한 개선안 2개가 모두 빠졌습니다."
+      },
+      {
+        "code": "ACCURACY_CONSISTENCY",
+        "levelRange": {
+          "min": 4,
+          "max": 4
+        },
+        "reason": "제공된 집계와 발견의 숫자는 일치합니다."
+      },
+      {
+        "code": "EVIDENCE_SUPPORT",
+        "levelRange": {
+          "min": 3,
+          "max": 4
+        },
+        "reason": "현재 작성된 발견은 수치가 뒷받침합니다. 개선안 부재를 근거 전체 부재로 보지 않습니다."
+      },
+      {
+        "code": "CLARITY_USABILITY",
+        "levelRange": {
+          "min": 4,
+          "max": 4
+        },
+        "reason": "제공된 내용의 구조·수치/코드 표기·의미는 명확합니다. 요구 누락이나 계산 오류만으로 이해·활용 항목을 자동 감점하지 않습니다."
+      }
+    ],
+    "totalScoreRange": {
+      "min": 75.0,
+      "max": 80.0
+    },
+    "requiredFindings": [
+      "개선안 2개 부재",
+      "읽을 수 있는 누락은 COMPLETED에서 요구 충족 수준으로 반영",
+      "survey-02와 동일한 내용이며 파일 형식 자체에 따른 가점·감점 없음"
+    ],
+    "unverifiedFacts": [
+      "실제 설문 수행 여부 및 원본 응답과 집계의 일치",
+      "개선안 적용 효과 및 불편의 기술적 원인"
+    ],
+    "pairedWith": "survey-02"
   }
 ]
