@@ -4,6 +4,7 @@ import com.fairplay.activity.service.ActivityLogService;
 import com.fairplay.auth.entity.User;
 import com.fairplay.auth.repository.UserRepository;
 import com.fairplay.auth.security.MembershipAccess;
+import com.fairplay.evaluation.service.EvaluationWorkGuard;
 import com.fairplay.space.entity.Space;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.TeamBuildingStatus;
@@ -44,6 +45,7 @@ public class TeamService {
     private final SpaceMembershipRepository spaceMembershipRepository;
     private final UserRepository userRepository;
     private final ActivityLogService activityLogs;
+    private final EvaluationWorkGuard evaluationWorkGuard;
     private final Clock clock;
 
     @Transactional(readOnly = true)
@@ -146,7 +148,8 @@ public class TeamService {
         return new TeamDetailResponse(team.getId(), team.getSpaceId(), team.getName(), team.getLeaderId(),
                 team.getDeputyId(), team.getCreatedAt(), membershipStatus,
                 approvedMemberCount, teamBuildingStatus, canApply,
-                membershipStatus == TeamMembershipStatus.APPROVED && approvedMemberCount >= 2);
+                membershipStatus == TeamMembershipStatus.APPROVED && approvedMemberCount >= 2
+                        && !evaluationWorkGuard.isWorkClosed(teamId));
     }
 
     @Transactional(readOnly = true)

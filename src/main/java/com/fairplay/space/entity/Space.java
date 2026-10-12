@@ -75,4 +75,11 @@ public class Space {
         if (membershipLockedAt != null) throw SpaceException.membershipLocked();
     }
 
+    public void lockMembership(OffsetDateTime now) {
+        if (membershipLockedAt == null) {
+            membershipLockedAt = now;
+            updatedAt = now;
+        }
+    }
+
 }
