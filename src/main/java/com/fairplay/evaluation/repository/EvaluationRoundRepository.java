@@ -16,6 +16,10 @@ public interface EvaluationRoundRepository extends JpaRepository<EvaluationRound
     List<EvaluationRound> findBySpaceIdOrderByOpensAtAscIdAsc(Long spaceId);
     Optional<EvaluationRound> findBySpaceIdAndType(Long spaceId, EvaluationRoundType type);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select round from EvaluationRound round where round.spaceId=:spaceId and round.type=:type")
+    Optional<EvaluationRound> findBySpaceIdAndTypeForUpdate(@Param("spaceId") Long spaceId,
+                                                            @Param("type") EvaluationRoundType type);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select round from EvaluationRound round where round.id=:id")
     Optional<EvaluationRound> findByIdForUpdate(@Param("id") Long id);
     Optional<EvaluationRound> findBySpaceIdAndTypeAndStatus(Long spaceId, EvaluationRoundType type,

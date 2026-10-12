@@ -7,9 +7,11 @@ import com.fairplay.evaluation.dto.PeerScores;
 import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
 import com.fairplay.evaluation.dto.request.SavePeerResponseRequest;
 import com.fairplay.evaluation.dto.response.EvaluationRoundResponse;
+import com.fairplay.evaluation.dto.response.MidFeedbackResponse;
 import com.fairplay.evaluation.entity.EvaluationRoundStatus;
 import com.fairplay.evaluation.entity.EvaluationRoundType;
 import com.fairplay.evaluation.service.EvaluationRoundService;
+import com.fairplay.evaluation.service.MidFeedbackService;
 import com.fairplay.space.entity.Space;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
@@ -58,6 +60,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Autowired EvaluationRoundService rounds;
+    @Autowired MidFeedbackService midFeedback;
     @Autowired SpaceService spaces;
     @Autowired TeamService teams;
     @Autowired AuthService auth;
@@ -128,6 +131,44 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
+    @DisplayName("MID 마감 뒤 팀 전원 제출이면 본인과 관리자는 수신 평균만 조회한다")
+    void returnsMidFeedbackAfterEveryTeamMemberSubmits() {
+        Fixture fixture = fixture();
+        EvaluationRoundResponse mid = openMidRound(fixture);
+        rounds.saveResponse(fixture.leader(), mid.id(), fixture.member(),
+                new SavePeerResponseRequest(new PeerScores(2, 4, 5, 4), "개선이 필요한 점을 구체적으로 공유했습니다."));
+        rounds.submit(fixture.leader(), mid.id());
+        rounds.saveResponse(fixture.member(), mid.id(), fixture.leader(),
+                new SavePeerResponseRequest(new PeerScores(5, 5, 5, 5), null));
+        rounds.submit(fixture.member(), mid.id());
+        closeRound(mid.id());
+
+        MidFeedbackResponse ownFeedback = midFeedback.getFeedback(fixture.member(), fixture.team().id());
+        MidFeedbackResponse managerFeedback = midFeedback.getFeedback(fixture.manager(), fixture.team().id());
+
+        assertThat(ownFeedback.members()).hasSize(1);
+        assertThat(ownFeedback.members().get(0).userId()).isEqualTo(fixture.member());
+        assertThat(ownFeedback.members().get(0).receivedEvaluationCount()).isEqualTo(1);
+        assertThat(ownFeedback.members().get(0).averageScores().taskExecution()).isEqualByComparingTo("2.00");
+        assertThat(ownFeedback.members().get(0).improvementGuidance()).hasSize(1);
+        assertThat(managerFeedback.members()).extracting("userId").containsExactlyInAnyOrder(fixture.leader(), fixture.member());
+    }
+
+    @Test
+    @DisplayName("MID가 마감돼도 요청 팀에 미제출자가 있으면 피드백을 제공하지 않는다")
+    void rejectsMidFeedbackWhenTeamHasUnsubmittedParticipant() {
+        Fixture fixture = fixture();
+        EvaluationRoundResponse mid = openMidRound(fixture);
+        rounds.saveResponse(fixture.leader(), mid.id(), fixture.member(),
+                new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null));
+        rounds.submit(fixture.leader(), mid.id());
+        closeRound(mid.id());
+
+        assertThat(apiCode(() -> midFeedback.getFeedback(fixture.manager(), fixture.team().id())))
+                .isEqualTo("MID_FEEDBACK_NOT_READY");
+    }
+
+    @Test
     @DisplayName("FINAL 작업 마감 뒤에는 작업 쓰기를 막고 기존 작업 조회에는 마감 안내를 제공한다")
     void closesTaskWritesAfterFinalDeadlineWhileKeepingReadsAvailable() {
         Fixture fixture = fixture();
@@ -171,6 +212,19 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
 
     private void closeTeamBuilding(Long spaceId) {
         jdbc.update("UPDATE spaces SET team_building_closes_at = ? WHERE id = ?", NOW, spaceId);
+    }
+
+    private EvaluationRoundResponse openMidRound(Fixture fixture) {
+        closeTeamBuilding(fixture.space().getId());
+        EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, NOW, NOW.plusHours(1)));
+        rounds.open(fixture.manager(), mid.id());
+        return mid;
+    }
+
+    private void closeRound(Long roundId) {
+        jdbc.update("UPDATE evaluation_rounds SET status = 'CLOSED', opens_at = ?, closes_at = ? WHERE id = ?",
+                NOW.minusHours(1), NOW, roundId);
     }
 
     private String apiCode(ThrowingCall call) {

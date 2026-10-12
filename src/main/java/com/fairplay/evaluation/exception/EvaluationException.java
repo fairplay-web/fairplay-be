@@ -23,4 +23,5 @@ public class EvaluationException extends ApiException {
     public static EvaluationException alreadySubmitted() { return new EvaluationException(HttpStatus.CONFLICT, "PEER_ALREADY_SUBMITTED", "이미 최종 제출한 평가입니다."); }
     public static EvaluationException responsesIncomplete() { return new EvaluationException(HttpStatus.CONFLICT, "PEER_RESPONSES_INCOMPLETE", "모든 팀원 평가를 저장해야 합니다."); }
     public static EvaluationException invalidScores() { return new EvaluationException(HttpStatus.BAD_REQUEST, "INVALID_PEER_SCORES", "점수와 평가 사유를 확인해주세요."); }
+    public static EvaluationException midFeedbackNotReady() { return new EvaluationException(HttpStatus.CONFLICT, "MID_FEEDBACK_NOT_READY", "중간 평가 마감과 팀 전원 제출 후에 피드백을 조회할 수 있습니다."); }
 }
