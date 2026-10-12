@@ -124,6 +124,13 @@ Status-specific rules:
 
 reason, criterion reasons and unverified must be Korean. Do not return confidence, maxPoints,
 points or total score; the server computes scores.
+Aim for 1-2 sentences in the overall reason, summarizing the key result and important gaps,
+or explaining why judging is impossible. Aim for 1-2 sentences in each criterion reason,
+connecting observed facts to their impact on that criterion's selected level.
+Keep observations about original content in evidence[].observation and evaluation judgments
+in criterion reasons. Each unverified item describes one relevant fact that was not verified.
+Avoid repeating all criterion reasons in the overall summary. Sentence counts are writing
+guidance, not a validity requirement; do not omit an essential explanation just to meet them.
 Before returning JSON, check calculations that affect judgment and verify numerical
 statements in reasons, observations and unverified against the originals and each other.
 Distinguish reported values from corrected calculations, including denominators and units.

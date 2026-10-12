@@ -10,6 +10,8 @@
     },
     "criteria": {
       "type": "array",
+      "maxItems": 4,
+      "description": "For COMPLETED, include each of the four criterion codes exactly once. For NEEDS_REVIEW, return an empty array.",
       "items": {
         "type": "object",
         "properties": {
@@ -23,10 +25,12 @@
             ]
           },
           "level": {
-            "type": "integer"
+            "type": "integer",
+            "enum": [0, 1, 2, 3, 4]
           },
           "reason": {
-            "type": "string"
+            "type": "string",
+            "description": "Concise Korean explanation of the observed facts and their impact on the selected level for this criterion. Aim for 1-2 sentences; do not repeat the overall summary."
           },
           "evidence": {
             "type": "array",
@@ -60,7 +64,8 @@
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "description": "For PAGE_OBSERVATION, describe the table, chart or content observed in the original. Keep the evaluation judgment in the criterion reason. For TEXT_QUOTE, return null."
                 },
                 "location": {
                   "anyOf": [
@@ -135,10 +140,12 @@
       }
     },
     "reason": {
-      "type": "string"
+      "type": "string",
+      "description": "Concise Korean overall summary of the key result and important gaps, or why evaluation is impossible. Aim for 1-2 sentences rather than repeating all criterion reasons."
     },
     "unverified": {
       "type": "array",
+      "description": "Evaluation-relevant facts that the submitted material cannot verify, in Korean. Each item covers one fact, not a quality defect or a request for additional submissions. Return an empty array when none apply.",
       "items": {
         "type": "string"
       }
