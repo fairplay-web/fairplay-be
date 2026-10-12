@@ -1,0 +1,27 @@
+package com.fairplay.evaluation.repository;
+
+import com.fairplay.evaluation.entity.EvaluationRound;
+import com.fairplay.evaluation.entity.EvaluationRoundStatus;
+import com.fairplay.evaluation.entity.EvaluationRoundType;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Optional;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import jakarta.persistence.LockModeType;
+
+public interface EvaluationRoundRepository extends JpaRepository<EvaluationRound, Long> {
+    List<EvaluationRound> findBySpaceIdOrderByOpensAtAscIdAsc(Long spaceId);
+    Optional<EvaluationRound> findBySpaceIdAndType(Long spaceId, EvaluationRoundType type);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select round from EvaluationRound round where round.id=:id")
+    Optional<EvaluationRound> findByIdForUpdate(@Param("id") Long id);
+    Optional<EvaluationRound> findBySpaceIdAndTypeAndStatus(Long spaceId, EvaluationRoundType type,
+                                                             EvaluationRoundStatus status);
+    List<EvaluationRound> findByStatusAndClosesAtLessThanEqual(EvaluationRoundStatus status, OffsetDateTime closesAt);
+    @Query("select round.closesAt from EvaluationRound round where round.spaceId=(select team.spaceId from Team team where team.id=:teamId) and round.type=:type")
+    Optional<OffsetDateTime> findClosesAtByTeamIdAndType(@Param("teamId") Long teamId,
+                                                          @Param("type") EvaluationRoundType type);
+}
