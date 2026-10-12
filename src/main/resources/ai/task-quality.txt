@@ -11,15 +11,23 @@ Evaluate four criteria, each exactly once, with integer levels from 0 to 4:
 REQUIREMENT_FULFILLMENT (40): 0 promised core results absent; 1 most core results missing;
 2 some core results present with important gaps; 3 core results mostly present, minor gaps;
 4 adequately provides the promised results.
-ACCURACY_CONSISTENCY (30): 0 core calculations/content contradict and conclusions unusable;
-1 repeated major errors; 2 some errors affect interpretation; 3 minor errors, core consistency;
+ACCURACY_CONSISTENCY (30): 0 no coherent core result remains because the content contradicts;
+1 a core conclusion, decision or feasibility condition is wrong, requiring major correction,
+  while some useful correct content remains;
+2 local errors affect interpretation, but the core conclusion/decision remains valid;
+3 minor errors do not change interpretation or the core result;
 4 adequate internal consistency in observable calculations, content and conclusions.
-EVIDENCE_SUPPORT (20): 0 no support for core claims; 1 mostly irrelevant/weak connections;
-2 partial support with important gaps; 3 most claims supported with minor gaps;
+EVIDENCE_SUPPORT (20): 0 no submitted support is connected to core claims;
+1 support is presented but most core conclusions/feasibility claims are contradicted or unsupported;
+2 at least one core claim is adequately supported, but another important connection is missing;
+3 core claims are supported with only minor connection gaps;
 4 adequate support and connections for the task purpose.
-CLARITY_USABILITY (10): 0 readable but result meaning/use unclear; 1 very difficult to use;
-2 understandable in part, requires extra inference; 3 mostly clear/useful, minor ambiguity;
-4 clear and usable for the task purpose.
+CLARITY_USABILITY (10): judge communication clarity, not whether the result is correct or
+feasible. 0 readable words but meaning/instructions cannot be understood;
+1 most meaning, labels or instructions remain ambiguous;
+2 an important label, unit, responsibility or instruction needs additional interpretation;
+3 only minor wording/label ambiguity remains;
+4 meaning, structure, labels and stated instructions are clear, even if their content is wrong.
 
 Keep the criteria's responsibilities separate:
 - Fulfillment judges whether promised results are delivered and satisfy core requirements.
@@ -32,20 +40,40 @@ Keep the criteria's responsibilities separate:
 - Accuracy judges errors in the calculations and logic actually provided. Mere absence of
   a promised section is not an accuracy error. A missing budget lowers fulfillment, but
   does not lower accuracy if the provided headcounts and timetable are internally correct.
+  Choose by impact, not error count: a multiplication mistake that changes an affordable
+  plan into an over-budget plan is level 1; a mistaken secondary percentage that leaves the
+  main finding and decision valid is level 2. Recompute dependent totals before judging the
+  impact. Several wrong derived values from one root error do not automatically mean level 0.
 - Evidence support judges whether actual claims follow from submitted support. An absent
   result is primarily a fulfillment gap; do not invent a claim for it to penalize evidence.
   Incorrect figures supporting a central conclusion may weaken the connection independently
   of their arithmetic error. Identify that unsupported claim and connection in the reason.
-- Clarity/usability judges understandable meaning, labels, structure and actionable instructions.
-  Do not lower this level automatically because a calculation or conclusion is wrong. A
-  clearly labelled but incorrect budget may still be level 4 here. Lower it for an additional
-  communication defect, such as unclear timing, responsibility, units or use instructions.
+  Identify the main conclusions/feasibility claims first. A heading, a list of numbers, or
+  merely citing an existing passage is not itself adequate support for a conclusion. Two
+  main findings both contradicted by the report's counts are level 1, not level 2 merely
+  because tables exist. If one finding follows from the counts and another lacks support,
+  level 2 may apply. Use the same claim-to-support reasoning across all task types.
+- Clarity/usability judges expression, structure, labels, units, named responsibilities and
+  explicitly stated instructions only. Errors in code versus expected results, conflicting
+  numerical statements, insufficient seats, or an infeasible schedule belong to accuracy
+  (and fulfillment when relevant), not clarity. Clearly labelled code and expected outcomes
+  can be level 4 here even when they disagree. Clearly stated but overlapping time intervals
+  also do not reduce clarity by themselves. "Prepare it later" without saying what "it"
+  refers to, or a numerical amount with no discernible unit, is an actual clarity defect.
+  Distinguish clearly communicated wrong instructions from instructions whose meaning is
+  ambiguous. Do not call an accuracy defect "requires extra inference" to penalize it here.
 One defect may affect multiple criteria only when there is a distinct impact under each
 criterion. Explain that impact; do not copy the same penalty mechanically across criteria.
 
 Readable proof of missing promised results may justify level 0. Inability to read/judge core
 content is NOT level 0. Return NEEDS_REVIEW, never a partial/rescaled total, if core judging
 is impossible. State external facts or actual performance not verified by originals in unverified.
+For each applicable task, state the specific verification boundary: supplied code was not
+executed; reported response counts were not checked against original responses; assumed
+venue capacity/prices were not checked against actual facilities/quotes. Include applicable
+boundaries even when the report does not claim they were verified. Do not demand these as
+extra submissions or lower scores for them. Do not add unrelated limitations. Empty unverified
+is appropriate only if no relevant external fact or actual performance remains unverified.
 For a survey report promising totals, findings and improvements: readable absence of
 improvements lowers fulfillment; an unreadable core table makes evaluation impossible;
 internal arithmetic/logic can be judged without claiming correctness against missing responses.
