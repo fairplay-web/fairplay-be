@@ -467,6 +467,8 @@ ApprovalIntegrationTest와 ApprovalHttpIntegrationTest는 완료 요청·결정�
 
 ## AI 평가와 OpenAI 제공자 연동
 
+실제 모델의 평가 일관성 검증은 [전용 실행 도구와 샘플](evals/ai-consistency/README.md)을 사용합니다. `./gradlew aiConsistencyEval --args='--dry-run'`은 무료 입력 점검이고, `./gradlew aiConsistencyEval --args='--model=gpt-6-luna'`는 최대 37회의 유료 평가입니다. 운영 DB나 서버 실행 없이 기존 클라이언트와 결과 검증기를 사용하며 일반 테스트에서는 실행되지 않습니다.
+
 `GET /api/tasks/{taskId}/ai-evaluation`은 현재 APPROVED 담당자·스페이스 MANAGER·직전 완료 승인의 현재 APPROVED 고정 승인자만 조회합니다.
 작업 없음은 `TASK_NOT_FOUND`, 평가 없음은 `AI_EVALUATION_NOT_FOUND`이며 조회에서 평가를 만들거나 재실행하지 않습니다.
 PENDING/PROCESSING/NEEDS_REVIEW의 score는 null, COMPLETED에만 0~100의 유효한 점수를 반환합니다.
