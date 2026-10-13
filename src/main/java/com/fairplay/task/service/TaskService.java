@@ -1,7 +1,6 @@
 package com.fairplay.task.service;
 
 import com.fairplay.activity.service.ActivityLogService;
-import com.fairplay.ai.service.EvaluationInputService;
 import com.fairplay.approval.repository.TaskApprovalRepository;
 import com.fairplay.deliverable.repository.DeliverableRepository;
 import com.fairplay.deliverable.service.DeliverableService;
@@ -64,7 +63,6 @@ public class TaskService {
     private final DeliverableService deliverableService;
     private final TaskApprovalRepository taskApprovalRepository;
     private final TeamLifecycleGuard lifecycleGuard;
-    private final EvaluationInputService evaluationInputService;
     private final CompletionReviewerPolicy completionReviewerPolicy;
 
     @Transactional(readOnly = true)
@@ -230,7 +228,8 @@ public class TaskService {
         if (current.size() >= 2 && current.stream().anyMatch(assignment -> assignment.getContributionDescription() == null)) {
             return CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED;
         }
-        return evaluationInputService.completionBlock(task);
+        if (!deliverableRepository.existsByTaskId(task.getId())) return CompletionBlockReason.DELIVERABLE_REQUIRED;
+        return null;
     }
 
     private boolean isEligibleReviewer(UUID reviewerId, TeamContext teamContext, Set<UUID> assigneeIds) {

@@ -21,6 +21,7 @@ public interface DeliverableRepository extends JpaRepository<Deliverable, Long> 
     List<Deliverable> findByTeamIdOrderByCreatedAtDescIdDesc(Long teamId, Pageable pageable);
     List<Deliverable> findByTeamIdAndTaskIdOrderByCreatedAtDescIdDesc(Long teamId, Long taskId, Pageable pageable);
     List<Deliverable> findByTaskIdOrderByIdAsc(Long taskId);
+    boolean existsByTaskId(Long taskId);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select d from Deliverable d where d.taskId = :taskId order by d.id")
     List<Deliverable> findByTaskIdForUpdate(@Param("taskId") Long taskId);

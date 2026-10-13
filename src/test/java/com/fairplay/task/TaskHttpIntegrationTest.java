@@ -89,7 +89,7 @@ class TaskHttpIntegrationTest extends PostgresIntegrationTest {
         assertThat(task.get("completionBlockReason").asText()).isEqualTo("INVALID_TASK_STATE");
         JsonNode active = member.request("PATCH", "/api/tasks/" + taskId,
                 "{\"expectedVersion\":0,\"status\":\"IN_PROGRESS\"}", 200);
-        assertThat(active.get("completionBlockReason").isNull()).isTrue();
+        assertThat(active.get("completionBlockReason").asText()).isEqualTo("DELIVERABLE_REQUIRED");
         JsonNode assigneeEdit = member.request("PATCH", "/api/tasks/" + taskId, """
                 {"expectedVersion":1,"title":"담당자 수정","description":"범위 조정","weight":5,
                  "dueAt":"2026-10-20T00:00:00Z","assignees":[{"userId":"%s","allocationPercent":100}]}

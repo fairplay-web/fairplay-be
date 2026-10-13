@@ -28,6 +28,10 @@ public class ApprovalException extends ApiException {
         return new ApprovalException(HttpStatus.CONFLICT, "CONTRIBUTION_DESCRIPTION_REQUIRED", "공동 담당자 전원의 수행 설명이 필요합니다.");
     }
 
+    public static ApprovalException deliverableRequired() {
+        return new ApprovalException(HttpStatus.CONFLICT, "DELIVERABLE_REQUIRED", "작업에 연결된 산출물이 필요합니다.");
+    }
+
     public static ApprovalException alreadyDecided() {
         return new ApprovalException(HttpStatus.CONFLICT, "APPROVAL_ALREADY_DECIDED", "이미 반대 결정으로 처리된 요청입니다.");
     }

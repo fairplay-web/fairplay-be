@@ -361,9 +361,9 @@ Google 응답은 테스트에서 대체하며 실제 계정 로그인과 운영 
   그렇지 않으면 400 `INVALID_REVIEWER`로 전체 변경을 거절하고 작업·배분·버전·감사 기록을 보존합니다.
 - 완료 가능 안내는 담당자 여부 → IN_PROGRESS 여부 → 선택된 승인자 적격성 → 요청자와 승인자 불일치 → 최소 승인 인원 → 공동 수행 설명을 검사합니다.
   차단 이유는 `NOT_ASSIGNEE`, `INVALID_TASK_STATE`, `REVIEWER_UNAVAILABLE`, `REVIEWER_IS_REQUESTER`,
-  `INSUFFICIENT_TEAM_MEMBERS`, `CONTRIBUTION_DESCRIPTION_REQUIRED`이며 가능하면 null입니다.
-  AI 활성화 시 마지막에 평가 자료를 검사하며 `EVALUATION_DELIVERABLE_REQUIRED`, `EVALUATION_INPUT_INVALID`,
-  `EVALUATION_INPUT_LIMIT_EXCEEDED`도 반환합니다. 생성 시에는 자료가 필요하지 않습니다.
+  `INSUFFICIENT_TEAM_MEMBERS`, `CONTRIBUTION_DESCRIPTION_REQUIRED`, `DELIVERABLE_REQUIRED`이며 가능하면 null입니다.
+  완료 요청에는 해당 작업에 연결된 산출물 최소 1개가 필요합니다. 생성 시에는 자료가 필요하지 않습니다.
+  모델의 지원 형식·입력 한도와 검토 실행 여부는 완료 요청 조건으로 사용하지 않습니다.
   전원 담당에서도 선택된 승인자 본인은 완료 요청을 할 수 없으며 다른 담당자가 요청해야 합니다.
 - 팀원 추가 승인이나 부리더 교체로 선택된 승인자가 부적격해지면 안내를 차단합니다. 다음 수정 때 적격 승인자를 선택해야 합니다.
   실제 완료 요청에서도 현재 적격성과 요청자/승인자 분리를 검사합니다. PENDING에서는 요청 당시 승인자·선정 유형을 고정합니다.
@@ -389,7 +389,7 @@ V16부터 completion_reviewer_id는 NOT NULL이며 승인자 미지정 작업을
 
 삭제는 현재 작업과 담당 배분을 완전삭제하며 별도 삭제 이력을 만들지 않습니다.
 연결 산출물·원본 파일 정리는 4단계에 연결했고 완료 요청 이력이 있으면 5단계의 `TASK_HISTORY_EXISTS`로 개별 삭제를 차단합니다.
-AI·리포트와 팀 전원 동의 전체 삭제의 연동은 해당 도메인 구현 단계에서 연결합니다.
+리포트 연동은 해당 도메인 구현 단계에서 연결합니다.
 기존 수정 감사 기록은 보존하며 삭제 행위를 위한 추가 이력은 기록하지 않습니다.
 외부 ERD·운영 DB·EC2 배포는 변경하지 않았습니다.
 
@@ -413,7 +413,7 @@ V21에서 HWP/HWPX를 제외하고 V22에서 DOC/DOCX를 추가해 DB 파일 형
 준비 파일은 저장 전에 `file_cleanup_jobs`에 1시간 예약하고 DB 참조가 확정되면 예약을 제거합니다. 미확정 파일과 교체·삭제 원본은 시작 5초 후부터 1분 주기로 최대 100개씩 정리하며 실패는 1분 뒤 재시도합니다. 성공한 작업 기록은 제거합니다.
 DB와 파일의 일별 백업·7일 보관 및 실제 EC2 배포는 후속 운영 단계입니다. 승인 파일 사본은 생성하지 않습니다.
 파일명·확장자·기본 시그니처·UTF-8(TXT/MD)·크기를 검사하고 MIME은 서버가 결정합니다. 파일 해시는 계산·저장·반환하지 않습니다. PDF/오피스 문서의 내부 내용은 파싱·추출·변환·렌더링하지 않습니다.
-파일 교체는 내용 동일 여부를 비교하지 않고 작업 활동으로 기록합니다. 원본 저장 지원과 모델의 평가 지원은 별개입니다. PDFBox 의존성은 없습니다.
+파일 교체는 내용 동일 여부를 비교하지 않고 작업 활동으로 기록합니다. 원본 저장 지원과 AI 검토 지원은 별개입니다. PDFBox 의존성은 없습니다.
 
 ## 완료 승인·개인 수행 설명 계약 — 5단계
 
@@ -429,14 +429,15 @@ DB와 파일의 일별 백업·7일 보관 및 실제 EC2 배포는 후속 운�
 ### 요청·결정·이력
 
 - 완료 요청은 IN_PROGRESS에서 Task 행 잠금·현재 버전·승인 소속·담당 배분·최소 2명·선택 승인자 적격성을 검사합니다.
+  해당 작업에 연결된 산출물이 없으면 409 `DELIVERABLE_REQUIRED`로 거절하고 작업·요청은 변경하지 않습니다.
   별도 `message`나 `reviewerId`를 받지 않습니다. 검토자는 기존 작업 설명·개인 수행 설명·최신 연결 산출물을 확인합니다.
 - 비담당 승인자를 자유롭게 선택하고, 전원 담당이면 리더/부리더만 예외 후보로 허용합니다.
   요청자와 승인자는 달라야 합니다. 요청에 NON_ASSIGNEE/ALL_ASSIGNED_LEADER/ALL_ASSIGNED_DEPUTY·reviewerId·요청 전 Task version을 고정합니다.
   이후 부리더 교체만으로 대기 요청의 승인자를 바꾸지 않습니다. 결정 시에도 같은 팀 APPROVED·고정 reviewerId를 검사합니다.
 - 완료 요청으로 작업 PENDING_APPROVAL·승인 요청 PENDING을 함께 생성합니다. 작업당 PENDING은 하나입니다.
-  승인으로 DONE·APPROVED·AI 예약·감사 기록을 함께 저장하며, 반려로 IN_PROGRESS·REJECTED·반려 사유를 함께 저장합니다.
-  어느 필수 저장이 실패해도 해당 요청 전체를 롤백합니다. 승인 자체가 AI 호출 완료를 기다리지 않습니다.
-- 같은 최종 결정을 반복하면 기존 결과를 반환하고 버전·감사·AI 예약을 다시 만들지 않습니다. 반대 결정은 409 APPROVAL_ALREADY_DECIDED입니다.
+  승인으로 DONE·APPROVED·감사 기록을 함께 저장하며, 반려로 IN_PROGRESS·REJECTED·반려 사유를 함께 저장합니다.
+  어느 필수 저장이 실패해도 해당 요청 전체를 롤백합니다. 완료 승인에서 외부 AI 호출을 예약하지 않습니다.
+- 같은 최종 결정을 반복하면 기존 결과를 반환하고 버전·감사를 다시 만들지 않습니다. 반대 결정은 409 APPROVAL_ALREADY_DECIDED입니다.
   이미 반려된 요청의 반복 응답은 원래 반려 결과이며, 이후 다른 완료 요청의 상태를 되돌리지 않습니다.
 - 목록·이력은 id/taskId/status/requesterId/reviewerId/reason/requestedAt/decidedAt의 8개 기본 필드 배열입니다.
   reason은 REJECTED에서만 존재하고 그 외 null입니다. requestedAt DESC·id DESC로 정렬합니다.
@@ -456,70 +457,22 @@ DB와 파일의 일별 백업·7일 보관 및 실제 EC2 배포는 후속 운�
 - 작업 상세의 contributions는 현재 담당자별 userId ASC 배열이고, approvalStatus는 실제 최신 완료 요청 상태입니다.
   완료 가능 안내도 공동 설명 누락을 반영하며 실제 요청에서 모든 조건을 다시 검사합니다.
 
-### 마이그레이션·AI 연동 범위·검증
+### 마이그레이션·검증
 
-V11은 기존 작업·배분·산출물을 보존하고 수행 설명 열, task_approvals, outbox_events를 추가합니다.
-아웃박스는 승인 ID별 유일한 TASK_APPROVED 예약이며 QUEUED/attempts=0으로 시작합니다. 연결 승인에서 작업을 조회하며 별도의 payload와 멱등 키는 저장하지 않습니다.
-AI 입력 사본은 복제하지 않습니다. 다음 절의 AI 공통 기능은 평가 저장·워커·자동 재시도·조회까지 연결합니다.
-AI 기본 설정은 비활성화이므로 완료 승인만 처리하며 AI 아웃박스와 평가 레코드를 생성하지 않습니다.
+기존에 적용한 Flyway 마이그레이션은 변경하지 않습니다. V25는 이전 작업 품질 평가 결과와 전용 예약 테이블을 제거합니다.
+작업·담당 배분·산출물·완료 승인 이력·감사 로그는 유지합니다. V25 적용 시 이전 점수 결과와 미처리 평가 예약은 삭제됩니다.
 
-ApprovalIntegrationTest와 ApprovalHttpIntegrationTest는 완료 요청·결정·이력·권한·반려 사유·중복 처리·원자성을 검증합니다.
+ApprovalIntegrationTest와 ApprovalHttpIntegrationTest는 산출물 제출·완료 요청·결정·이력·권한·반려 사유·중복 처리·원자성을 검증합니다.
 
-## AI 평가와 OpenAI 제공자 연동
+## 선택 AI 검토 — 명세 단계
 
-실제 모델의 평가 일관성 검증은 [전용 실행 도구와 샘플](evals/ai-consistency/README.md)을 사용합니다. `./gradlew aiConsistencyEval --args='--dry-run'`은 무료 입력 점검이고, `./gradlew aiConsistencyEval --args='--model=gpt-6-luna'`는 최대 40회의 유료 평가입니다. 운영 DB나 서버 실행 없이 기존 클라이언트와 결과 검증기를 사용하며 일반 테스트에서는 실행되지 않습니다.
+담당자가 완료 요청 전에 AI 검토를 선택적으로 실행하고, 전체 요약·잘된 점·보완 제안·확인 한계를 참고해 산출물을 보완하는 흐름입니다.
+검토는 점수·등급을 제공하거나 개인 기여도에 반영하지 않으며 완료 요청·승인의 필수 조건도 아닙니다.
 
-`GET /api/tasks/{taskId}/ai-evaluation`은 현재 APPROVED 담당자·스페이스 MANAGER·직전 완료 승인의 현재 APPROVED 고정 승인자만 조회합니다.
-작업 없음은 `TASK_NOT_FOUND`, 평가 없음은 `AI_EVALUATION_NOT_FOUND`이며 조회에서 평가를 만들거나 재실행하지 않습니다.
-PENDING/PROCESSING/NEEDS_REVIEW의 score는 null, COMPLETED에만 0~100의 유효한 점수를 반환합니다.
-
-평가 제공자는 OpenAI, 모델은 GPT-6 Luna(`gpt-6-luna`)입니다. `OpenAiEvaluationClient`가 Responses API를 호출하며 `AI_EVALUATION_ENABLED=false`가 기본입니다. 활성화에는 `OPENAI_API_KEY`와 모델 설정이 필요하고 미지원 파일 형식을 평가 가능으로 설정하면 시작을 거부합니다.
-작업 제목·설명·TEXT·연결 FILE 원본을 전달하며 공통 프롬프트와 엄격한 JSON 스키마를 사용합니다. 추론 수준은 `medium`, PDF 상세도는 `low`, `OPENAI_MAX_OUTPUT_TOKENS` 기본값은 8192입니다. 파일은 산출물 ID를 이름으로 쓰고 Base64로 직접 전송하며 서버 문서 변환·공개 URL·Files API 업로드·외부 도구 실행은 하지 않습니다. 요청의 `store=false`는 응답 저장 설정이며 제공자의 모든 데이터 보존을 없애는 설정은 아닙니다.
-연결·시간 초과, HTTP 408/409/429 호출 제한/5xx는 `UPSTREAM_UNAVAILABLE`로 기존 최대 3회 기술 재시도를 적용합니다. HTTP 429의 잔액·요금·사용 한도 부족(`credit_balance_exhausted`, `organization_spend_limit_exceeded`, `project_spend_limit_exceeded`, `organization_usage_limit_exceeded`, `insufficient_quota` 코드 또는 `insufficient_quota` 유형)과 그 외 HTTP 실패는 `PROVIDER_REQUEST_REJECTED`로 첫 실패에 `NEEDS_REVIEW`·null 점수로 종료합니다. 운영자가 설정·권한·잔액 또는 요청을 확인해야 하며 자동·담당자 수동 재시도 대상이 아닙니다.
-HTTP 200의 `failed` 응답도 오류 코드로 구분합니다. `server_error`, `rate_limit_exceeded`, `vector_store_timeout`은 기술 재시도하며 다른 명시된 코드는 제공자 거절입니다. 오류 코드가 없는 failed 응답과 불완전·거절·잘못된 모델 출력은 `OUTPUT_VALIDATION_FAILED`로 기존 최대 3회 검증 재시도를 적용합니다. HTTP 429 오류 본문을 해석할 수 없으면 상태 코드 기준의 제한된 기술 재시도를 유지합니다. 제공자 내부 자동 재시도는 없으며 완료된 단일 모델 결과만 기존 검증기로 검증합니다. 키와 외부 오류 본문은 로그·API 응답에 노출하지 않습니다. 분류 기준은 [OpenAI 공식 오류 문서](https://developers.openai.com/api/docs/guides/error-codes)를 따릅니다.
-실행 서버의 비공개 `.env`에 `OPENAI_API_KEY`를 설정한 뒤 실모델 검증을 완료하고 `AI_EVALUATION_ENABLED=true`로 활성화합니다. `AI_SUPPORTED_EXTENSIONS`는 검증한 형식만 쉼표로 나열합니다. API 입력 지원 범위는 TXT/MD/PDF/DOC/DOCX/PPT/PPTX/XLS/XLSX이며 HWP/HWPX는 업로드·교체·평가 설정에서 지원하지 않습니다. Word 문서는 텍스트만 추출하며 삽입된 이미지·차트는 평가 입력에 포함되지 않습니다. PDF의 낮은 상세도, 오피스의 그림·차트 누락, 스프레드시트의 시트별 첫 1,000행 중심 처리 때문에 업로드 성공을 전체 자료 평가 가능으로 간주하지 않습니다.
-비활성화 중에는 완료 승인만 처리하며 AI 아웃박스·평가 레코드를 생성하지 않습니다. 활성화 이후 승인된 작업부터 평가를 예약하며 이전 예약의 메타데이터를 보완하는 호환 로직은 제공하지 않습니다.
-테스트에서는 평가 클라이언트 또는 로컬 HTTP 제공자를 대체해 원본 전송·활성화 흐름·자동 재시도·결과를 검증합니다. 실제 계정의 모델 접근·실파일 해석·품질·가격 검증과 구분합니다. 제공자 구현의 공식 계약은 [파일 입력](https://developers.openai.com/api/docs/guides/file-inputs), [Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs), [GPT-6 Luna](https://developers.openai.com/api/docs/models/gpt-6-luna)를 참고합니다.
-
-별도 실제 계정 검증에서 GPT-6 Luna의 TEXT·TXT·MD·내용 있는 PDF가 COMPLETED 응답과 서버 점수 검증을 통과했고 빈 PDF는 DOCUMENT_UNREADABLE·null 점수로 반환했습니다. 한 예시의 동일한 한국어 내용도 TEXT 87.5·TXT 72.5·MD 85로 달랐으므로 호출 성공을 점수 일관성 검증으로 간주하지 않습니다. PDF는 영문 예시로 확인했습니다. 워드·파워포인트·엑셀 원본, 반복 편차·인용 정확성·비용 벤치마크는 미완료이며 자동 평가는 기본 비활성화를 유지합니다.
-
-평가·아웃박스는 `AiEvaluation`·`AiEvaluationOutboxEvent` 엔티티와 `JpaRepository`를 사용합니다. 선점·조건부 갱신·중복 평가 예약 차단은 Repository의 native query로 처리하며 일괄 갱신에는 flush·clear를 적용합니다. Service는 권한·평가/재시도 흐름·트랜잭션 경계를 담당하며 팀→아웃박스 잠금 순서를 유지합니다. AI/아웃박스의 `JdbcTemplate`과 수동 DB 행 매핑은 제거했습니다.
-
-평가 결과 저장과 실패 처리는 팀·아웃박스 잠금 확보 후의 현재 시각으로 실행 만료를 확인합니다. 잠금 대기 중 만료된 응답은 상태와 결과를 변경하지 않습니다. 모델 응답은 단일 JSON이어야 하며 뒤에 텍스트나 다른 JSON이 있으면 `OUTPUT_VALIDATION_FAILED`로 처리합니다. 승인 시 평가 자료 오류는 409 `EVALUATION_DELIVERABLE_REQUIRED` / `EVALUATION_INPUT_INVALID` / `EVALUATION_INPUT_LIMIT_EXCEEDED`로 안내하고 승인·완료·평가 예약·감사를 함께 롤백합니다. 예상하지 못한 워커 오류는 작업·평가·예약 ID와 예외 클래스만 로그에 기록합니다.
-
-### 담당자 수동 기술 재시도
-
-`POST /api/tasks/{taskId}/ai-evaluation/retry`는 URL의 작업 ID와 사용자 세션·CSRF로 요청합니다. 본문과 Content-Type 지정은 필요하지 않으며 전달된 본문은 사용하지 않습니다. 모델·점수·작업 내용은 요청 본문으로 변경할 수 없습니다.
-현재 APPROVED 팀원이면서 해당 작업의 담당자인 사용자만 호출할 수 있습니다. 조회 권한만 있는 MANAGER·비담당 승인자·리더는 재시도할 수 없습니다.
-DONE 작업의 `NEEDS_REVIEW` 중 `UPSTREAM_UNAVAILABLE` / `OUTPUT_VALIDATION_FAILED`만 재예약합니다.
-
-- 성공은 **202 Accepted**와 `PENDING`의 기존 `AiEvaluationResponse`입니다. 평가 ID·승인 ID·createdAt·모델·예약 당시 입력 정책을 유지합니다. score/reason/failureCode는 null, criteria/unverified는 빈 배열입니다.
-- 대기·처리 중은 409 `AI_EVALUATION_IN_PROGRESS`, 성공 결과는 409 `AI_EVALUATION_ALREADY_COMPLETED`, 자료 실패·제공자 거절·DONE이 아닌 작업은 409 `AI_EVALUATION_NOT_RETRYABLE`입니다. 작업/평가 없음은 404, 권한 없음은 403, 잘못된 taskId는 400입니다.
-- 팀 삭제 요청 중은 409 `TEAM_DELETION_IN_PROGRESS`입니다. 스페이스 기간 종료와 팀 인원 감소로 기존 승인 작업의 기술 복구를 차단하지 않습니다. 수정 제한과 승인 상태는 그대로 유지합니다.
-- 팀 생명주기 잠금 뒤 기존 승인별 아웃박스를 잠가 평가 상태 초기화·동일 행 재예약·`AI_EVALUATION_RETRY_REQUESTED` 감사를 함께 커밋합니다. 공동 담당자의 동시 요청은 하나만 예약하며 나머지는 409입니다. 실행 시 새 lease token을 발급해 이전 실행 응답이 결과를 덮어쓰지 못하게 합니다.
-- 외부 호출은 커밋 이후 워커에서 실행합니다. 새 실행 주기에도 최초+자동 2회, 1분/5분 대기를 적용합니다. AI 비활성화 중 기존 기술 실패는 PENDING으로 예약할 수 있지만 워커는 활성화 전까지 실행하지 않습니다. 첫 평가를 새로 생성하지 않습니다.
-- 원본 접근·실제 크기 검사는 유지하며 파일 해시는 사용하지 않습니다. 같은 크기의 내용 변경을 감지하는 기능은 없습니다. 자료 재작업·FINAL 마감·리포트 연동은 해당 도메인 구현 후 연결할 후속 계약입니다.
-
-테스트는 확정된 API 명세와 도메인 계약의 입력·응답·권한·상태·오류·원자성을 기준으로 작성합니다. 산출물·파일 메타데이터·AI 평가·승인 이력 응답은 현재 명세의 필드 목록과 일치하는지 검증합니다. 이전 DB 구조에서의 데이터 이전이나 폐기된 필드명은 테스트 기준으로 사용하지 않습니다. 리팩토링·JPA 전환·클래스 및 컬럼 변경 자체를 확인하는 테스트는 작성하지 않습니다. 전체 **296개 테스트, 실패/오류/건너뜀 0개**와 bootJar를 통과했습니다. 수동 재시도는 PostgreSQL 동시 요청·감사/예약 롤백·이전 실행 응답 차단 및 실제 HTTP 세션·CSRF 흐름을 검증했으며 실제 OpenAI 호출은 하지 않았습니다.
-
-저장·예약·워커·입력/결과 검증·조회·파일 지원·운영 설정과 후속 범위는 [AI 평가 도메인 계약](https://app.notion.com/p/3e921f76795a81b9b4eff5aa18ac4867)을 참고하세요.
-동시 완료 요청·동시 승인/반려·동일 결정·수행 설명/연결 자료 변경 경합·감사/아웃박스 롤백·역할 변경 후 검토자 고정과
-실제 HTTP 세션/CSRF·공동 수행 설명·multipart 파일 교체·반려·재요청·승인·최신 다운로드를 확인했습니다.
-Google 응답은 테스트에서 대체했습니다. main 병합·운영 DB 이전·EC2 배포·실제 Google 로그인은 이번 검증에 포함하지 않습니다.
-
-AI 평가 응답은 항목별 `criteria[].evidence`로 근거를 제공하고 전체 요약은 `reason`, 확인하지 못한 사실은 `unverified`로 제공합니다.
-
-### 개발 단계의 현재 계약 적용
-
-V16은 승인자 필수, TEXT/FILE 유형, 허용 파일 형식을 DB에서도 강제합니다. 이미 적용된 Flyway 파일은 변경하지 않으며 구형 URL·이미지·승인자 미지정 데이터를 자동 변환하거나 삭제하지 않습니다. 해당 데이터가 남아 있으면 적용 전에 개발 DB를 정리하거나 새 DB로 초기화해야 합니다.
-
-V17은 AI 평가의 전체 입력 해시 열을 제거합니다. 승인대기·완료 상태의 수정 제한으로 자료를 고정하고 재시도 시 현재 연결 자료를 읽습니다. 평가 입력 전체의 해시나 TEXT 본문 해시는 생성하지 않습니다.
-
-V18은 AI 평가와 스페이스 정책의 프롬프트·평가 기준 버전 열을 제거합니다. API 응답과 평가 클라이언트에도 두 버전을 전달하지 않으며 `src/main/resources/ai/task-quality.txt`의 프롬프트와 네 항목·0~4 수준·40/30/20/10 가중치 한 종류만 사용합니다.
-
-V19는 평가 입력 목록·스페이스별 정책·시도별 상세 이력과 아웃박스 payload_json/idempotency_key를 제거합니다. 새 평가는 서비스 공통 모델·입력 설정을 사용하며, 기존 예약과 자동 재시도는 예약 당시 모델·입력 한도를 유지합니다. 중복 예약은 approval_id UNIQUE로 차단하고 재시도 횟수·대기 시각·lease·최종 실패 사유는 유지합니다. PDF 업로드 테스트는 정적 PDF 파일을 사용하며 PDFBox 의존성은 없습니다.
-
-V20은 산출물의 sha256 열을 제거하고 TEXT/FILE 저장 제약을 갱신합니다. 업로드와 AI 평가에서 파일 해시를 계산·저장·비교하지 않으며 응답에도 포함하지 않습니다. 평가 입력을 읽을 때 파일 접근 가능 여부와 실제 크기가 저장된 크기와 같은지 확인합니다.
+[AI 검토 도메인 계약](https://app.notion.com/p/3e921f76795a81b9b4eff5aa18ac4867),
+[실행 API 설계안](https://app.notion.com/p/3f821f76795a8126ba70f02813a682dd),
+[조회 API 설계안](https://app.notion.com/p/3f821f76795a81308efdd2da76c43d49)을 기준으로 후속 구현합니다.
+새 검토 API·제공자 연동·피드백 프롬프트·실모델 검증은 아직 구현하지 않았습니다. 현재 애플리케이션은 AI 제공자 설정이나 키를 요구하지 않습니다.
 
 ## 리소스 응답과 리포트 생성 계약
 
@@ -531,5 +484,4 @@ V20은 산출물의 sha256 열을 제거하고 TEXT/FILE 저장 제약을 갱신
 
 - 팀원 역할은 `role: LEADER / DEPUTY / MEMBER` 하나로 표현합니다. 팀 상세의 leaderId/deputyId와 일치합니다.
 - 팀 삭제 요청 응답은 `id`, `teamId`, `status`, `version`, `requestedBy`, `requestedAt`, `canDelete`, `taskCount`, `deliverableCount`, `members`, `workFrozen`입니다. 동의 대상 수와 동의 수, 본인 동의 여부는 같은 응답의 `members[].decision`에서 계산합니다. `canDelete`는 호출자의 리더 권한과 구성 동결까지 서버가 판단합니다.
-- AI 평가 항목 응답은 `code`, `maxPoints`, `points`, `reason`, `evidence`입니다. 모델의 내부 평가 단계는 0~4이며 서버 점수 계산은 그대로 유지합니다. 사용자 화면에는 점수와 배점을 표시합니다.
 - 중간 피드백 목표 응답은 `roundId`, `teamId`, `asOf`, `members`입니다. 마감 후 불변인 피드백 조회에는 회차 버전을 제공하지 않습니다. 평가 회차 일정 수정의 version/expectedVersion은 유지합니다. 중간 피드백 백엔드 API는 아직 미구현입니다.

@@ -1,8 +1,6 @@
 package com.fairplay.approval.service;
 
 import com.fairplay.activity.service.ActivityLogService;
-import com.fairplay.ai.service.EvaluationInputService;
-import com.fairplay.ai.exception.AiEvaluationException;
 import com.fairplay.approval.dto.ApprovalResponse;
 import com.fairplay.approval.entity.ApprovalStatus;
 import com.fairplay.approval.entity.ReviewerSelectionType;
@@ -11,7 +9,7 @@ import com.fairplay.approval.exception.ApprovalException;
 import com.fairplay.approval.repository.TaskApprovalRepository;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.common.api.ApiException;
-import com.fairplay.outbox.service.AiEvaluationOutboxService;
+import com.fairplay.deliverable.repository.DeliverableRepository;
 import com.fairplay.task.entity.Task;
 import com.fairplay.task.entity.TaskAssignment;
 import com.fairplay.task.entity.TaskStatus;
@@ -48,10 +46,9 @@ public class ApprovalService {
     private final TeamMembershipRepository teamMembershipRepository;
     private final MembershipAccess membershipAccess;
     private final ActivityLogService activityLogService;
-    private final AiEvaluationOutboxService aiEvaluationOutboxService;
+    private final DeliverableRepository deliverableRepository;
     private final Clock clock;
     private final TeamLifecycleGuard teamLifecycleGuard;
-    private final EvaluationInputService evaluationInputService;
     private final CompletionReviewerPolicy completionReviewerPolicy;
 
     public ApprovalResponse requestCompletion(UUID requesterId, Long taskId, Long expectedVersion) {
@@ -97,8 +94,7 @@ public class ApprovalService {
                 && taskAssignments.stream().anyMatch(assignment -> assignment.getContributionDescription() == null)) {
             throw ApprovalException.contributionRequired();
         }
-        var completionBlockReason = evaluationInputService.completionBlock(task);
-        if (completionBlockReason != null) throw AiEvaluationException.invalidInput(completionBlockReason);
+        if (!deliverableRepository.existsByTaskId(task.getId())) throw ApprovalException.deliverableRequired();
     }
 
     public ApprovalResponse approve(UUID reviewerId, Long approvalId) {
@@ -111,7 +107,6 @@ public class ApprovalService {
         approval.approve(now);
         taskApprovalRepository.flush();
         transitionTaskStatus(locked.task(), TaskStatus.DONE, now);
-        aiEvaluationOutboxService.enqueueApprovedTask(approvalId, approval.getTaskId(), now);
         recordApprovalActivity(reviewerId, "TASK_COMPLETION_APPROVED", approval, now);
         return ApprovalResponse.from(approval);
     }

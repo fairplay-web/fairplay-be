@@ -43,20 +43,3 @@ dependencies {
 tasks.named('test') {
     useJUnitPlatform()
 }
-
-sourceSets {
-    aiEval {
-        java.srcDir 'evals/ai-consistency/java'
-        compileClasspath += sourceSets.main.output + configurations.runtimeClasspath
-        runtimeClasspath += output + compileClasspath
-    }
-}
-
-tasks.register('aiConsistencyEval', JavaExec) {
-    group = 'verification'
-    description = 'AI 일관성 검증. --dry-run 외에는 실제 OpenAI API 비용이 발생합니다.'
-    dependsOn tasks.named('aiEvalClasses')
-    classpath = sourceSets.aiEval.runtimeClasspath
-    mainClass = 'com.fairplay.eval.AiConsistencyEval'
-    workingDir = projectDir
-}
