@@ -1,6 +1,6 @@
 package com.fairplay.ai.service;
 
-import com.fairplay.ai.client.ReviewClient;
+import com.fairplay.ai.client.OpenAiReviewClient;
 import com.fairplay.ai.client.ReviewFailure;
 import com.fairplay.ai.client.ReviewInput;
 import com.fairplay.ai.config.AiReviewProperties;
@@ -22,12 +22,12 @@ public class AiReviewWorker {
     private final AiReviewExecutionService executionService;
     private final ReviewInputService inputService;
     private final ReviewResultValidator resultValidator;
-    private final ReviewClient reviewClient;
+    private final OpenAiReviewClient reviewClient;
     private final AiReviewProperties properties;
     private final ThreadPoolTaskExecutor executor;
 
     public AiReviewWorker(AiReviewExecutionService executionService, ReviewInputService inputService, ReviewResultValidator resultValidator,
-                          ReviewClient reviewClient, AiReviewProperties properties, @Qualifier("aiReviewExecutor") ThreadPoolTaskExecutor executor) {
+                          OpenAiReviewClient reviewClient, AiReviewProperties properties, @Qualifier("aiReviewExecutor") ThreadPoolTaskExecutor executor) {
         this.executionService = executionService;
         this.inputService = inputService;
         this.resultValidator = resultValidator;

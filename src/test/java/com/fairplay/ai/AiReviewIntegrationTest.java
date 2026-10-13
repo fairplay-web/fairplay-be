@@ -1,6 +1,6 @@
 package com.fairplay.ai;
 
-import com.fairplay.ai.client.ReviewClient;
+import com.fairplay.ai.client.OpenAiReviewClient;
 import com.fairplay.ai.client.ReviewFailure;
 import com.fairplay.ai.client.ReviewInput;
 import com.fairplay.ai.config.AiReviewProperties;
@@ -105,7 +105,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager transactions;
-    @MockitoBean ReviewClient client;
+    @MockitoBean OpenAiReviewClient client;
     @MockitoBean GoogleOAuthClient google;
     @MockitoBean Clock clock;
     private final AtomicReference<Instant> time = new AtomicReference<>(START);

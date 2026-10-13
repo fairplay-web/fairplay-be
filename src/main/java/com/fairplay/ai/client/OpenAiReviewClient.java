@@ -28,7 +28,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Component
-public class OpenAiReviewClient implements ReviewClient {
+public class OpenAiReviewClient {
     private final AiReviewProperties properties;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
@@ -54,7 +54,6 @@ public class OpenAiReviewClient implements ReviewClient {
         } catch (IOException failure) { throw new IllegalStateException("AI 검토 프롬프트·출력 형식을 읽지 못했습니다.", failure); }
     }
 
-    @Override
     public String review(ReviewInput input, Duration timeout) {
         HttpRequest request;
         try {
