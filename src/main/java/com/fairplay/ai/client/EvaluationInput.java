@@ -1,9 +1,0 @@
-package com.fairplay.ai.client;
-
-import com.fairplay.ai.dto.AiEvaluationResponse.SourceType;
-import java.util.List;
-
-public record EvaluationInput(String title, String description, List<Source> sources) {
-    public record Source(Long id, SourceType type, String text, String filename,
-                         String contentType, byte[] originalBytes) {}
-}

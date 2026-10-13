@@ -3,6 +3,9 @@ package com.fairplay.task;
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.common.api.ApiException;
+import com.fairplay.deliverable.dto.CreateDeliverableRequest;
+import com.fairplay.deliverable.entity.DeliverableCategory;
+import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.space.entity.Space;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
@@ -79,6 +82,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
     @Autowired TaskService tasks;
+    @Autowired DeliverableService deliverables;
     @Autowired TaskRepository taskRepository;
     @Autowired SpaceRepository spaceRepository;
     @Autowired TeamRepository teamRepository;
@@ -382,6 +386,10 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         assertThat(tasks.getTask(f.member(), task.id()).task().completionBlockReason())
                 .isEqualTo(CompletionBlockReason.INVALID_TASK_STATE);
         tasks.updateTask(f.member(), task.id(), statusChange(0));
+        assertThat(tasks.getTask(f.member(), task.id()).task().completionBlockReason())
+                .isEqualTo(CompletionBlockReason.DELIVERABLE_REQUIRED);
+        deliverables.create(f.member(), f.team().id(), new CreateDeliverableRequest(task.id(), "결과", null,
+                DeliverableCategory.DEVELOPMENT, "작업 설명에 따른 결과를 작성했습니다."));
         assertThat(tasks.getTask(f.member(), task.id()).task().completionBlockReason()).isNull();
         TaskResponse leadersTask = create(f, f.leader(), f.member());
         tasks.updateTask(f.member(), leadersTask.id(), statusChange(0));

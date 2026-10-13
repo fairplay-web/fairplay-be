@@ -108,10 +108,10 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
         fixture = new Fixture(space.getId(), team.id(), otherTeam.id(), manager, leader, deputy, member, reviewer, pending, outsider);
     }
 
-    @Test @DisplayName("완료 요청·승인은 작업 상태·버전·기본 이력·AI 예약을 연결한다")
-    void approvesWithExactDtosAndOutbox() throws Exception {
+    @Test @DisplayName("완료 요청·승인은 작업 상태·버전·기본 이력을 함께 저장한다")
+    void approvesWithExactDtosAndHistory() throws Exception {
         TaskResponse task = activeTask(fixture.member);
-        String requestBody = "{\"expectedVersion\":1}";
+        String requestBody = mapper.writeValueAsString(Map.of("expectedVersion", task.version()));
         var requested = mvc.perform(post("/api/tasks/" + task.id() + "/completion-requests")
                 .with(as(fixture.member)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(requestBody))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("PENDING"))
@@ -123,32 +123,78 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
         mvc.perform(get("/api/tasks/" + task.id()).with(as(fixture.member)))
                 .andExpect(jsonPath("$.approvalStatus").value("PENDING"))
                 .andExpect(jsonPath("$.task.status").value("PENDING_APPROVAL"))
-                .andExpect(jsonPath("$.task.version").value(2));
+                .andExpect(jsonPath("$.task.version").value(task.version() + 1));
         var approved = mvc.perform(post("/api/approvals/" + approvalId + "/approve").with(as(fixture.reviewer)).with(csrf()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"))
                 .andExpect(jsonPath("$.decidedAt").value("2026-10-03T12:00:00Z")).andReturn();
         assertThat(mapper.readTree(approved.getResponse().getContentAsString()).properties()).extracting(entry -> entry.getKey()).containsExactlyInAnyOrder(
                 "id", "taskId", "status", "requesterId", "reviewerId", "reason", "requestedAt", "decidedAt");
         assertThat(current(task.id()).status()).isEqualTo(TaskStatus.DONE);
-        assertThat(current(task.id()).version()).isEqualTo(3);
-        assertThat(count("outbox_events")).isZero();
-        assertThat(count("task_ai_evaluations")).isZero();
-        assertThat(jdbc.queryForObject("SELECT task_version FROM task_approvals", Long.class)).isEqualTo(1);
+        assertThat(current(task.id()).version()).isEqualTo(task.version() + 2);
+        assertThat(jdbc.queryForObject("SELECT task_version FROM task_approvals", Long.class)).isEqualTo(task.version());
+    }
+
+    @Test @DisplayName("완료 요청에는 해당 작업의 산출물이 필요하며 팀 공용 자료로 대체할 수 없다")
+    void requiresDeliverableLinkedToTask() throws Exception {
+        // given
+        TaskResponse created = tasks.createTask(fixture.member, fixture.team, new CreateTaskRequest("작업", "결과를 정리합니다", 3,
+                at("2026-10-10T00:00:00Z"), List.of(new TaskAssigneeRequest(fixture.member, 100)), fixture.reviewer));
+        TaskResponse active = tasks.updateTask(fixture.member, created.id(), new UpdateTaskRequest(created.version(),
+                null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
+        String path = "/api/tasks/" + active.id() + "/completion-requests";
+        String body = mapper.writeValueAsString(Map.of("expectedVersion", active.version()));
+
+        // when / then
+        assertThat(active.completionBlockReason().name()).isEqualTo("DELIVERABLE_REQUIRED");
+        mvc.perform(post(path).with(as(fixture.member)).with(csrf()).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("DELIVERABLE_REQUIRED"));
+        deliverables.create(fixture.member, fixture.team, new CreateDeliverableRequest(null, "팀 공용 자료", null,
+                DeliverableCategory.DEVELOPMENT, "작업과 연결하지 않은 자료입니다."));
+        assertCode(() -> approvals.requestCompletion(fixture.member, active.id(), active.version()), "DELIVERABLE_REQUIRED");
+        assertThat(current(active.id()).status()).isEqualTo(TaskStatus.IN_PROGRESS);
+        assertThat(current(active.id()).version()).isEqualTo(active.version());
+        assertThat(approvals.getHistory(fixture.member, active.id())).isEmpty();
+
+        deliverables.create(fixture.member, fixture.team, new CreateDeliverableRequest(active.id(), "작업 결과", null,
+                DeliverableCategory.DEVELOPMENT, "작업 설명에 따른 결과를 작성했습니다."));
+        TaskResponse ready = current(active.id());
+        assertThat(ready.completionBlockReason()).isNull();
+        Long approvalId = approvals.requestCompletion(fixture.member, ready.id(), ready.version()).id();
+        approvals.approve(fixture.reviewer, approvalId);
+        assertThat(current(ready.id()).status()).isEqualTo(TaskStatus.DONE);
+    }
+
+    @Test @DisplayName("완료 요청은 유효한 연결 산출물의 개수로 차단하지 않는다")
+    void acceptsMultipleLinkedDeliverables() {
+        // given
+        TaskResponse task = activeTask(fixture.member);
+        for (int index = 1; index <= 10; index++) {
+            deliverables.create(fixture.member, fixture.team, new CreateDeliverableRequest(task.id(), "결과 " + index, null,
+                    DeliverableCategory.DEVELOPMENT, "작업 결과의 세부 내용을 정리했습니다."));
+        }
+
+        // when
+        TaskResponse ready = current(task.id());
+        Long approvalId = approvals.requestCompletion(fixture.member, ready.id(), ready.version()).id();
+        approvals.approve(fixture.reviewer, approvalId);
+
+        // then
+        assertThat(ready.completionBlockReason()).isNull();
+        assertThat(current(task.id()).status()).isEqualTo(TaskStatus.DONE);
     }
 
     @Test @DisplayName("지정 승인자만 처리하고 관리자·타 팀·대기 팀원·요청자 자기 처리를 차단한다")
     void restrictsRequestsAndDecisions() {
         TaskResponse task = activeTask(fixture.member);
         for (UUID userId : List.of(fixture.leader, fixture.deputy, fixture.reviewer, fixture.manager, fixture.pending, fixture.outsider)) {
-            assertCode(() -> approvals.requestCompletion(userId, task.id(), 1L), "FORBIDDEN");
+            assertCode(() -> approvals.requestCompletion(userId, task.id(), task.version()), "FORBIDDEN");
         }
-        Long approvalId = approvals.requestCompletion(fixture.member, task.id(), 1L).id();
+        Long approvalId = approvals.requestCompletion(fixture.member, task.id(), task.version()).id();
         for (UUID userId : List.of(fixture.leader, fixture.deputy, fixture.member, fixture.manager, fixture.pending, fixture.outsider)) {
             assertCode(() -> approvals.approve(userId, approvalId), "FORBIDDEN");
             assertCode(() -> approvals.reject(userId, approvalId, "완료 조건 확인 후 보완해주세요"), "FORBIDDEN");
         }
         assertThat(current(task.id()).status()).isEqualTo(TaskStatus.PENDING_APPROVAL);
-        assertThat(count("outbox_events")).isZero();
     }
 
     @Test @DisplayName("전원 담당 리더·부리더 예외를 요청에 고정하고 부리더 교체 후에도 유지한다")
@@ -279,24 +325,23 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
         }
     }
 
-    @Test @DisplayName("동일 결정 반복은 기존 결과만 반환하고 반대 결정은 충돌하며 감사·AI 예약은 중복되지 않는다")
+    @Test @DisplayName("동일 결정 반복은 기존 결과만 반환하고 반대 결정은 충돌하며 감사 기록은 중복되지 않는다")
     void handlesIdempotentDecisions() {
         TaskResponse task = activeTask(fixture.member);
-        Long approvalId = approvals.requestCompletion(fixture.member, task.id(), 1L).id();
+        Long approvalId = approvals.requestCompletion(fixture.member, task.id(), task.version()).id();
         var first = approvals.approve(fixture.reviewer, approvalId);
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
         assertThat(approvals.approve(fixture.reviewer, approvalId)).isEqualTo(first);
         assertCode(() -> approvals.reject(fixture.reviewer, approvalId, "반대 결정을 요청하는 상황입니다"), "APPROVAL_ALREADY_DECIDED");
-        assertThat(current(task.id()).version()).isEqualTo(3);
-        assertThat(count("outbox_events")).isZero();
+        assertThat(current(task.id()).version()).isEqualTo(task.version() + 2);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs WHERE action='TASK_COMPLETION_APPROVED'", Long.class)).isEqualTo(1);
     }
 
     @Test @DisplayName("목록은 나에게 지정된 요청만 반환하며 상태 필터와 최신 요청 순서를 지킨다")
     void listsOnlyOwnReviewRequests() throws Exception {
         TaskResponse first = activeTask(fixture.member), second = activeTask(fixture.member);
-        Long firstId = approvals.requestCompletion(fixture.member, first.id(), 1L).id();
-        Long secondId = approvals.requestCompletion(fixture.member, second.id(), 1L).id();
+        Long firstId = approvals.requestCompletion(fixture.member, first.id(), first.version()).id();
+        Long secondId = approvals.requestCompletion(fixture.member, second.id(), second.version()).id();
         assertThat(approvals.getReviewRequests(fixture.reviewer, fixture.team, ApprovalStatus.PENDING)
                 .stream().map(response -> response.id()).toList()).containsExactly(secondId, firstId);
         assertThat(approvals.getReviewRequests(fixture.member, fixture.team, ApprovalStatus.PENDING)).isEmpty();
@@ -316,10 +361,10 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = activeTask(fixture.member);
         assertCode(() -> approvals.requestCompletion(fixture.member, task.id(), 0L), "VERSION_CONFLICT");
         jdbc.update("UPDATE tasks SET completion_reviewer_id=? WHERE id=?", fixture.pending, task.id());
-        assertCode(() -> approvals.requestCompletion(fixture.member, task.id(), 1L), "REVIEWER_UNAVAILABLE");
+        assertCode(() -> approvals.requestCompletion(fixture.member, task.id(), task.version()), "REVIEWER_UNAVAILABLE");
         jdbc.update("UPDATE tasks SET completion_reviewer_id=? WHERE id=?", fixture.reviewer, task.id());
         jdbc.update("UPDATE team_memberships SET status='REJECTED' WHERE team_id=? AND user_id<>?", fixture.team, fixture.member);
-        assertCode(() -> approvals.requestCompletion(fixture.member, task.id(), 1L), "INSUFFICIENT_TEAM_MEMBERS");
+        assertCode(() -> approvals.requestCompletion(fixture.member, task.id(), task.version()), "INSUFFICIENT_TEAM_MEMBERS");
         assertCode(() -> contribute(fixture.member, task.id(), "실제 수행 내용을 충분히 작성했습니다"), "INSUFFICIENT_TEAM_MEMBERS");
         assertThat(count("task_approvals")).isZero();
     }
@@ -368,7 +413,7 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("반려 사유는 앞뒤 공백 제거 후 10~500자이며 경계·누락을 검증한다")
     void validatesRejectionReason() throws Exception {
         TaskResponse task = activeTask(fixture.member);
-        Long approvalId = approvals.requestCompletion(fixture.member, task.id(), 1L).id();
+        Long approvalId = approvals.requestCompletion(fixture.member, task.id(), task.version()).id();
         for (String body : List.of("{}", "{\"reason\":null}", "{\"reason\":\"         \"}",
                 mapper.writeValueAsString(Map.of("reason", "가".repeat(9))),
                 mapper.writeValueAsString(Map.of("reason", "가".repeat(501))))) {
@@ -378,15 +423,15 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
         var rejected = approvals.reject(fixture.reviewer, approvalId, "  " + "가".repeat(500) + "  ");
         assertThat(rejected.reason()).hasSize(500);
         TaskResponse another = activeTask(fixture.member);
-        Long anotherId = approvals.requestCompletion(fixture.member, another.id(), 1L).id();
+        Long anotherId = approvals.requestCompletion(fixture.member, another.id(), another.version()).id();
         assertThat(approvals.reject(fixture.reviewer, anotherId, "가".repeat(10)).reason()).hasSize(10);
     }
 
     @Test @DisplayName("동시 완료 요청은 작업당 하나만 생성한다")
     void serializesConcurrentCompletionRequests() throws Exception {
         TaskResponse task = activeTask(fixture.member);
-        assertThat(race(() -> approvals.requestCompletion(fixture.member, task.id(), 1L),
-                () -> approvals.requestCompletion(fixture.member, task.id(), 1L)))
+        assertThat(race(() -> approvals.requestCompletion(fixture.member, task.id(), task.version()),
+                () -> approvals.requestCompletion(fixture.member, task.id(), task.version())))
                 .containsExactlyInAnyOrder("SUCCESS", "VERSION_CONFLICT");
         assertThat(count("task_approvals")).isEqualTo(1);
     }
@@ -394,22 +439,20 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("동시 승인·반려는 한 최종 결정만 확정한다")
     void serializesOppositeDecisions() throws Exception {
         TaskResponse task = activeTask(fixture.member);
-        Long approvalId = approvals.requestCompletion(fixture.member, task.id(), 1L).id();
+        Long approvalId = approvals.requestCompletion(fixture.member, task.id(), task.version()).id();
         assertThat(race(() -> approvals.approve(fixture.reviewer, approvalId),
                 () -> approvals.reject(fixture.reviewer, approvalId, "산출물 완료 조건을 추가 보완해주세요")))
                 .containsExactlyInAnyOrder("SUCCESS", "APPROVAL_ALREADY_DECIDED");
-        assertThat(current(task.id()).version()).isEqualTo(3);
-        assertThat(count("outbox_events")).isZero();
+        assertThat(current(task.id()).version()).isEqualTo(task.version() + 2);
     }
 
-    @Test @DisplayName("동시 동일 승인은 멱등하게 성공하며 AI 예약은 한 건이다")
+    @Test @DisplayName("동시 동일 승인은 멱등하게 성공하고 결정과 감사 기록은 한 번만 저장한다")
     void serializesIdenticalApprovals() throws Exception {
         TaskResponse task = activeTask(fixture.member);
-        Long approvalId = approvals.requestCompletion(fixture.member, task.id(), 1L).id();
+        Long approvalId = approvals.requestCompletion(fixture.member, task.id(), task.version()).id();
         assertThat(race(() -> approvals.approve(fixture.reviewer, approvalId), () -> approvals.approve(fixture.reviewer, approvalId)))
                 .containsOnly("SUCCESS");
-        assertThat(count("outbox_events")).isZero();
-        assertThat(current(task.id()).version()).isEqualTo(3);
+        assertThat(current(task.id()).version()).isEqualTo(task.version() + 2);
     }
 
     @Test @DisplayName("완료 요청과 개인 설명 변경은 같은 작업 잠금·버전으로 경합을 처리한다")
@@ -440,10 +483,10 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = activeTask(fixture.member);
         jdbc.execute("ALTER TABLE activity_logs ADD CONSTRAINT reject_approval_audit CHECK (action NOT IN ('TASK_COMPLETION_REQUESTED','TASK_CONTRIBUTION_UPDATED'))");
         try {
-            assertThatThrownBy(() -> approvals.requestCompletion(fixture.member, task.id(), 1L)).isInstanceOf(RuntimeException.class);
+            assertThatThrownBy(() -> approvals.requestCompletion(fixture.member, task.id(), task.version())).isInstanceOf(RuntimeException.class);
             assertThatThrownBy(() -> contribute(fixture.member, task.id(), "수행 내용은 감사 저장 실패 시 롤백합니다")).isInstanceOf(RuntimeException.class);
             assertThat(count("task_approvals")).isZero();
-            assertThat(current(task.id()).version()).isEqualTo(1);
+            assertThat(current(task.id()).version()).isEqualTo(task.version());
             assertThat(tasks.getTask(fixture.member, task.id()).contributions().get(0).contributionDescription()).isNull();
         } finally {
             jdbc.execute("ALTER TABLE activity_logs DROP CONSTRAINT reject_approval_audit");
@@ -459,7 +502,7 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
                 jdbc.queryForObject("SELECT id FROM spaces WHERE id=? FOR UPDATE", Long.class, fixture.space);
                 teamRepository.findByIdForUpdate(fixture.team).orElseThrow();
                 var result = executor.submit(() -> {
-                    Long approvalId = approvals.requestCompletion(fixture.member, task.id(), 1L).id();
+                    Long approvalId = approvals.requestCompletion(fixture.member, task.id(), task.version()).id();
                     return approvals.approve(fixture.reviewer, approvalId);
                 });
                 try {
@@ -486,7 +529,10 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
                 .mapToObj(index -> new TaskAssigneeRequest(assignees[index], 100 / assignees.length + (index == 0 ? 100 % assignees.length : 0))).toList();
         var task = tasks.createTask(fixture.member, fixture.team, new CreateTaskRequest("작업", "완료 조건과 역할", 3,
                 at("2026-10-10T00:00:00Z"), allocation, reviewerId));
-        return tasks.updateTask(assignees[0], task.id(), new UpdateTaskRequest(0L, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
+        tasks.updateTask(assignees[0], task.id(), new UpdateTaskRequest(0L, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
+        deliverables.create(assignees[0], fixture.team, new CreateDeliverableRequest(task.id(), "결과", null,
+                DeliverableCategory.DEVELOPMENT, "작업 설명에 따른 결과를 정리했습니다."));
+        return tasks.getTask(assignees[0], task.id()).task();
     }
 
     private void contribute(UUID userId, Long taskId, String description) {
