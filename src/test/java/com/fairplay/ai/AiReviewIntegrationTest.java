@@ -1,0 +1,406 @@
+package com.fairplay.ai;
+
+import com.fairplay.ai.client.ReviewClient;
+import com.fairplay.ai.client.ReviewFailure;
+import com.fairplay.ai.client.ReviewInput;
+import com.fairplay.ai.config.AiReviewProperties;
+import com.fairplay.ai.dto.AiReviewResponse;
+import com.fairplay.ai.dto.AiReviewResponse.*;
+import com.fairplay.ai.service.AiReviewService;
+import com.fairplay.ai.service.AiReviewWorker;
+import com.fairplay.approval.service.ApprovalService;
+import com.fairplay.auth.oauth.GoogleIdentity;
+import com.fairplay.auth.oauth.GoogleOAuthClient;
+import com.fairplay.auth.service.AuthService;
+import com.fairplay.common.api.ApiException;
+import com.fairplay.deliverable.dto.*;
+import com.fairplay.deliverable.entity.DeliverableCategory;
+import com.fairplay.deliverable.service.DeliverableService;
+import com.fairplay.deliverable.storage.LocalFileStore;
+import com.fairplay.space.entity.SpaceMemberRole;
+import com.fairplay.space.entity.SpaceMembership;
+import com.fairplay.space.repository.SpaceMembershipRepository;
+import com.fairplay.space.service.SpaceService;
+import com.fairplay.support.PostgresIntegrationTest;
+import com.fairplay.task.dto.request.*;
+import com.fairplay.task.dto.response.TaskResponse;
+import com.fairplay.task.entity.TaskStatus;
+import com.fairplay.task.service.TaskService;
+import com.fairplay.team.entity.TeamMembership;
+import com.fairplay.team.entity.TeamMembershipStatus;
+import com.fairplay.team.repository.TeamMembershipRepository;
+import com.fairplay.team.service.TeamDeletionService;
+import com.fairplay.team.service.TeamService;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.CookieManager;
+import java.net.CookiePolicy;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
+        "app.ai-review.enabled=true", "app.ai-review.openai-api-key=test-key", "app.ai-review.poll-delay=3600000",
+        "app.ai-review.supported-extensions=txt,md,pdf,doc,docx,ppt,pptx,xls,xlsx"})
+@AutoConfigureMockMvc
+class AiReviewIntegrationTest extends PostgresIntegrationTest {
+    private static final Instant START = Instant.parse("2026-10-03T12:00:00Z");
+    private static final Path ROOT = temporaryRoot();
+    @DynamicPropertySource static void storage(DynamicPropertyRegistry registry) { registry.add("app.deliverables.storage-root", () -> ROOT.toString()); }
+    @LocalServerPort int port;
+    @Autowired AiReviewService reviews;
+    @Autowired AiReviewWorker worker;
+    @Autowired AiReviewProperties properties;
+    @Autowired TaskService tasks;
+    @Autowired DeliverableService deliverables;
+    @Autowired ApprovalService approvals;
+    @Autowired TeamDeletionService deletions;
+    @Autowired LocalFileStore files;
+    @Autowired AuthService auth;
+    @Autowired SpaceService spaces;
+    @Autowired TeamService teams;
+    @Autowired SpaceMembershipRepository spaceMembers;
+    @Autowired TeamMembershipRepository teamMembers;
+    @Autowired ObjectMapper mapper;
+    @Autowired MockMvc mvc;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired PlatformTransactionManager transactions;
+    @MockitoBean ReviewClient client;
+    @MockitoBean GoogleOAuthClient google;
+    @MockitoBean Clock clock;
+    private final AtomicReference<Instant> time = new AtomicReference<>(START);
+    private UUID manager, leader, member, reviewer, colleague, pending, outsider;
+    private Long teamId;
+
+    @BeforeEach
+    void prepare() {
+        time.set(START);
+        when(clock.getZone()).thenReturn(ZoneOffset.UTC);
+        when(clock.instant()).thenAnswer(ignored -> time.get());
+        properties.setEnabled(true);
+        properties.setMaxDeliverables(10);
+        properties.setMaxInputBytes(10485760);
+        properties.setSupportedExtensions(java.util.Set.of("txt", "md", "pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx"));
+        manager = user("manager"); leader = user("leader"); member = user("member"); reviewer = user("reviewer");
+        colleague = user("colleague"); pending = user("pending"); outsider = user("outsider");
+        var space = spaces.createSpace(manager, "프로젝트", null, at("2026-11-01T00:00:00Z"), at("2026-12-01T00:00:00Z"));
+        spaces.updateTeamBuildingPeriod(manager, space.getId(), at("2026-10-02T00:00:00Z"), at("2026-10-04T00:00:00Z"), 0L);
+        for (UUID userId : List.of(leader, member, reviewer, colleague, pending)) spaceMembers.save(new SpaceMembership(space.getId(), userId, SpaceMemberRole.USER));
+        teamId = teams.createTeam(leader, space.getId(), "팀").id();
+        for (UUID userId : List.of(member, reviewer, colleague)) teamMembers.save(new TeamMembership(teamId, space.getId(), userId, TeamMembershipStatus.APPROVED));
+        teamMembers.save(new TeamMembership(teamId, space.getId(), pending, TeamMembershipStatus.PENDING));
+        when(client.review(any(), any())).thenAnswer(call -> completed(call.getArgument(0)));
+    }
+
+    @Test @DisplayName("세션·CSRF로 본문 없이 검토를 접수하고 실행·조회는 같은 DTO를 반환한다")
+    void sessionAndCsrfFlow() throws Exception {
+        TaskResponse task = task();
+        text(task.id(), "제출 자료");
+        when(google.authenticate("member-code")).thenReturn(new GoogleIdentity("member", "member@example.com", "member"));
+        var cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
+        HttpClient browser = HttpClient.newBuilder().cookieHandler(cookies).build();
+        var csrfResponse = browser.send(HttpRequest.newBuilder(uri("/api/auth/csrf")).GET().build(), HttpResponse.BodyHandlers.ofString());
+        String token = mapper.readTree(csrfResponse.body()).get("token").asText();
+        var login = browser.send(HttpRequest.newBuilder(uri("/api/auth/google")).header("X-CSRF-TOKEN", token)
+                .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString("{\"code\":\"member-code\"}")).build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(login.statusCode()).isEqualTo(200);
+        token = mapper.readTree(browser.send(HttpRequest.newBuilder(uri("/api/auth/csrf")).GET().build(), HttpResponse.BodyHandlers.ofString()).body()).get("token").asText();
+        String path = path(task.id());
+        assertThat(browser.send(HttpRequest.newBuilder(uri(path)).POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(403);
+        var accepted = browser.send(HttpRequest.newBuilder(uri(path)).header("X-CSRF-TOKEN", token).POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(accepted.statusCode()).isEqualTo(202);
+        JsonNode response = mapper.readTree(accepted.body());
+        assertThat(response.properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder("id", "taskId", "status", "isCurrent",
+                "summary", "strengths", "improvements", "limitations", "failureCode", "failureDeliverableId", "createdAt", "updatedAt");
+        assertThat(response.get("status").asText()).isEqualTo("PENDING");
+        assertThat(response.get("summary").isNull()).isTrue();
+        assertThat(response.get("strengths")).isEmpty();
+        assertThat(browser.send(HttpRequest.newBuilder(uri(path)).GET().build(), HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
+        worker.processOne();
+        var finished = mapper.readTree(browser.send(HttpRequest.newBuilder(uri(path)).GET().build(), HttpResponse.BodyHandlers.ofString()).body());
+        assertThat(finished.get("status").asText()).isEqualTo("COMPLETED");
+        assertThat(finished.get("failureDeliverableId").isNull()).isTrue();
+        assertThat(cookies.getCookieStore().getCookies()).anyMatch(cookie -> cookie.getName().equals("FAIRPLAY_SESSION"));
+    }
+
+    @Test @DisplayName("실행은 담당자만, 조회는 현재 담당자·지정 승인자만 허용하고 없는 작업과 미실행을 구분한다")
+    void permissionsAndErrors() throws Exception {
+        TaskResponse task = task();
+        text(task.id(), "자료");
+        mvc.perform(get(path(task.id()))).andExpect(status().isUnauthorized());
+        mvc.perform(post(path(task.id())).with(as(member))).andExpect(status().isForbidden());
+        mvc.perform(get(path(99999999L)).with(as(member))).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TASK_NOT_FOUND"));
+        mvc.perform(get(path(task.id())).with(as(member))).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("AI_REVIEW_NOT_FOUND"));
+        for (UUID actor : List.of(leader, reviewer, manager, pending, outsider)) {
+            mvc.perform(post(path(task.id())).with(as(actor)).with(csrf().asHeader())).andExpect(status().isForbidden());
+        }
+        reviews.request(member, task.id());
+        mvc.perform(get(path(task.id())).with(as(reviewer))).andExpect(status().isOk());
+        for (UUID actor : List.of(leader, manager, colleague, pending, outsider)) mvc.perform(get(path(task.id())).with(as(actor))).andExpect(status().isForbidden());
+        for (String invalid : List.of("?unexpected=1", "?expectedVersion=1")) mvc.perform(get(path(task.id()) + invalid).with(as(member))).andExpect(status().isBadRequest());
+        for (String method : List.of("GET", "POST")) {
+            var request = method.equals("GET") ? get(path(task.id())) : post(path(task.id()));
+            mvc.perform(request.with(as(member)).with(csrf().asHeader()).content("{}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        }
+        mvc.perform(get("/api/tasks/0/ai-review").with(as(member))).andExpect(status().isBadRequest());
+        jdbc.update("DELETE FROM team_memberships WHERE team_id=? AND user_id=?", teamId, member);
+        mvc.perform(get(path(task.id())).with(as(member))).andExpect(status().isForbidden());
+    }
+
+    @Test @DisplayName("동일 입력의 진행·성공 결과는 재사용하고 실제 입력 변경만 무효화한다")
+    void reuseAndInputChanges() throws Exception {
+        TaskResponse task = task();
+        var material = text(task.id(), "원문");
+        var submitted = reviews.request(member, task.id());
+        assertThat(reviews.request(member, task.id()).created()).isFalse();
+        worker.processOne();
+        assertThat(reviews.request(member, task.id()).response().id()).isEqualTo(submitted.response().id());
+        var same = mapper.readValue("{\"expectedVersion\":0,\"title\":\"메타데이터 변경\"}", UpdateDeliverableRequest.class);
+        deliverables.update(member, material.id(), same, null);
+        tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, 5, null, null, null, null));
+        tasks.updateContribution(member, task.id(), contribution(current(task.id()).version()));
+        assertThat(reviews.get(member, task.id()).isCurrent()).isTrue();
+        deliverables.update(member, material.id(), mapper.readValue("{\"expectedVersion\":1,\"text\":\"원문\"}", UpdateDeliverableRequest.class), null);
+        assertThat(reviews.get(member, task.id()).isCurrent()).isTrue();
+        tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), "변경 제목", null, null, null, null, null, null));
+        assertThat(reviews.get(member, task.id()).isCurrent()).isFalse();
+        tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), task.title(), null, null, null, null, null, null));
+        assertThat(reviews.get(member, task.id()).isCurrent()).isFalse();
+        assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_RATE_LIMITED");
+        time.set(START.plusSeconds(60));
+        assertThat(reviews.request(member, task.id()).response().id()).isNotEqualTo(submitted.response().id());
+    }
+
+    @Test @DisplayName("담당자들의 동시 새 요청은 하나만 접수하며 같은 진행 상태를 공유한다")
+    void concurrentRequests() throws Exception {
+        var task = tasks.createTask(member, teamId, new CreateTaskRequest("공동 작업", "결과 작성", 1, at("2026-10-10T00:00:00Z"),
+                List.of(new TaskAssigneeRequest(member, 50), new TaskAssigneeRequest(colleague, 50)), reviewer));
+        text(task.id(), "자료");
+        var executor = Executors.newFixedThreadPool(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            var first = executor.submit(() -> { start.await(); return reviews.request(member, task.id()); });
+            var second = executor.submit(() -> { start.await(); return reviews.request(colleague, task.id()); });
+            start.countDown();
+            var a = first.get(10, TimeUnit.SECONDS); var b = second.get(10, TimeUnit.SECONDS);
+            assertThat(List.of(a.created(), b.created())).containsExactlyInAnyOrder(true, false);
+            assertThat(a.response().id()).isEqualTo(b.response().id());
+        } finally { executor.shutdownNow(); }
+    }
+
+    @Test @DisplayName("자료가 바뀐 진행 중 실행은 재접수를 막고 호출 중 수정은 과거 피드백으로 표시한다")
+    void editableDuringCall() throws Exception {
+        TaskResponse task = task();
+        var material = text(task.id(), "원문");
+        reviews.request(member, task.id());
+        CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
+        doAnswer(call -> { entered.countDown(); release.await(10, TimeUnit.SECONDS); return completed(call.getArgument(0)); }).when(client).review(any(), any());
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            var running = executor.submit(worker::processOne);
+            assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+            deliverables.update(member, material.id(), mapper.readValue("{\"expectedVersion\":0,\"text\":\"보완 원문\"}", UpdateDeliverableRequest.class), null);
+            assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_IN_PROGRESS");
+            release.countDown(); running.get(10, TimeUnit.SECONDS);
+            var result = reviews.get(member, task.id());
+            assertThat(result.status()).isEqualTo(Status.COMPLETED);
+            assertThat(result.isCurrent()).isFalse();
+        } finally { release.countDown(); executor.shutdownNow(); }
+    }
+
+    @Test @DisplayName("AI 처리 중에도 완료 요청·승인은 가능하고 새 검토 실행은 잠긴다")
+    void completionIsIndependent() throws Exception {
+        TaskResponse task = task(); text(task.id(), "완료 자료");
+        tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
+        reviews.request(member, task.id());
+        CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
+        doAnswer(call -> { entered.countDown(); release.await(10, TimeUnit.SECONDS); return completed(call.getArgument(0)); }).when(client).review(any(), any());
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            var running = executor.submit(worker::processOne);
+            assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+            var approval = approvals.requestCompletion(member, task.id(), current(task.id()).version());
+            assertCode(() -> reviews.request(member, task.id()), "TASK_LOCKED");
+            approvals.approve(reviewer, approval.id());
+            assertThat(current(task.id()).status()).isEqualTo(TaskStatus.DONE);
+            release.countDown(); running.get(10, TimeUnit.SECONDS);
+            assertThat(reviews.get(reviewer, task.id()).status()).isEqualTo(Status.COMPLETED);
+            properties.setEnabled(false);
+            assertThat(reviews.get(member, task.id()).status()).isEqualTo(Status.COMPLETED);
+        } finally { release.countDown(); executor.shutdownNow(); }
+    }
+
+    @Test @DisplayName("전체 기한 만료는 실패로 종료하고 이전 실행의 늦은 결과는 새 실행을 덮어쓰지 않는다")
+    void expiresAndRejectsLateResult() throws Exception {
+        TaskResponse task = task(); text(task.id(), "원문");
+        var initial = reviews.request(member, task.id());
+        CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
+        doAnswer(call -> { entered.countDown(); release.await(10, TimeUnit.SECONDS); return completed(call.getArgument(0)); }).when(client).review(any(), any());
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            var running = executor.submit(worker::processOne);
+            assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+            time.set(START.plusSeconds(180));
+            assertThat(reviews.get(member, task.id()).failureCode()).isEqualTo(FailureCode.REVIEW_TIMEOUT);
+            var next = reviews.request(member, task.id());
+            assertThat(next.response().id()).isNotEqualTo(initial.response().id());
+            release.countDown(); running.get(10, TimeUnit.SECONDS);
+            var result = reviews.get(member, task.id());
+            assertThat(result.id()).isEqualTo(next.response().id());
+            assertThat(result.status()).isEqualTo(Status.PENDING);
+        } finally { release.countDown(); executor.shutdownNow(); }
+    }
+
+    @Test @DisplayName("파일 원본을 읽지 못하면 해당 산출물 ID를 안내하고 실패의 빈 값 계약을 지킨다")
+    void unreadableSourceAndRetryBoundary() {
+        TaskResponse task = task();
+        var uploaded = deliverables.upload(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null, DeliverableCategory.OTHER), file("자료"));
+        String key = jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, uploaded.id());
+        files.delete(key);
+        reviews.request(member, task.id());
+        worker.processOne();
+        var result = reviews.get(member, task.id());
+        assertThat(result.status()).isEqualTo(Status.FAILED);
+        assertThat(result.failureCode()).isEqualTo(FailureCode.DOCUMENT_UNREADABLE);
+        assertThat(result.failureDeliverableId()).isEqualTo(uploaded.id());
+        assertThat(result.summary()).isNull(); assertThat(result.strengths()).isEmpty(); assertThat(result.improvements()).isEmpty(); assertThat(result.limitations()).isEmpty();
+        time.set(START.plusSeconds(59));
+        assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_RATE_LIMITED");
+        time.set(START.plusSeconds(60));
+        assertThat(reviews.request(member, task.id()).created()).isTrue();
+    }
+
+    @Test @DisplayName("접수 전 입력 검사는 연결 자료 전체의 개수·용량·활성 형식을 확인한다")
+    void validatesInputAndFreezes() {
+        TaskResponse task = task();
+        assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_INPUT_REQUIRED");
+        deliverables.create(member, teamId, new CreateDeliverableRequest(null, "공용", null, DeliverableCategory.OTHER, "연결 안 됨"));
+        assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_INPUT_REQUIRED");
+        var material = text(task.id(), "1234567890");
+        properties.setMaxInputBytes(9);
+        assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_INPUT_TOO_LARGE");
+        properties.setMaxInputBytes(10);
+        assertThat(reviews.request(member, task.id()).created()).isTrue();
+        worker.processOne();
+        text(task.id(), "추가");
+        properties.setMaxInputBytes(10485760);
+        properties.setMaxDeliverables(1);
+        time.set(START.plusSeconds(60));
+        assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_INPUT_TOO_LARGE");
+        properties.setMaxDeliverables(10);
+        deliverables.upload(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null, DeliverableCategory.OTHER), file("원본"));
+        properties.setSupportedExtensions(java.util.Set.of());
+        assertCode(() -> reviews.request(member, task.id()), "UNSUPPORTED_REVIEW_FORMAT");
+        properties.setEnabled(false);
+        assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_UNAVAILABLE");
+        properties.setEnabled(true);
+        var freeze = deletions.createDeletionRequest(leader, teamId).response();
+        assertCode(() -> reviews.request(member, task.id()), "TEAM_DELETION_IN_PROGRESS");
+        assertThat(reviews.get(member, task.id()).isCurrent()).isFalse();
+        deletions.updateDeletionConsent(member, freeze.id(), false);
+        jdbc.update("UPDATE team_memberships SET status='REJECTED' WHERE team_id=? AND user_id<>?", teamId, member);
+        assertCode(() -> reviews.request(member, task.id()), "INSUFFICIENT_TEAM_MEMBERS");
+    }
+
+    @Test @DisplayName("호출 전 자료 또는 실행 조건 변경은 유료 호출 없이 실패로 종료한다")
+    void stopsBeforeCall() {
+        TaskResponse task = task(); text(task.id(), "자료");
+        reviews.request(member, task.id());
+        tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, "설명 변경", null, null, null, null, null));
+        worker.processOne();
+        assertThat(reviews.get(member, task.id()).failureCode()).isEqualTo(FailureCode.REVIEW_INPUT_CHANGED);
+        time.set(START.plusSeconds(60));
+        reviews.request(member, task.id());
+        tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
+        approvals.requestCompletion(member, task.id(), current(task.id()).version());
+        worker.processOne();
+        assertThat(reviews.get(member, task.id()).failureCode()).isEqualTo(FailureCode.REVIEW_NOT_EXECUTABLE);
+    }
+
+    @Test @DisplayName("산출물 집합·본문·파일 교체는 무효화하고 저장 실패는 자료와 현재 결과를 함께 롤백한다")
+    void deliverableChangesAndRollback() throws Exception {
+        TaskResponse task = task();
+        var material = text(task.id(), "자료");
+        reviews.request(member, task.id()); worker.processOne();
+        assertThatThrownBy(() -> new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
+            deliverables.update(member, material.id(), update("{\"expectedVersion\":0,\"text\":\"롤백 자료\"}"), null);
+            throw new IllegalStateException("저장 실패");
+        })).isInstanceOf(IllegalStateException.class);
+        assertThat(reviews.get(member, task.id()).isCurrent()).isTrue();
+        assertThat(deliverables.list(member, teamId, task.id(), 0, 20).get(0).text()).isEqualTo("자료");
+        deliverables.delete(member, material.id(), 0L);
+        assertThat(reviews.get(member, task.id()).isCurrent()).isFalse();
+        var uploaded = deliverables.upload(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null, DeliverableCategory.OTHER), file("원본"));
+        time.set(START.plusSeconds(60)); reviews.request(member, task.id()); worker.processOne();
+        assertThat(reviews.get(member, task.id()).isCurrent()).isTrue();
+        deliverables.update(member, uploaded.id(), update("{\"expectedVersion\":0}"), file("원본"));
+        assertThat(reviews.get(member, task.id()).isCurrent()).isFalse();
+    }
+
+    private UUID user(String subject) { return auth.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id(); }
+    private TaskResponse task() {
+        return tasks.createTask(member, teamId, new CreateTaskRequest("작업", "자료를 정리합니다", 1, at("2026-10-10T00:00:00Z"), List.of(new TaskAssigneeRequest(member, 100)), reviewer));
+    }
+    private TaskResponse current(Long id) { return tasks.getTask(member, id).task(); }
+    private DeliverableResponse text(Long taskId, String value) { return deliverables.create(member, teamId, new CreateDeliverableRequest(taskId, "결과", null, DeliverableCategory.OTHER, value)); }
+    private String path(Long id) { return "/api/tasks/" + id + "/ai-review"; }
+    private URI uri(String path) { return URI.create("http://localhost:" + port + path); }
+    private OffsetDateTime at(String value) { return OffsetDateTime.parse(value); }
+    private UpdateTaskContributionRequest contribution(Long version) {
+        var request = new UpdateTaskContributionRequest(); request.setExpectedVersion(version); request.setContributionDescription("실제 작업 수행 결과를 정리했습니다"); return request;
+    }
+    private UpdateDeliverableRequest update(String json) {
+        try { return mapper.readValue(json, UpdateDeliverableRequest.class); }
+        catch (Exception failure) { throw new IllegalStateException(failure); }
+    }
+    private MockMultipartFile file(String text) { return new MockMultipartFile("file", "work.txt", "text/plain", text.getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
+    private String completed(ReviewInput input) throws Exception {
+        var source = input.sources().get(0);
+        var reference = new Reference(source.id(), source.text(), source.text() == null ? "파일 내용 확인" : null, null);
+        return mapper.writeValueAsString(new com.fairplay.ai.service.ReviewResultValidator.ModelResult(Status.COMPLETED,
+                "자료의 내용을 확인했습니다.", List.of(new Strength("요구에 맞는 내용을 작성했습니다.", List.of(reference))), List.of(), List.of(), null, null));
+    }
+    private RequestPostProcessor as(UUID id) { return authentication(new UsernamePasswordAuthenticationToken(id.toString(), "", List.of(new SimpleGrantedAuthority("ROLE_USER")))); }
+    private void assertCode(Runnable action, String code) { assertThatThrownBy(action::run).isInstanceOf(ApiException.class).extracting(failure -> ((ApiException) failure).getCode()).isEqualTo(code); }
+    private static Path temporaryRoot() { try { return Files.createTempDirectory("fairplay-ai-review-"); } catch (Exception failure) { throw new IllegalStateException(failure); } }
+}
