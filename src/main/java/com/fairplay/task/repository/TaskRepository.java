@@ -13,6 +13,8 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface TaskRepository extends JpaRepository<Task, Long> {
+    @Query("select task.teamId from Task task where task.id = :id")
+    Optional<Long> findTeamIdById(@Param("id") Long id);
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(value = """
             UPDATE tasks SET version = version + 1, updated_at = :now, last_activity_at = :activity

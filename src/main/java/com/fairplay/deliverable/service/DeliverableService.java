@@ -1,6 +1,7 @@
 package com.fairplay.deliverable.service;
 
 import com.fairplay.auth.security.MembershipAccess;
+import com.fairplay.ai.repository.TaskAiReviewRepository;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
 import com.fairplay.deliverable.dto.DeliverableResponse;
@@ -58,12 +59,13 @@ public class DeliverableService {
     private final TransactionTemplate transactionTemplate;
     private final TeamMembershipRepository teamMembershipRepository;
     private final TeamLifecycleGuard lifecycleGuard;
+    private final TaskAiReviewRepository aiReviewRepository;
 
     public DeliverableService(DeliverableRepository deliverableRepository, TaskRepository taskRepository, TeamRepository teamRepository,
             TaskAssignmentRepository taskAssignmentRepository, MembershipAccess membershipAccess, SpaceMembershipRepository spaceMembershipRepository,
             FilePreparationService filePreparationService, FileCleanupService fileCleanupService, LocalFileStore localFileStore, Clock clock,
             PlatformTransactionManager transactionManager, TeamMembershipRepository teamMembershipRepository,
-            TeamLifecycleGuard lifecycleGuard) {
+            TeamLifecycleGuard lifecycleGuard, TaskAiReviewRepository aiReviewRepository) {
         this.deliverableRepository = deliverableRepository;
         this.taskRepository = taskRepository;
         this.teamRepository = teamRepository;
@@ -77,6 +79,7 @@ public class DeliverableService {
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.teamMembershipRepository = teamMembershipRepository;
         this.lifecycleGuard = lifecycleGuard;
+        this.aiReviewRepository = aiReviewRepository;
     }
 
     @Transactional(readOnly = true)
@@ -101,6 +104,7 @@ public class DeliverableService {
             Deliverable deliverable = deliverableRepository.saveAndFlush(new Deliverable(teamId, request.taskId(), currentUserId, request.title(),
                     request.description(), request.category(), DeliverableType.TEXT, request.text(), null, now()));
             updateLinkedTaskAfterDeliverableChange(task, true);
+            invalidateCurrentReview(task);
             return DeliverableResponse.from(deliverable);
         });
     }
@@ -123,6 +127,7 @@ public class DeliverableService {
                 Deliverable deliverable = deliverableRepository.saveAndFlush(new Deliverable(teamId, request.taskId(), currentUserId,
                         request.title(), request.description(), request.category(), DeliverableType.FILE, null, preparedFile, now()));
                 updateLinkedTaskAfterDeliverableChange(task, true);
+                invalidateCurrentReview(task);
                 return DeliverableResponse.from(deliverable);
             });
         } catch (RuntimeException exception) {
@@ -173,10 +178,12 @@ public class DeliverableService {
             fileCleanupService.claimPreparedFileForDeliverable(replacementFile.fileKey());
             fileCleanupService.enqueueFileCleanup(deliverable.getFileKey());
         }
+        boolean hasReviewInputChanges = replacementFile != null || !Objects.equals(deliverable.getText(), proposedValues.text());
         boolean hasActualChanges = deliverable.revise(proposedValues.title(), proposedValues.description(),
                 proposedValues.category(), proposedValues.text(), replacementFile, now());
         deliverableRepository.flush();
         updateLinkedTaskAfterDeliverableChange(task, hasActualChanges);
+        if (hasReviewInputChanges) invalidateCurrentReview(task);
         return DeliverableResponse.from(deliverable);
     }
 
@@ -204,6 +211,7 @@ public class DeliverableService {
             deliverableRepository.delete(deliverable);
             deliverableRepository.flush();
             updateLinkedTaskAfterDeliverableChange(task, true);
+            invalidateCurrentReview(task);
         });
     }
 
@@ -287,6 +295,9 @@ public class DeliverableService {
     }
     private void updateLinkedTaskAfterDeliverableChange(Task task, boolean hasActualChanges) {
         if (task != null) taskRepository.updateTaskVersionAndActivityForDeliverableChange(task.getId(), now(), hasActualChanges ? now() : task.getLastActivityAt());
+    }
+    private void invalidateCurrentReview(Task task) {
+        if (task != null) aiReviewRepository.invalidateCurrentInput(task.getId(), now());
     }
     private Team getExistingTeam(Long teamId) { return teamRepository.findById(teamId).orElseThrow(TeamException::teamNotFound); }
     private OffsetDateTime now() { return OffsetDateTime.now(clock); }
