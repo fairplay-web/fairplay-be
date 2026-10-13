@@ -19,7 +19,7 @@ class ReviewResultValidatorTest {
     private final ReviewInput textInput = new ReviewInput("설문", "결과 작성", List.of(
             new ReviewInput.Source(1L, DeliverableType.TEXT, "첫 문장\r\n응답 20명 중 6명입니다.\n개선안은 검색 필터입니다.", null, null, null)));
 
-    @Test @DisplayName("점수 없는 피드백은 잘된 점·보완 제안이 없어도 완료될 수 있다")
+    @Test @DisplayName("AI 검토는 잘된 점·보완 제안이 없어도 완료될 수 있다")
     void acceptsEmptyOptionalFeedback() throws Exception {
         var result = validate(new ModelResult(Status.COMPLETED, "설명한 결과가 정리되어 있습니다.", List.of(), List.of(), List.of(), null, null), textInput);
         assertThat(result.status()).isEqualTo(Status.COMPLETED);
