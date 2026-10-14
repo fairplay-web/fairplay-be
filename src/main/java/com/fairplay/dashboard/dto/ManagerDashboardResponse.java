@@ -14,5 +14,6 @@ public record ManagerDashboardResponse(
         int overdueTaskCount,
         int staleTaskCount,
         int pendingApprovalCount,
-        List<ManagerTeamOverview> teams
+        List<ManagerTeamOverview> teams,
+        List<RoundSubmissionAggregate> missingPeerSubmissions
 ) {}

@@ -5,8 +5,11 @@ import com.fairplay.common.api.ApiException;
 import com.fairplay.dashboard.dto.ManagerDashboardResponse;
 import com.fairplay.dashboard.dto.ManagerMemberOverview;
 import com.fairplay.dashboard.dto.ManagerTeamOverview;
+import com.fairplay.dashboard.dto.RoundSubmissionAggregate;
+import com.fairplay.dashboard.dto.RoundSubmissionAggregate.TeamSubmissionAggregate;
 import com.fairplay.dashboard.repository.ManagerDashboardRepository;
 import com.fairplay.dashboard.repository.ManagerDashboardRepository.MemberTotals;
+import com.fairplay.dashboard.repository.ManagerDashboardRepository.RoundTeamTotals;
 import com.fairplay.dashboard.repository.ManagerDashboardRepository.SpaceTotals;
 import com.fairplay.dashboard.repository.ManagerDashboardRepository.TeamTotals;
 import com.fairplay.space.entity.Space;
@@ -18,7 +21,10 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -54,7 +60,8 @@ public class ManagerDashboardService {
                 teams.stream().mapToInt(ManagerTeamOverview::pendingApplications).sum(),
                 teams.stream().mapToInt(ManagerTeamOverview::overdueTaskCount).sum(),
                 teams.stream().mapToInt(ManagerTeamOverview::staleTaskCount).sum(),
-                teams.stream().mapToInt(ManagerTeamOverview::pendingApprovalCount).sum(), teams);
+                teams.stream().mapToInt(ManagerTeamOverview::pendingApprovalCount).sum(), teams,
+                roundSubmissions(spaceId, selectedTeamId));
     }
 
     private ManagerTeamOverview teamOverview(TeamTotals totals, List<ManagerMemberOverview> members) {
@@ -74,5 +81,24 @@ public class ManagerDashboardService {
                 totals.getDoneTaskCount(), totals.getOverdueTaskCount(),
                 totals.getApprovedWorkWeight().setScale(2, RoundingMode.HALF_UP),
                 totals.getMissingContributionDescriptionCount());
+    }
+
+    private List<RoundSubmissionAggregate> roundSubmissions(Long spaceId, Long selectedTeamId) {
+        Map<Long, List<RoundTeamTotals>> rounds = new LinkedHashMap<>();
+        for (RoundTeamTotals totals : dashboardRepository.summarizeRoundSubmissions(spaceId, selectedTeamId)) {
+            rounds.computeIfAbsent(totals.getRoundId(), ignored -> new ArrayList<>()).add(totals);
+        }
+        return rounds.values().stream().map(this::roundSubmission).toList();
+    }
+
+    private RoundSubmissionAggregate roundSubmission(List<RoundTeamTotals> totals) {
+        RoundTeamTotals round = totals.get(0);
+        List<TeamSubmissionAggregate> teams = totals.stream().filter(team -> team.getTeamId() != null)
+                .map(team -> new TeamSubmissionAggregate(team.getTeamId(), team.getRequiredCount(),
+                        team.getSubmittedCount(), team.getRequiredCount() - team.getSubmittedCount())).toList();
+        int requiredCount = teams.stream().mapToInt(TeamSubmissionAggregate::requiredCount).sum();
+        int submittedCount = teams.stream().mapToInt(TeamSubmissionAggregate::submittedCount).sum();
+        return new RoundSubmissionAggregate(round.getRoundId(), round.getType(), round.getStatus(),
+                requiredCount, submittedCount, requiredCount - submittedCount, teams);
     }
 }

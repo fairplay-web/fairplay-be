@@ -1,5 +1,7 @@
 package com.fairplay.dashboard.repository;
 
+import com.fairplay.evaluation.entity.EvaluationRoundStatus;
+import com.fairplay.evaluation.entity.EvaluationRoundType;
 import com.fairplay.team.entity.Team;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
@@ -45,6 +47,15 @@ public interface ManagerDashboardRepository extends Repository<Team, Long> {
         int getOverdueTaskCount();
         BigDecimal getApprovedWorkWeight();
         int getMissingContributionDescriptionCount();
+    }
+
+    interface RoundTeamTotals {
+        Long getRoundId();
+        EvaluationRoundType getType();
+        EvaluationRoundStatus getStatus();
+        Long getTeamId();
+        int getRequiredCount();
+        int getSubmittedCount();
     }
 
     @Query(value = """
@@ -141,4 +152,26 @@ public interface ManagerDashboardRepository extends Repository<Team, Long> {
             GROUP BY membership.user_id, member.name ORDER BY membership.user_id
             """, nativeQuery = true)
     List<MemberTotals> summarizeMembers(@Param("teamId") Long teamId, @Param("asOf") OffsetDateTime asOf);
+
+    @Query(value = """
+            WITH selected_teams AS (
+                SELECT id FROM teams
+                WHERE space_id = :spaceId AND (CAST(:teamId AS bigint) IS NULL OR id = :teamId)
+            ), participant_totals AS (
+                SELECT participant.round_id, participant.team_id, COUNT(*) AS required_count,
+                    COUNT(participant.submitted_at) AS submitted_count
+                FROM evaluation_round_participants participant
+                JOIN evaluation_rounds round ON round.id = participant.round_id
+                JOIN selected_teams team ON team.id = participant.team_id
+                WHERE round.space_id = :spaceId GROUP BY participant.round_id, participant.team_id
+            )
+            SELECT round.id AS "roundId", round.type AS "type", round.status AS "status", team.id AS "teamId",
+                CASE WHEN round.status = 'DRAFT' THEN 0 ELSE COALESCE(participant.required_count, 0) END AS "requiredCount",
+                CASE WHEN round.status = 'DRAFT' THEN 0 ELSE COALESCE(participant.submitted_count, 0) END AS "submittedCount"
+            FROM evaluation_rounds round LEFT JOIN selected_teams team ON TRUE
+            LEFT JOIN participant_totals participant ON participant.round_id = round.id AND participant.team_id = team.id
+            WHERE round.space_id = :spaceId
+            ORDER BY CASE round.type WHEN 'MID' THEN 0 ELSE 1 END, team.id
+            """, nativeQuery = true)
+    List<RoundTeamTotals> summarizeRoundSubmissions(@Param("spaceId") Long spaceId, @Param("teamId") Long teamId);
 }
