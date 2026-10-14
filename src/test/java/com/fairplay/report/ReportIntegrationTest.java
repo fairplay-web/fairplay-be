@@ -293,6 +293,81 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
         assertThat(snapshot.get("tasks")).hasSize(2);
     }
 
+    @Test @DisplayName("평가자별로 다른 네 항목 점수를 같은 비중으로 합산해 MID·FINAL 비율을 계산한다")
+    void aggregatesDifferentScoresFromEachEvaluator() throws Exception {
+        // given
+        Fixture fixture = fixture("different-evaluators", 3);
+        UUID first = fixture.members().get(0), second = fixture.members().get(1), third = fixture.members().get(2);
+        approveTask(fixture, 1, Map.of(first, 100));
+        clock.set(NOW.plusHours(1));
+        EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.spaceId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, clock.now(), clock.now().plusHours(1)));
+        EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.spaceId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusHours(1)));
+        rounds.open(fixture.manager(), mid.id());
+        submitByEvaluator(mid.id(), Map.of(
+                first, Map.of(second, new PeerScores(4, 3, 2, 3), third, score(5)),
+                second, Map.of(first, new PeerScores(5, 4, 3, 4), third, score(2)),
+                third, Map.of(first, new PeerScores(1, 2, 3, 2), second, new PeerScores(2, 3, 4, 3))));
+        clock.set(mid.closesAt());
+        rounds.open(fixture.manager(), finalRound.id());
+        submitByEvaluator(finalRound.id(), Map.of(
+                first, Map.of(second, score(1), third, score(3)),
+                second, Map.of(first, score(5), third, score(3)),
+                third, Map.of(first, score(4), second, score(2))));
+        clock.set(finalRound.closesAt());
+        closingWorker.closeExpiredRounds();
+
+        // when
+        JsonNode report = generate(fixture);
+
+        // then: MID 수신 합계는24:24:28, FINAL은36:12:24다.
+        assertDecimal(member(report, first).get("details").get("midRatioPercent"), "31.5789");
+        assertDecimal(member(report, second).get("details").get("midRatioPercent"), "31.5789");
+        assertDecimal(member(report, third).get("details").get("midRatioPercent"), "36.8421");
+        assertDecimal(member(report, first).get("details").get("finalRatioPercent"), "50.0000");
+        assertDecimal(member(report, second).get("details").get("finalRatioPercent"), "16.6667");
+        assertDecimal(member(report, third).get("details").get("finalRatioPercent"), "33.3333");
+        assertDecimal(member(report, first).get("contributionPercent"), "83.2");
+        assertDecimal(member(report, second).get("contributionPercent"), "6.5");
+        assertDecimal(member(report, third).get("contributionPercent"), "10.3");
+        assertSumAndDetails(report);
+    }
+
+    @Test @DisplayName("반려 후 수정·재요청한 작업은 최종 승인된 가중치로 한 번만 집계한다")
+    void countsResubmittedApprovedTaskOnce() throws Exception {
+        // given
+        Fixture fixture = fixture("resubmitted", 2);
+        UUID first = fixture.members().get(0), second = fixture.members().get(1);
+        PendingTask pending = pendingTask(fixture, 1, Map.of(first, 100));
+        mvc.perform(post("/api/approvals/" + pending.approval().id() + "/reject")
+                        .with(as(pending.reviewer())).with(csrf().asHeader())
+                        .contentType("application/json").content(mapper.writeValueAsString(Map.of("reason", "검토 의견을 반영하여 결과를 보완해주세요."))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REJECTED"));
+        tasks.updateTask(first, pending.taskId(), new UpdateTaskRequest(tasks.getTask(first, pending.taskId()).task().version(),
+                null, null, 3, null, null, null, null));
+        JsonNode requested = json(mvc.perform(post("/api/tasks/" + pending.taskId() + "/completion-requests")
+                        .with(as(first)).with(csrf().asHeader()).contentType("application/json")
+                        .content(mapper.writeValueAsString(Map.of("expectedVersion", tasks.getTask(first, pending.taskId()).task().version()))))
+                .andExpect(status().isCreated()).andReturn());
+        assertThat(requested.get("id").asLong()).isNotEqualTo(pending.approval().id());
+        mvc.perform(post("/api/approvals/" + requested.get("id").asLong() + "/approve")
+                        .with(as(pending.reviewer())).with(csrf().asHeader()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"));
+        approveTask(fixture, 1, Map.of(second, 100));
+        finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
+
+        // when
+        JsonNode report = generate(fixture);
+
+        // then
+        assertDecimal(member(report, first).get("details").get("taskRatioPercent"), "75.0000");
+        assertDecimal(member(report, second).get("details").get("taskRatioPercent"), "25.0000");
+        assertDecimal(member(report, first).get("contributionPercent"), "67.5");
+        assertDecimal(member(report, second).get("contributionPercent"), "32.5");
+        assertSumAndDetails(report);
+    }
+
     @Test @DisplayName("최대 나머지부터 0.1%p를 배분하고 표시된 기여분과 보정값의 합을 일치시킨다")
     void allocatesByExactRemainder() throws Exception {
         Fixture fixture = fixture("remainder", 3);
@@ -458,6 +533,14 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
             }
             peers.submit(evaluator, round.id());
         }
+    }
+
+    private void submitByEvaluator(Long roundId, Map<UUID, Map<UUID, PeerScores>> scoresByEvaluator) {
+        scoresByEvaluator.forEach((evaluatorId, scoresByTarget) -> {
+            scoresByTarget.forEach((targetId, scores) -> peers.saveResponse(evaluatorId, roundId, targetId,
+                    new SavePeerResponseRequest(scores, scores.requiresReason() ? PRIVATE_REASON : null)));
+            peers.submit(evaluatorId, roundId);
+        });
     }
 
     private Map<UUID, PeerScores> uniformScores(Fixture fixture, int value) {
