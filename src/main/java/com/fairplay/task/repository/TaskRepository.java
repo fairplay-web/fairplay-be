@@ -2,6 +2,7 @@ package com.fairplay.task.repository;
 
 import com.fairplay.task.entity.Task;
 import jakarta.persistence.LockModeType;
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -13,6 +14,31 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface TaskRepository extends JpaRepository<Task, Long> {
+    interface MyWorkSummaryTotals {
+        BigDecimal getTeamTotalWeight();
+        BigDecimal getTeamDoneWeight();
+        BigDecimal getMyAssignedWeight();
+        BigDecimal getMyDoneWeight();
+        int getMyPendingApprovalCount();
+        int getMyOverdueTaskCount();
+    }
+
+    @Query(value = """
+            SELECT COALESCE(SUM(CAST(t.weight AS numeric)), 0) AS "teamTotalWeight",
+                COALESCE(SUM(CAST(t.weight AS numeric)) FILTER (WHERE t.status = 'DONE'), 0) AS "teamDoneWeight",
+                COALESCE(SUM(CAST(t.weight AS numeric) * a.allocation_percent / 100), 0) AS "myAssignedWeight",
+                COALESCE(SUM(CAST(t.weight AS numeric) * a.allocation_percent / 100)
+                    FILTER (WHERE t.status = 'DONE'), 0) AS "myDoneWeight",
+                COUNT(*) FILTER (WHERE a.id IS NOT NULL AND t.status = 'PENDING_APPROVAL') AS "myPendingApprovalCount",
+                COUNT(*) FILTER (WHERE a.id IS NOT NULL AND t.status IN ('TODO', 'IN_PROGRESS')
+                    AND t.due_at < :asOf) AS "myOverdueTaskCount"
+            FROM tasks t
+            LEFT JOIN task_assignments a ON a.task_id = t.id AND a.user_id = :userId
+            WHERE t.team_id = :teamId
+            """, nativeQuery = true)
+    MyWorkSummaryTotals summarizeMyWork(@Param("teamId") Long teamId, @Param("userId") UUID userId,
+                                       @Param("asOf") OffsetDateTime asOf);
+
     @Query("select task.teamId from Task task where task.id = :id")
     Optional<Long> findTeamIdById(@Param("id") Long id);
     @Modifying(flushAutomatically = true, clearAutomatically = true)

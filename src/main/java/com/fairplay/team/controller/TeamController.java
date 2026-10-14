@@ -8,6 +8,8 @@ import com.fairplay.team.dto.response.TeamDeletionRequestResponse;
 import com.fairplay.team.dto.response.TeamResponse;
 import com.fairplay.team.dto.response.TeamDetailResponse;
 import com.fairplay.team.dto.response.TeamMemberResponse;
+import com.fairplay.team.dto.response.MyWorkSummaryResponse;
+import com.fairplay.team.service.MyWorkSummaryService;
 import com.fairplay.team.service.TeamDeletionService;
 import com.fairplay.team.service.TeamLeaveService;
 import com.fairplay.team.service.TeamService;
@@ -39,6 +41,14 @@ public class TeamController {
     private final TeamService teamService;
     private final TeamDeletionService teamDeletionService;
     private final TeamLeaveService teamLeaveService;
+    private final MyWorkSummaryService myWorkSummaryService;
+
+    @GetMapping("/teams/{teamId}/my-work-summary")
+    public ResponseEntity<MyWorkSummaryResponse> getMyWorkSummary(
+            Principal principal, @Positive @PathVariable Long teamId
+    ) {
+        return ResponseEntity.ok(myWorkSummaryService.getMyWorkSummary(CurrentUser.id(principal), teamId));
+    }
 
     @GetMapping("/teams/{teamId}")
     public ResponseEntity<TeamDetailResponse> getTeam(
