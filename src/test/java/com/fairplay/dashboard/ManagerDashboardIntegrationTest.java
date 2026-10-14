@@ -41,6 +41,7 @@ import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -95,6 +96,57 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     @Autowired ObjectMapper mapper;
 
     private record Fixture(UUID manager, UUID leader, UUID member, UUID deputy, Long spaceId, Long teamId) {}
+
+    @Test @DisplayName("대시보드 MID·FINAL은 마감 직전 OPEN·정각부터 CLOSED를 표시하며 회차와 제출 집계를 바꾸지 않는다")
+    void displaysRoundDeadlineUsingDashboardAsOf() throws Exception {
+        for (EvaluationRoundType type : EvaluationRoundType.values()) {
+            Fixture fixture = fixture();
+            jdbc.update("UPDATE spaces SET team_building_closes_at=?, membership_locked_at=? WHERE id=?",
+                    AS_OF.minusDays(3), type == EvaluationRoundType.MID ? AS_OF.minusHours(1) : AS_OF.minusDays(2), fixture.spaceId());
+            if (type == EvaluationRoundType.FINAL) {
+                long midId = storedRound(fixture, EvaluationRoundType.MID, "CLOSED", AS_OF.minusDays(2), AS_OF.minusDays(1));
+                jdbc.update("INSERT INTO evaluation_round_participants(round_id,user_id,team_id) SELECT ?,user_id,team_id FROM team_memberships WHERE team_id=? AND status='APPROVED'",
+                        midId, fixture.teamId());
+            }
+            long roundId = storedRound(fixture, type, "OPEN", AS_OF.minusHours(1), AS_OF.plusHours(1));
+            jdbc.update("INSERT INTO evaluation_round_participants(round_id,user_id,team_id) SELECT ?,user_id,team_id FROM team_memberships WHERE team_id=? AND status='APPROVED'",
+                    roundId, fixture.teamId());
+            jdbc.update("UPDATE evaluation_round_participants SET submitted_at=? WHERE round_id=? AND user_id=?",
+                    AS_OF.minusMinutes(1), roundId, fixture.leader());
+            List<Map<String, Object>> participants = jdbc.queryForList("SELECT * FROM evaluation_round_participants ORDER BY id");
+
+            for (int offset : List.of(1, 0, -1)) {
+                jdbc.update("UPDATE evaluation_rounds SET closes_at=? WHERE id=?", AS_OF.plusNanos(offset * 1000L), roundId);
+                List<Map<String, Object>> before = jdbc.queryForList("SELECT * FROM evaluation_rounds ORDER BY id");
+                JsonNode result = httpDashboard(fixture.manager(), fixture.spaceId(), fixture.teamId());
+                JsonNode round = StreamSupport.stream(result.get("missingPeerSubmissions").spliterator(), false)
+                        .filter(value -> value.get("roundId").asLong() == roundId).findFirst().orElseThrow();
+                assertThat(result.get("asOf").asText()).isEqualTo("2026-10-14T07:00:00Z");
+                assertThat(round.get("status").asText()).isEqualTo(offset > 0 ? "OPEN" : "CLOSED");
+                assertSubmissionCounts(round, 3, 1, 2);
+                assertThat(jdbc.queryForList("SELECT * FROM evaluation_rounds ORDER BY id")).isEqualTo(before);
+                assertThat(jdbc.queryForList("SELECT * FROM evaluation_round_participants ORDER BY id")).isEqualTo(participants);
+            }
+        }
+    }
+
+    @Test @DisplayName("기한이 지난 MID·FINAL DRAFT도 대시보드에는 예정 회차와 세 제출 건수0으로 유지한다")
+    void preservesExpiredDraftRoundStatus() throws Exception {
+        Fixture fixture = fixture();
+        jdbc.update("UPDATE spaces SET team_building_closes_at=? WHERE id=?", AS_OF.minusDays(3), fixture.spaceId());
+        storedRound(fixture, EvaluationRoundType.MID, "DRAFT", AS_OF.minusDays(2), AS_OF.minusDays(1));
+        storedRound(fixture, EvaluationRoundType.FINAL, "DRAFT", AS_OF.minusDays(1), AS_OF.minusHours(1));
+        List<Map<String, Object>> before = jdbc.queryForList("SELECT * FROM evaluation_rounds ORDER BY id");
+
+        JsonNode result = httpDashboard(fixture.manager(), fixture.spaceId(), null).get("missingPeerSubmissions");
+
+        assertThat(result).hasSize(2);
+        for (JsonNode round : result) {
+            assertThat(round.get("status").asText()).isEqualTo("DRAFT");
+            assertSubmissionCounts(round, 0, 0, 0);
+        }
+        assertThat(jdbc.queryForList("SELECT * FROM evaluation_rounds ORDER BY id")).isEqualTo(before);
+    }
 
     @Test @DisplayName("관리자 GET은 CSRF 없이 객체를 반환하고 기본 members 생략·선택 팀원 포함·nullable 진행률을 지킨다")
     void returnsDashboardHttpContract() throws Exception {
@@ -563,6 +615,12 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         var request = get("/api/spaces/{id}/manager-dashboard", spaceId).with(authenticated(userId));
         if (teamId != null) request.param("teamId", teamId.toString());
         return mapper.readTree(mvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+    }
+
+    private long storedRound(Fixture fixture, EvaluationRoundType type, String roundStatus,
+                             OffsetDateTime opensAt, OffsetDateTime closesAt) {
+        return jdbc.queryForObject("INSERT INTO evaluation_rounds(space_id,type,status,opens_at,closes_at,version) VALUES(?,?,?,?,?,0) RETURNING id",
+                Long.class, fixture.spaceId(), type.name(), roundStatus, opensAt, closesAt);
     }
 
     private void savePeerResponse(UUID userId, long roundId, UUID targetId, SavePeerResponseRequest request) throws Exception {

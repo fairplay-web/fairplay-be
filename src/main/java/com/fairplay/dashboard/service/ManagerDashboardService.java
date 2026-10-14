@@ -61,7 +61,7 @@ public class ManagerDashboardService {
                 teams.stream().mapToInt(ManagerTeamOverview::overdueTaskCount).sum(),
                 teams.stream().mapToInt(ManagerTeamOverview::staleTaskCount).sum(),
                 teams.stream().mapToInt(ManagerTeamOverview::pendingApprovalCount).sum(), teams,
-                roundSubmissions(spaceId, selectedTeamId));
+                roundSubmissions(spaceId, selectedTeamId, asOf));
     }
 
     private ManagerTeamOverview teamOverview(TeamTotals totals, List<ManagerMemberOverview> members) {
@@ -83,9 +83,9 @@ public class ManagerDashboardService {
                 totals.getMissingContributionDescriptionCount());
     }
 
-    private List<RoundSubmissionAggregate> roundSubmissions(Long spaceId, Long selectedTeamId) {
+    private List<RoundSubmissionAggregate> roundSubmissions(Long spaceId, Long selectedTeamId, OffsetDateTime asOf) {
         Map<Long, List<RoundTeamTotals>> rounds = new LinkedHashMap<>();
-        for (RoundTeamTotals totals : dashboardRepository.summarizeRoundSubmissions(spaceId, selectedTeamId)) {
+        for (RoundTeamTotals totals : dashboardRepository.summarizeRoundSubmissions(spaceId, selectedTeamId, asOf)) {
             rounds.computeIfAbsent(totals.getRoundId(), ignored -> new ArrayList<>()).add(totals);
         }
         return rounds.values().stream().map(this::roundSubmission).toList();

@@ -165,7 +165,9 @@ public interface ManagerDashboardRepository extends Repository<Team, Long> {
                 JOIN selected_teams team ON team.id = participant.team_id
                 WHERE round.space_id = :spaceId GROUP BY participant.round_id, participant.team_id
             )
-            SELECT round.id AS "roundId", round.type AS "type", round.status AS "status", team.id AS "teamId",
+            SELECT round.id AS "roundId", round.type AS "type",
+                CASE WHEN round.status = 'OPEN' AND round.closes_at <= :asOf THEN 'CLOSED'
+                    ELSE round.status END AS "status", team.id AS "teamId",
                 CASE WHEN round.status = 'DRAFT' THEN 0 ELSE COALESCE(participant.required_count, 0) END AS "requiredCount",
                 CASE WHEN round.status = 'DRAFT' THEN 0 ELSE COALESCE(participant.submitted_count, 0) END AS "submittedCount"
             FROM evaluation_rounds round LEFT JOIN selected_teams team ON TRUE
@@ -173,5 +175,6 @@ public interface ManagerDashboardRepository extends Repository<Team, Long> {
             WHERE round.space_id = :spaceId
             ORDER BY CASE round.type WHEN 'MID' THEN 0 ELSE 1 END, team.id
             """, nativeQuery = true)
-    List<RoundTeamTotals> summarizeRoundSubmissions(@Param("spaceId") Long spaceId, @Param("teamId") Long teamId);
+    List<RoundTeamTotals> summarizeRoundSubmissions(@Param("spaceId") Long spaceId, @Param("teamId") Long teamId,
+                                                   @Param("asOf") OffsetDateTime asOf);
 }
