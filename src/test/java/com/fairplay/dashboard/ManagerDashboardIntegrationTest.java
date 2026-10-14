@@ -7,6 +7,13 @@ import com.fairplay.dashboard.dto.ManagerDashboardResponse;
 import com.fairplay.dashboard.dto.ManagerMemberOverview;
 import com.fairplay.dashboard.dto.ManagerTeamOverview;
 import com.fairplay.dashboard.service.ManagerDashboardService;
+import com.fairplay.evaluation.dto.PeerScores;
+import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
+import com.fairplay.evaluation.dto.request.SavePeerResponseRequest;
+import com.fairplay.evaluation.entity.EvaluationRoundType;
+import com.fairplay.evaluation.service.EvaluationRoundService;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
 import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.service.DeliverableService;
@@ -39,16 +46,29 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest(properties = "app.ai-review.enabled=false")
+@AutoConfigureMockMvc
 class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     private static final Instant NOW = Instant.parse("2026-10-14T07:00:00Z");
     private static final OffsetDateTime AS_OF = NOW.atOffset(ZoneOffset.UTC);
@@ -69,8 +89,180 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     @Autowired ManagerDashboardService dashboard;
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager transactions;
+    @Autowired EvaluationRoundService rounds;
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper mapper;
 
     private record Fixture(UUID manager, UUID leader, UUID member, UUID deputy, Long spaceId, Long teamId) {}
+
+    @Test @DisplayName("관리자 GET은 CSRF 없이 객체를 반환하고 기본 members 생략·선택 팀원 포함·nullable 진행률을 지킨다")
+    void returnsDashboardHttpContract() throws Exception {
+        Fixture fixture = fixture();
+
+        JsonNode all = httpDashboard(fixture.manager(), fixture.spaceId(), null);
+        JsonNode selected = httpDashboard(fixture.manager(), fixture.spaceId(), fixture.teamId());
+
+        assertFields(all, "spaceId", "spaceName", "teamId", "asOf", "totalTeamCount", "unassignedCount",
+                "pendingApplications", "overdueTaskCount", "staleTaskCount", "pendingApprovalCount", "teams", "missingPeerSubmissions");
+        assertThat(all.get("asOf").asText()).isEqualTo("2026-10-14T07:00:00Z");
+        assertThat(all.get("teamId").isNull()).isTrue();
+        assertThat(all.get("missingPeerSubmissions").isEmpty()).isTrue();
+        assertFields(all.get("teams").get(0), "teamId", "teamName", "leaderId", "leaderName", "approvedMemberCount",
+                "hasMinimumMembers", "pendingApplications", "totalTaskCount", "todoTaskCount", "inProgressTaskCount",
+                "pendingApprovalCount", "doneTaskCount", "completionRate", "overdueTaskCount", "staleTaskCount", "deliverableCount");
+        assertThat(all.get("teams").get(0).get("completionRate").isNull()).isTrue();
+        JsonNode selectedTeam = selected.get("teams").get(0);
+        assertThat(selected.get("teamId").asLong()).isEqualTo(fixture.teamId());
+        assertThat(selectedTeam.get("members")).hasSize(3);
+        assertFields(selectedTeam.get("members").get(0), "userId", "name", "assignedTaskCount", "todoTaskCount",
+                "inProgressTaskCount", "pendingApprovalCount", "doneTaskCount", "overdueTaskCount",
+                "approvedWorkWeight", "missingContributionDescriptionCount");
+    }
+
+    @Test @DisplayName("관리자 대시보드 경로·선택 ID는 양수이며 세션·권한·대상 존재 오류를 구분한다")
+    void validatesHttpInputAndAccess() throws Exception {
+        Fixture fixture = fixture();
+        mvc.perform(get("/api/spaces/{id}/manager-dashboard", fixture.spaceId()))
+                .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+        for (String spaceId : List.of("0", "-1", "invalid")) {
+            mvc.perform(get("/api/spaces/{id}/manager-dashboard", spaceId).with(authenticated(fixture.manager())))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        }
+        for (String teamId : List.of("0", "-1", "invalid")) {
+            mvc.perform(get("/api/spaces/{id}/manager-dashboard", fixture.spaceId()).param("teamId", teamId)
+                            .with(authenticated(fixture.manager())))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        }
+        mvc.perform(get("/api/spaces/{id}/manager-dashboard", fixture.spaceId()).with(authenticated(fixture.leader())))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mvc.perform(get("/api/spaces/{id}/manager-dashboard", Long.MAX_VALUE).with(authenticated(fixture.manager())))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("SPACE_NOT_FOUND"));
+        mvc.perform(get("/api/spaces/{id}/manager-dashboard", fixture.spaceId()).param("teamId", Long.toString(Long.MAX_VALUE))
+                        .with(authenticated(fixture.manager())))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TEAM_NOT_FOUND"));
+    }
+
+    @Test @DisplayName("대시보드 조회 권한은 관리자에게 팀 작업 수정·완료 요청·가입 승인 권한을 부여하지 않는다")
+    void preservesTeamWritePermissionBoundary() throws Exception {
+        Fixture fixture = fixture();
+        long taskId = createTask(fixture, 1, "IN_PROGRESS", Map.of(fixture.member(), 100));
+        UUID applicant = addSpaceUser(fixture.spaceId(), "신청자");
+        TeamMembership application = teamMembers.save(new TeamMembership(fixture.teamId(), fixture.spaceId(), applicant,
+                TeamMembershipStatus.PENDING, AS_OF));
+        httpDashboard(fixture.manager(), fixture.spaceId(), fixture.teamId());
+
+        mvc.perform(patch("/api/tasks/{id}", taskId).with(authenticated(fixture.manager())).with(csrf())
+                        .contentType("application/json").content("{\"expectedVersion\":0,\"title\":\"관리자 수정\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post("/api/tasks/{id}/completion-requests", taskId).with(authenticated(fixture.manager())).with(csrf())
+                        .contentType("application/json").content("{\"expectedVersion\":0}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(patch("/api/team-applications/{id}", application.getId()).with(authenticated(fixture.manager())).with(csrf())
+                        .contentType("application/json").content("{\"status\":\"APPROVED\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test @DisplayName("DRAFT MID·FINAL은 예정 회차로 순서대로 반환하고 팀별 필수·제출·미제출 수를0으로 표시한다")
+    void returnsDraftRoundsWithZeroCounts() throws Exception {
+        Fixture fixture = fixture();
+        jdbc.update("UPDATE spaces SET team_building_closes_at=? WHERE id=?", AS_OF.minusSeconds(1), fixture.spaceId());
+        long mid = rounds.create(fixture.manager(), fixture.spaceId(), new CreateEvaluationRoundRequest(
+                EvaluationRoundType.MID, AS_OF, AS_OF.plusHours(1))).id();
+        long finalRound = rounds.create(fixture.manager(), fixture.spaceId(), new CreateEvaluationRoundRequest(
+                EvaluationRoundType.FINAL, AS_OF.plusHours(1), AS_OF.plusHours(2))).id();
+
+        JsonNode result = httpDashboard(fixture.manager(), fixture.spaceId(), null).get("missingPeerSubmissions");
+
+        assertThat(result).hasSize(2);
+        assertThat(result.get(0).get("roundId").asLong()).isEqualTo(mid);
+        assertThat(result.get(1).get("roundId").asLong()).isEqualTo(finalRound);
+        for (JsonNode round : result) {
+            assertFields(round, "roundId", "type", "status", "requiredCount", "submittedCount", "missingCount", "teams");
+            assertThat(round.get("status").asText()).isEqualTo("DRAFT");
+            assertSubmissionCounts(round, 0, 0, 0);
+            assertThat(round.get("teams")).hasSize(1);
+            assertSubmissionCounts(round.get("teams").get(0), 0, 0, 0);
+            assertFields(round.get("teams").get(0), "teamId", "requiredCount", "submittedCount", "missingCount");
+        }
+    }
+
+    @Test @DisplayName("회차 없는 경우와 팀 없는 DRAFT를 구분하며 DRAFT 조회로 상태를 변경하지 않는다")
+    void preservesDraftWithNoTeams() throws Exception {
+        UUID manager = createUser("관리자");
+        long spaceId = spaces.createSpace(manager, "팀 없는 공간", null, AS_OF, AS_OF.plusDays(3)).getId();
+        spaces.updateTeamBuildingPeriod(manager, spaceId, AS_OF.minusDays(1), AS_OF.plusHours(1), 0L);
+        jdbc.update("UPDATE spaces SET team_building_closes_at=? WHERE id=?", AS_OF.minusHours(1), spaceId);
+        assertThat(httpDashboard(manager, spaceId, null).get("missingPeerSubmissions").isEmpty()).isTrue();
+        rounds.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.MID, AS_OF, AS_OF.plusHours(1)));
+
+        JsonNode result = httpDashboard(manager, spaceId, null).get("missingPeerSubmissions");
+
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).get("status").asText()).isEqualTo("DRAFT");
+        assertThat(result.get(0).get("teams").isEmpty()).isTrue();
+        assertSubmissionCounts(result.get(0), 0, 0, 0);
+    }
+
+    @Test @DisplayName("실제 최종 제출 인원만 세며 임시 응답·대상별 응답·다른 팀은 제출 집계에 섞지 않는다")
+    void countsActualFinalSubmissionsWithinSelectedTeams() throws Exception {
+        Fixture fixture = fixture();
+        UUID secondLeader = addSpaceUser(fixture.spaceId(), "다른 팀 리더");
+        UUID secondMember = addSpaceUser(fixture.spaceId(), "다른 팀원");
+        long secondTeam = teams.createTeam(secondLeader, fixture.spaceId(), "다른 팀").id();
+        addMembership(fixture, secondMember, TeamMembershipStatus.APPROVED, secondTeam);
+        jdbc.update("UPDATE spaces SET team_building_closes_at=? WHERE id=?", AS_OF.minusSeconds(1), fixture.spaceId());
+        long roundId = rounds.create(fixture.manager(), fixture.spaceId(), new CreateEvaluationRoundRequest(
+                EvaluationRoundType.MID, AS_OF, AS_OF.plusHours(1))).id();
+        rounds.open(fixture.manager(), roundId);
+        for (UUID target : List.of(fixture.member(), fixture.deputy())) {
+            rounds.saveResponse(fixture.leader(), roundId, target, new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null));
+        }
+        JsonNode saved = httpDashboard(fixture.manager(), fixture.spaceId(), null).get("missingPeerSubmissions").get(0);
+        assertSubmissionCounts(saved, 5, 0, 5);
+        rounds.submit(fixture.leader(), roundId);
+        rounds.saveResponse(secondLeader, roundId, secondMember, new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null));
+        rounds.submit(secondLeader, roundId);
+
+        JsonNode all = httpDashboard(fixture.manager(), fixture.spaceId(), null).get("missingPeerSubmissions").get(0);
+        JsonNode selected = httpDashboard(fixture.manager(), fixture.spaceId(), fixture.teamId()).get("missingPeerSubmissions").get(0);
+
+        assertSubmissionCounts(all, 5, 2, 3);
+        assertSubmissionCounts(selected, 3, 1, 2);
+        assertThat(all.get("teams")).hasSize(2);
+        assertThat(all.get("teams").get(0).get("teamId").asLong()).isEqualTo(fixture.teamId());
+        assertThat(all.get("teams").get(1).get("teamId").asLong()).isEqualTo(secondTeam);
+        assertThat(selected.get("teams")).hasSize(1);
+        assertSubmissionCounts(selected.get("teams").get(0), 3, 1, 2);
+        assertFields(all, "roundId", "type", "status", "requiredCount", "submittedCount", "missingCount", "teams");
+        assertFields(all.get("teams").get(0), "teamId", "requiredCount", "submittedCount", "missingCount");
+    }
+
+    @Test @DisplayName("마감 회차의 미제출 인원은 유지되고 대시보드 조회로 회차·참여자·원문을 변경하지 않는다")
+    void readsClosedRoundWithoutMutatingEvaluationData() throws Exception {
+        Fixture fixture = fixture();
+        jdbc.update("UPDATE spaces SET team_building_closes_at=? WHERE id=?", AS_OF.minusSeconds(1), fixture.spaceId());
+        long roundId = rounds.create(fixture.manager(), fixture.spaceId(), new CreateEvaluationRoundRequest(
+                EvaluationRoundType.MID, AS_OF, AS_OF.plusHours(1))).id();
+        rounds.open(fixture.manager(), roundId);
+        for (UUID target : List.of(fixture.member(), fixture.deputy())) {
+            rounds.saveResponse(fixture.leader(), roundId, target, new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null));
+        }
+        rounds.submit(fixture.leader(), roundId);
+        // 마감된 조회 상태를 준비한다. 마감 전이는 회차 API의 계약 테스트가 담당한다.
+        jdbc.update("UPDATE evaluation_rounds SET status='CLOSED' WHERE id=?", roundId);
+        List<Map<String, Object>> roundBefore = jdbc.queryForList("SELECT * FROM evaluation_rounds WHERE id=?", roundId);
+        List<Map<String, Object>> participantsBefore = jdbc.queryForList("SELECT * FROM evaluation_round_participants WHERE round_id=? ORDER BY id", roundId);
+        List<Map<String, Object>> responsesBefore = jdbc.queryForList("SELECT * FROM peer_evaluations WHERE round_id=? ORDER BY id", roundId);
+
+        JsonNode result = httpDashboard(fixture.manager(), fixture.spaceId(), null).get("missingPeerSubmissions").get(0);
+
+        assertThat(result.get("status").asText()).isEqualTo("CLOSED");
+        assertSubmissionCounts(result, 3, 1, 2);
+        assertFields(result, "roundId", "type", "status", "requiredCount", "submittedCount", "missingCount", "teams");
+        assertThat(jdbc.queryForList("SELECT * FROM evaluation_rounds WHERE id=?", roundId)).isEqualTo(roundBefore);
+        assertThat(jdbc.queryForList("SELECT * FROM evaluation_round_participants WHERE round_id=? ORDER BY id", roundId)).isEqualTo(participantsBefore);
+        assertThat(jdbc.queryForList("SELECT * FROM peer_evaluations WHERE round_id=? ORDER BY id", roundId)).isEqualTo(responsesBefore);
+    }
 
     @Test @DisplayName("전체 조회는 팀을 오름차순으로 반환하고 공동 담당·산출물 수로 작업 집계를 중복하지 않는다")
     void summarizesTeamsWithoutDuplicatingTasks() {
@@ -364,5 +556,26 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
             assertThat(error.getCode()).isEqualTo(code);
             assertThat(error.getStatus().value()).isEqualTo(status);
         });
+    }
+
+    private JsonNode httpDashboard(UUID userId, Long spaceId, Long teamId) throws Exception {
+        var request = get("/api/spaces/{id}/manager-dashboard", spaceId).with(authenticated(userId));
+        if (teamId != null) request.param("teamId", teamId.toString());
+        return mapper.readTree(mvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+    }
+
+    private RequestPostProcessor authenticated(UUID userId) {
+        return authentication(UsernamePasswordAuthenticationToken.authenticated(userId.toString(), null,
+                List.of(new SimpleGrantedAuthority("ROLE_USER"))));
+    }
+
+    private void assertFields(JsonNode value, String... fields) {
+        assertThat(value.properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder(fields);
+    }
+
+    private void assertSubmissionCounts(JsonNode value, int required, int submitted, int missing) {
+        assertThat(value.get("requiredCount").asInt()).isEqualTo(required);
+        assertThat(value.get("submittedCount").asInt()).isEqualTo(submitted);
+        assertThat(value.get("missingCount").asInt()).isEqualTo(missing);
     }
 }
