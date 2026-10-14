@@ -1,0 +1,510 @@
+package com.fairplay.report;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fairplay.approval.dto.ApprovalResponse;
+import com.fairplay.approval.service.ApprovalService;
+import com.fairplay.auth.oauth.GoogleIdentity;
+import com.fairplay.auth.service.AuthService;
+import com.fairplay.deliverable.dto.CreateDeliverableRequest;
+import com.fairplay.deliverable.entity.DeliverableCategory;
+import com.fairplay.deliverable.service.DeliverableService;
+import com.fairplay.evaluation.dto.PeerScores;
+import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
+import com.fairplay.evaluation.dto.request.SavePeerResponseRequest;
+import com.fairplay.evaluation.dto.response.EvaluationRoundResponse;
+import com.fairplay.evaluation.entity.EvaluationRoundType;
+import com.fairplay.evaluation.service.EvaluationRoundClosingWorker;
+import com.fairplay.evaluation.service.EvaluationRoundService;
+import com.fairplay.evaluation.service.PeerEvaluationService;
+import com.fairplay.space.entity.SpaceMemberRole;
+import com.fairplay.space.entity.SpaceMembership;
+import com.fairplay.space.repository.SpaceMembershipRepository;
+import com.fairplay.space.service.SpaceService;
+import com.fairplay.support.PostgresIntegrationTest;
+import com.fairplay.task.dto.request.CreateTaskRequest;
+import com.fairplay.task.dto.request.TaskAssigneeRequest;
+import com.fairplay.task.dto.request.UpdateTaskContributionRequest;
+import com.fairplay.task.dto.request.UpdateTaskRequest;
+import com.fairplay.task.entity.TaskStatus;
+import com.fairplay.task.service.TaskService;
+import com.fairplay.team.entity.TeamMembership;
+import com.fairplay.team.entity.TeamMembershipStatus;
+import com.fairplay.team.repository.TeamMembershipRepository;
+import com.fairplay.team.service.TeamService;
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+class ReportIntegrationTest extends PostgresIntegrationTest {
+    private static final OffsetDateTime NOW = OffsetDateTime.parse("2026-10-03T12:00:00Z");
+    private static final String PRIVATE_REASON = "개별 평가 사유 원문은 리포트에 복사하지 않습니다.";
+    private static final String PRIVATE_CONTRIBUTION = "담당자가 작성한 개인 수행 설명 원문입니다.";
+
+    @TestConfiguration
+    static class TimeConfiguration {
+        @Bean @Primary MutableClock reportClock() { return new MutableClock(); }
+    }
+
+    @Autowired MockMvc mvc;
+    @Autowired ObjectMapper mapper;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired MutableClock clock;
+    @Autowired AuthService auth;
+    @Autowired SpaceService spaces;
+    @Autowired TeamService teams;
+    @Autowired TaskService tasks;
+    @Autowired DeliverableService deliverables;
+    @Autowired ApprovalService approvals;
+    @Autowired EvaluationRoundService rounds;
+    @Autowired PeerEvaluationService peers;
+    @Autowired EvaluationRoundClosingWorker closingWorker;
+    @Autowired SpaceMembershipRepository spaceMembers;
+    @Autowired TeamMembershipRepository teamMembers;
+    @Autowired PlatformTransactionManager transactions;
+
+    private record Fixture(String prefix, UUID manager, Long spaceId, Long teamId, List<UUID> members) {
+        UUID leader() { return members.get(0); }
+    }
+    private record PendingTask(Long taskId, UUID reviewer, ApprovalResponse approval) { }
+    private record EvaluationRounds(EvaluationRoundResponse mid, EvaluationRoundResponse finalRound) { }
+
+    @BeforeEach void resetTime() { clock.set(NOW); }
+
+    @Test @DisplayName("팀 리포트를 한 번 생성해 관리자 산정 요약과 공개 후 팀원의 본인 내역을 제공한다")
+    void generatesPublishesAndLimitsDetailsByViewer() throws Exception {
+        Fixture fixture = fixture("main", 3);
+        UUID first = fixture.members().get(0), second = fixture.members().get(1), third = fixture.members().get(2);
+        approveTask(fixture, 5, Map.of(first, 60, second, 40));
+        EvaluationRounds evaluation = finishRounds(fixture,
+                Map.of(first, new PeerScores(5, 4, 3, 4), second, new PeerScores(3, 2, 4, 3), third, score(3)),
+                Map.of(first, score(5), second, score(4), third, score(1)));
+        mvc.perform(get(path(fixture.teamId())).with(as(fixture.manager()))).andExpect(status().isOk()).andExpect(content().string("null"));
+
+        JsonNode generated = generate(fixture);
+
+        assertThat(generated.properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder(
+                "id", "teamId", "status", "cutoffAt", "totalPercent", "createdAt", "publishedAt", "members", "myDetails");
+        assertThat(generated.get("status").asText()).isEqualTo("UNPUBLISHED");
+        assertThat(generated.get("publishedAt").isNull()).isTrue();
+        assertThat(generated.get("myDetails").isNull()).isTrue();
+        assertThat(OffsetDateTime.parse(generated.get("cutoffAt").asText()).toInstant()).isEqualTo(evaluation.finalRound().closesAt().toInstant());
+        assertDecimal(member(generated, first).get("contributionPercent"), "56.0");
+        assertDecimal(member(generated, second).get("contributionPercent"), "39.0");
+        assertDecimal(member(generated, third).get("contributionPercent"), "5.0");
+        JsonNode details = member(generated, first).get("details");
+        assertDecimal(details.get("taskRatioPercent"), "60.0000");
+        assertDecimal(details.get("midRatioPercent"), "40.0000");
+        assertDecimal(details.get("finalRatioPercent"), "50.0000");
+        assertDecimal(details.get("taskContributionPercent"), "42.0000");
+        assertDecimal(details.get("midContributionPercent"), "4.0000");
+        assertDecimal(details.get("finalContributionPercent"), "10.0000");
+        assertDecimal(member(generated, third).get("details").get("taskRatioPercent"), "0.0000");
+        for (UUID userId : fixture.members()) mvc.perform(get(path(fixture.teamId())).with(as(userId)))
+                .andExpect(status().isOk()).andExpect(content().string("null"));
+
+        String snapshot = jdbc.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId());
+        assertThat(snapshot).doesNotContain(PRIVATE_REASON, PRIVATE_CONTRIBUTION, "evaluatorId", "reason", "text");
+        auth.login(new GoogleIdentity(fixture.prefix() + "-member0", "changed@example.com", "변경된 표시 이름"));
+        clock.set(clock.now().plusMinutes(1));
+        JsonNode reused = json(mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader()))
+                .andExpect(status().isOk()).andReturn());
+        assertThat(reused).isEqualTo(generated);
+
+        JsonNode published = publish(fixture, generated.get("id").asLong());
+        assertThat(published.get("status").asText()).isEqualTo("PUBLISHED");
+        assertThat(member(published, first).get("name").asText()).isEqualTo(fixture.prefix() + "-member0");
+        assertThat(published.get("publishedAt").isTextual()).isTrue();
+        for (UUID userId : fixture.members()) {
+            JsonNode viewed = json(mvc.perform(get(path(fixture.teamId())).with(as(userId))).andExpect(status().isOk()).andReturn());
+            assertThat(viewed.get("members")).allSatisfy(row -> {
+                assertThat(row.properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder("userId", "name", "contributionPercent");
+            });
+            assertThat(viewed.get("myDetails")).isEqualTo(member(published, userId).get("details"));
+            assertThat(viewed.toString()).doesNotContain(PRIVATE_REASON, PRIVATE_CONTRIBUTION, "evaluatorId", "scores");
+        }
+        clock.set(clock.now().plusDays(1));
+        assertThat(publish(fixture, generated.get("id").asLong())).isEqualTo(published);
+        assertThat(json(mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader()))
+                .andExpect(status().isOk()).andReturn())).isEqualTo(published);
+        assertThat(jdbc.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId())).isEqualTo(snapshot);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs WHERE target_type='CONTRIBUTION_REPORT'", Integer.class)).isEqualTo(2);
+    }
+
+    @Test @DisplayName("세션·CSRF·식별자를 검사하고 팀원·다른 팀·다른 스페이스 관리자의 변경을 차단한다")
+    void enforcesAccessAndRequestContracts() throws Exception {
+        Fixture fixture = fixture("access", 2);
+        UUID outsider = user("outsider");
+        UUID otherManager = user("other-manager");
+        spaces.createSpace(otherManager, "다른 스페이스", null, NOW, NOW.plusDays(10));
+        mvc.perform(get(path(fixture.teamId()))).andExpect(status().isUnauthorized());
+        mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager()))).andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("INVALID_CSRF_TOKEN"));
+        for (UUID actor : List.of(fixture.leader(), outsider, otherManager)) {
+            mvc.perform(post(path(fixture.teamId())).with(as(actor)).with(csrf().asHeader()))
+                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        }
+        for (UUID actor : List.of(outsider, otherManager)) mvc.perform(get(path(fixture.teamId())).with(as(actor)))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        for (String id : List.of("0", "-1", "invalid")) {
+            mvc.perform(get("/api/teams/" + id + "/report").with(as(fixture.manager()))).andExpect(status().isBadRequest());
+            mvc.perform(post("/api/reports/" + id + "/publish").with(as(fixture.manager())).with(csrf().asHeader())).andExpect(status().isBadRequest());
+        }
+        mvc.perform(get(path(Long.MAX_VALUE)).with(as(fixture.manager()))).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TEAM_NOT_FOUND"));
+        mvc.perform(post("/api/reports/" + Long.MAX_VALUE + "/publish").with(as(fixture.manager())).with(csrf().asHeader()))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("REPORT_NOT_FOUND"));
+        mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader()).content("{}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        mvc.perform(get(path(fixture.teamId()) + "?reportId=1").with(as(fixture.manager()))).andExpect(status().isBadRequest());
+        approveTask(fixture, 1, Map.of(fixture.leader(), 100));
+        finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
+        JsonNode report = generate(fixture);
+        for (UUID actor : List.of(fixture.leader(), outsider, otherManager)) {
+            mvc.perform(post(publishPath(report.get("id").asLong())).with(as(actor)).with(csrf().asHeader()))
+                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        }
+        assertThat(jdbc.queryForObject("SELECT status FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId())).isEqualTo("UNPUBLISHED");
+    }
+
+    @Test @DisplayName("MID·FINAL 회차가 없거나 아직 DB에 마감되지 않으면 리포트를 만들지 않는다")
+    void requiresStoredClosedRounds() throws Exception {
+        Fixture fixture = fixture("rounds", 2);
+        approveTask(fixture, 1, Map.of(fixture.leader(), 100));
+        expectGenerationError(fixture, "REPORT_INPUT_INCOMPLETE");
+        EvaluationRounds evaluation = openRounds(fixture, uniformScores(fixture, 3));
+        submit(fixture, evaluation.finalRound(), uniformScores(fixture, 3), fixture.members());
+        expectGenerationError(fixture, "REPORT_INPUT_INCOMPLETE");
+        clock.set(evaluation.finalRound().closesAt());
+        mvc.perform(get("/api/spaces/" + fixture.spaceId() + "/evaluation-rounds").with(as(fixture.manager())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[1].status").value("CLOSED"));
+        expectGenerationError(fixture, "REPORT_INPUT_INCOMPLETE");
+        assertThat(jdbc.queryForObject("SELECT status FROM evaluation_rounds WHERE id=?", String.class, evaluation.finalRound().id())).isEqualTo("OPEN");
+        closingWorker.closeExpiredRounds();
+        generate(fixture);
+    }
+
+    @Test @DisplayName("해당 팀이 미제출이면 생성하지 않으며 다른 팀 미제출은 생성·공개를 막지 않는다")
+    void separatesTeamSubmissionRequirements() throws Exception {
+        Fixture fixture = fixture("submissions", 2);
+        UUID otherLeader = user("other-leader"), otherMember = user("other-member");
+        for (UUID userId : List.of(otherLeader, otherMember)) spaceMembers.save(new SpaceMembership(fixture.spaceId(), userId, SpaceMemberRole.USER));
+        Long otherTeam = teams.createTeam(otherLeader, fixture.spaceId(), "다른 팀").id();
+        teamMembers.save(new TeamMembership(otherTeam, fixture.spaceId(), otherMember, TeamMembershipStatus.APPROVED));
+        approveTask(fixture, 1, Map.of(fixture.leader(), 100));
+        EvaluationRounds evaluation = openRounds(fixture, uniformScores(fixture, 3));
+        submit(fixture, evaluation.finalRound(), uniformScores(fixture, 3), List.of(fixture.leader()));
+        // 미제출자에게 저장된 응답이 있어도 최종 제출과 같게 취급하지 않는다.
+        peers.saveResponse(fixture.members().get(1), evaluation.finalRound().id(), fixture.leader(), new SavePeerResponseRequest(score(3), null));
+        clock.set(evaluation.finalRound().closesAt());
+        closingWorker.closeExpiredRounds();
+        expectGenerationError(fixture, "REPORT_INPUT_INCOMPLETE");
+
+        // 다른 팀은 두 회차 모두 미제출인 상태로, 제출을 마친 팀의 공개 독립성을 검증한다.
+        jdbc.update("UPDATE evaluation_round_participants SET submitted_at=? WHERE round_id=? AND team_id=? AND submitted_at IS NULL",
+                evaluation.finalRound().closesAt().minusSeconds(1), evaluation.finalRound().id(), fixture.teamId());
+        JsonNode report = generate(fixture);
+        publish(fixture, report.get("id").asLong());
+        mvc.perform(get(path(fixture.teamId())).with(as(otherLeader))).andExpect(status().isForbidden());
+    }
+
+    @Test @DisplayName("MID·FINAL 고정 구성원이 다르거나 고정 인원이 부족하면 결과를 저장하지 않는다")
+    void rejectsInconsistentOrTooSmallFixedMembership() throws Exception {
+        Fixture fixture = fixture("membership", 2);
+        approveTask(fixture, 1, Map.of(fixture.leader(), 100));
+        EvaluationRounds evaluation = finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
+        UUID removed = fixture.members().get(1);
+        jdbc.update("DELETE FROM evaluation_round_participants WHERE round_id=? AND user_id=?", evaluation.finalRound().id(), removed);
+        expectGenerationError(fixture, "REPORT_INPUT_INCOMPLETE");
+        jdbc.update("DELETE FROM evaluation_round_participants WHERE round_id=? AND user_id=?", evaluation.mid().id(), removed);
+        expectGenerationError(fixture, "TEAM_TOO_SMALL");
+    }
+
+    @Test @DisplayName("승인된 작업 원점수의 팀 합계가 0이면 균등배분하지 않고 계산 불가로 처리한다")
+    void rejectsZeroTeamWork() throws Exception {
+        Fixture fixture = fixture("empty-work", 2);
+        finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
+        expectGenerationError(fixture, "REPORT_UNCALCULABLE");
+    }
+
+    @Test @DisplayName("최신 승인 시각이 cutoff 이하인 DONE만 작업당 한 번 포함하고 미완료·승인 대기는 제외한다")
+    void limitsApprovedWorkToCutoff() throws Exception {
+        Fixture fixture = fixture("cutoff", 3);
+        PendingTask before = approveTask(fixture, 1, Map.of(fixture.members().get(0), 100));
+        PendingTask exact = approveTask(fixture, 1, Map.of(fixture.members().get(1), 100));
+        PendingTask after = approveTask(fixture, 8, Map.of(fixture.members().get(2), 100));
+        pendingTask(fixture, 8, Map.of(fixture.members().get(2), 100));
+        tasks.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("미착수", "설명", 8, NOW.plusDays(5),
+                List.of(new TaskAssigneeRequest(fixture.members().get(2), 100)), fixture.leader()));
+        EvaluationRounds evaluation = finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
+        jdbc.update("UPDATE task_approvals SET decided_at=? WHERE id=?", evaluation.finalRound().closesAt().minusSeconds(1), before.approval().id());
+        jdbc.update("UPDATE task_approvals SET decided_at=? WHERE id=?", evaluation.finalRound().closesAt(), exact.approval().id());
+        jdbc.update("UPDATE task_approvals SET decided_at=? WHERE id=?", evaluation.finalRound().closesAt().plusNanos(1000), after.approval().id());
+
+        JsonNode report = generate(fixture);
+
+        assertDecimal(member(report, fixture.members().get(0)).get("contributionPercent"), "45.0");
+        assertDecimal(member(report, fixture.members().get(1)).get("contributionPercent"), "45.0");
+        assertDecimal(member(report, fixture.members().get(2)).get("contributionPercent"), "10.0");
+        JsonNode snapshot = mapper.readTree(jdbc.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId()));
+        assertThat(snapshot.get("tasks")).hasSize(2);
+    }
+
+    @Test @DisplayName("최대 나머지부터 0.1%p를 배분하고 표시된 기여분과 보정값의 합을 일치시킨다")
+    void allocatesByExactRemainder() throws Exception {
+        Fixture fixture = fixture("remainder", 3);
+        List<UUID> sorted = fixture.members().stream().sorted(Comparator.comparing(UUID::toString)).toList();
+        for (UUID member : fixture.members()) approveTask(fixture, 1, Map.of(member, 100));
+        finishRounds(fixture, Map.of(sorted.get(0), score(3), sorted.get(1), score(4), sorted.get(2), score(5)), uniformScores(fixture, 3));
+
+        JsonNode report = generate(fixture);
+
+        assertDecimal(member(report, sorted.get(0)).get("contributionPercent"), "32.5");
+        assertDecimal(member(report, sorted.get(1)).get("contributionPercent"), "33.3");
+        assertDecimal(member(report, sorted.get(2)).get("contributionPercent"), "34.2");
+        assertSumAndDetails(report);
+    }
+
+    @Test @DisplayName("같은 나머지는 UUID 문자열 순으로 보정하고 구성원 배열도 같은 순서로 반환한다")
+    void breaksRemainderTiesByUuidString() throws Exception {
+        Fixture fixture = fixture("tie", 3);
+        for (UUID member : fixture.members()) approveTask(fixture, 1, Map.of(member, 100));
+        finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
+
+        JsonNode report = generate(fixture);
+
+        List<String> sorted = fixture.members().stream().map(UUID::toString).sorted().toList();
+        assertThat(report.get("members")).extracting(row -> row.get("userId").asText()).containsExactlyElementsOf(sorted);
+        assertDecimal(report.get("members").get(0).get("contributionPercent"), "33.4");
+        assertDecimal(report.get("members").get(1).get("contributionPercent"), "33.3");
+        assertDecimal(report.get("members").get(2).get("contributionPercent"), "33.3");
+        assertDecimal(report.get("members").get(0).get("details").get("roundingAdjustmentPercent"), "0.0667");
+        assertSumAndDetails(report);
+    }
+
+    @Test @DisplayName("동시 생성은 하나의 ID를 반환하고 동시 공개도 공개 시각과 감사 기록을 한 번 확정한다")
+    void serializesConcurrentCreationAndPublication() throws Exception {
+        Fixture fixture = fixture("concurrent", 2);
+        approveTask(fixture, 1, Map.of(fixture.leader(), 100));
+        finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            CyclicBarrier start = new CyclicBarrier(2);
+            var first = executor.submit(() -> { start.await(); return mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader())).andReturn(); });
+            var second = executor.submit(() -> { start.await(); return mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader())).andReturn(); });
+            MvcResult firstResult = first.get(10, TimeUnit.SECONDS), secondResult = second.get(10, TimeUnit.SECONDS);
+            assertThat(List.of(firstResult.getResponse().getStatus(), secondResult.getResponse().getStatus())).containsExactlyInAnyOrder(201, 200);
+            JsonNode firstReport = json(firstResult), secondReport = json(secondResult);
+            assertThat(firstReport).isEqualTo(secondReport);
+            Long reportId = firstReport.get("id").asLong();
+            CyclicBarrier publicationStart = new CyclicBarrier(2);
+            var publishFirst = executor.submit(() -> { publicationStart.await(); return publish(fixture, reportId); });
+            var publishSecond = executor.submit(() -> { publicationStart.await(); return publish(fixture, reportId); });
+            assertThat(publishFirst.get(10, TimeUnit.SECONDS)).isEqualTo(publishSecond.get(10, TimeUnit.SECONDS));
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM contribution_reports", Integer.class)).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs WHERE target_type='CONTRIBUTION_REPORT'", Integer.class)).isEqualTo(2);
+        } finally { executor.shutdownNow(); }
+    }
+
+    @Test @DisplayName("마감 직전 승인 트랜잭션이 끝난 뒤 리포트 입력을 읽어 승인 작업을 누락하지 않는다")
+    void waitsForApprovalCommitBeforeReadingInputs() throws Exception {
+        Fixture fixture = fixture("approval-race", 2);
+        approveTask(fixture, 1, Map.of(fixture.members().get(1), 100));
+        PendingTask pending = pendingTask(fixture, 3, Map.of(fixture.leader(), 100));
+        EvaluationRounds evaluation = openRounds(fixture, uniformScores(fixture, 3));
+        submit(fixture, evaluation.finalRound(), uniformScores(fixture, 3), fixture.members());
+        clock.set(evaluation.finalRound().closesAt().minusSeconds(1));
+        CountDownLatch approvalStored = new CountDownLatch(1), commit = new CountDownLatch(1), generationStarted = new CountDownLatch(1);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var approval = executor.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
+                approvals.approve(pending.reviewer(), pending.approval().id());
+                approvalStored.countDown();
+                try { if (!commit.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("승인 커밋 대기 시간 초과"); }
+                catch (InterruptedException failure) { Thread.currentThread().interrupt(); throw new IllegalStateException(failure); }
+            }));
+            assertThat(approvalStored.await(10, TimeUnit.SECONDS)).isTrue();
+            clock.set(evaluation.finalRound().closesAt());
+            closingWorker.closeExpiredRounds();
+            var generation = executor.submit(() -> { generationStarted.countDown(); return generate(fixture); });
+            assertThat(generationStarted.await(10, TimeUnit.SECONDS)).isTrue();
+            assertThatThrownBy(() -> generation.get(200, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+            commit.countDown();
+            approval.get(10, TimeUnit.SECONDS);
+            JsonNode report = generation.get(10, TimeUnit.SECONDS);
+            assertDecimal(member(report, fixture.leader()).get("details").get("taskRatioPercent"), "75.0000");
+            assertDecimal(member(report, fixture.members().get(1)).get("details").get("taskRatioPercent"), "25.0000");
+        } finally { commit.countDown(); executor.shutdownNow(); }
+    }
+
+    @Test @DisplayName("최초 공개는 해당 팀 필수 입력을 확인하며 실패 시 상태·시각·계산 결과를 바꾸지 않는다")
+    void rejectsPublicationWithoutCompleteInputsAtomically() throws Exception {
+        Fixture fixture = fixture("publication", 2);
+        approveTask(fixture, 1, Map.of(fixture.leader(), 100));
+        EvaluationRounds evaluation = finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
+        JsonNode generated = generate(fixture);
+        Long reportId = generated.get("id").asLong();
+        jdbc.update("UPDATE evaluation_round_participants SET submitted_at=NULL WHERE round_id=? AND user_id=?", evaluation.finalRound().id(), fixture.leader());
+        var before = jdbc.queryForList("SELECT * FROM contribution_reports");
+        Integer activityCount = jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs", Integer.class);
+
+        mvc.perform(post(publishPath(reportId)).with(as(fixture.manager())).with(csrf().asHeader()))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("REPORT_PUBLICATION_BLOCKED"));
+
+        assertThat(jdbc.queryForList("SELECT * FROM contribution_reports")).isEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs", Integer.class)).isEqualTo(activityCount);
+        assertThat(json(mvc.perform(get(path(fixture.teamId())).with(as(fixture.manager()))).andExpect(status().isOk()).andReturn())).isEqualTo(generated);
+    }
+
+    private Fixture fixture(String prefix, int memberCount) {
+        UUID manager = user(prefix + "-manager");
+        var space = spaces.createSpace(manager, "프로젝트", null, NOW.minusDays(1), NOW.plusDays(10));
+        spaces.updateTeamBuildingPeriod(manager, space.getId(), NOW.minusHours(1), NOW.plusHours(1), space.getVersion());
+        List<UUID> members = IntStream.range(0, memberCount).mapToObj(index -> user(prefix + "-member" + index)).toList();
+        members.forEach(userId -> spaceMembers.save(new SpaceMembership(space.getId(), userId, SpaceMemberRole.USER)));
+        Long teamId = teams.createTeam(members.get(0), space.getId(), "팀").id();
+        members.stream().skip(1).forEach(userId -> teamMembers.save(new TeamMembership(teamId, space.getId(), userId, TeamMembershipStatus.APPROVED)));
+        return new Fixture(prefix, manager, space.getId(), teamId, members);
+    }
+
+    private PendingTask pendingTask(Fixture fixture, int weight, Map<UUID, Integer> allocation) {
+        UUID reviewer = fixture.members().stream().filter(userId -> !allocation.containsKey(userId)).findFirst().orElse(fixture.leader());
+        UUID requester = allocation.keySet().stream().filter(userId -> !userId.equals(reviewer)).findFirst().orElseThrow();
+        var task = tasks.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("결과 작성", "결과를 정리합니다.", weight,
+                NOW.plusDays(5), allocation.entrySet().stream().map(entry -> new TaskAssigneeRequest(entry.getKey(), entry.getValue())).toList(), reviewer));
+        deliverables.create(requester, fixture.teamId(), new CreateDeliverableRequest(task.id(), "산출물", null, DeliverableCategory.OTHER, "완료 산출물 본문"));
+        if (allocation.size() > 1) for (UUID userId : allocation.keySet()) {
+            var request = new UpdateTaskContributionRequest();
+            request.setExpectedVersion(tasks.getTask(userId, task.id()).task().version());
+            request.setContributionDescription(PRIVATE_CONTRIBUTION);
+            tasks.updateContribution(userId, task.id(), request);
+        }
+        tasks.updateTask(requester, task.id(), new UpdateTaskRequest(tasks.getTask(requester, task.id()).task().version(), null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
+        return new PendingTask(task.id(), reviewer, approvals.requestCompletion(requester, task.id(), tasks.getTask(requester, task.id()).task().version()));
+    }
+
+    private PendingTask approveTask(Fixture fixture, int weight, Map<UUID, Integer> allocation) {
+        PendingTask task = pendingTask(fixture, weight, allocation);
+        approvals.approve(task.reviewer(), task.approval().id());
+        return task;
+    }
+
+    private EvaluationRounds openRounds(Fixture fixture, Map<UUID, PeerScores> midScores) {
+        clock.set(NOW.plusHours(1));
+        EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.spaceId(), new CreateEvaluationRoundRequest(EvaluationRoundType.MID, clock.now(), clock.now().plusHours(1)));
+        EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.spaceId(), new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusHours(1)));
+        rounds.open(fixture.manager(), mid.id());
+        submit(fixture, mid, midScores, fixture.members());
+        clock.set(mid.closesAt());
+        return new EvaluationRounds(mid, rounds.open(fixture.manager(), finalRound.id()));
+    }
+
+    private EvaluationRounds finishRounds(Fixture fixture, Map<UUID, PeerScores> midScores, Map<UUID, PeerScores> finalScores) {
+        EvaluationRounds evaluation = openRounds(fixture, midScores);
+        submit(fixture, evaluation.finalRound(), finalScores, fixture.members());
+        clock.set(evaluation.finalRound().closesAt());
+        closingWorker.closeExpiredRounds();
+        return evaluation;
+    }
+
+    private void submit(Fixture fixture, EvaluationRoundResponse round, Map<UUID, PeerScores> scores, List<UUID> evaluators) {
+        for (UUID evaluator : evaluators) {
+            for (UUID target : fixture.members()) if (!target.equals(evaluator)) {
+                PeerScores targetScores = scores.get(target);
+                peers.saveResponse(evaluator, round.id(), target, new SavePeerResponseRequest(targetScores, targetScores.requiresReason() ? PRIVATE_REASON : null));
+            }
+            peers.submit(evaluator, round.id());
+        }
+    }
+
+    private Map<UUID, PeerScores> uniformScores(Fixture fixture, int value) {
+        return fixture.members().stream().collect(Collectors.toMap(userId -> userId, userId -> score(value)));
+    }
+    private PeerScores score(int value) { return new PeerScores(value, value, value, value); }
+    private UUID user(String subject) { return auth.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id(); }
+    private String path(Long teamId) { return "/api/teams/" + teamId + "/report"; }
+    private String publishPath(Long reportId) { return "/api/reports/" + reportId + "/publish"; }
+    private JsonNode generate(Fixture fixture) throws Exception {
+        return json(mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader())).andExpect(status().isCreated()).andReturn());
+    }
+    private JsonNode publish(Fixture fixture, Long reportId) throws Exception {
+        return json(mvc.perform(post(publishPath(reportId)).with(as(fixture.manager())).with(csrf().asHeader())).andExpect(status().isOk()).andReturn());
+    }
+    private void expectGenerationError(Fixture fixture, String code) throws Exception {
+        mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader()))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value(code));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM contribution_reports", Integer.class)).isZero();
+    }
+    private JsonNode json(MvcResult result) throws Exception { return mapper.readTree(result.getResponse().getContentAsByteArray()); }
+    private JsonNode member(JsonNode report, UUID userId) {
+        for (JsonNode row : report.get("members")) if (row.get("userId").asText().equals(userId.toString())) return row;
+        throw new AssertionError("리포트에 고정 구성원이 없습니다.");
+    }
+    private void assertDecimal(JsonNode node, String value) { assertThat(node.decimalValue()).isEqualByComparingTo(new BigDecimal(value)); }
+    private void assertSumAndDetails(JsonNode report) {
+        BigDecimal total = BigDecimal.ZERO;
+        for (JsonNode member : report.get("members")) {
+            JsonNode details = member.get("details");
+            BigDecimal sum = details.get("taskContributionPercent").decimalValue().add(details.get("midContributionPercent").decimalValue())
+                    .add(details.get("finalContributionPercent").decimalValue()).add(details.get("roundingAdjustmentPercent").decimalValue());
+            assertThat(sum).isEqualByComparingTo(member.get("contributionPercent").decimalValue());
+            assertThat(details.get("totalPercent").decimalValue()).isEqualByComparingTo(sum);
+            total = total.add(member.get("contributionPercent").decimalValue());
+        }
+        assertThat(total).isEqualByComparingTo("100.0");
+    }
+    private RequestPostProcessor as(UUID userId) {
+        return authentication(UsernamePasswordAuthenticationToken.authenticated(userId.toString(), null, List.of(new SimpleGrantedAuthority("ROLE_USER"))));
+    }
+    static class MutableClock extends Clock {
+        private final AtomicReference<Instant> current = new AtomicReference<>(NOW.toInstant());
+        void set(OffsetDateTime value) { current.set(value.toInstant()); }
+        OffsetDateTime now() { return OffsetDateTime.now(this); }
+        @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+        @Override public Clock withZone(ZoneId zone) { return Clock.fixed(instant(), zone); }
+        @Override public Instant instant() { return current.get(); }
+    }
+}
