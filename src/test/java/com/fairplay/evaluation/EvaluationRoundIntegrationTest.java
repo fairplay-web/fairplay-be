@@ -15,6 +15,7 @@ import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.evaluation.dto.PeerScores;
 import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
 import com.fairplay.evaluation.dto.request.SavePeerResponseRequest;
+import com.fairplay.evaluation.dto.request.UpdateEvaluationRoundRequest;
 import com.fairplay.evaluation.dto.response.EvaluationRoundResponse;
 import com.fairplay.evaluation.dto.response.MidFeedbackResponse;
 import com.fairplay.evaluation.entity.EvaluationRoundStatus;
@@ -46,20 +47,34 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 @SpringBootTest
+@AutoConfigureMockMvc
 class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     private static final OffsetDateTime NOW = OffsetDateTime.parse("2026-10-03T12:00:00Z");
 
@@ -84,10 +99,164 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     @Autowired TaskService tasks;
     @Autowired MutableClock testClock;
     @Autowired ObjectMapper objectMapper;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired MockMvc mvc;
 
     @BeforeEach
     void resetClock() {
         testClock.set(NOW);
+    }
+
+    @Test
+    @DisplayName("OPEN MID 마감을 FINAL 시작 이후로 늦추면 일정·버전·평가·감사 기록을 변경하지 않는다")
+    void rejectsConflictingOpenMidClosingTimeAtomically() {
+        Fixture fixture = fixture();
+        EvaluationRoundResponse mid = openedRound(fixture, EvaluationRoundType.MID);
+        EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL,
+                        mid.closesAt().plusHours(1), mid.closesAt().plusHours(2)));
+        peerEvaluations.saveResponse(fixture.leader(), mid.id(), fixture.member(),
+                new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null));
+        peerEvaluations.submit(fixture.leader(), mid.id());
+        List<Map<String, Object>> before = jdbc.queryForList("SELECT * FROM evaluation_rounds ORDER BY id");
+        List<Map<String, Object>> participants = jdbc.queryForList("SELECT * FROM evaluation_round_participants ORDER BY id");
+        List<Map<String, Object>> responses = jdbc.queryForList("SELECT * FROM peer_evaluations ORDER BY id");
+        long logs = jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class);
+
+        String code = apiCode(() -> rounds.update(fixture.manager(), mid.id(), new UpdateEvaluationRoundRequest(
+                null, finalRound.opensAt().plusSeconds(1), mid.version())));
+
+        assertThat(code).isEqualTo("EVALUATION_SCHEDULE_CONFLICT");
+        assertThat(jdbc.queryForList("SELECT * FROM evaluation_rounds ORDER BY id")).isEqualTo(before);
+        assertThat(jdbc.queryForList("SELECT * FROM evaluation_round_participants ORDER BY id")).isEqualTo(participants);
+        assertThat(jdbc.queryForList("SELECT * FROM peer_evaluations ORDER BY id")).isEqualTo(responses);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class)).isEqualTo(logs);
+    }
+
+    @Test
+    @DisplayName("OPEN MID 마감은 회차 순서를 유지하며 조정할 수 있고 FINAL 시작과 같은 시각도 허용한다")
+    void preservesSubmissionsWhileAdjustingOpenMidWindow() {
+        Fixture fixture = fixture();
+        EvaluationRoundResponse mid = openedRound(fixture, EvaluationRoundType.MID);
+        EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL,
+                        mid.closesAt().plusHours(1), mid.closesAt().plusHours(2)));
+        peerEvaluations.saveResponse(fixture.leader(), mid.id(), fixture.member(),
+                new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null));
+        peerEvaluations.submit(fixture.leader(), mid.id());
+        List<Map<String, Object>> participants = jdbc.queryForList("SELECT * FROM evaluation_round_participants ORDER BY id");
+        List<Map<String, Object>> responses = jdbc.queryForList("SELECT * FROM peer_evaluations ORDER BY id");
+        EvaluationRoundResponse current = mid;
+
+        for (OffsetDateTime closesAt : List.of(mid.closesAt().plusMinutes(30), now().plusMinutes(5), finalRound.opensAt())) {
+            EvaluationRoundResponse updated = rounds.update(fixture.manager(), mid.id(),
+                    new UpdateEvaluationRoundRequest(null, closesAt, current.version()));
+            assertThat(updated.status()).isEqualTo(EvaluationRoundStatus.OPEN);
+            assertThat(updated.opensAt()).isEqualTo(mid.opensAt());
+            assertThat(updated.closesAt()).isEqualTo(closesAt);
+            assertThat(updated.version()).isEqualTo(current.version() + 1);
+            current = updated;
+        }
+        assertThat(jdbc.queryForList("SELECT * FROM evaluation_round_participants ORDER BY id")).isEqualTo(participants);
+        assertThat(jdbc.queryForList("SELECT * FROM peer_evaluations ORDER BY id")).isEqualTo(responses);
+    }
+
+    @Test
+    @DisplayName("회차 목록은 MID·FINAL 마감 직전 OPEN·정각부터 CLOSED를 표시하고 저장 상태·버전을 바꾸지 않는다")
+    void displaysDeadlineStatusWithoutPersistingReadChanges() throws Exception {
+        for (EvaluationRoundType type : EvaluationRoundType.values()) {
+            testClock.set(NOW);
+            Fixture fixture = fixture();
+            EvaluationRoundResponse opened = openedRound(fixture, type);
+            List<Map<String, Object>> before = jdbc.queryForList("SELECT * FROM evaluation_rounds ORDER BY id");
+            long logs = jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class);
+
+            for (int offset : List.of(-1, 0, 1)) {
+                testClock.set(opened.closesAt().plusNanos(offset * 1000L));
+                String json = mvc.perform(get("/api/spaces/{id}/evaluation-rounds", fixture.space().getId())
+                                .with(authenticated(fixture.leader())))
+                        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+                var response = objectMapper.readTree(json);
+                var round = StreamSupport.stream(response.spliterator(), false)
+                        .filter(item -> item.get("id").asLong() == opened.id()).findFirst().orElseThrow();
+                assertThat(round.properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder(
+                        "id", "spaceId", "type", "status", "version", "opensAt", "closesAt", "participantCount", "mySubmissionStatus");
+                assertThat(round.get("status").asText()).isEqualTo(offset < 0 ? "OPEN" : "CLOSED");
+                assertThat(round.get("version").asLong()).isEqualTo(opened.version());
+                assertThat(round.get("participantCount").asInt()).isEqualTo(2);
+                assertThat(round.get("mySubmissionStatus").asText()).isEqualTo("NOT_SUBMITTED");
+                assertThat(jdbc.queryForList("SELECT * FROM evaluation_rounds ORDER BY id")).isEqualTo(before);
+            }
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class)).isEqualTo(logs);
+        }
+    }
+
+    @Test
+    @DisplayName("기한 지난 DRAFT는 마감으로 표시하지 않으며 새 미래 일정으로 복구할 수 있다")
+    void keepsExpiredDraftEditable() {
+        Fixture fixture = fixture();
+        closeTeamBuilding();
+        EvaluationRoundResponse draft = rounds.create(fixture.manager(), fixture.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, now(), now().plusHours(1)));
+        testClock.set(draft.closesAt().plusSeconds(1));
+
+        EvaluationRoundResponse listed = rounds.list(fixture.manager(), fixture.space().getId()).get(0);
+
+        assertThat(listed.status()).isEqualTo(EvaluationRoundStatus.DRAFT);
+        assertThat(listed.version()).isEqualTo(draft.version());
+        EvaluationRoundResponse updated = rounds.update(fixture.manager(), draft.id(), new UpdateEvaluationRoundRequest(
+                now().plusHours(1), now().plusHours(2), draft.version()));
+        assertThat(updated.status()).isEqualTo(EvaluationRoundStatus.DRAFT);
+        assertThat(updated.version()).isEqualTo(draft.version() + 1);
+    }
+
+    @Test
+    @DisplayName("마감으로 표시된 저장 OPEN 회차는 기존 마감 정각부터 일정 변경과 새 제출을 거절한다")
+    void rejectsWritesAtDeadlineBeforeClosingWorkerRuns() {
+        for (EvaluationRoundType type : EvaluationRoundType.values()) {
+            testClock.set(NOW);
+            Fixture fixture = fixture();
+            EvaluationRoundResponse opened = openedRound(fixture, type);
+            testClock.set(opened.closesAt());
+            long version = opened.version();
+
+            assertThat(rounds.list(fixture.manager(), fixture.space().getId()).stream()
+                    .filter(round -> round.id().equals(opened.id())).findFirst().orElseThrow().status())
+                    .isEqualTo(EvaluationRoundStatus.CLOSED);
+            assertThat(apiCode(() -> rounds.update(fixture.manager(), opened.id(), new UpdateEvaluationRoundRequest(
+                    null, now().plusHours(1), version)))).isEqualTo("ROUND_OUTSIDE_WINDOW");
+            assertThat(apiCode(() -> peerEvaluations.submit(fixture.member(), opened.id()))).isEqualTo("ROUND_CLOSED");
+            assertThat(jdbc.queryForObject("SELECT status FROM evaluation_rounds WHERE id=?", String.class, opened.id()))
+                    .isEqualTo("OPEN");
+        }
+    }
+
+    @Test
+    @DisplayName("OPEN MID 마감과 DRAFT FINAL 시작을 동시에 수정해도 회차 순서를 깨뜨리지 않는다")
+    void serializesConflictingMidAndFinalScheduleUpdates() throws Exception {
+        Fixture fixture = fixture();
+        EvaluationRoundResponse mid = openedRound(fixture, EvaluationRoundType.MID);
+        EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL,
+                        mid.closesAt().plusHours(2), mid.closesAt().plusHours(3)));
+        CyclicBarrier start = new CyclicBarrier(2);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var midUpdate = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return apiCode(() -> rounds.update(fixture.manager(), mid.id(), new UpdateEvaluationRoundRequest(
+                        null, mid.closesAt().plusHours(1), mid.version())));
+            });
+            var finalUpdate = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return apiCode(() -> rounds.update(fixture.manager(), finalRound.id(), new UpdateEvaluationRoundRequest(
+                        mid.closesAt().plusMinutes(30), finalRound.closesAt(), finalRound.version())));
+            });
+            assertThat(List.of(midUpdate.get(15, TimeUnit.SECONDS), finalUpdate.get(15, TimeUnit.SECONDS)))
+                    .containsExactlyInAnyOrder("OK", "EVALUATION_SCHEDULE_CONFLICT");
+        } finally { executor.shutdownNow(); }
+        List<EvaluationRoundResponse> current = rounds.list(fixture.manager(), fixture.space().getId());
+        assertThat(current.get(0).closesAt()).isBeforeOrEqualTo(current.get(1).opensAt());
     }
 
     @Test
@@ -257,6 +426,23 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, now(), now().plusHours(1)));
         rounds.open(fixture.manager(), mid.id());
         return mid;
+    }
+
+    private EvaluationRoundResponse openedRound(Fixture fixture, EvaluationRoundType type) {
+        closeTeamBuilding();
+        EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, now(), now().plusHours(1)));
+        EvaluationRoundResponse openedMid = rounds.open(fixture.manager(), mid.id());
+        if (type == EvaluationRoundType.MID) return openedMid;
+        testClock.set(mid.closesAt());
+        EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, now(), now().plusHours(1)));
+        return rounds.open(fixture.manager(), finalRound.id());
+    }
+
+    private RequestPostProcessor authenticated(UUID userId) {
+        return authentication(UsernamePasswordAuthenticationToken.authenticated(userId.toString(), null,
+                List.of(new SimpleGrantedAuthority("ROLE_USER"))));
     }
 
     private EvaluationRoundResponse scheduleFinalRound(Fixture fixture) {

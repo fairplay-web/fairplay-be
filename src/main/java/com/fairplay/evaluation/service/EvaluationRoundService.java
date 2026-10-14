@@ -57,14 +57,15 @@ public class EvaluationRoundService {
                 spaceId, request.type(), request.opensAt(), request.closesAt()));
         activityLogService.record(userId, "EVALUATION_ROUND_CREATED", "EVALUATION_ROUND", round.getId(), Map.of(),
                 Map.of("type", request.type().name(), "status", round.getStatus().name()), now);
-        return loadRoundResponse(round, userId);
+        return loadRoundResponse(round, userId, now);
     }
 
     @Transactional(readOnly = true)
     public List<EvaluationRoundResponse> list(UUID userId, Long spaceId) {
         membershipAccess.requireSpaceMember(spaceId, userId);
+        OffsetDateTime asOf = now();
         return roundRepository.findBySpaceIdOrderByOpensAtAscIdAsc(spaceId).stream()
-                .map(round -> loadRoundResponse(round, userId)).toList();
+                .map(round -> loadRoundResponse(round, userId, asOf)).toList();
     }
 
     public EvaluationRoundResponse update(UUID userId, Long roundId, UpdateEvaluationRoundRequest request) {
@@ -75,13 +76,13 @@ public class EvaluationRoundService {
         if (!round.getVersion().equals(request.expectedVersion())) throw SpaceException.versionConflict();
         switch (round.getStatus()) {
             case DRAFT -> updateDraftSchedule(round, space, request, now);
-            case OPEN -> updateOpenSchedule(round, request, now);
+            case OPEN -> updateOpenSchedule(round, space, request, now);
             case CLOSED -> throw EvaluationException.invalidRoundState();
         }
         activityLogService.record(userId, "EVALUATION_ROUND_UPDATED", "EVALUATION_ROUND", round.getId(), Map.of(),
                 Map.of("status", round.getStatus().name()), now);
         roundRepository.flush();
-        return loadRoundResponse(round, userId);
+        return loadRoundResponse(round, userId, now);
     }
 
     public EvaluationRoundResponse open(UUID userId, Long roundId) {
@@ -95,7 +96,7 @@ public class EvaluationRoundService {
         activityLogService.record(userId, "EVALUATION_ROUND_OPENED", "EVALUATION_ROUND", round.getId(), Map.of(),
                 Map.of("status", round.getStatus().name()), now);
         roundRepository.flush();
-        return loadRoundResponse(round, userId);
+        return loadRoundResponse(round, userId, now);
     }
 
     private void updateDraftSchedule(EvaluationRound round, Space space,
@@ -106,10 +107,12 @@ public class EvaluationRoundService {
         round.reviseDraftWindow(request.opensAt(), request.closesAt());
     }
 
-    private void updateOpenSchedule(EvaluationRound round, UpdateEvaluationRoundRequest request, OffsetDateTime now) {
+    private void updateOpenSchedule(EvaluationRound round, Space space,
+                                    UpdateEvaluationRoundRequest request, OffsetDateTime now) {
         if (request.opensAt() != null || !request.closesAt().isAfter(now)) throw ApiException.invalidRequest();
         round.reviseOpenClosingTime(request.closesAt(), now);
         if (!round.getOpensAt().isBefore(request.closesAt())) throw EvaluationException.invalidWindow();
+        validateSchedule(space, round.getType(), round.getOpensAt(), request.closesAt());
     }
 
     private void openMidRound(EvaluationRound round, Space space, OffsetDateTime now) {
@@ -154,12 +157,12 @@ public class EvaluationRoundService {
         }
     }
 
-    private EvaluationRoundResponse loadRoundResponse(EvaluationRound round, UUID userId) {
+    private EvaluationRoundResponse loadRoundResponse(EvaluationRound round, UUID userId, OffsetDateTime asOf) {
         EvaluationRoundParticipant participant = participantRepository
                 .findByRoundIdAndUserId(round.getId(), userId).orElse(null);
         SubmissionStatus status = participant == null ? SubmissionStatus.NOT_PARTICIPATING
                 : participant.getSubmittedAt() == null ? SubmissionStatus.NOT_SUBMITTED : SubmissionStatus.SUBMITTED;
-        return EvaluationRoundResponse.from(round, (int) participantRepository.countByRoundId(round.getId()), status);
+        return EvaluationRoundResponse.from(round, (int) participantRepository.countByRoundId(round.getId()), status, asOf);
     }
 
     private Space lockSpace(Long spaceId) {
