@@ -1,5 +1,6 @@
 package com.fairplay.evaluation.dto;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.util.Map;
 
 public record PeerScores(int taskExecution, int responsibility, int collaboration, int communication) {
@@ -13,6 +14,7 @@ public record PeerScores(int taskExecution, int responsibility, int collaboratio
                 scores.get("collaboration"), scores.get("communication"));
     }
 
+    @JsonIgnore
     public boolean isValid() {
         return isScore(taskExecution) && isScore(responsibility) && isScore(collaboration) && isScore(communication);
     }
