@@ -72,6 +72,16 @@ Google Identity Services의 **팝업 authorization code 방식**을 사용합니
 | `SESSION_COOKIE_SAME_SITE` | 세션 쿠키 SameSite | `lax` |
 | `SERVER_PORT` | API 서버 포트 | `8080` |
 | `DELIVERABLE_STORAGE_ROOT` | 산출물 비공개 저장 디렉터리. 운영에서는 전용 EBS 절대 경로 지정 | `./var/deliverables` |
+| `AI_REVIEW_ENABLED` | 선택 AI 검토 실행 허용. 새 피드백의 실모델 검증 후 활성화 | `false` |
+| `OPENAI_API_KEY` | 검토 활성화 시 필요한 OpenAI 키. 서버에서만 보관 | 비활성화 시 불필요 |
+| `AI_REVIEW_MODEL` | 검토 모델 | `gpt-6-luna` |
+| `AI_REVIEW_SUPPORTED_EXTENSIONS` | 원본 입력의 실모델 검증을 마친 파일 확장자를 쉼표로 구분. TEXT 본문에는 적용하지 않음 | 빈 목록 |
+| `AI_REVIEW_MAX_DELIVERABLES` | 작업에 연결된 검토 대상 수의 상한 | `10` |
+| `AI_REVIEW_MAX_INPUT_BYTES` | TEXT UTF-8 본문과 파일 원본의 합계 바이트 상한 | `10485760` |
+| `AI_REVIEW_REQUEST_TIMEOUT` | 모델 호출 제한 시간 | `60s` |
+| `AI_REVIEW_EXECUTION_TIMEOUT` | 접수부터 대기·준비·호출을 포함한 전체 제한 시간 | `180s` |
+| `AI_REVIEW_NEW_RUN_INTERVAL` | 작업별 새 실행 접수 간격 | `60s` |
+| `OPENAI_REVIEW_MAX_OUTPUT_TOKENS` | 추론을 포함한 모델 출력 토큰 상한 | `8192` |
 
 로컬 HTTP 개발에서는 `SESSION_COOKIE_SECURE=false`로 설정합니다. 운영에서는 HTTPS와 `true`를 사용합니다.
 프론트엔드와 API가 서로 다른 사이트라면 `SameSite=none`과 `Secure=true`가 필요하며, 브라우저의 제3자 쿠키 제한을 고려해야 합니다.
@@ -459,20 +469,33 @@ DB와 파일의 일별 백업·7일 보관 및 실제 EC2 배포는 후속 운�
 
 ### 마이그레이션·검증
 
-기존에 적용한 Flyway 마이그레이션은 변경하지 않습니다. V25는 이전 작업 품질 평가 결과와 전용 예약 테이블을 제거합니다.
-작업·담당 배분·산출물·완료 승인 이력·감사 로그는 유지합니다. V25 적용 시 이전 점수 결과와 미처리 평가 예약은 삭제됩니다.
+기존에 적용한 Flyway 마이그레이션은 변경하지 않습니다.
 
 ApprovalIntegrationTest와 ApprovalHttpIntegrationTest는 산출물 제출·완료 요청·결정·이력·권한·반려 사유·중복 처리·원자성을 검증합니다.
 
-## 선택 AI 검토 — 명세 단계
+## 선택 AI 검토
 
 담당자가 완료 요청 전에 AI 검토를 선택적으로 실행하고, 전체 요약·잘된 점·보완 제안·확인 한계를 참고해 산출물을 보완하는 흐름입니다.
-검토는 점수·등급을 제공하거나 개인 기여도에 반영하지 않으며 완료 요청·승인의 필수 조건도 아닙니다.
+담당자는 피드백과 근거를 확인하고 자료를 보완합니다. 지정 승인자가 최종 완료 여부를 판단합니다.
 
 [AI 검토 도메인 계약](https://app.notion.com/p/3e921f76795a81b9b4eff5aa18ac4867),
-[실행 API 설계안](https://app.notion.com/p/3f821f76795a8126ba70f02813a682dd),
-[조회 API 설계안](https://app.notion.com/p/3f821f76795a81308efdd2da76c43d49)을 기준으로 후속 구현합니다.
-새 검토 API·제공자 연동·피드백 프롬프트·실모델 검증은 아직 구현하지 않았습니다. 현재 애플리케이션은 AI 제공자 설정이나 키를 요구하지 않습니다.
+[실행 API](https://app.notion.com/p/3f821f76795a8126ba70f02813a682dd),
+[조회 API](https://app.notion.com/p/3f821f76795a81308efdd2da76c43d49)가 개발 기준입니다.
+
+- `POST /api/tasks/{taskId}/ai-review`: 세션·CSRF 헤더와 작업 ID만 전송합니다. 현재 승인된 담당자가 TODO/IN_PROGRESS에서 실행합니다. 새 접수는 202, 현재 처리 중이거나 완료된 결과의 재사용은 200입니다.
+- `GET /api/tasks/{taskId}/ai-review`: 현재 승인된 담당자 또는 지정 승인자가 조회합니다. PENDING/PROCESSING에서만 폴링하고 COMPLETED/FAILED에서는 멈춥니다. 미실행은 404 `AI_REVIEW_NOT_FOUND`입니다.
+- 작업마다 현재 결과 한 건을 공유합니다. 제목·설명, 연결 산출물 추가·삭제, TEXT 본문 변경·파일 교체는 같은 트랜잭션에서 `isCurrent=false`로 표시합니다. 메타데이터·가중치·배분·개인 수행 설명 변경은 검토 입력을 바꾸지 않습니다.
+- 실패하거나 입력이 달라진 검토는 같은 POST로 새로 실행합니다. 자동 재시도는 없으며 새 접수 간격은 공동 담당자 전체가 공유합니다. AI 실행 중에도 자료 수정·완료 요청·승인이 가능합니다.
+- V26의 `task_ai_reviews`에서 대기 건을 가져와 한 번에 한 건 처리합니다. 외부 호출 중에는 작업 행 잠금을 유지하지 않습니다. 시간 초과·재시작으로 실패한 실행이나 교체된 실행의 늦은 응답은 저장하지 않습니다.
+- 현재 워커는 **백엔드 인스턴스 하나**를 기준으로 합니다. 서버 재시작 시 PROCESSING은 REVIEW_INTERRUPTED, 제한 시간을 넘긴 실행은 REVIEW_TIMEOUT으로 종료하고 다시 호출하지 않습니다. 아직 시작하지 않은 PENDING은 전체 제한 시간 안에서 처리합니다.
+- 작업 제목·설명과 모든 연결 산출물을 OpenAI Responses API에 전달합니다. TEXT는 본문, 파일은 원본 바이트이며 서버에서 파싱·변환하지 않습니다. TEXT 인용은 원문과 대조하고 파일 인용·위치는 모델의 안내로 제공합니다.
+
+**기본값은 비활성화이며 실모델 검증은 별도입니다.** 테스트는 로컬 대체 서버로 요청·응답·실패 계약을 확인하며 OpenAI 비용이 발생하지 않습니다.
+활성화하려면 키를 설정하고 새 피드백을 실모델로 검증한 뒤 `AI_REVIEW_ENABLED=true`로 재시작하세요. 파일은 TXT/MD/PDF/DOC/DOCX/PPT/PPTX/XLS/XLSX 중 **원본 검증을 마친 형식만** `AI_REVIEW_SUPPORTED_EXTENSIONS`에 등록합니다. 빈 목록에서는 TEXT 본문만 허용합니다.
+
+원본을 전송해도 모델이 파일의 모든 내용을 읽는 것은 아닙니다. [OpenAI 파일 입력 안내](https://developers.openai.com/api/docs/guides/file-inputs)에 따르면 PDF는 텍스트와 페이지 이미지, 다른 문서는 추출 텍스트를 사용하며 PDF 외 문서의 내장 이미지·차트는 포함되지 않습니다. 스프레드시트는 시트마다 처음 최대 1,000행과 요약을 사용합니다. 이미지 중심 Office 자료나 큰 시트 전체 확인이 필요한 작업은 이 경로의 지원 범위를 벗어날 수 있습니다. 서버가 추출 누락을 검사하거나 문서를 변환하지 않으므로, 모델의 판독 실패 판단이 모든 누락을 탐지한다고 보장하지 않습니다.
+
+**FINAL 마감 연동은 평가 회차 구현 때 연결합니다.** 현재는 작업 상태·팀 구성·팀 삭제 동결 조건을 적용하며, 스페이스 종료일을 FINAL 마감일로 대체하지 않습니다.
 
 ## 리소스 응답과 리포트 생성 계약
 

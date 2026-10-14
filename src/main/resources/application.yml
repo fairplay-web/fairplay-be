@@ -40,6 +40,17 @@ server:
         same-site: ${SESSION_COOKIE_SAME_SITE:lax}
 
 app:
+  ai-review:
+    enabled: ${AI_REVIEW_ENABLED:false}
+    model: ${AI_REVIEW_MODEL:gpt-6-luna}
+    supported-extensions: ${AI_REVIEW_SUPPORTED_EXTENSIONS:}
+    max-deliverables: ${AI_REVIEW_MAX_DELIVERABLES:10}
+    max-input-bytes: ${AI_REVIEW_MAX_INPUT_BYTES:10485760}
+    request-timeout: ${AI_REVIEW_REQUEST_TIMEOUT:60s}
+    execution-timeout: ${AI_REVIEW_EXECUTION_TIMEOUT:180s}
+    new-run-interval: ${AI_REVIEW_NEW_RUN_INTERVAL:60s}
+    openai-api-key: ${OPENAI_API_KEY:}
+    max-output-tokens: ${OPENAI_REVIEW_MAX_OUTPUT_TOKENS:8192}
   deliverables:
     storage-root: ${DELIVERABLE_STORAGE_ROOT:./var/deliverables}
   auth:

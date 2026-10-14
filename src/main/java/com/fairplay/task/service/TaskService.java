@@ -1,6 +1,7 @@
 package com.fairplay.task.service;
 
 import com.fairplay.activity.service.ActivityLogService;
+import com.fairplay.ai.repository.TaskAiReviewRepository;
 import com.fairplay.approval.repository.TaskApprovalRepository;
 import com.fairplay.deliverable.repository.DeliverableRepository;
 import com.fairplay.deliverable.service.DeliverableService;
@@ -64,6 +65,7 @@ public class TaskService {
     private final TaskApprovalRepository taskApprovalRepository;
     private final TeamLifecycleGuard lifecycleGuard;
     private final CompletionReviewerPolicy completionReviewerPolicy;
+    private final TaskAiReviewRepository aiReviewRepository;
 
     @Transactional(readOnly = true)
     public List<TaskResponse> getTasks(UUID userId, Long teamId) {
@@ -148,9 +150,12 @@ public class TaskService {
                 : request.getAssignees().stream().collect(Collectors.toMap(
                         TaskAssigneeRequest::userId, TaskAssigneeRequest::allocationPercent));
         boolean hasActualChanges = proposedValues.hasChangesFrom(task) || !proposedAllocationByUserId.equals(allocationByUserId(previous));
+        boolean hasReviewInputChanges = !Objects.equals(task.getTitle(), proposedValues.title())
+                || !Objects.equals(task.getDescription(), proposedValues.description());
         OffsetDateTime now = OffsetDateTime.now(clock);
         persistTaskUpdate(task, request.getExpectedVersion(), proposedValues, hasActualChanges, now);
         List<TaskAssignment> current = request.getAssignees() == null ? previous : replaceAssignments(taskId, request.getAssignees());
+        if (hasReviewInputChanges) aiReviewRepository.invalidateCurrentInput(taskId, now);
         Task updated = getExistingTask(taskId);
         recordChanges(userId, "TASK_UPDATED", taskId, before, taskSnapshot(updated, current), now);
         return buildTaskResponse(updated, current, userId, teamContext);
