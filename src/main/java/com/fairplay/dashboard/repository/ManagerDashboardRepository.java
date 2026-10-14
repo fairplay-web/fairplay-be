@@ -2,6 +2,7 @@ package com.fairplay.dashboard.repository;
 
 import com.fairplay.evaluation.entity.EvaluationRoundStatus;
 import com.fairplay.evaluation.entity.EvaluationRoundType;
+import com.fairplay.report.entity.ReportStatus;
 import com.fairplay.team.entity.Team;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
@@ -34,6 +35,8 @@ public interface ManagerDashboardRepository extends Repository<Team, Long> {
         int getOverdueTaskCount();
         int getStaleTaskCount();
         int getDeliverableCount();
+        Long getReportId();
+        ReportStatus getReportStatus();
     }
 
     interface MemberTotals {
@@ -112,11 +115,13 @@ public interface ManagerDashboardRepository extends Repository<Team, Long> {
                 COALESCE(task.done_weight, 0) AS "doneWeight",
                 COALESCE(task.overdue_count, 0) AS "overdueTaskCount",
                 COALESCE(task.stale_count, 0) AS "staleTaskCount",
-                COALESCE(deliverable.total_count, 0) AS "deliverableCount"
+                COALESCE(deliverable.total_count, 0) AS "deliverableCount",
+                report.id AS "reportId", report.status AS "reportStatus"
             FROM selected_teams team JOIN users leader ON leader.id = team.leader_id
             LEFT JOIN membership_totals membership ON membership.team_id = team.id
             LEFT JOIN task_totals task ON task.team_id = team.id
             LEFT JOIN deliverable_totals deliverable ON deliverable.team_id = team.id
+            LEFT JOIN contribution_reports report ON report.team_id = team.id
             ORDER BY team.id
             """, nativeQuery = true)
     List<TeamTotals> summarizeTeams(@Param("spaceId") Long spaceId, @Param("teamId") Long teamId,

@@ -72,7 +72,8 @@ public class ManagerDashboardService {
                 totals.getLeaderName(), totals.getApprovedMemberCount(), totals.getApprovedMemberCount() >= 2,
                 totals.getPendingApplications(), totals.getTotalTaskCount(), totals.getTodoTaskCount(),
                 totals.getInProgressTaskCount(), totals.getPendingApprovalCount(), totals.getDoneTaskCount(),
-                completionRate, totals.getOverdueTaskCount(), totals.getStaleTaskCount(), totals.getDeliverableCount(), members);
+                completionRate, totals.getOverdueTaskCount(), totals.getStaleTaskCount(), totals.getDeliverableCount(),
+                totals.getReportId(), totals.getReportStatus(), members);
     }
 
     private ManagerMemberOverview memberOverview(MemberTotals totals) {
