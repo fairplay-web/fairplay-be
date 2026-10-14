@@ -2,6 +2,7 @@ package com.fairplay.approval.repository;
 
 import com.fairplay.approval.entity.ApprovalStatus;
 import com.fairplay.approval.entity.TaskApproval;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -30,4 +31,19 @@ public interface TaskApprovalRepository extends JpaRepository<TaskApproval, Long
     boolean existsByTaskId(Long taskId);
 
     boolean existsByTaskIdAndStatus(Long taskId, ApprovalStatus status);
+
+    @Query("""
+            select approval from TaskApproval approval, Task task
+            where approval.taskId = task.id and task.teamId = :teamId
+                and task.status = com.fairplay.task.entity.TaskStatus.DONE
+                and approval.status = com.fairplay.approval.entity.ApprovalStatus.APPROVED
+                and approval.decidedAt <= :cutoffAt
+                and not exists (
+                    select newer.id from TaskApproval newer where newer.taskId = approval.taskId
+                        and (newer.requestedAt > approval.requestedAt
+                            or (newer.requestedAt = approval.requestedAt and newer.id > approval.id))
+                )
+            order by approval.taskId
+            """)
+    List<TaskApproval> findReportApprovals(@Param("teamId") Long teamId, @Param("cutoffAt") OffsetDateTime cutoffAt);
 }

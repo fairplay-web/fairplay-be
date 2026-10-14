@@ -1,0 +1,28 @@
+package com.fairplay.report.exception;
+
+import com.fairplay.common.api.ApiException;
+import org.springframework.http.HttpStatus;
+
+public class ReportException extends ApiException {
+    private ReportException(HttpStatus status, String code, String message) { super(status, code, message); }
+
+    public static ReportException notFound() {
+        return new ReportException(HttpStatus.NOT_FOUND, "REPORT_NOT_FOUND", "기여도 리포트를 찾을 수 없습니다.");
+    }
+
+    public static ReportException inputIncomplete() {
+        return new ReportException(HttpStatus.CONFLICT, "REPORT_INPUT_INCOMPLETE", "두 회차 마감과 해당 팀의 필수 평가 제출을 확인해주세요.");
+    }
+
+    public static ReportException teamTooSmall() {
+        return new ReportException(HttpStatus.CONFLICT, "TEAM_TOO_SMALL", "고정된 팀원이 2명 이상이어야 합니다.");
+    }
+
+    public static ReportException uncalculable() {
+        return new ReportException(HttpStatus.CONFLICT, "REPORT_UNCALCULABLE", "기여도를 계산할 작업과 평가 입력을 확인해주세요.");
+    }
+
+    public static ReportException publicationBlocked() {
+        return new ReportException(HttpStatus.CONFLICT, "REPORT_PUBLICATION_BLOCKED", "해당 팀의 두 회차 마감과 필수 평가 제출 후 공개할 수 있습니다.");
+    }
+}
