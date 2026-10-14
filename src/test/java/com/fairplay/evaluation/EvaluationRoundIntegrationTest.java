@@ -21,6 +21,7 @@ import com.fairplay.evaluation.entity.EvaluationRoundStatus;
 import com.fairplay.evaluation.entity.EvaluationRoundType;
 import com.fairplay.evaluation.service.EvaluationRoundService;
 import com.fairplay.evaluation.service.MidFeedbackService;
+import com.fairplay.evaluation.service.PeerEvaluationService;
 import com.fairplay.space.entity.Space;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
@@ -72,6 +73,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Autowired EvaluationRoundService rounds;
+    @Autowired PeerEvaluationService peerEvaluations;
     @Autowired MidFeedbackService midFeedback;
     @Autowired ApprovalService approvals;
     @Autowired DeliverableService deliverables;
@@ -100,14 +102,14 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
 
         assertThat(opened.status()).isEqualTo(EvaluationRoundStatus.OPEN);
         assertThat(opened.participantCount()).isEqualTo(2);
-        assertThat(rounds.getTargets(fixture.leader(), mid.id())).extracting("targetId").containsExactly(fixture.member());
+        assertThat(peerEvaluations.getTargets(fixture.leader(), mid.id())).extracting("targetId").containsExactly(fixture.member());
 
-        rounds.saveResponse(fixture.leader(), mid.id(), fixture.member(),
+        peerEvaluations.saveResponse(fixture.leader(), mid.id(), fixture.member(),
                 new SavePeerResponseRequest(new PeerScores(2, 4, 5, 4), "개선이 필요한 점을 구체적으로 공유했습니다."));
-        var submitted = rounds.submit(fixture.leader(), mid.id());
+        var submitted = peerEvaluations.submit(fixture.leader(), mid.id());
 
-        assertThat(rounds.submit(fixture.leader(), mid.id()).submittedAt()).isEqualTo(submitted.submittedAt());
-        assertThat(apiCode(() -> rounds.saveResponse(fixture.leader(), mid.id(), fixture.member(),
+        assertThat(peerEvaluations.submit(fixture.leader(), mid.id()).submittedAt()).isEqualTo(submitted.submittedAt());
+        assertThat(apiCode(() -> peerEvaluations.saveResponse(fixture.leader(), mid.id(), fixture.member(),
                 new SavePeerResponseRequest(new PeerScores(5, 5, 5, 5), null))))
                 .isEqualTo("PEER_ALREADY_SUBMITTED");
         assertThat(apiCode(() -> teams.createTeam(fixture.manager(), fixture.space().getId(), "추가 팀")))
@@ -130,7 +132,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
 
         assertThat(openedFinal.status()).isEqualTo(EvaluationRoundStatus.OPEN);
         assertThat(openedFinal.participantCount()).isEqualTo(2);
-        assertThat(rounds.getTargets(fixture.member(), finalRound.id())).extracting("targetId").containsExactly(fixture.leader());
+        assertThat(peerEvaluations.getTargets(fixture.member(), finalRound.id())).extracting("targetId").containsExactly(fixture.leader());
     }
 
     @Test
@@ -152,12 +154,12 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     void returnsMidFeedbackAfterEveryTeamMemberSubmits() {
         Fixture fixture = fixture();
         EvaluationRoundResponse mid = openMidRound(fixture);
-        rounds.saveResponse(fixture.leader(), mid.id(), fixture.member(),
+        peerEvaluations.saveResponse(fixture.leader(), mid.id(), fixture.member(),
                 new SavePeerResponseRequest(new PeerScores(2, 4, 5, 4), "개선이 필요한 점을 구체적으로 공유했습니다."));
-        rounds.submit(fixture.leader(), mid.id());
-        rounds.saveResponse(fixture.member(), mid.id(), fixture.leader(),
+        peerEvaluations.submit(fixture.leader(), mid.id());
+        peerEvaluations.saveResponse(fixture.member(), mid.id(), fixture.leader(),
                 new SavePeerResponseRequest(new PeerScores(5, 5, 5, 5), null));
-        rounds.submit(fixture.member(), mid.id());
+        peerEvaluations.submit(fixture.member(), mid.id());
         closeRound(mid);
 
         MidFeedbackResponse ownFeedback = midFeedback.getFeedback(fixture.member(), fixture.team().id());
@@ -176,9 +178,9 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     void rejectsMidFeedbackWhenTeamHasUnsubmittedParticipant() {
         Fixture fixture = fixture();
         EvaluationRoundResponse mid = openMidRound(fixture);
-        rounds.saveResponse(fixture.leader(), mid.id(), fixture.member(),
+        peerEvaluations.saveResponse(fixture.leader(), mid.id(), fixture.member(),
                 new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null));
-        rounds.submit(fixture.leader(), mid.id());
+        peerEvaluations.submit(fixture.leader(), mid.id());
         closeRound(mid);
 
         assertThat(apiCode(() -> midFeedback.getFeedback(fixture.manager(), fixture.team().id())))
