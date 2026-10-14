@@ -19,4 +19,15 @@ public interface PeerEvaluationRepository extends JpaRepository<PeerEvaluation, 
             )
             """)
     List<PeerEvaluation> findByRoundIdAndTargetTeamId(@Param("roundId") Long roundId, @Param("teamId") Long teamId);
+
+    @Query("""
+            select response from PeerEvaluation response, EvaluationRoundParticipant evaluator, EvaluationRoundParticipant target
+            where response.roundId = :roundId
+                and evaluator.roundId = response.roundId and evaluator.teamId = :teamId
+                and evaluator.userId = response.evaluatorId and evaluator.submittedAt is not null
+                and target.roundId = response.roundId and target.teamId = :teamId
+                and target.userId = response.targetId
+                and response.evaluatorId <> response.targetId
+            """)
+    List<PeerEvaluation> findSubmittedByRoundIdAndTeamId(@Param("roundId") Long roundId, @Param("teamId") Long teamId);
 }

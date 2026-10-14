@@ -5,11 +5,13 @@ import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
 import com.fairplay.evaluation.dto.request.SavePeerResponseRequest;
 import com.fairplay.evaluation.dto.request.UpdateEvaluationRoundRequest;
 import com.fairplay.evaluation.dto.response.EvaluationRoundResponse;
+import com.fairplay.evaluation.dto.response.ManagerPeerEvaluationResponse;
 import com.fairplay.evaluation.dto.response.MidFeedbackResponse;
 import com.fairplay.evaluation.dto.response.PeerResponse;
 import com.fairplay.evaluation.dto.response.PeerSubmissionResponse;
 import com.fairplay.evaluation.dto.response.PeerTargetResponse;
 import com.fairplay.evaluation.service.EvaluationRoundService;
+import com.fairplay.evaluation.service.ManagerPeerEvaluationService;
 import com.fairplay.evaluation.service.MidFeedbackService;
 import com.fairplay.evaluation.service.PeerEvaluationService;
 import jakarta.validation.Valid;
@@ -36,6 +38,7 @@ public class EvaluationRoundController {
     private final EvaluationRoundService evaluationRoundService;
     private final MidFeedbackService midFeedbackService;
     private final PeerEvaluationService peerEvaluationService;
+    private final ManagerPeerEvaluationService managerPeerEvaluationService;
 
     @GetMapping("/spaces/{spaceId}/evaluation-rounds")
     public List<EvaluationRoundResponse> list(Principal principal, @Positive @PathVariable Long spaceId) {
@@ -72,6 +75,12 @@ public class EvaluationRoundController {
     @GetMapping("/evaluation-rounds/{roundId}/responses/me")
     public List<PeerResponse> responses(Principal principal, @Positive @PathVariable Long roundId) {
         return peerEvaluationService.getMyResponses(CurrentUser.id(principal), roundId);
+    }
+
+    @GetMapping("/evaluation-rounds/{roundId}/teams/{teamId}/responses")
+    public ManagerPeerEvaluationResponse managerResponses(Principal principal, @Positive @PathVariable Long roundId,
+                                                          @Positive @PathVariable Long teamId) {
+        return managerPeerEvaluationService.getResponses(CurrentUser.id(principal), roundId, teamId);
     }
 
     @PutMapping("/evaluation-rounds/{roundId}/responses/{targetId}")

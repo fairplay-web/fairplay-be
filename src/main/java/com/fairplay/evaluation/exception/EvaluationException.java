@@ -36,6 +36,10 @@ public class EvaluationException extends ApiException {
         return new EvaluationException(HttpStatus.CONFLICT, "ROUND_CLOSED", "마감된 평가 회차입니다.");
     }
 
+    public static EvaluationException roundNotClosed() {
+        return new EvaluationException(HttpStatus.CONFLICT, "ROUND_NOT_CLOSED", "평가 회차가 마감된 후에 조회할 수 있습니다.");
+    }
+
     public static EvaluationException participantsEmpty() {
         return new EvaluationException(HttpStatus.CONFLICT, "ROUND_PARTICIPANTS_EMPTY", "평가할 팀이 없습니다.");
     }
