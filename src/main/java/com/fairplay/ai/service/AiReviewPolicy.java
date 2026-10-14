@@ -2,6 +2,7 @@ package com.fairplay.ai.service;
 
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.common.api.ApiException;
+import com.fairplay.evaluation.service.EvaluationWorkGuard;
 import com.fairplay.task.entity.Task;
 import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.exception.TaskException;
@@ -20,6 +21,7 @@ public class AiReviewPolicy {
     private final TaskAssignmentRepository assignmentRepository;
     private final TeamMembershipRepository teamMembershipRepository;
     private final TeamLifecycleGuard lifecycleGuard;
+    private final EvaluationWorkGuard evaluationWorkGuard;
 
     public void requireAssignee(Task task, UUID userId) {
         membershipAccess.requireApprovedTeamMember(task.getTeamId(), userId);
@@ -31,11 +33,11 @@ public class AiReviewPolicy {
     }
 
     public void requireExecutable(Task task) {
+        evaluationWorkGuard.requireWorkOpen(task.getTeamId());
         if (task.getStatus() != TaskStatus.TODO && task.getStatus() != TaskStatus.IN_PROGRESS) throw TaskException.locked();
         lifecycleGuard.requireWorkUnlocked(task.getTeamId());
         if (teamMembershipRepository.countByTeamIdAndStatus(task.getTeamId(), TeamMembershipStatus.APPROVED) < 2) {
             throw TaskException.insufficientTeamMembers();
         }
-        // FINAL 마감은 평가 회차 도메인 구현 때 실제 closesAt에 연결한다.
     }
 }

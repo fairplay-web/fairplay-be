@@ -17,6 +17,12 @@ import com.fairplay.deliverable.dto.*;
 import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.deliverable.storage.LocalFileStore;
+import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
+import com.fairplay.evaluation.dto.request.UpdateEvaluationRoundRequest;
+import com.fairplay.evaluation.dto.response.EvaluationRoundResponse;
+import com.fairplay.evaluation.entity.EvaluationRoundType;
+import com.fairplay.evaluation.service.EvaluationRoundClosingWorker;
+import com.fairplay.evaluation.service.EvaluationRoundService;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
 import com.fairplay.space.repository.SpaceMembershipRepository;
@@ -101,6 +107,8 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamService teams;
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
+    @Autowired EvaluationRoundService rounds;
+    @Autowired EvaluationRoundClosingWorker closingRounds;
     @Autowired ObjectMapper mapper;
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -110,7 +118,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     @MockitoBean Clock clock;
     private final AtomicReference<Instant> time = new AtomicReference<>(START);
     private UUID manager, leader, member, reviewer, colleague, pending, outsider;
-    private Long teamId;
+    private Long teamId, spaceId;
 
     @BeforeEach
     void prepare() {
@@ -124,6 +132,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         manager = user("manager"); leader = user("leader"); member = user("member"); reviewer = user("reviewer");
         colleague = user("colleague"); pending = user("pending"); outsider = user("outsider");
         var space = spaces.createSpace(manager, "프로젝트", null, at("2026-11-01T00:00:00Z"), at("2026-12-01T00:00:00Z"));
+        spaceId = space.getId();
         spaces.updateTeamBuildingPeriod(manager, space.getId(), at("2026-10-02T00:00:00Z"), at("2026-10-04T00:00:00Z"), 0L);
         for (UUID userId : List.of(leader, member, reviewer, colleague, pending)) spaceMembers.save(new SpaceMembership(space.getId(), userId, SpaceMemberRole.USER));
         teamId = teams.createTeam(leader, space.getId(), "팀").id();
@@ -357,6 +366,146 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         assertThat(reviews.get(member, task.id()).failureCode()).isEqualTo(FailureCode.REVIEW_NOT_EXECUTABLE);
     }
 
+    @Test @DisplayName("FINAL 마감 직전 검토는 허용하고 정각·이후 POST는 기존 결과와 작업을 변경하지 않는다")
+    void blocksRequestsAtFinalDeadlineAndKeepsStoredFeedbackReadable() throws Exception {
+        TaskResponse reviewedTask = task();
+        text(reviewedTask.id(), "완료한 검토 자료");
+        TaskResponse unreviewedTask = task();
+        text(unreviewedTask.id(), "아직 검토하지 않은 자료");
+        EvaluationRoundResponse finalRound = openFinalRound();
+        time.set(finalRound.closesAt().toInstant().minusSeconds(1));
+
+        mvc.perform(post(path(reviewedTask.id())).with(as(member)).with(csrf().asHeader()))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.status").value("PENDING"));
+        worker.processOne();
+        AiReviewResponse completedReview = reviews.get(member, reviewedTask.id());
+        assertThat(completedReview.status()).isEqualTo(Status.COMPLETED);
+        var storedReviews = jdbc.queryForList("SELECT * FROM task_ai_reviews ORDER BY id");
+        var storedTasks = jdbc.queryForList("SELECT * FROM tasks ORDER BY id");
+        Long activityCount = jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class);
+
+        for (Instant requestTime : List.of(finalRound.closesAt().toInstant(), finalRound.closesAt().toInstant().plusNanos(1))) {
+            time.set(requestTime);
+            for (Long taskId : List.of(reviewedTask.id(), unreviewedTask.id())) {
+                mvc.perform(post(path(taskId)).with(as(member)).with(csrf().asHeader()))
+                        .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_WORK_CLOSED"));
+            }
+            for (UUID actor : List.of(member, reviewer)) {
+                mvc.perform(get(path(reviewedTask.id())).with(as(actor)))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(completedReview.id()))
+                        .andExpect(jsonPath("$.status").value("COMPLETED"));
+            }
+            mvc.perform(get(path(unreviewedTask.id())).with(as(member)))
+                    .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("AI_REVIEW_NOT_FOUND"));
+        }
+        assertThat(jdbc.queryForList("SELECT * FROM task_ai_reviews ORDER BY id")).isEqualTo(storedReviews);
+        assertThat(jdbc.queryForList("SELECT * FROM tasks ORDER BY id")).isEqualTo(storedTasks);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class)).isEqualTo(activityCount);
+    }
+
+    @Test @DisplayName("FINAL 마감 전에 접수한 대기 검토는 마감부터 호출하지 않고 실행 불가 실패로 조회한다")
+    void failsQueuedReviewWhenFinalDeadlineArrives() throws Exception {
+        TaskResponse task = task();
+        text(task.id(), "검토할 자료");
+        EvaluationRoundResponse finalRound = openFinalRound();
+        time.set(finalRound.closesAt().toInstant().minusSeconds(60));
+        mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
+                .andExpect(status().isAccepted());
+        doThrow(new AssertionError("마감된 대기 검토는 제공자를 호출할 수 없습니다.")).when(client).review(any(), any());
+
+        time.set(finalRound.closesAt().toInstant());
+        worker.processOne();
+
+        mvc.perform(get(path(task.id())).with(as(member)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"))
+                .andExpect(jsonPath("$.failureCode").value("REVIEW_NOT_EXECUTABLE"))
+                .andExpect(jsonPath("$.failureDeliverableId").isEmpty())
+                .andExpect(jsonPath("$.summary").isEmpty())
+                .andExpect(jsonPath("$.strengths").isEmpty())
+                .andExpect(jsonPath("$.improvements").isEmpty())
+                .andExpect(jsonPath("$.limitations").isEmpty());
+        assertThat(jdbc.queryForObject("SELECT status FROM task_ai_reviews WHERE task_id=?", String.class, task.id()))
+                .isEqualTo("FAILED");
+        mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_WORK_CLOSED"));
+        assertThat(current(task.id()).status()).isEqualTo(TaskStatus.TODO);
+    }
+
+    @Test @DisplayName("FINAL 마감 전에 시작한 모델 호출은 기한 내 결과를 보존하고 마감 후 재실행은 막는다")
+    void keepsInFlightFeedbackAfterFinalDeadline() throws Exception {
+        TaskResponse task = task();
+        text(task.id(), "검토할 자료");
+        EvaluationRoundResponse finalRound = openFinalRound();
+        time.set(finalRound.closesAt().toInstant().minusSeconds(1));
+        var submitted = reviews.request(member, task.id());
+        CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
+        doAnswer(call -> {
+            entered.countDown();
+            if (!release.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("검토 응답 대기 시간 초과");
+            return completed(call.getArgument(0));
+        }).when(client).review(any(), any());
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            var running = executor.submit(worker::processOne);
+            assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
+            time.set(finalRound.closesAt().toInstant());
+            mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
+                    .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_WORK_CLOSED"));
+            release.countDown();
+            running.get(10, TimeUnit.SECONDS);
+
+            for (UUID actor : List.of(member, reviewer)) {
+                mvc.perform(get(path(task.id())).with(as(actor)))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(submitted.response().id()))
+                        .andExpect(jsonPath("$.status").value("COMPLETED"))
+                        .andExpect(jsonPath("$.isCurrent").value(true)).andExpect(jsonPath("$.failureCode").isEmpty());
+            }
+            assertThat(current(task.id()).status()).isEqualTo(TaskStatus.TODO);
+        } finally { release.countDown(); executor.shutdownNow(); }
+    }
+
+    @Test @DisplayName("MID만 마감된 스페이스에서는 FINAL 미설정 상태로 AI 검토를 실행할 수 있다")
+    void allowsReviewAfterMidWithoutFinalRound() throws Exception {
+        TaskResponse task = task();
+        text(task.id(), "검토할 자료");
+        OffsetDateTime midOpensAt = at("2026-10-04T00:00:00Z");
+        EvaluationRoundResponse mid = rounds.create(manager, spaceId,
+                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, midOpensAt, midOpensAt.plusMinutes(1)));
+        time.set(mid.opensAt().toInstant());
+        rounds.open(manager, mid.id());
+        time.set(mid.closesAt().toInstant());
+        closingRounds.closeExpiredRounds();
+
+        mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
+                .andExpect(status().isAccepted());
+        worker.processOne();
+
+        mvc.perform(get(path(task.id())).with(as(member)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"));
+    }
+
+    @Test @DisplayName("OPEN FINAL 마감을 늦추거나 앞당기면 AI 검토도 변경된 마감 시각을 따른다")
+    void followsRevisedFinalClosingTime() throws Exception {
+        TaskResponse task = task();
+        text(task.id(), "검토할 자료");
+        EvaluationRoundResponse original = openFinalRound();
+        EvaluationRoundResponse extended = rounds.update(manager, original.id(),
+                new UpdateEvaluationRoundRequest(null, original.closesAt().plusMinutes(2), original.version()));
+        time.set(original.closesAt().toInstant());
+
+        mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
+                .andExpect(status().isAccepted());
+        worker.processOne();
+        assertThat(reviews.get(member, task.id()).status()).isEqualTo(Status.COMPLETED);
+        OffsetDateTime earlierClosingTime = original.closesAt().plusSeconds(30);
+        rounds.update(manager, original.id(), new UpdateEvaluationRoundRequest(null, earlierClosingTime, extended.version()));
+        time.set(earlierClosingTime.toInstant());
+
+        mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_WORK_CLOSED"));
+        assertThat(reviews.get(member, task.id()).status()).isEqualTo(Status.COMPLETED);
+    }
+
     @Test @DisplayName("산출물 집합·본문·파일 교체는 무효화하고 저장 실패는 자료와 현재 결과를 함께 롤백한다")
     void deliverableChangesAndRollback() throws Exception {
         TaskResponse task = task();
@@ -378,6 +527,17 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     }
 
     private UUID user(String subject) { return auth.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id(); }
+    private EvaluationRoundResponse openFinalRound() {
+        OffsetDateTime midOpensAt = at("2026-10-04T00:00:00Z");
+        EvaluationRoundResponse mid = rounds.create(manager, spaceId,
+                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, midOpensAt, midOpensAt.plusMinutes(1)));
+        EvaluationRoundResponse finalRound = rounds.create(manager, spaceId,
+                new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusMinutes(3)));
+        time.set(mid.opensAt().toInstant());
+        rounds.open(manager, mid.id());
+        time.set(finalRound.opensAt().toInstant());
+        return rounds.open(manager, finalRound.id());
+    }
     private TaskResponse task() {
         return tasks.createTask(member, teamId, new CreateTaskRequest("작업", "자료를 정리합니다", 1, at("2026-10-10T00:00:00Z"), List.of(new TaskAssigneeRequest(member, 100)), reviewer));
     }
