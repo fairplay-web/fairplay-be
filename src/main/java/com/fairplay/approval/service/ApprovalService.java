@@ -10,6 +10,7 @@ import com.fairplay.approval.repository.TaskApprovalRepository;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.repository.DeliverableRepository;
+import com.fairplay.evaluation.service.EvaluationWorkGuard;
 import com.fairplay.task.entity.Task;
 import com.fairplay.task.entity.TaskAssignment;
 import com.fairplay.task.entity.TaskStatus;
@@ -50,11 +51,13 @@ public class ApprovalService {
     private final Clock clock;
     private final TeamLifecycleGuard teamLifecycleGuard;
     private final CompletionReviewerPolicy completionReviewerPolicy;
+    private final EvaluationWorkGuard evaluationWorkGuard;
 
     public ApprovalResponse requestCompletion(UUID requesterId, Long taskId, Long expectedVersion) {
         teamLifecycleGuard.workForTask(taskId);
         Task task = taskRepository.findByIdForUpdate(taskId).orElseThrow(TaskException::notFound);
         membershipAccess.requireApprovedTeamMember(task.getTeamId(), requesterId);
+        evaluationWorkGuard.requireWorkOpen(task.getTeamId());
         List<TaskAssignment> taskAssignments = taskAssignmentRepository.findByTaskIdOrderByIdAsc(taskId);
         Set<UUID> assigneeIds = taskAssignments.stream().map(TaskAssignment::getUserId).collect(Collectors.toSet());
         if (!assigneeIds.contains(requesterId)) throw ApiException.forbidden();
@@ -158,6 +161,7 @@ public class ApprovalService {
 
     private void validatePendingDecision(Task task, TaskApproval approval, UUID reviewerId) {
         if (approval.getStatus() != ApprovalStatus.PENDING) throw ApprovalException.alreadyDecided();
+        evaluationWorkGuard.requireWorkOpen(task.getTeamId());
         teamLifecycleGuard.requireWorkUnlocked(task.getTeamId());
         if (approval.getReviewerSelectionType() == ReviewerSelectionType.NON_ASSIGNEE
                 && taskAssignmentRepository.findByTaskIdOrderByIdAsc(task.getId()).stream()

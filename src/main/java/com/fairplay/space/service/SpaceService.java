@@ -3,6 +3,10 @@ package com.fairplay.space.service;
 import com.fairplay.activity.service.ActivityLogService;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.common.api.ApiException;
+import com.fairplay.evaluation.exception.EvaluationException;
+import com.fairplay.evaluation.entity.EvaluationRoundStatus;
+import com.fairplay.evaluation.entity.EvaluationRoundType;
+import com.fairplay.evaluation.repository.EvaluationRoundRepository;
 import com.fairplay.space.dto.response.MySpaceSummaryResponse;
 import com.fairplay.space.dto.response.SpaceResponse;
 import com.fairplay.space.entity.Space;
@@ -36,6 +40,7 @@ public class SpaceService {
     private final SpaceJoinCodeRepository spaceJoinCodeRepository;
     private final SpaceMembershipRepository spaceMembershipRepository;
     private final ActivityLogService activityLogService;
+    private final EvaluationRoundRepository evaluationRoundRepository;
     private final Clock clock;
 
     public Space createSpace(UUID managerId, String name, String description, OffsetDateTime startAt,
@@ -73,6 +78,10 @@ public class SpaceService {
         space.requireTeamBuildingPeriodEditable(expectedVersion);
         OffsetDateTime now = OffsetDateTime.now(clock);
         validateTeamBuildingPeriod(opensAt, closesAt, now);
+        evaluationRoundRepository.findBySpaceIdAndTypeAndStatus(spaceId, EvaluationRoundType.MID,
+                EvaluationRoundStatus.DRAFT).ifPresent(mid -> {
+            if (closesAt.isAfter(mid.getOpensAt())) throw EvaluationException.scheduleConflict();
+        });
         Map<String, Object> beforePeriod = teamBuildingPeriodSnapshot(space);
         Space updatedSpace = updateTeamBuildingPeriodAndReload(spaceId, opensAt, closesAt, now, expectedVersion);
         activityLogService.record(userId, "TEAM_BUILDING_PERIOD_UPDATED", "SPACE", spaceId,

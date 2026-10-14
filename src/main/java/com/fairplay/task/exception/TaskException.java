@@ -21,6 +21,10 @@ public class TaskException extends ApiException {
         return new TaskException(HttpStatus.CONFLICT, "TASK_LOCKED", "승인 대기 중이거나 완료된 작업은 변경할 수 없습니다.");
     }
 
+    public static TaskException workPeriodClosed() {
+        return new TaskException(HttpStatus.CONFLICT, "TASK_WORK_CLOSED", "최종 평가 마감 이후에는 작업을 변경할 수 없습니다.");
+    }
+
     public static TaskException invalidReviewer() {
         return new TaskException(HttpStatus.BAD_REQUEST, "INVALID_REVIEWER",
                 "같은 팀의 승인된 비담당자를 선택해주세요. 전원 담당이면 리더 또는 부리더를 선택할 수 있습니다.");

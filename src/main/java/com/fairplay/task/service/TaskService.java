@@ -5,6 +5,7 @@ import com.fairplay.ai.repository.TaskAiReviewRepository;
 import com.fairplay.approval.repository.TaskApprovalRepository;
 import com.fairplay.deliverable.repository.DeliverableRepository;
 import com.fairplay.deliverable.service.DeliverableService;
+import com.fairplay.evaluation.service.EvaluationWorkGuard;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.task.dto.request.CreateTaskRequest;
@@ -66,6 +67,7 @@ public class TaskService {
     private final TeamLifecycleGuard lifecycleGuard;
     private final CompletionReviewerPolicy completionReviewerPolicy;
     private final TaskAiReviewRepository aiReviewRepository;
+    private final EvaluationWorkGuard evaluationWorkGuard;
 
     @Transactional(readOnly = true)
     public List<TaskResponse> getTasks(UUID userId, Long teamId) {
@@ -97,6 +99,7 @@ public class TaskService {
         LockedTask locked = lockTask(taskId);
         Task task = locked.task();
         membershipAccess.requireApprovedTeamMember(task.getTeamId(), userId);
+        evaluationWorkGuard.requireWorkOpen(task.getTeamId());
         TaskAssignment assignment = taskAssignments(taskId).stream()
                 .filter(current -> current.getUserId().equals(userId)).findFirst().orElseThrow(ApiException::forbidden);
         requireVersion(task, request.getExpectedVersion());
@@ -118,6 +121,7 @@ public class TaskService {
         lifecycleGuard.work(teamId);
         TeamContext teamContext = loadTeamContext(teamId);
         membershipAccess.requireApprovedTeamMember(teamId, userId);
+        evaluationWorkGuard.requireWorkOpen(teamId);
         lifecycleGuard.requireWorkUnlocked(teamId);
         if (teamContext.approvedMemberIds().size() < 2) throw TaskException.insufficientTeamMembers();
         validateWeight(request.weight());
@@ -135,6 +139,7 @@ public class TaskService {
         Task task = locked.task();
         TeamContext teamContext = locked.teamContext();
         membershipAccess.requireApprovedTeamMember(task.getTeamId(), userId);
+        evaluationWorkGuard.requireWorkOpen(task.getTeamId());
         List<TaskAssignment> previous = taskAssignments(taskId);
         requireTaskUpdatePermission(userId, teamContext.team(), request, previous);
         validateTaskUpdate(task, teamContext, request);
@@ -194,6 +199,7 @@ public class TaskService {
         LockedTask locked = lockTask(taskId);
         Task task = locked.task();
         membershipAccess.requireApprovedTeamMember(task.getTeamId(), userId);
+        evaluationWorkGuard.requireWorkOpen(task.getTeamId());
         requireTeamEditor(locked.teamContext().team(), userId);
         requireVersion(task, expectedVersion);
         requireMutable(task);
@@ -226,6 +232,7 @@ public class TaskService {
                                                             UUID userId, TeamContext teamContext) {
         Set<UUID> assigneeUserIds = assigneeIds(current);
         if (!assigneeUserIds.contains(userId)) return CompletionBlockReason.NOT_ASSIGNEE;
+        if (evaluationWorkGuard.isWorkClosed(task.getTeamId())) return CompletionBlockReason.WORK_PERIOD_CLOSED;
         if (task.getStatus() != TaskStatus.IN_PROGRESS) return CompletionBlockReason.INVALID_TASK_STATE;
         if (!isEligibleReviewer(task.getCompletionReviewerId(), teamContext, assigneeUserIds)) return CompletionBlockReason.REVIEWER_UNAVAILABLE;
         if (userId.equals(task.getCompletionReviewerId())) return CompletionBlockReason.REVIEWER_IS_REQUESTER;
