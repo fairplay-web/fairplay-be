@@ -12,6 +12,9 @@ import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
 import com.fairplay.evaluation.dto.request.SavePeerResponseRequest;
 import com.fairplay.evaluation.entity.EvaluationRoundType;
 import com.fairplay.evaluation.service.EvaluationRoundService;
+import com.fairplay.report.entity.ContributionReport;
+import com.fairplay.report.entity.ReportSnapshot;
+import com.fairplay.report.repository.ContributionReportRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
@@ -94,6 +97,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     @Autowired EvaluationRoundService rounds;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper mapper;
+    @Autowired ContributionReportRepository reports;
 
     private record Fixture(UUID manager, UUID leader, UUID member, UUID deputy, Long spaceId, Long teamId) {}
 
@@ -164,14 +168,72 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         assertThat(all.get("missingPeerSubmissions").isEmpty()).isTrue();
         assertFields(all.get("teams").get(0), "teamId", "teamName", "leaderId", "leaderName", "approvedMemberCount",
                 "hasMinimumMembers", "pendingApplications", "totalTaskCount", "todoTaskCount", "inProgressTaskCount",
-                "pendingApprovalCount", "doneTaskCount", "completionRate", "overdueTaskCount", "staleTaskCount", "deliverableCount");
+                "pendingApprovalCount", "doneTaskCount", "completionRate", "overdueTaskCount", "staleTaskCount", "deliverableCount",
+                "reportId", "reportStatus");
         assertThat(all.get("teams").get(0).get("completionRate").isNull()).isTrue();
+        assertThat(all.get("teams").get(0).get("reportId").isNull()).isTrue();
+        assertThat(all.get("teams").get(0).get("reportStatus").isNull()).isTrue();
         JsonNode selectedTeam = selected.get("teams").get(0);
+        assertThat(selectedTeam.get("reportId").isNull()).isTrue();
+        assertThat(selectedTeam.get("reportStatus").isNull()).isTrue();
         assertThat(selected.get("teamId").asLong()).isEqualTo(fixture.teamId());
         assertThat(selectedTeam.get("members")).hasSize(3);
         assertFields(selectedTeam.get("members").get(0), "userId", "name", "assignedTaskCount", "todoTaskCount",
                 "inProgressTaskCount", "pendingApprovalCount", "doneTaskCount", "overdueTaskCount",
                 "approvedWorkWeight", "missingContributionDescriptionCount");
+    }
+
+    @Test @DisplayName("대시보드는 팀별 미생성·비공개·공개 리포트를 구분하고 팀 필터와 기존 집계를 유지한다")
+    void returnsTeamReportStatesWithinDashboardScope() throws Exception {
+        // given
+        Fixture fixture = fixture();
+        long done = createTask(fixture, 3, "DONE", Map.of(fixture.member(), 40, fixture.deputy(), 60));
+        addStoredDeliverable(fixture, done);
+        addStoredDeliverable(fixture, done);
+        long publishedTeam = teams.createTeam(addSpaceUser(fixture.spaceId(), "다른 리더"), fixture.spaceId(), "공개 팀").id();
+        addMembership(fixture, addSpaceUser(fixture.spaceId(), "다른 팀원"), TeamMembershipStatus.APPROVED, publishedTeam);
+        long emptyTeam = teams.createTeam(addSpaceUser(fixture.spaceId(), "리포트 없는 리더"), fixture.spaceId(), "미생성 팀").id();
+        Fixture otherSpace = fixture();
+        ContributionReport unpublished = storedReport(fixture.teamId(), false);
+        ContributionReport published = storedReport(publishedTeam, true);
+        ContributionReport otherReport = storedReport(otherSpace.teamId(), true);
+        var before = jdbc.queryForList("SELECT * FROM contribution_reports ORDER BY id");
+        long activityCount = jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class);
+
+        // when
+        JsonNode all = httpDashboard(fixture.manager(), fixture.spaceId(), null);
+
+        // then
+        assertThat(all.get("teams")).extracting(row -> row.get("teamId").asLong())
+                .containsExactly(fixture.teamId(), publishedTeam, emptyTeam);
+        JsonNode first = all.get("teams").get(0), second = all.get("teams").get(1), third = all.get("teams").get(2);
+        assertThat(first.get("reportId").asLong()).isEqualTo(unpublished.getId());
+        assertThat(first.get("reportStatus").asText()).isEqualTo("UNPUBLISHED");
+        assertThat(first.get("totalTaskCount").asInt()).isEqualTo(1);
+        assertThat(first.get("doneTaskCount").asInt()).isEqualTo(1);
+        assertThat(first.get("completionRate").decimalValue()).isEqualByComparingTo("100.00");
+        assertThat(first.get("deliverableCount").asInt()).isEqualTo(2);
+        assertThat(second.get("reportId").asLong()).isEqualTo(published.getId());
+        assertThat(second.get("reportStatus").asText()).isEqualTo("PUBLISHED");
+        assertThat(third.get("reportId").isNull()).isTrue();
+        assertThat(third.get("reportStatus").isNull()).isTrue();
+        for (JsonNode row : all.get("teams")) {
+            long teamId = row.get("teamId").asLong();
+            JsonNode selected = httpDashboard(fixture.manager(), fixture.spaceId(), teamId);
+            assertThat(selected.get("teams")).hasSize(1);
+            assertThat(selected.get("totalTeamCount").asInt()).isEqualTo(3);
+            assertThat(selected.get("teams").get(0).get("reportId")).isEqualTo(row.get("reportId"));
+            assertThat(selected.get("teams").get(0).get("reportStatus")).isEqualTo(row.get("reportStatus"));
+            assertThat(selected.get("teams").get(0).get("members").isArray()).isTrue();
+            assertThat(row.get("reportId")).isNotEqualTo(mapper.valueToTree(otherReport.getId()));
+        }
+        mvc.perform(get("/api/spaces/{id}/manager-dashboard", fixture.spaceId()).param("teamId", otherSpace.teamId().toString())
+                        .with(authenticated(fixture.manager()))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/spaces/{id}/manager-dashboard", fixture.spaceId()).with(authenticated(fixture.member())))
+                .andExpect(status().isForbidden());
+        assertThat(all.toString()).doesNotContain("snapshot", "myDetails", "contributionPercent", "evaluatorId", "reason");
+        assertThat(jdbc.queryForList("SELECT * FROM contribution_reports ORDER BY id")).isEqualTo(before);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class)).isEqualTo(activityCount);
     }
 
     @Test @DisplayName("관리자 대시보드 경로·선택 ID는 양수이며 세션·권한·대상 존재 오류를 구분한다")
@@ -549,6 +611,14 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
             writer.get(20, TimeUnit.SECONDS);
             reader.get(20, TimeUnit.SECONDS);
         } finally { executor.shutdownNow(); }
+    }
+
+    private ContributionReport storedReport(Long teamId, boolean published) {
+        // 리포트 생성·공개 조건은 리포트 API 계약 테스트에서 검증한다.
+        ContributionReport report = new ContributionReport(teamId,
+                new ReportSnapshot(AS_OF.minusHours(1), 1L, 2L, List.of(), List.of()), AS_OF.minusMinutes(30));
+        if (published) report.publish(AS_OF.minusMinutes(10));
+        return reports.saveAndFlush(report);
     }
 
     private Fixture fixture() {

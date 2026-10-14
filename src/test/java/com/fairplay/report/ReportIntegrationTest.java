@@ -175,6 +175,30 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs WHERE target_type='CONTRIBUTION_REPORT'", Integer.class)).isEqualTo(2);
     }
 
+    @Test @DisplayName("리포트 생성과 공개 결과가 대시보드의 동일 팀 ID·상태에 반영된다")
+    void connectsReportLifecycleToManagerDashboard() throws Exception {
+        // given
+        Fixture fixture = fixture("dashboard", 2);
+        approveTask(fixture, 1, Map.of(fixture.leader(), 100));
+        finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
+        String endpoint = "/api/spaces/" + fixture.spaceId() + "/manager-dashboard";
+        JsonNode before = json(mvc.perform(get(endpoint).with(as(fixture.manager()))).andExpect(status().isOk()).andReturn());
+        assertThat(before.get("teams").get(0).get("reportId").isNull()).isTrue();
+        assertThat(before.get("teams").get(0).get("reportStatus").isNull()).isTrue();
+
+        // when / then
+        JsonNode generated = generate(fixture);
+        JsonNode unpublished = json(mvc.perform(get(endpoint).with(as(fixture.manager()))).andExpect(status().isOk()).andReturn());
+        assertThat(unpublished.get("teams").get(0).get("reportId")).isEqualTo(generated.get("id"));
+        assertThat(unpublished.get("teams").get(0).get("reportStatus")).isEqualTo(generated.get("status"));
+        JsonNode published = publish(fixture, generated.get("id").asLong());
+        for (String suffix : List.of("", "?teamId=" + fixture.teamId())) {
+            JsonNode result = json(mvc.perform(get(endpoint + suffix).with(as(fixture.manager()))).andExpect(status().isOk()).andReturn());
+            assertThat(result.get("teams").get(0).get("reportId")).isEqualTo(published.get("id"));
+            assertThat(result.get("teams").get(0).get("reportStatus")).isEqualTo(published.get("status"));
+        }
+    }
+
     @Test @DisplayName("세션·CSRF·식별자를 검사하고 팀원·다른 팀·다른 스페이스 관리자의 변경을 차단한다")
     void enforcesAccessAndRequestContracts() throws Exception {
         Fixture fixture = fixture("access", 2);
