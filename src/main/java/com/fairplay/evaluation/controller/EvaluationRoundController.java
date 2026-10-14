@@ -11,6 +11,7 @@ import com.fairplay.evaluation.dto.response.PeerSubmissionResponse;
 import com.fairplay.evaluation.dto.response.PeerTargetResponse;
 import com.fairplay.evaluation.service.EvaluationRoundService;
 import com.fairplay.evaluation.service.MidFeedbackService;
+import com.fairplay.evaluation.service.PeerEvaluationService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Positive;
 import java.security.Principal;
@@ -34,6 +35,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class EvaluationRoundController {
     private final EvaluationRoundService evaluationRoundService;
     private final MidFeedbackService midFeedbackService;
+    private final PeerEvaluationService peerEvaluationService;
 
     @GetMapping("/spaces/{spaceId}/evaluation-rounds")
     public List<EvaluationRoundResponse> list(Principal principal, @Positive @PathVariable Long spaceId) {
@@ -59,7 +61,7 @@ public class EvaluationRoundController {
 
     @GetMapping("/evaluation-rounds/{roundId}/targets")
     public List<PeerTargetResponse> targets(Principal principal, @Positive @PathVariable Long roundId) {
-        return evaluationRoundService.getTargets(CurrentUser.id(principal), roundId);
+        return peerEvaluationService.getTargets(CurrentUser.id(principal), roundId);
     }
 
     @GetMapping("/teams/{teamId}/mid-feedback")
@@ -69,17 +71,17 @@ public class EvaluationRoundController {
 
     @GetMapping("/evaluation-rounds/{roundId}/responses/me")
     public List<PeerResponse> responses(Principal principal, @Positive @PathVariable Long roundId) {
-        return evaluationRoundService.getMyResponses(CurrentUser.id(principal), roundId);
+        return peerEvaluationService.getMyResponses(CurrentUser.id(principal), roundId);
     }
 
     @PutMapping("/evaluation-rounds/{roundId}/responses/{targetId}")
     public PeerResponse save(Principal principal, @Positive @PathVariable Long roundId, @PathVariable UUID targetId,
                              @Valid @RequestBody SavePeerResponseRequest request) {
-        return evaluationRoundService.saveResponse(CurrentUser.id(principal), roundId, targetId, request);
+        return peerEvaluationService.saveResponse(CurrentUser.id(principal), roundId, targetId, request);
     }
 
     @PostMapping("/evaluation-rounds/{roundId}/submit")
     public PeerSubmissionResponse submit(Principal principal, @Positive @PathVariable Long roundId) {
-        return evaluationRoundService.submit(CurrentUser.id(principal), roundId);
+        return peerEvaluationService.submit(CurrentUser.id(principal), roundId);
     }
 }

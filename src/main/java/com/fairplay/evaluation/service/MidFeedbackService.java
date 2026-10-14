@@ -30,7 +30,6 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -55,10 +54,8 @@ public class MidFeedbackService {
         Team team = teamRepository.findById(teamId).orElseThrow(TeamException::teamNotFound);
         boolean isManager = spaceMembershipRepository.existsBySpaceIdAndUserIdAndRole(
                 team.getSpaceId(), userId, SpaceMemberRole.MANAGER);
-        if (!isManager && !teamMembershipRepository.existsByTeamIdAndUserIdAndStatus(
-                teamId, userId, TeamMembershipStatus.APPROVED)) {
-            throw ApiException.forbidden();
-        }
+        requireFeedbackAccess(userId, teamId, isManager);
+
         EvaluationRound mid = roundRepository.findBySpaceIdAndTypeForUpdate(team.getSpaceId(), EvaluationRoundType.MID)
                 .orElseThrow(EvaluationException::roundNotFound);
         OffsetDateTime asOf = OffsetDateTime.now(clock);
@@ -67,36 +64,53 @@ public class MidFeedbackService {
 
         List<EvaluationRoundParticipant> participants = participantRepository
                 .findByRoundIdAndTeamIdOrderByUserIdAsc(mid.getId(), teamId);
+        requireFeedbackParticipants(userId, isManager, participants);
+        List<MidFeedbackMember> members = loadFeedbackMembers(mid.getId(), teamId, userId, isManager, participants);
+        return new MidFeedbackResponse(mid.getId(), teamId, asOf, members);
+    }
+
+    private void requireFeedbackAccess(UUID userId, Long teamId, boolean isManager) {
+        if (!isManager && !teamMembershipRepository.existsByTeamIdAndUserIdAndStatus(
+                teamId, userId, TeamMembershipStatus.APPROVED)) {
+            throw ApiException.forbidden();
+        }
+    }
+
+    private void requireFeedbackParticipants(UUID userId, boolean isManager,
+                                             List<EvaluationRoundParticipant> participants) {
         if (!isManager && participants.stream().noneMatch(participant -> participant.getUserId().equals(userId))) {
             throw ApiException.forbidden();
         }
         if (participants.isEmpty() || participants.stream().anyMatch(participant -> participant.getSubmittedAt() == null)) {
             throw EvaluationException.midFeedbackNotReady();
         }
+    }
 
+    private List<MidFeedbackMember> loadFeedbackMembers(Long roundId, Long teamId, UUID userId, boolean isManager,
+                                                        List<EvaluationRoundParticipant> participants) {
         Map<UUID, String> namesByUserId = userRepository.findAllById(participants.stream()
                         .map(EvaluationRoundParticipant::getUserId).toList()).stream()
                 .collect(Collectors.toMap(User::getId, User::getName));
-        Set<UUID> participantIds = participants.stream().map(EvaluationRoundParticipant::getUserId).collect(Collectors.toSet());
-        Map<UUID, List<PeerEvaluation>> evaluationsByTarget = peerEvaluationRepository.findByRoundId(mid.getId()).stream()
-                .filter(evaluation -> participantIds.contains(evaluation.getTargetId()))
+        Map<UUID, List<PeerEvaluation>> evaluationsByTarget = peerEvaluationRepository
+                .findByRoundIdAndTargetTeamId(roundId, teamId).stream()
                 .collect(Collectors.groupingBy(PeerEvaluation::getTargetId));
-        List<MidFeedbackMember> members = participants.stream()
+        return participants.stream()
                 .filter(participant -> isManager || participant.getUserId().equals(userId))
                 .map(participant -> feedbackMember(participant, namesByUserId.get(participant.getUserId()),
                         evaluationsByTarget.getOrDefault(participant.getUserId(), List.of())))
                 .toList();
-        return new MidFeedbackResponse(mid.getId(), teamId, asOf, members);
     }
 
     private MidFeedbackMember feedbackMember(EvaluationRoundParticipant participant, String name,
                                              List<PeerEvaluation> evaluations) {
         ScoreTotals totals = evaluations.stream().map(evaluation -> PeerScores.from(evaluation.getScores()))
                 .collect(ScoreTotals::new, ScoreTotals::add, ScoreTotals::combine);
-        int count = evaluations.size();
-        PeerScoreAverages averages = new PeerScoreAverages(totals.averageTaskExecution(count), totals.averageResponsibility(count),
-                totals.averageCollaboration(count), totals.averageCommunication(count));
-        return new MidFeedbackMember(participant.getUserId(), name, count, averages, totals.improvementGuidance(count));
+        int evaluationCount = evaluations.size();
+        PeerScoreAverages averages = new PeerScoreAverages(
+                totals.averageTaskExecution(evaluationCount), totals.averageResponsibility(evaluationCount),
+                totals.averageCollaboration(evaluationCount), totals.averageCommunication(evaluationCount));
+        return new MidFeedbackMember(participant.getUserId(), name, evaluationCount,
+                averages, totals.improvementGuidance(evaluationCount));
     }
 
     private static class ScoreTotals {
@@ -119,10 +133,18 @@ public class MidFeedbackService {
             communication += other.communication;
         }
 
-        BigDecimal averageTaskExecution(int count) { return average(taskExecution, count); }
-        BigDecimal averageResponsibility(int count) { return average(responsibility, count); }
-        BigDecimal averageCollaboration(int count) { return average(collaboration, count); }
-        BigDecimal averageCommunication(int count) { return average(communication, count); }
+        BigDecimal averageTaskExecution(int count) {
+            return average(taskExecution, count);
+        }
+        BigDecimal averageResponsibility(int count) {
+            return average(responsibility, count);
+        }
+        BigDecimal averageCollaboration(int count) {
+            return average(collaboration, count);
+        }
+        BigDecimal averageCommunication(int count) {
+            return average(communication, count);
+        }
 
         List<String> improvementGuidance(int count) {
             return Stream.of(
