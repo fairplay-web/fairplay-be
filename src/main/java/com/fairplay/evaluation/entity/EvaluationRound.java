@@ -72,6 +72,13 @@ public class EvaluationRound {
         return true;
     }
 
+    public EvaluationRoundStatus statusAt(OffsetDateTime asOf) {
+        if (status == EvaluationRoundStatus.OPEN && !asOf.isBefore(closesAt)) {
+            return EvaluationRoundStatus.CLOSED;
+        }
+        return status;
+    }
+
     public void requireOpenBeforeClosingTime(OffsetDateTime now) {
         closeIfExpired(now);
         if (status != EvaluationRoundStatus.OPEN) throw EvaluationException.roundClosed();

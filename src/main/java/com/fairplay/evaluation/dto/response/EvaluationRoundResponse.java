@@ -9,8 +9,9 @@ public record EvaluationRoundResponse(Long id, Long spaceId, EvaluationRoundType
                                       Long version, OffsetDateTime opensAt, OffsetDateTime closesAt, int participantCount,
                                       SubmissionStatus mySubmissionStatus) {
     public enum SubmissionStatus { NOT_PARTICIPATING, NOT_SUBMITTED, SUBMITTED }
-    public static EvaluationRoundResponse from(EvaluationRound round, int participantCount, SubmissionStatus submissionStatus) {
-        return new EvaluationRoundResponse(round.getId(), round.getSpaceId(), round.getType(), round.getStatus(), round.getVersion(),
+    public static EvaluationRoundResponse from(EvaluationRound round, int participantCount,
+                                                SubmissionStatus submissionStatus, OffsetDateTime asOf) {
+        return new EvaluationRoundResponse(round.getId(), round.getSpaceId(), round.getType(), round.statusAt(asOf), round.getVersion(),
                 round.getOpensAt(), round.getClosesAt(), participantCount, submissionStatus);
     }
 }
