@@ -12,6 +12,10 @@ public class TeamException extends ApiException {
         return new TeamException(HttpStatus.NOT_FOUND, "TEAM_NOT_FOUND", "팀을 찾을 수 없습니다.");
     }
 
+    public static TeamException teamMemberNotFound() {
+        return new TeamException(HttpStatus.NOT_FOUND, "TEAM_MEMBER_NOT_FOUND", "팀의 승인된 구성원을 찾을 수 없습니다.");
+    }
+
     public static TeamException applicationNotFound() {
         return new TeamException(HttpStatus.NOT_FOUND, "APPLICATION_NOT_FOUND", "팀 가입 신청을 찾을 수 없습니다.");
     }
