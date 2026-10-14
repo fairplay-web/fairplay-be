@@ -64,6 +64,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -215,13 +216,13 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
                 EvaluationRoundType.MID, AS_OF, AS_OF.plusHours(1))).id();
         rounds.open(fixture.manager(), roundId);
         for (UUID target : List.of(fixture.member(), fixture.deputy())) {
-            rounds.saveResponse(fixture.leader(), roundId, target, new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null));
+            savePeerResponse(fixture.leader(), roundId, target, new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null));
         }
         JsonNode saved = httpDashboard(fixture.manager(), fixture.spaceId(), null).get("missingPeerSubmissions").get(0);
         assertSubmissionCounts(saved, 5, 0, 5);
-        rounds.submit(fixture.leader(), roundId);
-        rounds.saveResponse(secondLeader, roundId, secondMember, new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null));
-        rounds.submit(secondLeader, roundId);
+        submitPeerResponse(fixture.leader(), roundId);
+        savePeerResponse(secondLeader, roundId, secondMember, new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null));
+        submitPeerResponse(secondLeader, roundId);
 
         JsonNode all = httpDashboard(fixture.manager(), fixture.spaceId(), null).get("missingPeerSubmissions").get(0);
         JsonNode selected = httpDashboard(fixture.manager(), fixture.spaceId(), fixture.teamId()).get("missingPeerSubmissions").get(0);
@@ -245,9 +246,9 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
                 EvaluationRoundType.MID, AS_OF, AS_OF.plusHours(1))).id();
         rounds.open(fixture.manager(), roundId);
         for (UUID target : List.of(fixture.member(), fixture.deputy())) {
-            rounds.saveResponse(fixture.leader(), roundId, target, new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null));
+            savePeerResponse(fixture.leader(), roundId, target, new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null));
         }
-        rounds.submit(fixture.leader(), roundId);
+        submitPeerResponse(fixture.leader(), roundId);
         // 마감된 조회 상태를 준비한다. 마감 전이는 회차 API의 계약 테스트가 담당한다.
         jdbc.update("UPDATE evaluation_rounds SET status='CLOSED' WHERE id=?", roundId);
         List<Map<String, Object>> roundBefore = jdbc.queryForList("SELECT * FROM evaluation_rounds WHERE id=?", roundId);
@@ -562,6 +563,19 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         var request = get("/api/spaces/{id}/manager-dashboard", spaceId).with(authenticated(userId));
         if (teamId != null) request.param("teamId", teamId.toString());
         return mapper.readTree(mvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+    }
+
+    private void savePeerResponse(UUID userId, long roundId, UUID targetId, SavePeerResponseRequest request) throws Exception {
+        mvc.perform(put("/api/evaluation-rounds/{roundId}/responses/{targetId}", roundId, targetId)
+                        .with(authenticated(userId)).with(csrf()).contentType("application/json")
+                        .content(mapper.writeValueAsString(request)))
+                .andExpect(status().isOk());
+    }
+
+    private void submitPeerResponse(UUID userId, long roundId) throws Exception {
+        mvc.perform(post("/api/evaluation-rounds/{roundId}/submit", roundId)
+                        .with(authenticated(userId)).with(csrf()))
+                .andExpect(status().isOk());
     }
 
     private RequestPostProcessor authenticated(UUID userId) {
