@@ -101,8 +101,9 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     void displaysRoundDeadlineUsingDashboardAsOf() throws Exception {
         for (EvaluationRoundType type : EvaluationRoundType.values()) {
             Fixture fixture = fixture();
-            jdbc.update("UPDATE spaces SET team_building_closes_at=?, membership_locked_at=? WHERE id=?",
-                    AS_OF.minusDays(3), type == EvaluationRoundType.MID ? AS_OF.minusHours(1) : AS_OF.minusDays(2), fixture.spaceId());
+            jdbc.update("UPDATE spaces SET team_building_opens_at=?, team_building_closes_at=?, membership_locked_at=? WHERE id=?",
+                    AS_OF.minusDays(4), AS_OF.minusDays(3),
+                    type == EvaluationRoundType.MID ? AS_OF.minusHours(1) : AS_OF.minusDays(2), fixture.spaceId());
             if (type == EvaluationRoundType.FINAL) {
                 long midId = storedRound(fixture, EvaluationRoundType.MID, "CLOSED", AS_OF.minusDays(2), AS_OF.minusDays(1));
                 jdbc.update("INSERT INTO evaluation_round_participants(round_id,user_id,team_id) SELECT ?,user_id,team_id FROM team_memberships WHERE team_id=? AND status='APPROVED'",
@@ -133,7 +134,8 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("기한이 지난 MID·FINAL DRAFT도 대시보드에는 예정 회차와 세 제출 건수0으로 유지한다")
     void preservesExpiredDraftRoundStatus() throws Exception {
         Fixture fixture = fixture();
-        jdbc.update("UPDATE spaces SET team_building_closes_at=? WHERE id=?", AS_OF.minusDays(3), fixture.spaceId());
+        jdbc.update("UPDATE spaces SET team_building_opens_at=?, team_building_closes_at=? WHERE id=?",
+                AS_OF.minusDays(4), AS_OF.minusDays(3), fixture.spaceId());
         storedRound(fixture, EvaluationRoundType.MID, "DRAFT", AS_OF.minusDays(2), AS_OF.minusDays(1));
         storedRound(fixture, EvaluationRoundType.FINAL, "DRAFT", AS_OF.minusDays(1), AS_OF.minusHours(1));
         List<Map<String, Object>> before = jdbc.queryForList("SELECT * FROM evaluation_rounds ORDER BY id");
