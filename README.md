@@ -505,12 +505,6 @@ ApprovalIntegrationTest와 ApprovalHttpIntegrationTest는 산출물 제출·완�
 
 팀 존재·승인 소속과 집계는 하나의 읽기 스냅샷에서 확인합니다. 집계 저장 테이블·내용 사본·쓰기/행 잠금과 조회에 따른 활동 갱신은 추가하지 않습니다. 1인 팀·팀빌딩 종료·구성 고정·팀 삭제 동결 중에도 현재 승인 팀원의 조회를 허용합니다. 응답 12필드와 오류·산식은 [팀 홈 API 명세](https://app.notion.com/p/3ef21f76795a81bb8a44c21cb86ddf16)를 따릅니다. 관리자 대시보드와 프론트 화면 연동은 별도 구현입니다.
 
-## 평가 일정과 마감 표시
-
-회차 일정 수정은 DRAFT와 OPEN 모두 MID 마감이 FINAL 시작보다 늦지 않도록 검사합니다. OPEN은 시작 시각을 유지하고 기존 마감 전에 미래의 마감으로만 조정할 수 있습니다. MID 마감과 FINAL 시작이 같으면 허용합니다. 충돌은 `409 EVALUATION_SCHEDULE_CONFLICT`이며 일정·버전·참여자·기존 평가·감사 기록을 변경하지 않습니다.
-
-회차 목록은 요청 기준 시각을 한 번 정하고 저장 상태가 OPEN이며 `현재 시각 >= closesAt`이면 응답에 CLOSED를 표시합니다. DRAFT는 기한이 지나도 DRAFT를 유지합니다. 이 표시는 DB 상태·version·평가 데이터를 변경하지 않습니다. DB의 OPEN→CLOSED 전환은 기존30초 주기 마감 워커가 처리하고, 그 전에도 실제 마감 시각부터 제출·업무 변경을 차단합니다. 관리자 대시보드의 회차 표시도 같은 기준을 사용합니다.
-
 ## 리소스 응답과 리포트 생성 계약
 
 스페이스 생성·참여·상세 조회·기간 수정은 SpaceResponse를 반환합니다. 팀 생성·부리더 변경·상세 조회는 TeamDetailResponse를 반환하며 목록은 요약 응답을 유지합니다.
@@ -522,3 +516,10 @@ ApprovalIntegrationTest와 ApprovalHttpIntegrationTest는 산출물 제출·완�
 - 팀원 역할은 `role: LEADER / DEPUTY / MEMBER` 하나로 표현합니다. 팀 상세의 leaderId/deputyId와 일치합니다.
 - 팀 삭제 요청 응답은 `id`, `teamId`, `status`, `version`, `requestedBy`, `requestedAt`, `canDelete`, `taskCount`, `deliverableCount`, `members`, `workFrozen`입니다. 동의 대상 수와 동의 수, 본인 동의 여부는 같은 응답의 `members[].decision`에서 계산합니다. `canDelete`는 호출자의 리더 권한과 구성 동결까지 서버가 판단합니다.
 - 중간 피드백 목표 응답은 `roundId`, `teamId`, `asOf`, `members`입니다. 마감 후 불변인 피드백 조회에는 회차 버전을 제공하지 않습니다. 평가 회차 일정 수정의 version/expectedVersion은 유지합니다. 중간 피드백 백엔드 API는 아직 미구현입니다.
+
+## 평가 일정과 마감 표시
+
+회차 일정 수정은 DRAFT와 OPEN 모두 MID 마감이 FINAL 시작보다 늦지 않도록 검사합니다. OPEN은 시작 시각을 유지하고 기존 마감 전에 미래의 마감으로만 조정할 수 있습니다. MID 마감과 FINAL 시작이 같으면 허용합니다. 충돌은 `409 EVALUATION_SCHEDULE_CONFLICT`이며 일정·버전·참여자·기존 평가·감사 기록을 변경하지 않습니다.
+
+회차 목록은 요청 기준 시각을 한 번 정하고 저장 상태가 OPEN이며 `현재 시각 >= closesAt`이면 응답에 CLOSED를 표시합니다. DRAFT는 기한이 지나도 DRAFT를 유지합니다. 이 표시는 DB 상태·version·평가 데이터를 변경하지 않습니다. DB의 OPEN→CLOSED 전환은 기존30초 주기 마감 워커가 처리하고, 그 전에도 실제 마감 시각부터 제출·업무 변경을 차단합니다. 관리자 대시보드의 회차 표시도 같은 기준을 사용합니다.
+
