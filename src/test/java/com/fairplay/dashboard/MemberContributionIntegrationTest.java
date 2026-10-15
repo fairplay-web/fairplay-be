@@ -134,7 +134,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
         assertThat(result).hasSize(4);
         assertThat(result).extracting(row -> row.get("status").asText())
                 .containsExactlyInAnyOrder("TODO", "IN_PROGRESS", "PENDING_APPROVAL", "DONE");
-        for (JsonNode row : result) assertFields(row, "taskId", "title", "status", "weight", "dueAt", "allocationPercent",
+        for (JsonNode row : result) assertFields(row, "taskId", "title", "status", "weight", "startAt", "dueAt", "allocationPercent",
                 "contributionDescription", "contributionUpdatedAt", "taskVersion", "deliverableSummary");
         JsonNode sharedRow = task(result, shared);
         assertThat(sharedRow.get("title").asText()).isEqualTo("조사 결과 정리");
@@ -173,7 +173,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
 
         // when
         tasks.updateTask(fixture.member(), reassigned, new UpdateTaskRequest(tasks.getTask(fixture.member(), reassigned).task().version(),
-                null, null, null, null, null, List.of(new TaskAssigneeRequest(fixture.deputy(), 100)), null));
+                null, null, null, null, null, null, List.of(new TaskAssigneeRequest(fixture.deputy(), 100)), null));
 
         // then
         assertThat(response(fixture.manager(), fixture.teamId(), fixture.member())).isEmpty();
@@ -331,6 +331,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
     private long createTask(Fixture fixture, Map<UUID, Integer> allocation) {
         UUID reviewer = List.of(fixture.leader(), fixture.member(), fixture.deputy()).stream().filter(user -> !allocation.containsKey(user)).findFirst().orElseThrow();
         return tasks.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("조사 결과 정리", "분석 방법과 결과를 기록합니다.", 3,
+                (NOW.plusDays(2)).minusDays(1),
                 NOW.plusDays(2), allocation.entrySet().stream().map(entry -> new TaskAssigneeRequest(entry.getKey(), entry.getValue())).toList(), reviewer)).id();
     }
 

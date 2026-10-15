@@ -353,7 +353,7 @@ class MyWorkSummaryIntegrationTest extends PostgresIntegrationTest {
                 .filter(userId -> !allocation.containsKey(userId)).findFirst().orElse(fixture.leader());
         var assignees = allocation.entrySet().stream().map(entry -> new TaskAssigneeRequest(entry.getKey(), entry.getValue())).toList();
         var task = tasks.createTask(fixture.member(), fixture.teamId(), new CreateTaskRequest("집계 작업", "결과를 작성합니다.",
-                weight, AS_OF.plusDays(5), assignees, reviewer));
+                weight, AS_OF.minusDays(1), AS_OF.plusDays(5), assignees, reviewer));
         // 조회 계약에 필요한 저장 상태를 준비한다. 승인 전이 자체는 별도 흐름 테스트에서 검증한다.
         jdbc.update("UPDATE tasks SET status=? WHERE id=?", taskStatus, task.id());
         return task.id();
