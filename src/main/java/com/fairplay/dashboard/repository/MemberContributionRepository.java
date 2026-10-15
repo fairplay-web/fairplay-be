@@ -17,6 +17,7 @@ public interface MemberContributionRepository extends Repository<Task, Long> {
         String getTitle();
         TaskStatus getStatus();
         int getWeight();
+        OffsetDateTime getStartAt();
         OffsetDateTime getDueAt();
         int getAllocationPercent();
         String getContributionDescription();
@@ -35,7 +36,7 @@ public interface MemberContributionRepository extends Repository<Task, Long> {
 
     @Query("""
             select task.id as taskId, task.title as title, task.status as status, task.weight as weight,
-                task.dueAt as dueAt, assignment.allocationPercent as allocationPercent,
+                task.startAt as startAt, task.dueAt as dueAt, assignment.allocationPercent as allocationPercent,
                 assignment.contributionDescription as contributionDescription,
                 assignment.contributionUpdatedAt as contributionUpdatedAt, task.version as taskVersion
             from Task task, TaskAssignment assignment

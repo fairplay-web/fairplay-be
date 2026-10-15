@@ -125,11 +125,12 @@ public class TaskService {
         lifecycleGuard.requireWorkUnlocked(teamId);
         if (teamContext.approvedMemberIds().size() < 2) throw TaskException.insufficientTeamMembers();
         validateWeight(request.weight());
+        validateSchedule(request.startAt(), request.dueAt());
         validateAssignees(teamContext, request.assignees());
         Set<UUID> assigneeUserIds = request.assignees().stream().map(TaskAssigneeRequest::userId).collect(Collectors.toSet());
         if (!isEligibleReviewer(request.completionReviewerId(), teamContext, assigneeUserIds)) throw TaskException.invalidReviewer();
         Task task = taskRepository.save(new Task(teamId, request.title(), request.description(), request.weight(),
-                request.dueAt(), OffsetDateTime.now(clock), request.completionReviewerId()));
+                request.startAt(), request.dueAt(), OffsetDateTime.now(clock), request.completionReviewerId()));
         List<TaskAssignment> saved = saveAssignments(task.getId(), request.assignees());
         return buildTaskResponse(task, saved, userId, teamContext);
     }
@@ -146,6 +147,7 @@ public class TaskService {
 
         Map<String, Object> before = taskSnapshot(task, previous);
         TaskUpdateValues proposedValues = TaskUpdateValues.from(task, request);
+        validateSchedule(proposedValues.startAt(), proposedValues.dueAt());
         Set<UUID> proposedAssigneeIds = request.getAssignees() == null ? assigneeIds(previous)
                 : request.getAssignees().stream().map(TaskAssigneeRequest::userId).collect(Collectors.toSet());
         if (!isEligibleReviewer(proposedValues.completionReviewerId(), teamContext, proposedAssigneeIds)) {
@@ -189,7 +191,7 @@ public class TaskService {
     private void persistTaskUpdate(Task task, Long expectedVersion, TaskUpdateValues proposedValues,
                                    boolean hasActualChanges, OffsetDateTime now) {
         if (taskRepository.updateTask(task.getId(), proposedValues.title(), proposedValues.description(), proposedValues.weight(),
-                proposedValues.dueAt(), proposedValues.status().name(), proposedValues.completionReviewerId(), now,
+                proposedValues.startAt(), proposedValues.dueAt(), proposedValues.status().name(), proposedValues.completionReviewerId(), now,
                 hasActualChanges ? now : task.getLastActivityAt(), expectedVersion) != 1) {
             throw TaskException.versionConflict();
         }
@@ -320,6 +322,7 @@ public class TaskService {
         result.put("description", task.getDescription());
         result.put("weight", task.getWeight());
         result.put("dueAt", task.getDueAt());
+        result.put("startAt", task.getStartAt());
         result.put("status", task.getStatus());
         result.put("completionReviewerId", task.getCompletionReviewerId());
         result.put("assignees", allocationByUserId(current));
@@ -347,13 +350,18 @@ public class TaskService {
     private record LockedTask(Task task, TeamContext teamContext) {
     }
 
-    private record TaskUpdateValues(String title, String description, int weight, OffsetDateTime dueAt,
+    private void validateSchedule(OffsetDateTime startAt, OffsetDateTime dueAt) {
+        if (startAt != null && startAt.isAfter(dueAt)) throw ApiException.invalidRequest();
+    }
+
+    private record TaskUpdateValues(String title, String description, int weight, OffsetDateTime startAt, OffsetDateTime dueAt,
                                     TaskStatus status, UUID completionReviewerId) {
         private static TaskUpdateValues from(Task task, UpdateTaskRequest request) {
             return new TaskUpdateValues(
                     request.getTitle() == null ? task.getTitle() : request.getTitle(),
                     request.getDescription() == null ? task.getDescription() : request.getDescription(),
                     request.getWeight() == null ? task.getWeight() : request.getWeight(),
+                    request.getStartAt() == null ? task.getStartAt() : request.getStartAt(),
                     request.getDueAt() == null ? task.getDueAt() : request.getDueAt(),
                     request.getStatus() == null ? task.getStatus() : request.getStatus(),
                     request.getCompletionReviewerId() == null
@@ -362,8 +370,12 @@ public class TaskService {
 
         private boolean hasChangesFrom(Task task) {
             return !title.equals(task.getTitle()) || !description.equals(task.getDescription())
-                    || weight != task.getWeight() || !dueAt.toInstant().equals(task.getDueAt().toInstant())
+                    || weight != task.getWeight() || !sameInstant(startAt, task.getStartAt()) || !sameInstant(dueAt, task.getDueAt())
                     || status != task.getStatus() || !Objects.equals(completionReviewerId, task.getCompletionReviewerId());
+        }
+
+        private boolean sameInstant(OffsetDateTime first, OffsetDateTime second) {
+            return Objects.equals(first == null ? null : first.toInstant(), second == null ? null : second.toInstant());
         }
     }
 }

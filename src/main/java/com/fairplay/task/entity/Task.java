@@ -37,6 +37,9 @@ public class Task {
     @Column(name = "due_at", nullable = false)
     private OffsetDateTime dueAt;
 
+    @Column(name = "start_at")
+    private OffsetDateTime startAt;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private TaskStatus status;
@@ -60,12 +63,13 @@ public class Task {
     protected Task() {
     }
 
-    public Task(Long teamId, String title, String description, int weight, OffsetDateTime dueAt,
+    public Task(Long teamId, String title, String description, int weight, OffsetDateTime startAt, OffsetDateTime dueAt,
                 OffsetDateTime now, UUID completionReviewerId) {
         this.teamId = teamId;
         this.title = title;
         this.description = description;
         this.weight = weight;
+        this.startAt = startAt;
         this.dueAt = dueAt;
         this.status = TaskStatus.TODO;
         this.createdAt = now;
