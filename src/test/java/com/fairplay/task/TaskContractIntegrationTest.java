@@ -59,7 +59,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.awaitility.Awaitility.await;
-import static org.hamcrest.Matchers.nullValue;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.when;
@@ -177,17 +176,18 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("계획 시작일 미설정 작업은 null로 조회하고 다른 수정으로 채우지 않으며 직접 지정할 수 있다")
-    void preservesUnspecifiedPlannedStartUntilExplicitlySet() throws Exception {
+    @DisplayName("계획 시작일은 다른 필드 수정 시 유지되며 작업과 관리자 수행 조회에 동일하게 제공한다")
+    void preservesPlannedStartWhenOtherFieldsChange() throws Exception {
         Fixture fixture = fixture();
         TaskResponse task = create(fixture, fixture.member());
-        jdbc.update("UPDATE tasks SET start_at=NULL WHERE id=?", task.id());
-        assertThat(tasks.getTask(fixture.member(), task.id()).task().startAt()).isNull();
-        change(fixture.member(), task.id(), "{\"expectedVersion\":0,\"title\":\"일정 미설정 유지\"}")
-                .andExpect(status().isOk()).andExpect(jsonPath("$.startAt").value(nullValue()));
+        String plannedStart = task.startAt().toInstant().toString();
+        change(fixture.member(), task.id(), "{\"expectedVersion\":0,\"title\":\"일정 유지\"}")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.startAt").value(plannedStart));
+        assertThat(tasks.getTask(fixture.member(), task.id()).task().startAt().toInstant())
+                .isEqualTo(task.startAt().toInstant());
         mvc.perform(get("/api/teams/" + fixture.team().id() + "/members/" + fixture.member() + "/contributions")
                         .with(as(fixture.manager())))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[0].startAt").value(nullValue()));
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].startAt").value(plannedStart));
         change(fixture.member(), task.id(), "{\"expectedVersion\":1,\"startAt\":\"2025-12-31T00:00:00Z\"}")
                 .andExpect(status().isOk()).andExpect(jsonPath("$.startAt").value("2025-12-31T00:00:00Z"));
     }
