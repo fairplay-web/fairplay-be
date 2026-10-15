@@ -37,7 +37,7 @@ public class Task {
     @Column(name = "due_at", nullable = false)
     private OffsetDateTime dueAt;
 
-    @Column(name = "start_at")
+    @Column(name = "start_at", nullable = false)
     private OffsetDateTime startAt;
 
     @Enumerated(EnumType.STRING)

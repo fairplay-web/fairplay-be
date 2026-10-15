@@ -351,7 +351,7 @@ public class TaskService {
     }
 
     private void validateSchedule(OffsetDateTime startAt, OffsetDateTime dueAt) {
-        if (startAt != null && startAt.isAfter(dueAt)) throw ApiException.invalidRequest();
+        if (startAt.isAfter(dueAt)) throw ApiException.invalidRequest();
     }
 
     private record TaskUpdateValues(String title, String description, int weight, OffsetDateTime startAt, OffsetDateTime dueAt,
@@ -375,7 +375,7 @@ public class TaskService {
         }
 
         private boolean sameInstant(OffsetDateTime first, OffsetDateTime second) {
-            return Objects.equals(first == null ? null : first.toInstant(), second == null ? null : second.toInstant());
+            return first.toInstant().equals(second.toInstant());
         }
     }
 }
