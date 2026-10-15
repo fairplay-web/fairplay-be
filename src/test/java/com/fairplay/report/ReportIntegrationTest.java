@@ -301,7 +301,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
         PendingTask exact = approveTask(fixture, 1, Map.of(fixture.members().get(1), 100));
         PendingTask after = approveTask(fixture, 8, Map.of(fixture.members().get(2), 100));
         pendingTask(fixture, 8, Map.of(fixture.members().get(2), 100));
-        tasks.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("미착수", "설명", 8, NOW.plusDays(5),
+        tasks.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("미착수", "설명", 8, (NOW.plusDays(5)).minusDays(1), NOW.plusDays(5),
                 List.of(new TaskAssigneeRequest(fixture.members().get(2), 100)), fixture.leader()));
         EvaluationRounds evaluation = finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
         jdbc.update("UPDATE task_approvals SET decided_at=? WHERE id=?", evaluation.finalRound().closesAt().minusSeconds(1), before.approval().id());
@@ -369,7 +369,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
                         .contentType("application/json").content(mapper.writeValueAsString(Map.of("reason", "검토 의견을 반영하여 결과를 보완해주세요."))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REJECTED"));
         tasks.updateTask(first, pending.taskId(), new UpdateTaskRequest(tasks.getTask(first, pending.taskId()).task().version(),
-                null, null, 3, null, null, null, null));
+                null, null, 3, null, null, null, null, null));
         JsonNode requested = json(mvc.perform(post("/api/tasks/" + pending.taskId() + "/completion-requests")
                         .with(as(first)).with(csrf().asHeader()).contentType("application/json")
                         .content(mapper.writeValueAsString(Map.of("expectedVersion", tasks.getTask(first, pending.taskId()).task().version()))))
@@ -513,6 +513,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
         UUID reviewer = fixture.members().stream().filter(userId -> !allocation.containsKey(userId)).findFirst().orElse(fixture.leader());
         UUID requester = allocation.keySet().stream().filter(userId -> !userId.equals(reviewer)).findFirst().orElseThrow();
         var task = tasks.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("결과 작성", "결과를 정리합니다.", weight,
+                (NOW.plusDays(5)).minusDays(1),
                 NOW.plusDays(5), allocation.entrySet().stream().map(entry -> new TaskAssigneeRequest(entry.getKey(), entry.getValue())).toList(), reviewer));
         deliverables.create(requester, fixture.teamId(), new CreateDeliverableRequest(task.id(), "산출물", null, DeliverableCategory.OTHER, "완료 산출물 본문"));
         if (allocation.size() > 1) for (UUID userId : allocation.keySet()) {
@@ -521,7 +522,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
             request.setContributionDescription(PRIVATE_CONTRIBUTION);
             tasks.updateContribution(userId, task.id(), request);
         }
-        tasks.updateTask(requester, task.id(), new UpdateTaskRequest(tasks.getTask(requester, task.id()).task().version(), null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
+        tasks.updateTask(requester, task.id(), new UpdateTaskRequest(tasks.getTask(requester, task.id()).task().version(), null, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
         return new PendingTask(task.id(), reviewer, approvals.requestCompletion(requester, task.id(), tasks.getTask(requester, task.id()).task().version()));
     }
 

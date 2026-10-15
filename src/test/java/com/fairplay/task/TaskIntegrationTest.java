@@ -128,6 +128,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                                   "description": "작업 API 구현",
                                   "weight": 4,
                                   "completionReviewerId": "%s",
+                                  "startAt": "2026-09-01T00:00:00Z",
                                   "dueAt": "2026-10-01T18:00:00+09:00",
                                   "assignees": [{"userId": "%s", "allocationPercent": 100}]
                                 }
@@ -261,7 +262,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                   "title": "작업 API 구현",
                   "description": "팀 작업 API를 구현합니다.",
                   "weight": 3,
-                  "dueAt": "2026-10-01T18:00:00+09:00",
+                  "startAt":"2026-09-01T00:00:00Z","dueAt": "2026-10-01T18:00:00+09:00",
                   "assignees": [%s],
                   "completionReviewerId": "%s"
                 }

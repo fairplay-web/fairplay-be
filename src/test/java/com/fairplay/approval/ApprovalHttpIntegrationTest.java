@@ -72,7 +72,7 @@ class ApprovalHttpIntegrationTest extends PostgresIntegrationTest {
         String applicationId = member.request("POST", "/api/teams/" + teamId + "/applications", "{}", 201).get("id").asText();
         leader.request("PATCH", "/api/team-applications/" + applicationId, "{\"status\":\"APPROVED\"}", 200);
         String taskId = member.request("POST", "/api/teams/" + teamId + "/tasks", """
-                {"title":"공동 결과물","description":"완료 조건과 분담","weight":3,"dueAt":"2026-10-10T00:00:00Z",
+                {"title":"공동 결과물","description":"완료 조건과 분담","weight":3,"startAt":"2026-09-01T00:00:00Z","dueAt":"2026-10-10T00:00:00Z",
                  "assignees":[{"userId":"%s","allocationPercent":50},{"userId":"%s","allocationPercent":50}],
                  "completionReviewerId":"%s"}
                 """.formatted(leaderId, memberId, leaderId), 201).get("id").asText();

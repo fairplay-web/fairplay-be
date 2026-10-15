@@ -661,7 +661,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         List<TaskAssigneeRequest> assignees = allocation.entrySet().stream()
                 .map(entry -> new TaskAssigneeRequest(entry.getKey(), entry.getValue())).toList();
         long task = tasks.createTask(fixture.member(), fixture.teamId(), new CreateTaskRequest("작업 집계", "수행 결과를 작성합니다.",
-                weight, AS_OF.plusDays(3), assignees, reviewer)).id();
+                weight, AS_OF.minusDays(1), AS_OF.plusDays(3), assignees, reviewer)).id();
         jdbc.update("UPDATE tasks SET status=? WHERE id=?", status, task);
         return task;
     }

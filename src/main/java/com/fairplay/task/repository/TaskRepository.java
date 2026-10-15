@@ -71,12 +71,12 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
     @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query(value = """
             UPDATE tasks SET title = :title, description = :description, weight = :weight,
-                due_at = :dueAt, status = :status, completion_reviewer_id = :reviewerId,
+                start_at = :startAt, due_at = :dueAt, status = :status, completion_reviewer_id = :reviewerId,
                 updated_at = :now, last_activity_at = :lastActivityAt, version = version + 1
             WHERE id = :id AND version = :expectedVersion
             """, nativeQuery = true)
     int updateTask(@Param("id") Long id, @Param("title") String title, @Param("description") String description,
-                   @Param("weight") int weight, @Param("dueAt") OffsetDateTime dueAt,
+                   @Param("weight") int weight, @Param("startAt") OffsetDateTime startAt, @Param("dueAt") OffsetDateTime dueAt,
                    @Param("status") String status, @Param("reviewerId") UUID reviewerId,
                    @Param("now") OffsetDateTime now, @Param("lastActivityAt") OffsetDateTime lastActivityAt,
                    @Param("expectedVersion") Long expectedVersion);

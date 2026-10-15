@@ -6,6 +6,6 @@ import java.time.OffsetDateTime;
 import java.util.List;
 
 public record MemberTaskContributionResponse(Long taskId, String title, TaskStatus status, int weight,
-                                             OffsetDateTime dueAt, int allocationPercent,
+                                             OffsetDateTime startAt, OffsetDateTime dueAt, int allocationPercent,
                                              String contributionDescription, OffsetDateTime contributionUpdatedAt,
                                              Long taskVersion, List<DeliverableSummary> deliverableSummary) { }

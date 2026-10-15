@@ -238,7 +238,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     void pendingReviewIsFrozenAndTeamDeletionCascadesApproval() {
         Fixture f = fixture();
         long task = createTask(f);
-        tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
+        tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
         deliverables.create(f.member, f.team, new CreateDeliverableRequest(task, "원본", null,
                 DeliverableCategory.DEVELOPMENT, "내용"));
         var approval = approvals.requestCompletion(f.member, task, 2L);
@@ -339,11 +339,11 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         long task = createTask(f);
         jdbc.update("UPDATE tasks SET completion_reviewer_id=? WHERE id=?", f.member, task);
         teamLeaves.leaveTeam(f.leader, f.team, f.member);
-        assertCode(() -> tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, null, null, f.member)), "INSUFFICIENT_TEAM_MEMBERS");
+        assertCode(() -> tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, null, null, null, f.member)), "INSUFFICIENT_TEAM_MEMBERS");
         long application = teams.apply(f.leader, f.team).getId();
         teams.decideApplication(f.member, application, TeamMembershipStatus.APPROVED);
-        tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, null, null, f.leader));
-        tasks.updateTask(f.member, task, new UpdateTaskRequest(1L, "다시 수정", null, null, null, TaskStatus.IN_PROGRESS, null, null));
+        tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, null, null, null, f.leader));
+        tasks.updateTask(f.member, task, new UpdateTaskRequest(1L, "다시 수정", null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
         var created = deliverables.create(f.member, f.team, new CreateDeliverableRequest(task, "다시 등록", null,
                 DeliverableCategory.OTHER, "내용"));
         mvc.perform(patch("/api/deliverables/{id}", created.id()).with(as(f.member)).with(csrf())
@@ -356,7 +356,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     void anApprovedNonAssigneeReviewerCanLeaveAfterTheDecision() {
         Fixture f = fixture();
         long task = createTask(f);
-        tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
+        tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
         deliverables.create(f.member, f.team, new CreateDeliverableRequest(task, "작업 결과", null,
                 DeliverableCategory.DEVELOPMENT, "작업 설명에 따른 결과를 작성했습니다."));
         var request = approvals.requestCompletion(f.member, task, 2L);
@@ -451,7 +451,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     void deletionRequestFreezesEveryWorkWriteWhileReadsAndConsentStayAvailable() throws Exception {
         Fixture f = fixture();
         long task = createTask(f);
-        tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
+        tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
         var text = deliverables.create(f.member, f.team, new CreateDeliverableRequest(task, "텍스트", null,
                 DeliverableCategory.OTHER, "내용"));
         var file = deliverables.upload(f.member, f.team, new UploadDeliverableRequest(task, "파일", null,
@@ -459,7 +459,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         var shared = deliverables.create(f.member, f.team, new CreateDeliverableRequest(null, "공용", null,
                 DeliverableCategory.OTHER, "내용"));
         long pendingTask = createTask(f);
-        tasks.updateTask(f.member, pendingTask, new UpdateTaskRequest(0L, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
+        tasks.updateTask(f.member, pendingTask, new UpdateTaskRequest(0L, null, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
         deliverables.create(f.member, f.team, new CreateDeliverableRequest(pendingTask, "작업 결과", null,
                 DeliverableCategory.DEVELOPMENT, "작업 설명에 따른 결과를 작성했습니다."));
         var pending = approvals.requestCompletion(f.member, pendingTask, 2L);
@@ -472,9 +472,9 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         var update = mapper.readValue("{\"expectedVersion\":0,\"title\":\"수정\"}", UpdateDeliverableRequest.class);
         List<Runnable> writes = List.of(
                 () -> createTask(f),
-                () -> tasks.updateTask(f.member, task, new UpdateTaskRequest(3L, "수정", null, null, null, null, null, null)),
-                () -> tasks.updateTask(f.member, task, new UpdateTaskRequest(3L, null, null, null, null, TaskStatus.TODO, null, null)),
-                () -> tasks.updateTask(f.member, task, new UpdateTaskRequest(3L, null, null, null, null, null, null, f.leader)),
+                () -> tasks.updateTask(f.member, task, new UpdateTaskRequest(3L, "수정", null, null, null, null, null, null, null)),
+                () -> tasks.updateTask(f.member, task, new UpdateTaskRequest(3L, null, null, null, null, null, TaskStatus.TODO, null, null)),
+                () -> tasks.updateTask(f.member, task, new UpdateTaskRequest(3L, null, null, null, null, null, null, null, f.leader)),
                 () -> tasks.deleteTask(f.leader, task, 3L),
                 () -> approvals.requestCompletion(f.member, task, 3L),
                 () -> approvals.approve(f.leader, pending.id()),
@@ -507,7 +507,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         assertThat(ready.workFrozen()).isTrue();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM teams WHERE id=?", Integer.class, f.team)).isEqualTo(1);
         assertThat(teamDeletions.updateDeletionConsent(f.member, request.id(), false).workFrozen()).isFalse();
-        tasks.updateTask(f.member, task, new UpdateTaskRequest(3L, "동결 해제 후 수정", null, null, null, null, null, null));
+        tasks.updateTask(f.member, task, new UpdateTaskRequest(3L, "동결 해제 후 수정", null, null, null, null, null, null, null));
         approvals.approve(f.leader, pending.id());
         deliverables.delete(f.member, shared.id(), 0L);
     }
@@ -553,7 +553,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         assertThat(current.version()).isZero();
         assertThat(current.workFrozen()).isTrue();
         assertThat(current.members()).allSatisfy(m -> assertThat(m.decision()).isEqualTo(TeamDeletionConsentDecision.UNANSWERED));
-        assertCode(() -> tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, "수정", null, null, null, null, null, null)), "TEAM_DELETION_IN_PROGRESS");
+        assertCode(() -> tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, "수정", null, null, null, null, null, null, null)), "TEAM_DELETION_IN_PROGRESS");
     }
 
     @Test
@@ -578,7 +578,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         CountDownLatch changed = new CountDownLatch(1), release = new CountDownLatch(1), requesting = new CountDownLatch(1);
         try {
             var work = executor.submit(() -> new TransactionTemplate(transactions).execute(status -> {
-                tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, "진행 중 수정", null, null, null, null, null, null));
+                tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, "진행 중 수정", null, null, null, null, null, null, null));
                 changed.countDown(); awaitLatch(release); return true;
             }));
             assertThat(changed.await(5, TimeUnit.SECONDS)).isTrue();
@@ -590,7 +590,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
             assertThat(request.status()).isEqualTo(TeamDeletionRequestStatus.PENDING);
             assertThat(request.workFrozen()).isTrue();
             assertThat(tasks.getTask(f.member, task).task().version()).isEqualTo(1L);
-            assertCode(() -> tasks.updateTask(f.member, task, new UpdateTaskRequest(1L, "늦은 수정", null, null, null, null, null, null)), "TEAM_DELETION_IN_PROGRESS");
+            assertCode(() -> tasks.updateTask(f.member, task, new UpdateTaskRequest(1L, "늦은 수정", null, null, null, null, null, null, null)), "TEAM_DELETION_IN_PROGRESS");
         } finally { release.countDown(); executor.shutdownNow(); }
     }
 
@@ -605,7 +605,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                 teamDeletions.createDeletionRequest(f.leader, f.team);
                 var future = executor.submit(() -> {
                     working.countDown();
-                    assertCode(() -> tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, "수정", null, null, null, null, null, null)), "TEAM_DELETION_IN_PROGRESS");
+                    assertCode(() -> tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, "수정", null, null, null, null, null, null, null)), "TEAM_DELETION_IN_PROGRESS");
                 });
                 awaitLatch(working);
                 assertThatThrownBy(() -> future.get(250, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
@@ -627,7 +627,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         CountDownLatch leaving = new CountDownLatch(1);
         try {
             var leave = new TransactionTemplate(transactions).execute(status -> {
-                tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, null,
+                tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, null, null,
                         List.of(new TaskAssigneeRequest(f.member, 50), new TaskAssigneeRequest(departing, 50)), null));
                 var future = executor.submit(() -> { leaving.countDown(); assertCode(() -> teamLeaves.leaveTeam(departing, f.team, null), "TEAM_LEAVE_HAS_DEPENDENCIES"); });
                 awaitLatch(leaving);
@@ -653,7 +653,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                 teamLeaves.leaveTeam(departing, f.team, null);
                 var future = executor.submit(() -> {
                     assigning.countDown();
-                    assertCode(() -> tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, null,
+                    assertCode(() -> tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, null, null,
                             List.of(new TaskAssigneeRequest(f.member, 50), new TaskAssigneeRequest(departing, 50)), null)), "INVALID_TASK_ASSIGNEES");
                 });
                 awaitLatch(assigning);
@@ -702,6 +702,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
 
     private long createTask(Fixture f) {
         return tasks.createTask(f.member, f.team, new CreateTaskRequest("작업", "설명", 3,
+                (OffsetDateTime.now(ZoneOffset.UTC).plusDays(5)).minusDays(1),
                 OffsetDateTime.now(ZoneOffset.UTC).plusDays(5), List.of(new TaskAssigneeRequest(f.member, 100)), f.leader)).id();
     }
 

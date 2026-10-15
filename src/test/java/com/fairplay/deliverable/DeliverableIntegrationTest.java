@@ -171,7 +171,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("등록자가 담당 배분에서 제외되면 산출물 수정·삭제 권한도 잃는다")
     void formerAuthorLosesWriteRights() {
         var task = task(f.member, f.other); var d = create(f.member, task.id(), "결과", "내용");
-        tasks.updateTask(f.member, task.id(), new UpdateTaskRequest(1L, null, null, null, null, null,
+        tasks.updateTask(f.member, task.id(), new UpdateTaskRequest(1L, null, null, null, null, null, null,
                 List.of(new TaskAssigneeRequest(f.other, 100)), null));
         code(() -> service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"수정\"}"), null), "FORBIDDEN");
         code(() -> service.delete(f.member, d.id(), 0L), "FORBIDDEN");
@@ -467,7 +467,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     private UUID user(String name) { return auth.login(new GoogleIdentity(name, name+"@example.com", name)).id(); }
     private OffsetDateTime at(String value) { return OffsetDateTime.parse(value); }
     private TaskResponse task(UUID... users) {
-        return tasks.createTask(f.leader, f.team, new CreateTaskRequest("작업", "설명", 3, at("2026-10-10T00:00:00Z"),
+        return tasks.createTask(f.leader, f.team, new CreateTaskRequest("작업", "설명", 3, (at("2026-10-10T00:00:00Z")).minusDays(1), at("2026-10-10T00:00:00Z"),
                 java.util.stream.IntStream.range(0, users.length).mapToObj(i -> new TaskAssigneeRequest(users[i], 100/users.length)).toList(), f.leader));
     }
     private DeliverableResponse create(UUID user, Long taskId, String title, String content) { return service.create(user, f.team,

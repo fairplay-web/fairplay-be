@@ -132,6 +132,7 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         assertThat(leader.get("/api/teams/" + teamId + "/members", 200)).hasSize(3);
 
         JsonNode created = member.post(taskList(teamId), taskBody(leader, reviewer, member), 201);
+        assertThat(created.get("startAt").asText()).isEqualTo(START.plusSeconds(300).toString());
         long taskId = created.get("id").asLong();
         member.patch(taskPath(taskId), Map.of("expectedVersion", created.get("version").asLong(),
                 "status", "IN_PROGRESS", "description", "설문 20건을 문항별로 집계하고 주요 발견과 개선안을 보고서로 정리합니다."), 200);
@@ -351,7 +352,7 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
                 : List.of(Map.of("userId", firstAssignee.id, "allocationPercent", 60),
                         Map.of("userId", otherAssignees[0].id, "allocationPercent", 40));
         return Map.of("title", "설문 결과 보고서 작성", "description", "설문 응답을 집계하고 주요 발견과 개선안을 보고서로 정리합니다.",
-                "weight", 5, "dueAt", START.plusSeconds(1800).toString(), "assignees", assignees, "completionReviewerId", reviewer.id);
+                "weight", 5, "startAt", START.plusSeconds(300).toString(), "dueAt", START.plusSeconds(1800).toString(), "assignees", assignees, "completionReviewerId", reviewer.id);
     }
 
     private void contribute(Actor actor, long taskId, String description) throws Exception {

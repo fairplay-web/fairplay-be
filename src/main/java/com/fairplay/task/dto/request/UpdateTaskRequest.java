@@ -34,6 +34,9 @@ public class UpdateTaskRequest {
     private Integer weight;
 
     @JsonSetter(nulls = Nulls.FAIL)
+    private OffsetDateTime startAt;
+
+    @JsonSetter(nulls = Nulls.FAIL)
     private OffsetDateTime dueAt;
 
     @JsonSetter(nulls = Nulls.FAIL)
@@ -51,7 +54,7 @@ public class UpdateTaskRequest {
     }
 
     public boolean changesDetails() {
-        return title != null || description != null || weight != null || dueAt != null || assignees != null
+        return title != null || description != null || weight != null || startAt != null || dueAt != null || assignees != null
                 || completionReviewerId != null;
     }
 }

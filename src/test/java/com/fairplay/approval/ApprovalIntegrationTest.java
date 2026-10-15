@@ -138,9 +138,10 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
     void requiresDeliverableLinkedToTask() throws Exception {
         // given
         TaskResponse created = tasks.createTask(fixture.member, fixture.team, new CreateTaskRequest("작업", "결과를 정리합니다", 3,
+                (at("2026-10-10T00:00:00Z")).minusDays(1),
                 at("2026-10-10T00:00:00Z"), List.of(new TaskAssigneeRequest(fixture.member, 100)), fixture.reviewer));
         TaskResponse active = tasks.updateTask(fixture.member, created.id(), new UpdateTaskRequest(created.version(),
-                null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
+                null, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
         String path = "/api/tasks/" + active.id() + "/completion-requests";
         String body = mapper.writeValueAsString(Map.of("expectedVersion", active.version()));
 
@@ -289,7 +290,7 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
         contribute(fixture.member, task.id(), "API 구현과 오류 처리를 수행했습니다");
         contribute(fixture.deputy, task.id(), "통합 테스트를 작성하고 수행했습니다");
         var revised = tasks.updateTask(fixture.member, task.id(), new UpdateTaskRequest(current(task.id()).version(),
-                null, null, null, null, null,
+                null, null, null, null, null, null,
                 List.of(new TaskAssigneeRequest(fixture.member, 60), new TaskAssigneeRequest(fixture.leader, 40)), null));
         var contributions = tasks.getTask(fixture.member, task.id()).contributions();
         assertThat(contributions).hasSize(2);
@@ -379,8 +380,8 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
             if (approved) approvals.approve(fixture.reviewer, approvalId);
             assertCode(() -> contribute(fixture.member, task.id(), "검토 도중 수행 내용을 변경합니다"), "TASK_LOCKED");
             assertCode(() -> tasks.updateTask(fixture.member, task.id(), new UpdateTaskRequest(current(task.id()).version(),
-                    "변경", null, null, null, null, null, null)), "TASK_LOCKED");
-            assertCode(() -> tasks.updateTask(fixture.member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, null, null, null, null, fixture.leader)), "TASK_LOCKED");
+                    "변경", null, null, null, null, null, null, null)), "TASK_LOCKED");
+            assertCode(() -> tasks.updateTask(fixture.member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, null, null, null, null, null, fixture.leader)), "TASK_LOCKED");
             assertCode(() -> deliverables.create(fixture.member, fixture.team, new CreateDeliverableRequest(task.id(), "추가", null,
                     DeliverableCategory.DEVELOPMENT, "추가 자료")), "TASK_LOCKED");
             assertCode(() -> deliverables.update(fixture.member, deliverable.id(), mapper.readValue("{\"expectedVersion\":0,\"title\":\"수정\"}", UpdateDeliverableRequest.class), null), "TASK_LOCKED");
@@ -528,8 +529,9 @@ class ApprovalIntegrationTest extends PostgresIntegrationTest {
         var allocation = IntStream.range(0, assignees.length)
                 .mapToObj(index -> new TaskAssigneeRequest(assignees[index], 100 / assignees.length + (index == 0 ? 100 % assignees.length : 0))).toList();
         var task = tasks.createTask(fixture.member, fixture.team, new CreateTaskRequest("작업", "완료 조건과 역할", 3,
+                (at("2026-10-10T00:00:00Z")).minusDays(1),
                 at("2026-10-10T00:00:00Z"), allocation, reviewerId));
-        tasks.updateTask(assignees[0], task.id(), new UpdateTaskRequest(0L, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
+        tasks.updateTask(assignees[0], task.id(), new UpdateTaskRequest(0L, null, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
         deliverables.create(assignees[0], fixture.team, new CreateDeliverableRequest(task.id(), "결과", null,
                 DeliverableCategory.DEVELOPMENT, "작업 설명에 따른 결과를 정리했습니다."));
         return tasks.getTask(assignees[0], task.id()).task();
