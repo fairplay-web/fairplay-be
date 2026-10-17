@@ -7,11 +7,12 @@ import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-public interface DeliverableRepository extends JpaRepository<Deliverable, Long> {
+public interface DeliverableRepository extends JpaRepository<Deliverable, Long>, JpaSpecificationExecutor<Deliverable> {
     interface DeliverableContext { Long getTeamId(); Long getTaskId(); DeliverableType getType(); }
     @Query("select d.teamId as teamId, d.taskId as taskId, d.type as type from Deliverable d where d.id = :id")
     Optional<DeliverableContext> findContextById(@Param("id") Long id);

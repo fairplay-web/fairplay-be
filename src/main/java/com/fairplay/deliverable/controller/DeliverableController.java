@@ -3,6 +3,7 @@ package com.fairplay.deliverable.controller;
 import com.fairplay.auth.security.CurrentUser;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
 import com.fairplay.deliverable.dto.DeliverableResponse;
+import com.fairplay.deliverable.dto.DeliverableSearchRequest;
 import com.fairplay.deliverable.dto.UpdateDeliverableRequest;
 import com.fairplay.deliverable.dto.UploadDeliverableRequest;
 import com.fairplay.deliverable.exception.DeliverableException;
@@ -27,6 +28,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -49,8 +51,9 @@ public class DeliverableController {
     public List<DeliverableResponse> list(Principal principal, @Positive @PathVariable Long teamId,
             @Positive @RequestParam(required = false) Long taskId,
             @PositiveOrZero @RequestParam(defaultValue = "0") int page,
-            @Min(1) @Max(100) @RequestParam(defaultValue = "20") int size) {
-        return deliverableService.list(CurrentUser.id(principal), teamId, taskId, page, size);
+            @Min(1) @Max(100) @RequestParam(defaultValue = "20") int size,
+            @Valid @ModelAttribute DeliverableSearchRequest search) {
+        return deliverableService.list(CurrentUser.id(principal), teamId, taskId, page, size, search);
     }
 
     @PostMapping("/teams/{teamId}/deliverables")

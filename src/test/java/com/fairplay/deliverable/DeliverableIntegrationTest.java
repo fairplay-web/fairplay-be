@@ -465,6 +465,74 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     }
 
     private UUID user(String name) { return auth.login(new GoogleIdentity(name, name+"@example.com", name)).id(); }
+
+    @Test @DisplayName("산출물 전체에서 제목·원본 파일명을 문자 그대로 검색한 뒤 페이지를 나눈다")
+    void searchesAllPagesAndEscapesLikeCharacters() throws Exception {
+        var target = create(f.member, null, "API 예외 기획안", "내용");
+        var file = upload(f.member, null, text("Release_100%.md", "# 결과"));
+        for (int index = 0; index < 22; index++) create(f.other, null, "추가 자료 " + index, "내용");
+        service.create(f.outsider, f.another, new CreateDeliverableRequest(null, "API 다른 팀", null, DeliverableCategory.DESIGN, "내용"));
+        assertThat(service.list(f.member, f.team, null, 0, 20)).extracting(DeliverableResponse::id).doesNotContain(target.id());
+        mvc.perform(get("/api/teams/" + f.team + "/deliverables").with(as(f.member)).param("q", " api ").param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(target.id()));
+        for (String literal : List.of("100%", "_")) {
+            mvc.perform(get("/api/teams/" + f.team + "/deliverables").with(as(f.manager)).param("q", literal))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                    .andExpect(jsonPath("$[0].id").value(file.id()));
+        }
+        mvc.perform(get("/api/teams/" + f.team + "/deliverables").with(as(f.member)).param("q", "%' OR 1=1 --"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test @DisplayName("유형·분류·등록자·공용 또는 작업 범위를 함께 적용하고 읽기 권한을 유지한다")
+    void combinesSearchFiltersWithinTeamPermissions() throws Exception {
+        var common = create(f.member, null, "공용 자료", "내용");
+        var linkedTask = task(f.member);
+        var linked = create(f.member, linkedTask.id(), "작업 자료", "내용");
+        create(f.other, null, "다른 등록자", "내용");
+        upload(f.member, null, text("result.md", "# 결과"));
+        String path = "/api/teams/" + f.team + "/deliverables";
+        mvc.perform(get(path).with(as(f.manager)).param("type", "TEXT").param("category", "DEVELOPMENT")
+                        .param("authorId", f.member.toString()).param("unlinkedOnly", "true"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(common.id()));
+        mvc.perform(get(path).with(as(f.member)).param("taskId", linkedTask.id().toString()).param("type", "TEXT"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].id").value(linked.id()));
+        mvc.perform(get(path).with(as(f.member)).param("type", "TEXT").param("category", "DESIGN"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        for (UUID user : List.of(f.pending, f.outsider)) {
+            mvc.perform(get(path).with(as(user)).param("q", "자료").param("unlinkedOnly", "true"))
+                    .andExpect(status().isForbidden());
+        }
+        mvc.perform(get(path).with(as(f.member)).param("taskId", linkedTask.id().toString()).param("unlinkedOnly", "true"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+    }
+
+    @Test @DisplayName("기본·이름·수정일 정렬과 페이지 경계 및 잘못된 탐색 조건을 검증한다")
+    void sortsBeforePaginationAndValidatesSearchParameters() throws Exception {
+        var first = create(f.member, null, "Alpha", "내용");
+        var second = create(f.member, null, "Beta", "내용");
+        var third = create(f.member, null, "Beta", "내용");
+        String path = "/api/teams/" + f.team + "/deliverables";
+        mvc.perform(get(path).with(as(f.member)).param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(third.id()));
+        mvc.perform(get(path).with(as(f.member)).param("sort", "TITLE_ASC").param("page", "1").param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(third.id()));
+        mvc.perform(get(path).with(as(f.member)).param("sort", "TITLE_ASC").param("page", "2").param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(second.id()));
+        jdbc.update("UPDATE deliverables SET updated_at=updated_at+interval '1 hour' WHERE id=?", first.id());
+        mvc.perform(get(path).with(as(f.member)).param("sort", "UPDATED_DESC").param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(first.id()));
+        mvc.perform(get(path).with(as(f.member)).param("page", "3").param("size", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        for (var invalid : java.util.Map.of("q", "x".repeat(101), "sort", "UNKNOWN", "type", "URL",
+                "category", "UNKNOWN", "authorId", "invalid", "unlinkedOnly", "maybe").entrySet()) {
+            mvc.perform(get(path).with(as(f.member)).param(invalid.getKey(), invalid.getValue()))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        }
+    }
     private OffsetDateTime at(String value) { return OffsetDateTime.parse(value); }
     private TaskResponse task(UUID... users) {
         return tasks.createTask(f.leader, f.team, new CreateTaskRequest("작업", "설명", 3, (at("2026-10-10T00:00:00Z")).minusDays(1), at("2026-10-10T00:00:00Z"),
