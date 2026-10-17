@@ -5,6 +5,7 @@ import com.fairplay.ai.repository.TaskAiReviewRepository;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
 import com.fairplay.deliverable.dto.DeliverableResponse;
+import com.fairplay.deliverable.dto.DeliverableSearchRequest;
 import com.fairplay.deliverable.dto.UpdateDeliverableRequest;
 import com.fairplay.deliverable.dto.UploadDeliverableRequest;
 import com.fairplay.deliverable.entity.Deliverable;
@@ -12,6 +13,7 @@ import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.entity.DeliverableType;
 import com.fairplay.deliverable.exception.DeliverableException;
 import com.fairplay.deliverable.repository.DeliverableRepository;
+import com.fairplay.deliverable.repository.DeliverableSearchSpecification;
 import com.fairplay.deliverable.storage.FileCleanupService;
 import com.fairplay.deliverable.storage.FilePreparationService;
 import com.fairplay.deliverable.storage.LocalFileStore;
@@ -88,11 +90,18 @@ public class DeliverableService {
 
     @Transactional(readOnly = true)
     public List<DeliverableResponse> list(UUID currentUserId, Long teamId, Long taskId, int page, int size) {
+        return list(currentUserId, teamId, taskId, page, size, DeliverableSearchRequest.defaults());
+    }
+
+    @Transactional(readOnly = true)
+    public List<DeliverableResponse> list(UUID currentUserId, Long teamId, Long taskId, int page, int size,
+            DeliverableSearchRequest search) {
         Team team = getExistingTeam(teamId);
         requireDeliverableReadPermission(currentUserId, team);
         if (taskId != null) requireSameTeam(taskRepository.findById(taskId).orElseThrow(TaskException::notFound), teamId);
-        var deliverablePage = taskId == null ? deliverableRepository.findByTeamIdOrderByCreatedAtDescIdDesc(teamId, PageRequest.of(page, size))
-                : deliverableRepository.findByTeamIdAndTaskIdOrderByCreatedAtDescIdDesc(teamId, taskId, PageRequest.of(page, size));
+        if (taskId != null && search.isUnlinkedOnly()) throw DeliverableException.invalidRequest();
+        var deliverablePage = deliverableRepository.findAll(DeliverableSearchSpecification.matching(teamId, taskId, search),
+                PageRequest.of(page, size, search.sortOrder()));
         return deliverablePage.stream().map(DeliverableResponse::from).toList();
     }
 
