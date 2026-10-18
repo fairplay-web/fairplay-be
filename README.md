@@ -493,6 +493,8 @@ ApprovalIntegrationTest와 ApprovalHttpIntegrationTest는 산출물 제출·완�
 담당자가 완료 요청 전에 AI 검토를 선택적으로 실행하고, 전체 요약·잘된 점·보완 제안·확인 한계를 참고해 산출물을 보완하는 흐름입니다.
 담당자는 피드백과 근거를 확인하고 자료를 보완합니다. 지정 승인자가 최종 완료 여부를 판단합니다.
 
+설명에 명시된 요구의 충족 여부와 산출물 자체의 오류·모순을 구분해 검토합니다. 요구 판단을 막는 모호함이나 제목·설명의 충돌은 핵심 `QUESTION` 1~2개와 `limitations` 및 요약의 판단 범위 안내로 제공합니다. 이미 기준이 명확하면 불필요한 질문을 만들지 않습니다. 질문에 대한 답변은 별도 API로 제출하지 않고 필요할 때 작업 설명을 수정한 뒤 기존 검토 POST로 다시 요청합니다. 설명의 실제 변경은 기존 결과를 `isCurrent=false`로 표시합니다. [합성 검증 사례와 확인 기준](evals/ai-review/README.md)은 일반 테스트와 분리해 수동 실호출에 사용합니다.
+
 [AI 검토 도메인 계약](https://app.notion.com/p/3e921f76795a81b9b4eff5aa18ac4867),
 [실행 API](https://app.notion.com/p/3f821f76795a8126ba70f02813a682dd),
 [조회 API](https://app.notion.com/p/3f821f76795a81308efdd2da76c43d49)가 개발 기준입니다.
