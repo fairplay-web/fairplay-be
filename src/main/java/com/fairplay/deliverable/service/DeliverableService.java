@@ -22,7 +22,6 @@ import com.fairplay.evaluation.service.EvaluationWorkGuard;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.task.entity.Task;
-import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.exception.TaskException;
 import com.fairplay.task.repository.TaskAssignmentRepository;
 import com.fairplay.task.repository.TaskRepository;
@@ -267,7 +266,7 @@ public class DeliverableService {
         if (replacementFile != null || request.isDescriptionPresent() || request.getText() != null) {
             throw ApiException.forbidden();
         }
-        if (!currentUserId.equals(team.getLeaderId()) && !currentUserId.equals(team.getDeputyId())) {
+        if (!currentUserId.equals(team.getLeaderId())) {
             throw ApiException.forbidden();
         }
     }
@@ -303,7 +302,7 @@ public class DeliverableService {
                 .noneMatch(assignment -> currentUserId.equals(assignment.getUserId()))) {
             throw ApiException.forbidden();
         }
-        if (task.getStatus() != TaskStatus.TODO && task.getStatus() != TaskStatus.IN_PROGRESS) {
+        if (!task.getStatus().isEditable()) {
             throw TaskException.locked();
         }
     }

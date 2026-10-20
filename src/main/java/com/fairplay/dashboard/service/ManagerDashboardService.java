@@ -60,7 +60,7 @@ public class ManagerDashboardService {
                 teams.stream().mapToInt(ManagerTeamOverview::pendingApplications).sum(),
                 teams.stream().mapToInt(ManagerTeamOverview::overdueTaskCount).sum(),
                 teams.stream().mapToInt(ManagerTeamOverview::staleTaskCount).sum(),
-                teams.stream().mapToInt(ManagerTeamOverview::pendingApprovalCount).sum(), teams,
+                teams,
                 roundSubmissions(spaceId, selectedTeamId, asOf));
     }
 
@@ -71,16 +71,16 @@ public class ManagerDashboardService {
         return new ManagerTeamOverview(totals.getTeamId(), totals.getTeamName(), totals.getLeaderId(),
                 totals.getLeaderName(), totals.getApprovedMemberCount(), totals.getApprovedMemberCount() >= 2,
                 totals.getPendingApplications(), totals.getTotalTaskCount(), totals.getTodoTaskCount(),
-                totals.getInProgressTaskCount(), totals.getPendingApprovalCount(), totals.getDoneTaskCount(),
+                totals.getInProgressTaskCount(), totals.getRevisingTaskCount(), totals.getDoneTaskCount(),
                 completionRate, totals.getOverdueTaskCount(), totals.getStaleTaskCount(), totals.getDeliverableCount(),
                 totals.getReportId(), totals.getReportStatus(), members);
     }
 
     private ManagerMemberOverview memberOverview(MemberTotals totals) {
         return new ManagerMemberOverview(totals.getUserId(), totals.getName(), totals.getAssignedTaskCount(),
-                totals.getTodoTaskCount(), totals.getInProgressTaskCount(), totals.getPendingApprovalCount(),
+                totals.getTodoTaskCount(), totals.getInProgressTaskCount(), totals.getRevisingTaskCount(),
                 totals.getDoneTaskCount(), totals.getOverdueTaskCount(),
-                totals.getApprovedWorkWeight().setScale(2, RoundingMode.HALF_UP),
+                totals.getCompletedWorkWeight().setScale(2, RoundingMode.HALF_UP),
                 totals.getMissingContributionDescriptionCount());
     }
 

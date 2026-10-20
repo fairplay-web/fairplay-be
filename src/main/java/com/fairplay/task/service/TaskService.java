@@ -2,7 +2,6 @@ package com.fairplay.task.service;
 
 import com.fairplay.activity.service.ActivityLogService;
 import com.fairplay.ai.repository.TaskAiReviewRepository;
-import com.fairplay.approval.repository.TaskApprovalRepository;
 import com.fairplay.deliverable.repository.DeliverableRepository;
 import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.evaluation.service.EvaluationWorkGuard;
@@ -63,9 +62,7 @@ public class TaskService {
     private final Clock clock;
     private final DeliverableRepository deliverableRepository;
     private final DeliverableService deliverableService;
-    private final TaskApprovalRepository taskApprovalRepository;
     private final TeamLifecycleGuard lifecycleGuard;
-    private final CompletionReviewerPolicy completionReviewerPolicy;
     private final TaskAiReviewRepository aiReviewRepository;
     private final EvaluationWorkGuard evaluationWorkGuard;
 
@@ -89,8 +86,6 @@ public class TaskService {
         List<TaskAssignment> current = taskAssignments(taskId);
         return new TaskDetailResponse(buildTaskResponse(task, current, userId, loadTeamContext(task.getTeamId())),
                 deliverableRepository.findByTaskIdOrderByIdAsc(taskId).stream().map(DeliverableSummary::from).toList(),
-                taskApprovalRepository.findFirstByTaskIdOrderByRequestedAtDescIdDesc(taskId)
-                        .map(approval -> approval.getStatus().name()).orElse(null),
                 current.stream().sorted(Comparator.comparing(assignment -> assignment.getUserId().toString()))
                         .map(TaskContribution::from).toList());
     }
@@ -127,10 +122,8 @@ public class TaskService {
         validateWeight(request.weight());
         validateSchedule(request.startAt(), request.dueAt());
         validateAssignees(teamContext, request.assignees());
-        Set<UUID> assigneeUserIds = request.assignees().stream().map(TaskAssigneeRequest::userId).collect(Collectors.toSet());
-        if (!isEligibleReviewer(request.completionReviewerId(), teamContext, assigneeUserIds)) throw TaskException.invalidReviewer();
         Task task = taskRepository.save(new Task(teamId, request.title(), request.description(), request.weight(),
-                request.startAt(), request.dueAt(), OffsetDateTime.now(clock), request.completionReviewerId()));
+                request.startAt(), request.dueAt(), OffsetDateTime.now(clock)));
         List<TaskAssignment> saved = saveAssignments(task.getId(), request.assignees());
         return buildTaskResponse(task, saved, userId, teamContext);
     }
@@ -148,11 +141,6 @@ public class TaskService {
         Map<String, Object> before = taskSnapshot(task, previous);
         TaskUpdateValues proposedValues = TaskUpdateValues.from(task, request);
         validateSchedule(proposedValues.startAt(), proposedValues.dueAt());
-        Set<UUID> proposedAssigneeIds = request.getAssignees() == null ? assigneeIds(previous)
-                : request.getAssignees().stream().map(TaskAssigneeRequest::userId).collect(Collectors.toSet());
-        if (!isEligibleReviewer(proposedValues.completionReviewerId(), teamContext, proposedAssigneeIds)) {
-            throw TaskException.invalidReviewer();
-        }
         Map<UUID, Integer> proposedAllocationByUserId = request.getAssignees() == null ? allocationByUserId(previous)
                 : request.getAssignees().stream().collect(Collectors.toMap(
                         TaskAssigneeRequest::userId, TaskAssigneeRequest::allocationPercent));
@@ -160,6 +148,7 @@ public class TaskService {
         boolean hasReviewInputChanges = !Objects.equals(task.getTitle(), proposedValues.title())
                 || !Objects.equals(task.getDescription(), proposedValues.description());
         OffsetDateTime now = OffsetDateTime.now(clock);
+        if (proposedValues.status() == TaskStatus.DONE) requireCompletionReady(task, previous);
         persistTaskUpdate(task, request.getExpectedVersion(), proposedValues, hasActualChanges, now);
         List<TaskAssignment> current = request.getAssignees() == null ? previous : replaceAssignments(taskId, request.getAssignees());
         if (hasReviewInputChanges) aiReviewRepository.invalidateCurrentInput(taskId, now);
@@ -177,21 +166,38 @@ public class TaskService {
 
     private void validateTaskUpdate(Task task, TeamContext teamContext, UpdateTaskRequest request) {
         requireVersion(task, request.getExpectedVersion());
-        requireMutable(task);
         if (request.hasNoChanges()) throw TaskException.noChanges();
         lifecycleGuard.requireWorkUnlocked(task.getTeamId());
         if (teamContext.approvedMemberIds().size() < 2) throw TaskException.insufficientTeamMembers();
         if (request.getWeight() != null) validateWeight(request.getWeight());
-        if (request.getStatus() != null && request.getStatus() != TaskStatus.TODO && request.getStatus() != TaskStatus.IN_PROGRESS) {
-            throw TaskException.invalidStatus();
-        }
+        validateStatusChange(task, request);
         if (request.getAssignees() != null) validateAssignees(teamContext, request.getAssignees());
+    }
+
+    private void validateStatusChange(Task task, UpdateTaskRequest request) {
+        TaskStatus target = request.getStatus();
+        if (target == null) {
+            requireMutable(task);
+            return;
+        }
+        if (!task.getStatus().canChangeTo(target)) throw ApiException.invalidRequest();
+        boolean completionOrRevision = target == TaskStatus.DONE || task.getStatus() == TaskStatus.DONE;
+        if (completionOrRevision && request.changesDetails()) throw ApiException.invalidRequest();
+    }
+
+    private void requireCompletionReady(Task task, List<TaskAssignment> assignments) {
+        if (!task.getStatus().canComplete()) throw ApiException.invalidRequest();
+        if (assignments.stream().anyMatch(assignment -> assignment.getContributionDescription() == null)) {
+            throw TaskException.contributionRequired();
+        }
+        if (!deliverableRepository.existsByTaskId(task.getId())) throw TaskException.deliverableRequired();
     }
 
     private void persistTaskUpdate(Task task, Long expectedVersion, TaskUpdateValues proposedValues,
                                    boolean hasActualChanges, OffsetDateTime now) {
         if (taskRepository.updateTask(task.getId(), proposedValues.title(), proposedValues.description(), proposedValues.weight(),
-                proposedValues.startAt(), proposedValues.dueAt(), proposedValues.status().name(), proposedValues.completionReviewerId(), now,
+                proposedValues.startAt(), proposedValues.dueAt(), proposedValues.status().name(),
+                proposedValues.status() == TaskStatus.DONE ? now : null, now,
                 hasActualChanges ? now : task.getLastActivityAt(), expectedVersion) != 1) {
             throw TaskException.versionConflict();
         }
@@ -206,7 +212,6 @@ public class TaskService {
         requireVersion(task, expectedVersion);
         requireMutable(task);
         lifecycleGuard.requireWorkUnlocked(task.getTeamId());
-        if (taskApprovalRepository.existsByTaskId(taskId)) throw TaskException.historyExists();
         deliverableService.deleteForTask(task);
         taskRepository.delete(task);
         taskRepository.flush();
@@ -235,24 +240,17 @@ public class TaskService {
         Set<UUID> assigneeUserIds = assigneeIds(current);
         if (!assigneeUserIds.contains(userId)) return CompletionBlockReason.NOT_ASSIGNEE;
         if (evaluationWorkGuard.isWorkClosed(task.getTeamId())) return CompletionBlockReason.WORK_PERIOD_CLOSED;
-        if (task.getStatus() != TaskStatus.IN_PROGRESS) return CompletionBlockReason.INVALID_TASK_STATE;
-        if (!isEligibleReviewer(task.getCompletionReviewerId(), teamContext, assigneeUserIds)) return CompletionBlockReason.REVIEWER_UNAVAILABLE;
-        if (userId.equals(task.getCompletionReviewerId())) return CompletionBlockReason.REVIEWER_IS_REQUESTER;
+        if (!task.getStatus().canComplete()) return CompletionBlockReason.INVALID_TASK_STATE;
         if (teamContext.approvedMemberIds().size() < 2) return CompletionBlockReason.INSUFFICIENT_TEAM_MEMBERS;
-        if (current.size() >= 2 && current.stream().anyMatch(assignment -> assignment.getContributionDescription() == null)) {
+        if (current.stream().anyMatch(assignment -> assignment.getContributionDescription() == null)) {
             return CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED;
         }
         if (!deliverableRepository.existsByTaskId(task.getId())) return CompletionBlockReason.DELIVERABLE_REQUIRED;
         return null;
     }
 
-    private boolean isEligibleReviewer(UUID reviewerId, TeamContext teamContext, Set<UUID> assigneeIds) {
-        return completionReviewerPolicy.selectionType(reviewerId, teamContext.team(), teamContext.approvedMemberIds(), assigneeIds)
-                .isPresent();
-    }
-
     private void requireTeamEditor(Team team, UUID userId) {
-        if (!team.getLeaderId().equals(userId) && !userId.equals(team.getDeputyId())) throw ApiException.forbidden();
+        if (!team.getLeaderId().equals(userId)) throw ApiException.forbidden();
     }
 
     private void requireVersion(Task task, Long expectedVersion) {
@@ -260,7 +258,7 @@ public class TaskService {
     }
 
     private void requireMutable(Task task) {
-        if (task.getStatus() != TaskStatus.TODO && task.getStatus() != TaskStatus.IN_PROGRESS) throw TaskException.locked();
+        if (!task.getStatus().isEditable()) throw TaskException.locked();
     }
 
     private void validateWeight(int weight) {
@@ -324,7 +322,7 @@ public class TaskService {
         result.put("dueAt", task.getDueAt());
         result.put("startAt", task.getStartAt());
         result.put("status", task.getStatus());
-        result.put("completionReviewerId", task.getCompletionReviewerId());
+        result.put("completedAt", task.getCompletedAt());
         result.put("assignees", allocationByUserId(current));
         result.put("updatedAt", task.getUpdatedAt());
         result.put("lastActivityAt", task.getLastActivityAt());
@@ -355,7 +353,7 @@ public class TaskService {
     }
 
     private record TaskUpdateValues(String title, String description, int weight, OffsetDateTime startAt, OffsetDateTime dueAt,
-                                    TaskStatus status, UUID completionReviewerId) {
+                                    TaskStatus status) {
         private static TaskUpdateValues from(Task task, UpdateTaskRequest request) {
             return new TaskUpdateValues(
                     request.getTitle() == null ? task.getTitle() : request.getTitle(),
@@ -363,15 +361,13 @@ public class TaskService {
                     request.getWeight() == null ? task.getWeight() : request.getWeight(),
                     request.getStartAt() == null ? task.getStartAt() : request.getStartAt(),
                     request.getDueAt() == null ? task.getDueAt() : request.getDueAt(),
-                    request.getStatus() == null ? task.getStatus() : request.getStatus(),
-                    request.getCompletionReviewerId() == null
-                            ? task.getCompletionReviewerId() : request.getCompletionReviewerId());
+                    request.getStatus() == null ? task.getStatus() : request.getStatus());
         }
 
         private boolean hasChangesFrom(Task task) {
             return !title.equals(task.getTitle()) || !description.equals(task.getDescription())
                     || weight != task.getWeight() || !sameInstant(startAt, task.getStartAt()) || !sameInstant(dueAt, task.getDueAt())
-                    || status != task.getStatus() || !Objects.equals(completionReviewerId, task.getCompletionReviewerId());
+                    || status != task.getStatus();
         }
 
         private boolean sameInstant(OffsetDateTime first, OffsetDateTime second) {

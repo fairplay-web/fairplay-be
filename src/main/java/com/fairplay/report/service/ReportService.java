@@ -39,7 +39,7 @@ public class ReportService {
     public record Creation(ReportResponse response, boolean created) { }
 
     public Creation generate(UUID userId, Long teamId) {
-        // 업무 변경의 공유 잠금이 해제된 뒤 입력을 읽어 마감 직전 승인까지 반영한다.
+        // 업무 변경의 공유 잠금이 해제된 뒤 입력을 읽어 마감 직전 완료까지 반영한다.
         lifecycleGuard.lifecycle(teamId);
         Team team = requireTeam(teamId);
         membershipAccess.requireSpaceManager(team.getSpaceId(), userId);

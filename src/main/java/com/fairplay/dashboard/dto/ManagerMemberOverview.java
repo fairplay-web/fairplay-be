@@ -9,9 +9,9 @@ public record ManagerMemberOverview(
         int assignedTaskCount,
         int todoTaskCount,
         int inProgressTaskCount,
-        int pendingApprovalCount,
+        int revisingTaskCount,
         int doneTaskCount,
         int overdueTaskCount,
-        BigDecimal approvedWorkWeight,
+        BigDecimal completedWorkWeight,
         int missingContributionDescriptionCount
 ) {}

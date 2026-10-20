@@ -7,20 +7,20 @@ import java.util.List;
 import java.util.UUID;
 
 public record ReportSnapshot(OffsetDateTime cutoffAt, Long midRoundId, Long finalRoundId,
-                             List<ApprovedTask> tasks, List<MemberResult> members) {
+                             List<CompletedTask> tasks, List<MemberResult> members) {
     public ReportSnapshot {
         tasks = List.copyOf(tasks);
         members = List.copyOf(members);
     }
 
-    public record ApprovedTask(Long taskId, Long approvalId, OffsetDateTime approvedAt, int weight,
+    public record CompletedTask(Long taskId, OffsetDateTime completedAt, int weight,
                                List<Assignment> assignments) {
-        public ApprovedTask { assignments = List.copyOf(assignments); }
+        public CompletedTask { assignments = List.copyOf(assignments); }
     }
 
     public record Assignment(UUID userId, int allocationPercent) { }
 
-    public record MemberResult(UUID userId, String name, BigInteger approvedWorkUnits,
+    public record MemberResult(UUID userId, String name, BigInteger completedWorkUnits,
                                BigInteger midScoreTotal, BigInteger finalScoreTotal,
                                BigDecimal contributionPercent, ContributionDetails details) { }
 

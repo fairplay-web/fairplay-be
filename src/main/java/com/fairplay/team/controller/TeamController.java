@@ -1,7 +1,6 @@
 package com.fairplay.team.controller;
 
 import com.fairplay.auth.security.CurrentUser;
-import com.fairplay.team.dto.request.AssignDeputyRequest;
 import com.fairplay.team.dto.request.CreateTeamRequest;
 import com.fairplay.team.dto.request.TeamDeletionConsentRequest;
 import com.fairplay.team.dto.response.TeamDeletionRequestResponse;
@@ -24,7 +23,6 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -130,14 +128,4 @@ public class TeamController {
         return ResponseEntity.noContent().build();
     }
 
-    @PatchMapping("/teams/{teamId}/deputy")
-    public ResponseEntity<TeamDetailResponse> assignDeputy(
-            Principal principal,
-            @Positive @PathVariable Long teamId,
-            @Valid @RequestBody AssignDeputyRequest request
-    ) {
-        TeamDetailResponse response = teamService.assignDeputy(CurrentUser.id(principal), teamId, request.userId());
-
-        return ResponseEntity.ok(response);
-    }
 }

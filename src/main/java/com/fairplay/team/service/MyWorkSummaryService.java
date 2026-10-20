@@ -35,7 +35,7 @@ public class MyWorkSummaryService {
                 percentage(totals.getMyAssignedWeight(), totals.getTeamTotalWeight()),
                 percentage(totals.getMyDoneWeight(), totals.getTeamTotalWeight()),
                 percentage(totals.getMyDoneWeight(), totals.getMyAssignedWeight()),
-                totals.getMyPendingApprovalCount(), totals.getMyOverdueTaskCount());
+                totals.getMyOverdueTaskCount());
     }
 
     private BigDecimal percentage(BigDecimal partWeight, BigDecimal totalWeight) {

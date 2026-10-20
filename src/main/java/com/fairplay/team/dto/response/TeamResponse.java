@@ -9,7 +9,6 @@ public record TeamResponse(
         Long spaceId,
         String name,
         UUID leaderId,
-        UUID deputyId,
         OffsetDateTime createdAt
 ) {
     public static TeamResponse from(Team team) {
@@ -18,7 +17,6 @@ public record TeamResponse(
                 team.getSpaceId(),
                 team.getName(),
                 team.getLeaderId(),
-                team.getDeputyId(),
                 team.getCreatedAt()
         );
     }

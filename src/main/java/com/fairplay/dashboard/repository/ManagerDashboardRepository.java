@@ -28,7 +28,7 @@ public interface ManagerDashboardRepository extends Repository<Team, Long> {
         int getTotalTaskCount();
         int getTodoTaskCount();
         int getInProgressTaskCount();
-        int getPendingApprovalCount();
+        int getRevisingTaskCount();
         int getDoneTaskCount();
         BigDecimal getTotalWeight();
         BigDecimal getDoneWeight();
@@ -45,10 +45,10 @@ public interface ManagerDashboardRepository extends Repository<Team, Long> {
         int getAssignedTaskCount();
         int getTodoTaskCount();
         int getInProgressTaskCount();
-        int getPendingApprovalCount();
+        int getRevisingTaskCount();
         int getDoneTaskCount();
         int getOverdueTaskCount();
-        BigDecimal getApprovedWorkWeight();
+        BigDecimal getCompletedWorkWeight();
         int getMissingContributionDescriptionCount();
     }
 
@@ -88,12 +88,12 @@ public interface ManagerDashboardRepository extends Repository<Team, Long> {
                 SELECT task.team_id, COUNT(*) AS total_count,
                     COUNT(*) FILTER (WHERE task.status = 'TODO') AS todo_count,
                     COUNT(*) FILTER (WHERE task.status = 'IN_PROGRESS') AS in_progress_count,
-                    COUNT(*) FILTER (WHERE task.status = 'PENDING_APPROVAL') AS pending_count,
+                    COUNT(*) FILTER (WHERE task.status = 'REVISING') AS revising_count,
                     COUNT(*) FILTER (WHERE task.status = 'DONE') AS done_count,
                     SUM(CAST(task.weight AS numeric)) AS total_weight,
                     SUM(CAST(task.weight AS numeric)) FILTER (WHERE task.status = 'DONE') AS done_weight,
                     COUNT(*) FILTER (WHERE task.status <> 'DONE' AND task.due_at < :asOf) AS overdue_count,
-                    COUNT(*) FILTER (WHERE task.status = 'IN_PROGRESS'
+                    COUNT(*) FILTER (WHERE task.status IN ('IN_PROGRESS', 'REVISING')
                         AND task.last_activity_at <= :staleBefore) AS stale_count
                 FROM tasks task JOIN selected_teams team ON team.id = task.team_id
                 GROUP BY task.team_id
@@ -109,7 +109,7 @@ public interface ManagerDashboardRepository extends Repository<Team, Long> {
                 COALESCE(task.total_count, 0) AS "totalTaskCount",
                 COALESCE(task.todo_count, 0) AS "todoTaskCount",
                 COALESCE(task.in_progress_count, 0) AS "inProgressTaskCount",
-                COALESCE(task.pending_count, 0) AS "pendingApprovalCount",
+                COALESCE(task.revising_count, 0) AS "revisingTaskCount",
                 COALESCE(task.done_count, 0) AS "doneTaskCount",
                 COALESCE(task.total_weight, 0) AS "totalWeight",
                 COALESCE(task.done_weight, 0) AS "doneWeight",
@@ -132,27 +132,23 @@ public interface ManagerDashboardRepository extends Repository<Team, Long> {
                 SELECT assignment.*
                 FROM task_assignments assignment JOIN tasks task ON task.id = assignment.task_id
                 WHERE task.team_id = :teamId
-            ), assignment_counts AS (
-                SELECT task_id, COUNT(*) AS assignee_count
-                FROM selected_assignments GROUP BY task_id
             )
             SELECT membership.user_id AS "userId", member.name AS "name",
                 COUNT(task.id) AS "assignedTaskCount",
                 COUNT(task.id) FILTER (WHERE task.status = 'TODO') AS "todoTaskCount",
                 COUNT(task.id) FILTER (WHERE task.status = 'IN_PROGRESS') AS "inProgressTaskCount",
-                COUNT(task.id) FILTER (WHERE task.status = 'PENDING_APPROVAL') AS "pendingApprovalCount",
+                COUNT(task.id) FILTER (WHERE task.status = 'REVISING') AS "revisingTaskCount",
                 COUNT(task.id) FILTER (WHERE task.status = 'DONE') AS "doneTaskCount",
-                COUNT(task.id) FILTER (WHERE task.status IN ('TODO', 'IN_PROGRESS')
+                COUNT(task.id) FILTER (WHERE task.status IN ('TODO', 'IN_PROGRESS', 'REVISING')
                     AND task.due_at < :asOf) AS "overdueTaskCount",
                 COALESCE(SUM(CAST(task.weight AS numeric) * assignment.allocation_percent / 100)
-                    FILTER (WHERE task.status = 'DONE'), 0) AS "approvedWorkWeight",
-                COUNT(task.id) FILTER (WHERE task.status IN ('TODO', 'IN_PROGRESS')
-                    AND assigned.assignee_count > 1 AND assignment.contribution_description IS NULL)
+                    FILTER (WHERE task.status = 'DONE'), 0) AS "completedWorkWeight",
+                COUNT(task.id) FILTER (WHERE task.status IN ('TODO', 'IN_PROGRESS', 'REVISING')
+                    AND assignment.contribution_description IS NULL)
                     AS "missingContributionDescriptionCount"
             FROM team_memberships membership JOIN users member ON member.id = membership.user_id
             LEFT JOIN selected_assignments assignment ON assignment.user_id = membership.user_id
             LEFT JOIN tasks task ON task.id = assignment.task_id
-            LEFT JOIN assignment_counts assigned ON assigned.task_id = task.id
             WHERE membership.team_id = :teamId AND membership.status = 'APPROVED'
             GROUP BY membership.user_id, member.name ORDER BY membership.user_id
             """, nativeQuery = true)
