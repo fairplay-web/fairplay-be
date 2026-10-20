@@ -72,6 +72,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -129,7 +130,9 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
     @DisplayName("본인 PENDING만 완전삭제하고 상세·목록·관리자 대기 집계는 다음 조회에 반영한다")
     void cancelsOwnPendingApplicationAndRefreshesReadModels() throws Exception {
         Long otherTeamId = teams.createTeam(manager, spaceId, "다른 팀").id();
-        Long otherTeamApplication = teams.apply(applicant, otherTeamId).getId();
+        UUID otherTeamApplicant = user();
+        spaceMembers.save(new SpaceMembership(spaceId, otherTeamApplicant, SpaceMemberRole.USER));
+        Long otherTeamApplication = teams.apply(otherTeamApplicant, otherTeamId).getId();
         UUID otherApplicant = user();
         spaceMembers.save(new SpaceMembership(spaceId, otherApplicant, SpaceMemberRole.USER));
         Long otherApplication = teams.apply(otherApplicant, teamId).getId();
@@ -254,6 +257,92 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         assertThat(reapplied.getStatus()).isEqualTo(TeamMembershipStatus.PENDING);
         assertThat(reapplied.getRequestedAt()).isAfter(requestedAt);
         assertThat(reapplied.getDecidedAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("대기 신청이 있으면 다른 팀 신청과 팀 생성을409로 차단하고 취소 후 다른 팀에 신청할 수 있다")
+    void requiresCancellationBeforeApplyingToAnotherTeam() throws Exception {
+        Long secondTeam = teams.createTeam(manager, spaceId, "다른 팀").id();
+        mvc.perform(get("/api/teams/{id}", secondTeam).with(as(applicant)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.myMembershipStatus").isEmpty())
+                .andExpect(jsonPath("$.canApply").value(false));
+        mvc.perform(post("/api/teams/{id}/applications", secondTeam).with(as(applicant)).with(csrf().asHeader()))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("APPLICATION_CONFLICT"));
+        mvc.perform(post("/api/spaces/{id}/teams", spaceId).with(as(applicant)).with(csrf().asHeader())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"새 팀\"}"))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("APPLICATION_CONFLICT"));
+        assertThat(teamMembers.findById(applicationId).orElseThrow().getStatus()).isEqualTo(TeamMembershipStatus.PENDING);
+        assertThat(teamMembers.findByTeamIdAndUserId(secondTeam, applicant)).isEmpty();
+
+        cancel(applicant);
+
+        mvc.perform(get("/api/teams/{id}", secondTeam).with(as(applicant)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.canApply").value(true));
+        mvc.perform(post("/api/teams/{id}/applications", secondTeam).with(as(applicant)).with(csrf().asHeader()))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("PENDING"));
+        assertThat(teams.getTeamDetail(applicant, teamId).canApply()).isFalse();
+    }
+
+    @Test
+    @DisplayName("다른 팀에 대기 신청이 있으면 거절된 신청의 재신청도 차단하고 기존 거절 정보를 유지한다")
+    void blocksReapplicationUntilPendingApplicationIsCancelled() throws Exception {
+        Long secondTeam = teams.createTeam(manager, spaceId, "다른 팀").id();
+        teams.decideApplication(leader, applicationId, TeamMembershipStatus.REJECTED);
+        var rejectedBefore = jdbc.queryForList("SELECT * FROM team_memberships WHERE id=?", applicationId);
+        teams.apply(applicant, secondTeam);
+
+        mvc.perform(post("/api/teams/{id}/applications", teamId).with(as(applicant)).with(csrf().asHeader()))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("APPLICATION_CONFLICT"));
+
+        assertThat(jdbc.queryForList("SELECT * FROM team_memberships WHERE id=?", applicationId)).isEqualTo(rejectedBefore);
+        assertThat(teams.getTeamDetail(applicant, teamId).canApply()).isFalse();
+        teams.cancelApplication(applicant, secondTeam);
+        var reapplied = teams.apply(applicant, teamId);
+        assertThat(reapplied.getId()).isEqualTo(applicationId);
+        assertThat(reapplied.getStatus()).isEqualTo(TeamMembershipStatus.PENDING);
+        assertThat(reapplied.getDecidedAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("대기 신청을 취소한 뒤 팀 생성은 가능하며 생성 후에는 다른 팀 신청을 차단한다")
+    void allowsTeamCreationAfterCancellation() throws Exception {
+        cancel(applicant);
+
+        var created = teams.createTeam(applicant, spaceId, "직접 만든 팀");
+
+        assertThat(created.myMembershipStatus()).isEqualTo(TeamMembershipStatus.APPROVED);
+        assertThat(outcome(() -> teams.apply(applicant, teamId))).isEqualTo("ALREADY_TEAM_MEMBER");
+        assertThat(teams.getTeamDetail(applicant, teamId).canApply()).isFalse();
+    }
+
+    @Test
+    @DisplayName("스페이스가 다르면 각각 신청할 수 있고 한쪽 취소는 다른 스페이스의 신청을 유지한다")
+    void keepsApplicationsIndependentAcrossSpaces() throws Exception {
+        var otherSpace = spaces.createSpace(manager, "다른 스페이스", null, now().plusDays(1), now().plusDays(20));
+        spaces.updateTeamBuildingPeriod(manager, otherSpace.getId(), now().minusHours(1), now().plusHours(1), otherSpace.getVersion());
+        spaceMembers.save(new SpaceMembership(otherSpace.getId(), applicant, SpaceMemberRole.USER));
+        Long otherTeam = teams.createTeam(manager, otherSpace.getId(), "다른 스페이스 팀").id();
+        Long otherApplication = teams.apply(applicant, otherTeam).getId();
+
+        cancel(applicant);
+
+        assertThat(teamMembers.findById(otherApplication).orElseThrow().getStatus()).isEqualTo(TeamMembershipStatus.PENDING);
+        assertThat(teams.getTeamDetail(applicant, teamId).canApply()).isTrue();
+        assertThat(teams.getTeamDetail(applicant, otherTeam).canApply()).isFalse();
+    }
+
+    @Test
+    @DisplayName("취소 확정을 기다리던 다른 팀 신청은 잠금 해제 후 새 대기 신청 하나로 생성된다")
+    void appliesToAnotherTeamAfterConcurrentCancellation() throws Exception {
+        Long secondTeam = teams.createTeam(manager, spaceId, "다른 팀").id();
+
+        String result = commitFirstThenRun(() -> teams.cancelApplication(applicant, teamId),
+                () -> teams.apply(applicant, secondTeam));
+
+        assertThat(result).isEqualTo("OK");
+        assertThat(teamMembers.findById(applicationId)).isEmpty();
+        assertThat(teamMembers.findByTeamIdAndUserId(secondTeam, applicant).orElseThrow().getStatus())
+                .isEqualTo(TeamMembershipStatus.PENDING);
     }
 
     @Test

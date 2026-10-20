@@ -454,7 +454,9 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         assertThatThrownBy(() -> tasks.createTask(f.manager(), solo.id(), request))
                 .isInstanceOf(ApiException.class).extracting("code").isEqualTo("INSUFFICIENT_TEAM_MEMBERS");
         assertThat(teams.getTeamDetail(f.manager(), solo.id()).canCreateTask()).isFalse();
-        TeamMembership pending = teams.apply(f.pending(), solo.id());
+        UUID pendingUser = user("solo-pending");
+        spaceMembers.save(new SpaceMembership(f.space().getId(), pendingUser, SpaceMemberRole.USER));
+        TeamMembership pending = teams.apply(pendingUser, solo.id());
         UUID rejectedUser = user("rejected");
         spaceMembers.save(new SpaceMembership(f.space().getId(), rejectedUser, SpaceMemberRole.USER));
         TeamMembership rejected = teams.apply(rejectedUser, solo.id());
@@ -462,13 +464,13 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         assertThatThrownBy(() -> tasks.createTask(f.manager(), solo.id(), request))
                 .isInstanceOf(ApiException.class).extracting("code").isEqualTo("INSUFFICIENT_TEAM_MEMBERS");
         assertThat(teams.getTeamDetail(f.manager(), solo.id()).approvedMemberCount()).isEqualTo(1);
-        assertThat(teams.getTeamDetail(f.pending(), solo.id()).canCreateTask()).isFalse();
+        assertThat(teams.getTeamDetail(pendingUser, solo.id()).canCreateTask()).isFalse();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tasks", Long.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM task_assignments", Long.class)).isZero();
 
         teams.decideApplication(f.manager(), pending.getId(), TeamMembershipStatus.APPROVED);
         assertThat(teams.getTeamDetail(f.manager(), solo.id()).canCreateTask()).isTrue();
-        assertThat(teams.getTeamDetail(f.pending(), solo.id()).canCreateTask()).isTrue();
+        assertThat(teams.getTeamDetail(pendingUser, solo.id()).canCreateTask()).isTrue();
         assertThat(teams.getTeamDetail(rejectedUser, solo.id()).canCreateTask()).isFalse();
         assertThat(tasks.createTask(f.manager(), solo.id(), request).id()).isNotNull();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tasks", Long.class)).isEqualTo(1);
