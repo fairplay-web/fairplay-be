@@ -196,6 +196,43 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
         }
     }
 
+    @Test @DisplayName("리포트 생성·조회·공개는 추가 본문·쿼리를 무시하고 경로·세션·서버 계산 결과를 사용한다")
+    void ignoresExtraInputWithoutChangingReportTargetOrScope() throws Exception {
+        Fixture fixture = fixture("extra-input", 2);
+        completeTask(fixture, 1, Map.of(fixture.leader(), 100));
+        finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
+        String query = "?teamId=99999999&reportId=99999999&userId=" + fixture.leader() + "&expectedVersion=invalid";
+        String body = "{\"teamId\":99999999,\"reportId\":99999999,\"status\":\"PUBLISHED\",\"members\":[]}";
+
+        JsonNode generated = json(mvc.perform(post(path(fixture.teamId()) + query).with(as(fixture.manager()))
+                        .with(csrf().asHeader()).contentType("application/json").content(body))
+                .andExpect(status().isCreated()).andReturn());
+
+        assertThat(generated.get("teamId").asLong()).isEqualTo(fixture.teamId());
+        assertThat(generated.get("status").asText()).isEqualTo("UNPUBLISHED");
+        assertThat(generated.get("members")).hasSize(2);
+        assertDecimal(generated.get("totalPercent"), "100.0");
+        mvc.perform(get(path(fixture.teamId()) + query).with(as(fixture.leader())).content(body))
+                .andExpect(status().isOk()).andExpect(content().string("null"));
+        assertThat(json(mvc.perform(get(path(fixture.teamId()) + query).with(as(fixture.manager())).content(body))
+                .andExpect(status().isOk()).andReturn())).isEqualTo(generated);
+        mvc.perform(post(publishPath(generated.get("id").asLong()) + query).with(as(fixture.leader()))
+                        .with(csrf().asHeader()).content(body))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+        JsonNode published = json(mvc.perform(post(publishPath(generated.get("id").asLong()) + query)
+                        .with(as(fixture.manager())).with(csrf().asHeader()).contentType("application/json").content("ignored payload"))
+                .andExpect(status().isOk()).andReturn());
+
+        assertThat(published.get("id")).isEqualTo(generated.get("id"));
+        assertThat(published.get("status").asText()).isEqualTo("PUBLISHED");
+        JsonNode viewed = json(mvc.perform(get(path(fixture.teamId()) + query).with(as(fixture.leader())).content(body))
+                .andExpect(status().isOk()).andReturn());
+        assertThat(viewed.get("members")).allSatisfy(row ->
+                assertThat(row.properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder("userId", "name", "contributionPercent"));
+        assertThat(viewed.get("myDetails")).isEqualTo(member(published, fixture.leader()).get("details"));
+    }
+
     @Test @DisplayName("세션·CSRF·식별자를 검사하고 팀원·다른 팀·다른 스페이스 관리자의 변경을 차단한다")
     void enforcesAccessAndRequestContracts() throws Exception {
         Fixture fixture = fixture("access", 2);
@@ -218,9 +255,6 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
         mvc.perform(get(path(Long.MAX_VALUE)).with(as(fixture.manager()))).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TEAM_NOT_FOUND"));
         mvc.perform(post("/api/reports/" + Long.MAX_VALUE + "/publish").with(as(fixture.manager())).with(csrf().asHeader()))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("REPORT_NOT_FOUND"));
-        mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader()).content("{}"))
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-        mvc.perform(get(path(fixture.teamId()) + "?reportId=1").with(as(fixture.manager()))).andExpect(status().isBadRequest());
         completeTask(fixture, 1, Map.of(fixture.leader(), 100));
         finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
         JsonNode report = generate(fixture);
