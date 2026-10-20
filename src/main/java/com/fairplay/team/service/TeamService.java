@@ -84,6 +84,16 @@ public class TeamService {
                 teamId, space.getId(), userId, TeamMembershipStatus.PENDING, now));
     }
 
+    public void cancelApplication(UUID userId, Long teamId) {
+        Space space = lockTeamSpace(teamId);
+        getTeam(teamId);
+        membershipAccess.requireSpaceMember(space.getId(), userId);
+        TeamMembership application = teamMembershipRepository.findByTeamIdAndUserId(teamId, userId)
+                .orElseThrow(TeamException::applicationNotFound);
+        if (application.getStatus() != TeamMembershipStatus.PENDING) throw TeamException.alreadyDecided();
+        teamMembershipRepository.delete(application);
+    }
+
     public TeamMembership decideApplication(UUID leaderId, Long applicationId, TeamMembershipStatus status) {
         Long spaceId = teamMembershipRepository.findSpaceIdById(applicationId)
                 .orElseThrow(TeamException::applicationNotFound);
