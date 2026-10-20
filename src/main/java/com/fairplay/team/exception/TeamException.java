@@ -25,7 +25,7 @@ public class TeamException extends ApiException {
     }
 
     public static TeamException applicationConflict() {
-        return new TeamException(HttpStatus.CONFLICT, "APPLICATION_CONFLICT", "이미 해당 팀에 가입 신청했습니다.");
+        return new TeamException(HttpStatus.CONFLICT, "APPLICATION_CONFLICT", "스페이스 내 대기 중인 가입 신청이 있거나 이미 해당 팀에 소속되어 있습니다.");
     }
 
     public static TeamException alreadyDecided() {

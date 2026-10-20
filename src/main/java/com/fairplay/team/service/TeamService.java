@@ -60,6 +60,7 @@ public class TeamService {
         OffsetDateTime now = OffsetDateTime.now(clock);
         space.requireTeamBuildingOpen(now);
         requireNoApprovedTeam(spaceId, userId);
+        requireNoPendingApplication(spaceId, userId);
         Team savedTeam = teamRepository.save(new Team(spaceId, name, userId, now));
         teamMembershipRepository.save(new TeamMembership(
                 savedTeam.getId(), spaceId, userId, TeamMembershipStatus.APPROVED, now));
@@ -76,6 +77,7 @@ public class TeamService {
             throw TeamException.applicationConflict();
         }
         requireNoApprovedTeam(space.getId(), userId);
+        requireNoPendingApplication(space.getId(), userId);
         if (existing != null) {
             existing.reapply(now);
             return existing;
@@ -137,7 +139,8 @@ public class TeamService {
         TeamBuildingStatus teamBuildingStatus = space.teamBuildingStatus(OffsetDateTime.now(clock));
         boolean canApply = teamBuildingStatus == TeamBuildingStatus.OPEN
                 && (membershipStatus == null || membershipStatus == TeamMembershipStatus.REJECTED)
-                && !hasApprovedTeam(space.getId(), userId);
+                && !hasApprovedTeam(space.getId(), userId)
+                && !hasPendingApplication(space.getId(), userId);
         long approvedMemberCount = teamMembershipRepository.countByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED);
         return new TeamDetailResponse(team.getId(), team.getSpaceId(), team.getName(), team.getLeaderId(),
                 team.getCreatedAt(), membershipStatus,
@@ -200,6 +203,14 @@ public class TeamService {
 
     private void requireNoApprovedTeam(Long spaceId, UUID userId) {
         if (hasApprovedTeam(spaceId, userId)) throw TeamException.alreadyTeamMember();
+    }
+
+    private boolean hasPendingApplication(Long spaceId, UUID userId) {
+        return teamMembershipRepository.existsBySpaceIdAndUserIdAndStatus(spaceId, userId, TeamMembershipStatus.PENDING);
+    }
+
+    private void requireNoPendingApplication(Long spaceId, UUID userId) {
+        if (hasPendingApplication(spaceId, userId)) throw TeamException.applicationConflict();
     }
 
     private Space lockTeamSpace(Long teamId) {
