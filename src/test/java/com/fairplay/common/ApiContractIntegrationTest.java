@@ -152,10 +152,7 @@ class ApiContractIntegrationTest extends PostgresIntegrationTest {
             mvc.perform(patch("/api/team-applications/" + application).with(as(user)).with(csrf())
                             .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"APPROVED\"}"))
                     .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
-            mvc.perform(patch("/api/teams/" + team.id() + "/deputy").with(as(user)).with(csrf())
-                            .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"" + applicant + "\"}"))
-                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
-        }
+            }
         teams.decideApplication(leader, application, TeamMembershipStatus.REJECTED);
         mvc.perform(get("/api/teams/" + team.id() + "/tasks").with(as(applicant)))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
@@ -182,9 +179,6 @@ class ApiContractIntegrationTest extends PostgresIntegrationTest {
         mvc.perform(patch("/api/team-applications/" + application).with(as(leader)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"PENDING\"}"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-        mvc.perform(patch("/api/teams/" + team.id() + "/deputy").with(as(leader)).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"" + applicant + "\"}"))
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_DEPUTY"));
         teams.decideApplication(leader, application, TeamMembershipStatus.REJECTED);
         mvc.perform(patch("/api/team-applications/" + application).with(as(leader)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"APPROVED\"}"))

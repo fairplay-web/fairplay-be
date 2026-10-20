@@ -152,24 +152,24 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("계획 시작일 수정은 담당자·리더·부리더만 허용하고 버전과 승인 상태 잠금을 따른다")
+    @DisplayName("계획 시작일 수정은 담당자·리더·팀원만 허용하고 버전과 완료 상태 잠금을 따른다")
     void appliesPermissionsVersionsAndStateLocksToStartAt() throws Exception {
         Fixture fixture = fixture();
         TaskResponse task = create(fixture, fixture.member());
         String fields = ",\"startAt\":\"2025-12-30T00:00:00Z\"}";
-        for (UUID actor : List.of(fixture.reviewer(), fixture.manager())) {
+        for (UUID actor : List.of(fixture.otherMember(), fixture.manager())) {
             change(actor, task.id(), "{\"expectedVersion\":0" + fields)
                     .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
         }
         long version = 0;
-        for (UUID actor : List.of(fixture.member(), fixture.leader(), fixture.deputy())) {
+        for (UUID actor : List.of(fixture.member(), fixture.leader())) {
             change(actor, task.id(), "{\"expectedVersion\":" + version + fields).andExpect(status().isOk());
             version++;
         }
         change(fixture.member(), task.id(), "{\"expectedVersion\":0" + fields)
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
-        for (String state : List.of("PENDING_APPROVAL", "DONE")) {
-            jdbc.update("UPDATE tasks SET status=? WHERE id=?", state, task.id());
+        for (String state : List.of("DONE")) {
+            jdbc.update("UPDATE tasks SET status=?, completed_at=CASE WHEN ?='DONE' THEN updated_at ELSE NULL END WHERE id=?", state, state, task.id());
             change(fixture.member(), task.id(), "{\"expectedVersion\":" + version + fields)
                     .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_LOCKED"));
         }
@@ -196,16 +196,16 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         return mvc.perform(post("/api/teams/" + fixture.team().id() + "/tasks").with(as(fixture.member())).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON).content("""
                         {"title":"계획 작업","description":"작업의 수행 내용을 정리합니다.","weight":3,
-                         %s "dueAt":"%s","assignees":[{"userId":"%s","allocationPercent":100}],"completionReviewerId":"%s"}
+                         %s "dueAt":"%s","assignees":[{"userId":"%s","allocationPercent":100}]}
                         """.formatted(startField, dueAt, fixture.member(), fixture.leader())));
     }
 
     @Test
-    @DisplayName("리더·부리더·현재 담당자는 상세를 수정하고 현재 담당자만 상태를 변경한다")
+    @DisplayName("리더·팀원·현재 담당자는 상세를 수정하고 현재 담당자만 상태를 변경한다")
     void separatesDetailsAndStatusPermissions() throws Exception {
         Fixture f = fixture();
         TaskResponse task = create(f, f.member());
-        change(f.reviewer(), task.id(), "{\"expectedVersion\":0,\"title\":\"비담당 팀원 수정\"}")
+        change(f.otherMember(), task.id(), "{\"expectedVersion\":0,\"title\":\"비담당 팀원 수정\"}")
                 .andExpect(status().isForbidden());
         change(f.member(), task.id(), "{\"expectedVersion\":0,\"title\":\"담당자 수정\"}")
                 .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(1));
@@ -213,7 +213,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isForbidden());
         change(f.member(), task.id(), "{\"expectedVersion\":1,\"status\":\"IN_PROGRESS\"}")
                 .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(2));
-        change(f.deputy(), task.id(), "{\"expectedVersion\":2,\"title\":\"부리더 수정\"}")
+        change(f.leader(), task.id(), "{\"expectedVersion\":2,\"title\":\"리더 수정\"}")
                 .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(3));
         change(f.leader(), task.id(), "{\"expectedVersion\":3,\"weight\":8}")
                 .andExpect(status().isOk());
@@ -229,13 +229,13 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
                 {"expectedVersion":0,"title":"담당자 수정","description":"범위 변경","weight":5,
                  "startAt":"2026-09-01T00:00:00Z","dueAt":"2026-10-20T18:00:00+09:00","status":"IN_PROGRESS",
                  "assignees":[{"userId":"%s","allocationPercent":100}]}
-                """.formatted(f.reviewer())).andExpect(status().isOk())
+                """.formatted(f.otherMember())).andExpect(status().isOk())
                 .andExpect(jsonPath("$.title").value("담당자 수정"))
                 .andExpect(jsonPath("$.description").value("범위 변경"))
                 .andExpect(jsonPath("$.weight").value(5))
                 .andExpect(jsonPath("$.dueAt").value("2026-10-20T09:00:00Z"))
                 .andExpect(jsonPath("$.status").value("IN_PROGRESS"))
-                .andExpect(jsonPath("$.assignees[0].userId").value(f.reviewer().toString()))
+                .andExpect(jsonPath("$.assignees[0].userId").value(f.otherMember().toString()))
                 .andExpect(jsonPath("$.version").value(1))
                 .andExpect(jsonPath("$.lastActivityAt").value("2026-10-03T12:01:00Z"))
                 .andExpect(jsonPath("$.completionBlockReason").value("NOT_ASSIGNEE"));
@@ -249,24 +249,8 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         assertThat(audit).contains("title", "description", "weight", "dueAt", "assignees", "status");
         assertThat(jdbc.queryForObject("SELECT actor_id FROM activity_logs WHERE action='TASK_UPDATED' AND target_id=? ORDER BY id DESC LIMIT 1",
                 UUID.class, task.id())).isEqualTo(f.member());
-        change(f.reviewer(), task.id(), "{\"expectedVersion\":1,\"title\":\"새 담당자 수정\"}")
+        change(f.otherMember(), task.id(), "{\"expectedVersion\":1,\"title\":\"새 담당자 수정\"}")
                 .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(2));
-    }
-
-    @Test
-    @DisplayName("일반 담당자는 배분 변경으로 부적격해지는 승인자를 같은 요청에서 교체한다")
-    void assigneeReassignmentRevalidatesReviewer() {
-        Fixture f = fixture();
-        TaskResponse task = create(f, f.leader(), f.deputy(), f.member());
-        tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(0L, null, null, null, null, null, null, null, f.reviewer()));
-        TaskResponse changed = tasks.updateTask(f.member(), task.id(), new UpdateTaskRequest(1L, null, null, null, null, null,
-                TaskStatus.IN_PROGRESS, List.of(new TaskAssigneeRequest(f.member(), 50),
-                new TaskAssigneeRequest(f.reviewer(), 50)), f.leader()));
-        assertThat(changed.completionReviewerId()).isEqualTo(f.leader());
-        assertThat(changed.completionBlockReason()).isNotNull();
-        assertThat(changed.completionBlockReason()).isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
-        assertThat(changed.version()).isEqualTo(2);
-        assertThat(taskLogCount(task.id())).isEqualTo(2);
     }
 
     @Test
@@ -282,7 +266,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("MANAGER·미승인 신청자·외부인은 보드·상세·수정·삭제·승인자 지정 권한이 없다")
+    @DisplayName("MANAGER·미승인 신청자·외부인은 보드·상세·수정·삭제 권한이 없다")
     void managerDoesNotInheritTaskAccess() throws Exception {
         Fixture f = fixture();
         TaskResponse task = create(f, f.member());
@@ -293,7 +277,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
             change(actor, task.id(), "{\"expectedVersion\":0,\"title\":\"변경\"}")
                     .andExpect(status().isForbidden());
             remove(actor, task.id(), "0").andExpect(status().isForbidden());
-            reviewer(actor, task.id(), f.reviewer(), 0).andExpect(status().isForbidden());
+
         }
         assertThat(tasks.getTask(f.leader(), task.id()).task()).isEqualTo(task);
     }
@@ -303,7 +287,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     void rejectsExplicitNullButAllowsOmission() throws Exception {
         Fixture f = fixture();
         TaskResponse task = create(f, f.leader());
-        for (String field : List.of("title", "description", "weight", "startAt", "dueAt", "status", "assignees", "completionReviewerId")) {
+        for (String field : List.of("title", "description", "weight", "startAt", "dueAt", "status", "assignees")) {
             change(f.leader(), task.id(), "{\"expectedVersion\":0,\"" + field + "\":null}")
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
@@ -334,40 +318,17 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("직접 승인 상태 변경은 거절하고 승인 대기·완료 작업은 수정·삭제·승인자 지정에서 잠긴다")
-    void locksApprovalStates() throws Exception {
-        Fixture f = fixture();
-        TaskResponse task = create(f, f.leader(), f.member());
-        for (String state : List.of("PENDING_APPROVAL", "DONE")) {
-            change(f.leader(), task.id(), "{\"expectedVersion\":0,\"status\":\"" + state + "\"}")
-                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_TASK_STATUS"));
-            jdbc.update("UPDATE tasks SET status = ? WHERE id = ?", state, task.id());
-            change(f.leader(), task.id(), "{\"expectedVersion\":0,\"title\":\"수정\"}")
-                    .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_LOCKED"));
-            change(f.member(), task.id(), "{\"expectedVersion\":0,\"title\":\"담당자 수정\"}")
-                    .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_LOCKED"));
-            remove(f.leader(), task.id(), "0").andExpect(status().isConflict())
-                    .andExpect(jsonPath("$.code").value("TASK_LOCKED"));
-            reviewer(f.leader(), task.id(), f.reviewer(), 0).andExpect(status().isConflict())
-                    .andExpect(jsonPath("$.code").value("TASK_LOCKED"));
-            jdbc.update("UPDATE tasks SET status = 'TODO' WHERE id = ?", task.id());
-        }
-        assertThat(taskLogCount(task.id())).isZero();
-    }
-
-    @Test
-    @DisplayName("오래된 버전은 수정·삭제·승인자 지정에서 충돌하며 데이터와 기록을 추가하지 않는다")
+    @DisplayName("오래된 버전은 수정·삭제에서 충돌하며 데이터와 기록을 추가하지 않는다")
     void staleRequestsHaveNoSideEffects() throws Exception {
         Fixture f = fixture();
-        TaskResponse task = create(f, f.leader(), f.deputy());
+        TaskResponse task = create(f, f.leader(), f.colleague());
         change(f.leader(), task.id(), "{\"expectedVersion\":0,\"title\":\"최신\"}").andExpect(status().isOk());
         TaskResponse latest = tasks.getTask(f.leader(), task.id()).task();
         change(f.leader(), task.id(), "{\"expectedVersion\":0,\"title\":\"이전\"}")
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
         remove(f.leader(), task.id(), "0").andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
-        reviewer(f.leader(), task.id(), f.reviewer(), 0).andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
+
         assertThat(tasks.getTask(f.leader(), task.id()).task()).isEqualTo(latest);
         assertThat(taskLogCount(task.id())).isEqualTo(1);
     }
@@ -379,7 +340,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = create(f, f.member());
         List<String> results = concurrently(
                 () -> outcome(() -> tasks.updateTask(f.leader(), task.id(), update(0, "첫 수정", f.member()))),
-                () -> outcome(() -> tasks.updateTask(f.deputy(), task.id(), update(0, "둘째 수정", f.reviewer()))));
+                () -> outcome(() -> tasks.updateTask(f.leader(), task.id(), update(0, "둘째 수정", f.otherMember()))));
         assertThat(results).containsExactlyInAnyOrder("OK", "VERSION_CONFLICT");
         TaskResponse latest = tasks.getTask(f.leader(), task.id()).task();
         assertThat(latest.version()).isEqualTo(1);
@@ -394,7 +355,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = create(f, f.member());
         List<String> results = concurrently(
                 () -> outcome(() -> tasks.updateTask(f.leader(), task.id(), update(0, "수정", f.member()))),
-                () -> outcome(() -> tasks.deleteTask(f.deputy(), task.id(), 0L)));
+                () -> outcome(() -> tasks.deleteTask(f.leader(), task.id(), 0L)));
         assertThat(results).contains("OK");
         assertThat(results.stream().filter("OK"::equals).count()).isEqualTo(1);
         assertThat(results.stream().filter(value -> !value.equals("OK")).toList())
@@ -413,7 +374,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         jdbc.execute("ALTER TABLE activity_logs ADD CONSTRAINT reject_task_update CHECK (action <> 'TASK_UPDATED')");
         try {
             assertThatThrownBy(() -> tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(0L,
-                    "롤백", null, null, null, null, null, List.of(new TaskAssigneeRequest(f.reviewer(), 100)), f.deputy())))
+                    "롤백", null, null, null, null, null, List.of(new TaskAssigneeRequest(f.otherMember(), 100)))))
                     .isInstanceOf(RuntimeException.class);
             assertThat(tasks.getTask(f.leader(), task.id()).task()).isEqualTo(task);
             assertThat(taskLogCount(task.id())).isZero();
@@ -429,11 +390,11 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = create(f, f.member());
         assertThat(task.lastActivityAt()).isEqualTo(task.createdAt());
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
-        TaskResponse noOp = tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(0L, task.title(), null, null, null, null, null, null, null));
+        TaskResponse noOp = tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(0L, task.title(), null, null, null, null, null, null));
         assertThat(noOp.version()).isEqualTo(1);
         assertThat(noOp.lastActivityAt()).isEqualTo(task.lastActivityAt());
         assertThat(noOp.updatedAt().toInstant()).isEqualTo(NOW.plusSeconds(60));
-        TaskResponse changed = tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(1L, "새 제목", null, null, null, null, null, null, null));
+        TaskResponse changed = tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(1L, "새 제목", null, null, null, null, null, null));
         assertThat(changed.lastActivityAt().toInstant()).isEqualTo(NOW.plusSeconds(60));
         when(clock.instant()).thenReturn(NOW.plusSeconds(120));
         assertThat(tasks.getTask(f.member(), task.id()).task().lastActivityAt()).isEqualTo(changed.lastActivityAt());
@@ -464,7 +425,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("보드는 생성 시각·ID 역순으로 안정 정렬하고 상세 조회는 아직 없는 산출물·승인 정보를 빈 값으로 제공한다")
+    @DisplayName("보드는 생성 시각·ID 역순으로 안정 정렬하고 상세 조회는 산출물·수행 설명 정보를 빈 값으로 제공한다")
     void boardOrderAndDetailReflectCurrentDomains() throws Exception {
         Fixture f = fixture();
         TaskResponse first = create(f, f.member());
@@ -473,7 +434,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
                 .containsExactly(second.id(), first.id());
         mvc.perform(get("/api/tasks/" + first.id()).with(as(f.member())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.task.id").value(first.id()))
-                .andExpect(jsonPath("$.deliverableSummary").isEmpty()).andExpect(jsonPath("$.approvalStatus").isEmpty())
+                .andExpect(jsonPath("$.deliverableSummary").isEmpty())
                 .andExpect(jsonPath("$.task.lastActivityAt").value("2026-10-03T12:00:00Z"));
         mvc.perform(get("/api/tasks/999999").with(as(f.member())))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TASK_NOT_FOUND"));
@@ -483,109 +444,13 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("완료 안내는 선택한 승인자로 계산하며 비담당 승인자는 역할 변경 후에도 유지된다")
-    void computesCompletionHintsAndReevaluatesDeputy() {
-        Fixture f = fixture();
-        TaskResponse task = create(f, f.member());
-        assertThat(task.completionBlockReason()).isEqualTo(CompletionBlockReason.NOT_ASSIGNEE);
-        assertThat(tasks.getTask(f.member(), task.id()).task().completionBlockReason())
-                .isEqualTo(CompletionBlockReason.INVALID_TASK_STATE);
-        tasks.updateTask(f.member(), task.id(), statusChange(0));
-        assertThat(tasks.getTask(f.member(), task.id()).task().completionBlockReason())
-                .isEqualTo(CompletionBlockReason.DELIVERABLE_REQUIRED);
-        deliverables.create(f.member(), f.team().id(), new CreateDeliverableRequest(task.id(), "결과", null,
-                DeliverableCategory.DEVELOPMENT, "작업 설명에 따른 결과를 작성했습니다."));
-        assertThat(tasks.getTask(f.member(), task.id()).task().completionBlockReason()).isNull();
-        TaskResponse leadersTask = create(f, f.leader(), f.member());
-        tasks.updateTask(f.member(), leadersTask.id(), statusChange(0));
-        assertThat(tasks.getTask(f.member(), leadersTask.id()).task().completionBlockReason())
-                .isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
-        teams.assignDeputy(f.leader(), f.team().id(), f.member());
-        TaskResponse retained = tasks.getTask(f.member(), leadersTask.id()).task();
-        assertThat(retained.completionBlockReason()).isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
-        assertThat(retained.completionReviewerId()).isEqualTo(f.deputy());
-    }
-
-    @Test
-    @DisplayName("생성 승인자는 필수 UUID이며 승인된 비담당 팀원을 선택하면 리더로 자동 교체하지 않는다")
-    void requiresExplicitReviewerOnCreation() throws Exception {
-        Fixture f = fixture();
-        String base = """
-                {"title":"작업","description":"설명","weight":1,"startAt":"2026-09-01T00:00:00Z","dueAt":"2026-10-10T00:00:00Z",
-                 "assignees":[{"userId":"%s","allocationPercent":100}]%s}
-                """;
-        for (String field : List.of("", ",\"completionReviewerId\":null", ",\"completionReviewerId\":\"bad\"")) {
-            mvc.perform(post("/api/teams/" + f.team().id() + "/tasks").with(as(f.member())).with(csrf())
-                            .contentType(MediaType.APPLICATION_JSON).content(base.formatted(f.member(), field)))
-                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-        }
-        for (UUID invalid : List.of(f.member(), f.pending(), f.manager(), f.outsider())) {
-            mvc.perform(post("/api/teams/" + f.team().id() + "/tasks").with(as(f.member())).with(csrf())
-                            .contentType(MediaType.APPLICATION_JSON)
-                            .content(base.formatted(f.member(), ",\"completionReviewerId\":\"" + invalid + "\"")))
-                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REVIEWER"));
-        }
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tasks", Long.class)).isZero();
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM task_assignments", Long.class)).isZero();
-        mvc.perform(post("/api/teams/" + f.team().id() + "/tasks").with(as(f.member())).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(base.formatted(f.member(), ",\"completionReviewerId\":\"" + f.reviewer() + "\"")))
-                .andExpect(status().isCreated()).andExpect(jsonPath("$.completionReviewerId").value(f.reviewer().toString()));
-    }
-
-    @Test
-    @DisplayName("전원 담당 예외로 선택된 부리더가 역할을 잃으면 자동 재배정하지 않고 적격 승인자로 교체해야 한다")
-    void revalidatesAllAssignedReviewerAfterRoleChange() {
-        Fixture f = fixture();
-        TaskResponse task = create(f, f.leader(), f.deputy(), f.member(), f.reviewer());
-        tasks.updateTask(f.member(), task.id(), new UpdateTaskRequest(0L, null, null, null, null, null, null, null, f.deputy()));
-        tasks.updateTask(f.member(), task.id(), statusChange(1));
-        teams.assignDeputy(f.leader(), f.team().id(), f.member());
-        TaskResponse invalid = tasks.getTask(f.reviewer(), task.id()).task();
-        assertThat(invalid.completionReviewerId()).isEqualTo(f.deputy());
-        assertThat(invalid.completionBlockReason()).isEqualTo(CompletionBlockReason.REVIEWER_UNAVAILABLE);
-        assertThatThrownBy(() -> tasks.updateTask(f.member(), task.id(),
-                new UpdateTaskRequest(2L, "변경", null, null, null, null, null, null, null)))
-                .isInstanceOf(ApiException.class).extracting("code").isEqualTo("INVALID_REVIEWER");
-        tasks.updateTask(f.reviewer(), task.id(), new UpdateTaskRequest(2L, null, null, null, null, null, null, null, f.leader()));
-        assertThat(tasks.getTask(f.reviewer(), task.id()).task().completionBlockReason())
-                .isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
-    }
-
-    @Test
-    @DisplayName("전원 담당 이후 새 팀원이 승인되면 담당 리더 예외를 중단하고 비담당 승인자를 다시 선택한다")
-    void revalidatesAllAssignedExceptionAfterNewMemberApproval() {
-        Fixture f = fixture();
-        TaskResponse task = create(f, f.leader(), f.deputy(), f.member(), f.reviewer());
-        tasks.updateTask(f.member(), task.id(), statusChange(0));
-        TeamMembership pending = teamMembers.findByTeamIdAndUserId(f.team().id(), f.pending()).orElseThrow();
-        teams.decideApplication(f.leader(), pending.getId(), TeamMembershipStatus.APPROVED);
-        TaskResponse changedTeam = tasks.getTask(f.member(), task.id()).task();
-        assertThat(changedTeam.completionReviewerId()).isEqualTo(f.leader());
-        assertThat(changedTeam.completionBlockReason()).isEqualTo(CompletionBlockReason.REVIEWER_UNAVAILABLE);
-        tasks.updateTask(f.member(), task.id(), new UpdateTaskRequest(1L, null, null, null, null, null, null, null, f.pending()));
-        assertThat(tasks.getTask(f.member(), task.id()).task().completionBlockReason())
-                .isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
-    }
-
-    @Test
-    @DisplayName("작업 승인자는 DB에서도 필수이며 미지정 상태를 저장할 수 없다")
-    void requiresReviewerInDatabase() {
-        Fixture f = fixture();
-        TaskResponse task = create(f, f.member());
-        assertThatThrownBy(() -> jdbc.update("UPDATE tasks SET completion_reviewer_id=NULL WHERE id=?", task.id()))
-                .isInstanceOf(DataIntegrityViolationException.class);
-        assertThat(tasks.getTask(f.member(), task.id()).task().completionReviewerId()).isEqualTo(task.completionReviewerId());
-    }
-
-    @Test
     @DisplayName("작업 생성은 승인 팀원 2명부터 허용하고 대기·거절 인원은 제외하며 실패 시 작업·배분을 저장하지 않는다")
     void requiresTwoApprovedMembersBeforeCreatingTask() {
         Fixture f = fixture();
         TeamDetailResponse solo = teams.createTeam(f.manager(), f.space().getId(), "1인 팀");
         CreateTaskRequest request = new CreateTaskRequest("작업", "설명", 1,
                 (OffsetDateTime.parse("2026-01-01T00:00:00Z")).minusDays(1),
-                OffsetDateTime.parse("2026-01-01T00:00:00Z"), List.of(new TaskAssigneeRequest(f.manager(), 100)), f.pending());
+                OffsetDateTime.parse("2026-01-01T00:00:00Z"), List.of(new TaskAssigneeRequest(f.manager(), 100)));
         assertThatThrownBy(() -> tasks.createTask(f.manager(), solo.id(), request))
                 .isInstanceOf(ApiException.class).extracting("code").isEqualTo("INSUFFICIENT_TEAM_MEMBERS");
         assertThat(teams.getTeamDetail(f.manager(), solo.id()).canCreateTask()).isFalse();
@@ -611,107 +476,12 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("리더·부리더·현재 담당자가 승인자를 변경하고 일반 비담당 팀원은 변경할 수 없다")
-    void assignsFallbackAndUnblocksCompletionHint() throws Exception {
-        Fixture f = fixture();
-        TaskResponse task = create(f, f.leader(), f.deputy());
-        reviewer(f.deputy(), task.id(), f.reviewer(), 0).andExpect(status().isOk());
-        reviewer(f.member(), task.id(), f.reviewer(), 0).andExpect(status().isForbidden());
-        reviewer(f.leader(), task.id(), f.reviewer(), 1).andExpect(status().isOk())
-                .andExpect(jsonPath("$.id").value(task.id())).andExpect(jsonPath("$.version").value(2))
-                .andExpect(jsonPath("$.completionReviewerId").value(f.reviewer().toString()));
-        TaskResponse active = tasks.updateTask(f.leader(), task.id(), statusChange(2));
-        assertThat(active.completionBlockReason()).isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
-        assertThat(active.completionReviewerId()).isEqualTo(f.reviewer());
-        assertThat(taskLogCount(task.id())).isEqualTo(3);
-    }
-
-    @Test
-    @DisplayName("비담당 팀원을 자유롭게 선택하고 전원 담당일 때만 담당 리더·부리더를 허용한다")
-    void validatesFallbackAvailabilityAndCandidate() throws Exception {
-        Fixture f = fixture();
-        TaskResponse memberTask = create(f, f.member());
-        reviewer(f.member(), memberTask.id(), f.reviewer(), 0).andExpect(status().isOk());
-        assertThat(tasks.getTask(f.member(), memberTask.id()).task().completionReviewerId()).isEqualTo(f.reviewer());
-        TaskResponse leadersTask = create(f, f.leader(), f.deputy());
-        for (UUID invalid : List.of(f.leader(), f.deputy(), f.pending(), f.outsider(), f.manager())) {
-            reviewer(f.leader(), leadersTask.id(), invalid, 0).andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.code").value("INVALID_REVIEWER"));
-        }
-        TaskResponse allAssigned = create(f, f.leader(), f.deputy(), f.member(), f.reviewer());
-        reviewer(f.leader(), allAssigned.id(), f.reviewer(), 0).andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("INVALID_REVIEWER"));
-        reviewer(f.member(), allAssigned.id(), f.deputy(), 0).andExpect(status().isOk());
-        tasks.updateTask(f.member(), allAssigned.id(), statusChange(1));
-        assertThat(tasks.getTask(f.member(), allAssigned.id()).task().completionBlockReason())
-                .isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
-        assertThat(tasks.getTask(f.deputy(), allAssigned.id()).task().completionBlockReason())
-                .isEqualTo(CompletionBlockReason.REVIEWER_IS_REQUESTER);
-        assertThat(taskLogCount(leadersTask.id())).isZero();
-    }
-
-    @Test
-    @DisplayName("대체 승인자 지정은 필수 UUID·버전과 CSRF를 검증한다")
-    void validatesFallbackRequest() throws Exception {
-        Fixture f = fixture();
-        TaskResponse task = create(f, f.leader(), f.deputy());
-        for (String body : List.of("{}", "{\"completionReviewerId\":\"bad\",\"expectedVersion\":0}",
-                "{\"completionReviewerId\":null,\"expectedVersion\":0}",
-                "{\"completionReviewerId\":\"" + f.reviewer() + "\",\"expectedVersion\":-1}")) {
-            mvc.perform(patch("/api/tasks/" + task.id()).with(as(f.leader())).with(csrf())
-                            .contentType(MediaType.APPLICATION_JSON).content(body))
-                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-        }
-        mvc.perform(patch("/api/tasks/" + task.id()).with(as(f.leader()))
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"completionReviewerId\":\"" + f.reviewer() + "\",\"expectedVersion\":0}"))
-                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("INVALID_CSRF_TOKEN"));
-    }
-
-    @Test
-    @DisplayName("배분으로 승인자가 부적격해지면 전체 변경을 거절하고 교체 승인자와 함께 저장하면 원자적으로 반영한다")
-    void reassignmentRequiresValidReviewerAtomically() {
-        Fixture f = fixture();
-        TaskResponse task = create(f, f.leader(), f.deputy());
-        tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(0L, null, null, null, null, null, null, null, f.reviewer()));
-        when(clock.instant()).thenReturn(NOW.plusSeconds(30));
-        List<TaskAssigneeRequest> assigned = List.of(new TaskAssigneeRequest(f.leader(), 25),
-                new TaskAssigneeRequest(f.deputy(), 25), new TaskAssigneeRequest(f.reviewer(), 50));
-        TaskResponse before = tasks.getTask(f.leader(), task.id()).task();
-        assertThatThrownBy(() -> tasks.updateTask(f.leader(), task.id(),
-                new UpdateTaskRequest(1L, "저장 금지", null, null, null, null, null, assigned, null)))
-                .isInstanceOf(ApiException.class).extracting("code").isEqualTo("INVALID_REVIEWER");
-        assertThat(tasks.getTask(f.leader(), task.id()).task()).isEqualTo(before);
-        assertThat(taskLogCount(task.id())).isEqualTo(1);
-        TaskResponse changed = tasks.updateTask(f.leader(), task.id(),
-                new UpdateTaskRequest(1L, null, null, null, null, null, null, assigned, f.member()));
-        assertThat(changed.completionReviewerId()).isEqualTo(f.member());
-        assertThat(changed.lastActivityAt().toInstant()).isEqualTo(NOW.plusSeconds(30));
-        String after = jdbc.queryForObject("SELECT after_json::text FROM activity_logs WHERE action='TASK_UPDATED' AND target_id=? ORDER BY id DESC LIMIT 1",
-                String.class, task.id());
-        assertThat(after).contains(f.member().toString(), "completionReviewerId", "assignees");
-    }
-
-    @Test
-    @DisplayName("같은 대체 승인자 재지정은 버전을 높이되 활동 시각을 보존한다")
-    void sameFallbackDoesNotCountAsActivity() {
-        Fixture f = fixture();
-        TaskResponse task = create(f, f.leader(), f.deputy());
-        tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(0L, null, null, null, null, null, null, null, f.reviewer()));
-        when(clock.instant()).thenReturn(NOW.plusSeconds(60));
-        tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(1L, null, null, null, null, null, null, null, f.reviewer()));
-        TaskResponse updated = tasks.getTask(f.leader(), task.id()).task();
-        assertThat(updated.version()).isEqualTo(2);
-        assertThat(updated.lastActivityAt().toInstant()).isEqualTo(NOW);
-    }
-
-    @Test
-    @DisplayName("부리더는 변경 가능한 작업·배분을 완전 삭제하고 삭제 이력은 남기지 않는다")
+    @DisplayName("팀원는 변경 가능한 작업·배분을 완전 삭제하고 삭제 이력은 남기지 않는다")
     void physicallyDeletesTaskAndAssignmentsWithoutDeletionAudit() throws Exception {
         Fixture f = fixture();
         TaskResponse task = create(f, f.member());
         remove(f.member(), task.id(), "0").andExpect(status().isForbidden());
-        remove(f.deputy(), task.id(), "0").andExpect(status().isNoContent());
+        remove(f.leader(), task.id(), "0").andExpect(status().isNoContent());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tasks WHERE id=?", Long.class, task.id())).isZero();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM task_assignments WHERE task_id=?", Long.class, task.id())).isZero();
         assertThat(taskLogCount(task.id())).isZero();
@@ -720,7 +490,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("스페이스와 팀 행이 잠겨 있어도 작업 생성·수정·승인자 변경·삭제는 진행한다")
+    @DisplayName("스페이스와 팀 행이 잠겨 있어도 작업 생성·수정·삭제는 진행한다")
     void taskWritesDoNotWaitForSpaceOrTeamLocks() {
         Fixture f = fixture();
         var pool = Executors.newSingleThreadExecutor();
@@ -730,9 +500,8 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
                 teamRepository.findByIdForUpdate(f.team().id()).orElseThrow();
                 var writes = pool.submit(() -> {
                     TaskResponse task = create(f, f.member());
-                    tasks.updateTask(f.deputy(), task.id(), update(0, "수정", f.member()));
-                    tasks.updateTask(f.member(), task.id(), new UpdateTaskRequest(1L, null, null, null, null, null, null, null, f.reviewer()));
-                    tasks.deleteTask(f.deputy(), task.id(), 2L);
+                    tasks.updateTask(f.leader(), task.id(), update(0, "수정", f.member()));
+                    tasks.deleteTask(f.leader(), task.id(), 1L);
                     return jdbc.queryForObject("SELECT COUNT(*) FROM tasks WHERE id=?", Long.class, task.id());
                 });
                 try {
@@ -769,74 +538,25 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         }
     }
 
-    @Test
-    @DisplayName("작업 잠금 대기 후 확정된 최신 부리더 역할로 수정 권한을 검사한다")
-    void rechecksRoleAfterWaitingForTaskLock() throws Exception {
-        Fixture f = fixture();
-        TaskResponse task = create(f, f.member());
-        var pool = Executors.newSingleThreadExecutor();
-        try {
-            var edit = new TransactionTemplate(transactions).execute(tx -> {
-                taskRepository.findByIdForUpdate(task.id()).orElseThrow();
-                var waiting = pool.submit(() -> outcome(() ->
-                        tasks.updateTask(f.deputy(), task.id(), update(0, "구 부리더", f.member()))));
-                await().atMost(5, TimeUnit.SECONDS).until(() -> jdbc.queryForObject("""
-                        SELECT COUNT(*) FROM pg_stat_activity
-                        WHERE datname = current_database() AND wait_event_type = 'Lock'
-                          AND query LIKE '%tasks%'
-                        """, Long.class) > 0);
-                teams.assignDeputy(f.leader(), f.team().id(), f.reviewer());
-                return waiting;
-            });
-            assertThat(edit.get(5, TimeUnit.SECONDS)).isEqualTo("FORBIDDEN");
-            assertThat(tasks.getTask(f.leader(), task.id()).task()).isEqualTo(task);
-        } finally {
-            pool.shutdownNow();
-        }
-    }
-
-    @Test
-    @DisplayName("확정 전 부리더 변경과 작업 수정은 직렬화하지 않고 권한 확인 시점 기준으로 처리한다")
-    void taskAuthorizationUsesRoleAtValidationTime() {
-        Fixture f = fixture();
-        TaskResponse task = create(f, f.member());
-        var pool = Executors.newSingleThreadExecutor();
-        try {
-            new TransactionTemplate(transactions).executeWithoutResult(tx -> {
-                teams.assignDeputy(f.leader(), f.team().id(), f.reviewer());
-                var edit = pool.submit(() -> tasks.updateTask(f.deputy(), task.id(), update(0, "검증 시점 부리더", f.member())));
-                try {
-                    assertThat(edit.get(5, TimeUnit.SECONDS).version()).isEqualTo(1L);
-                } catch (Exception exception) {
-                    throw new IllegalStateException("작업 수정은 미확정 역할 변경을 기다리지 않습니다", exception);
-                }
-            });
-            assertThat(outcome(() -> tasks.updateTask(f.deputy(), task.id(), update(1, "권한 상실", f.member()))))
-                    .isEqualTo("FORBIDDEN");
-        } finally {
-            pool.shutdownNow();
-        }
-    }
-
     private Fixture fixture() {
-        UUID manager = user("manager"), leader = user("leader"), deputy = user("deputy"),
-                member = user("member"), reviewer = user("reviewer"), pending = user("pending"), outsider = user("outsider");
+        UUID manager = user("manager"), leader = user("leader"), colleague = user("colleague"),
+                member = user("member"), otherMember = user("otherMember"), pending = user("pending"), outsider = user("outsider");
         Space space = spaces.createSpace(manager, "공간", "설명", OffsetDateTime.parse("2026-11-01T00:00:00Z"),
                 OffsetDateTime.parse("2026-12-01T00:00:00Z"));
         spaces.updateTeamBuildingPeriod(manager, space.getId(), OffsetDateTime.parse("2026-10-02T00:00:00Z"),
                 OffsetDateTime.parse("2026-10-04T00:00:00Z"), 0L);
-        for (UUID id : List.of(leader, deputy, member, reviewer, pending)) {
+        for (UUID id : List.of(leader, colleague, member, otherMember, pending)) {
             spaceMembers.save(new SpaceMembership(space.getId(), id, SpaceMemberRole.USER));
         }
         spaceMembers.save(new SpaceMembership(space.getId(), outsider, SpaceMemberRole.USER));
         teams.createTeam(outsider, space.getId(), "다른 팀");
         TeamDetailResponse team = teams.createTeam(leader, space.getId(), "팀");
-        for (UUID id : List.of(deputy, member, reviewer)) {
+        for (UUID id : List.of(colleague, member, otherMember)) {
             teamMembers.save(new TeamMembership(team.id(), space.getId(), id, TeamMembershipStatus.APPROVED));
         }
         teamMembers.save(new TeamMembership(team.id(), space.getId(), pending, TeamMembershipStatus.PENDING));
-        teams.assignDeputy(leader, team.id(), deputy);
-        return new Fixture(space, team, manager, leader, deputy, member, reviewer, pending, outsider);
+
+        return new Fixture(space, team, manager, leader, colleague, member, otherMember, pending, outsider);
     }
 
     private UUID user(String name) {
@@ -844,21 +564,19 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     private TaskResponse create(Fixture f, UUID... assignees) {
-        UUID selected = List.of(f.leader(), f.deputy(), f.member(), f.reviewer()).stream()
-                .filter(candidate -> !List.of(assignees).contains(candidate)).findFirst().orElse(f.leader());
         return tasks.createTask(f.leader(), f.team().id(), new CreateTaskRequest("작업", "설명", 3,
                 (OffsetDateTime.parse("2026-01-01T00:00:00Z")).minusDays(1),
                 OffsetDateTime.parse("2026-01-01T00:00:00Z"), IntStream.range(0, assignees.length)
                 .mapToObj(i -> new TaskAssigneeRequest(assignees[i], i == assignees.length - 1
-                        ? 100 - (assignees.length - 1) * (100 / assignees.length) : 100 / assignees.length)).toList(), selected));
+                        ? 100 - (assignees.length - 1) * (100 / assignees.length) : 100 / assignees.length)).toList()));
     }
 
     private UpdateTaskRequest update(long version, String title, UUID assignee) {
-        return new UpdateTaskRequest(version, title, null, null, null, null, null, List.of(new TaskAssigneeRequest(assignee, 100)), null);
+        return new UpdateTaskRequest(version, title, null, null, null, null, null, List.of(new TaskAssigneeRequest(assignee, 100)));
     }
 
     private UpdateTaskRequest statusChange(long version) {
-        return new UpdateTaskRequest(version, null, null, null, null, null, TaskStatus.IN_PROGRESS, null, null);
+        return new UpdateTaskRequest(version, null, null, null, null, null, TaskStatus.IN_PROGRESS, null);
     }
 
     private ResultActions change(UUID actor, long task, String body) throws Exception {
@@ -868,12 +586,6 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
 
     private ResultActions remove(UUID actor, long task, String version) throws Exception {
         return mvc.perform(delete("/api/tasks/" + task).param("expectedVersion", version).with(as(actor)).with(csrf()));
-    }
-
-    private ResultActions reviewer(UUID actor, long task, UUID reviewer, long version) throws Exception {
-        return mvc.perform(patch("/api/tasks/" + task).with(as(actor)).with(csrf())
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"completionReviewerId\":\"" + reviewer + "\",\"expectedVersion\":" + version + "}"));
     }
 
     private RequestPostProcessor as(UUID actor) {
@@ -907,7 +619,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         }
     }
 
-    private record Fixture(Space space, TeamDetailResponse team, UUID manager, UUID leader, UUID deputy, UUID member,
-                           UUID reviewer, UUID pending, UUID outsider) {
+    private record Fixture(Space space, TeamDetailResponse team, UUID manager, UUID leader, UUID colleague, UUID member,
+                           UUID otherMember, UUID pending, UUID outsider) {
     }
 }

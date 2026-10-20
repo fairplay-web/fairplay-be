@@ -127,7 +127,6 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                                   "title": "API 구현",
                                   "description": "작업 API 구현",
                                   "weight": 4,
-                                  "completionReviewerId": "%s",
                                   "startAt": "2026-09-01T00:00:00Z",
                                   "dueAt": "2026-10-01T18:00:00+09:00",
                                   "assignees": [{"userId": "%s", "allocationPercent": 100}]
@@ -145,8 +144,8 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("작업 API는 인증을 요구하고 승인 상태 직접 변경을 금지한다")
-    void taskApisRequireAnAuthenticatedSessionAndDoNotAllowApprovalStates() throws Exception {
+    @DisplayName("작업 API는 인증을 요구하고 정의하지 않은 상태 변경을 거절한다")
+    void taskApisRequireAnAuthenticatedSessionAndValidStates() throws Exception {
         TeamFixture fixture = createTeamFixture();
 
         mvc.perform(post("/api/teams/{teamId}/tasks", fixture.team().id()).with(csrf())
@@ -159,9 +158,9 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
         mvc.perform(patch("/api/tasks/{taskId}", taskId)
                         .with(authenticated(fixture.leaderId())).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"expectedVersion\":0,\"status\":\"PENDING_APPROVAL\"}"))
+                        .content("{\"expectedVersion\":0,\"status\":\"UNKNOWN\"}"))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("INVALID_TASK_STATUS"));
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
     }
 
     @Test
@@ -249,7 +248,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
 
     private String createTaskBody(long teamId, List<Assignment> assignments) {
         UUID leader = jdbc.queryForObject("SELECT leader_id FROM teams WHERE id=?", UUID.class, teamId);
-        UUID reviewer = teamMembershipRepository.findByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED).stream()
+        UUID otherMember = teamMembershipRepository.findByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED).stream()
                 .map(TeamMembership::getUserId)
                 .filter(candidate -> assignments.stream().noneMatch(a -> a.userId().equals(candidate)))
                 .findFirst().orElse(leader);
@@ -263,10 +262,8 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                   "description": "팀 작업 API를 구현합니다.",
                   "weight": 3,
                   "startAt":"2026-09-01T00:00:00Z","dueAt": "2026-10-01T18:00:00+09:00",
-                  "assignees": [%s],
-                  "completionReviewerId": "%s"
-                }
-                """.formatted(assignees, reviewer);
+                  "assignees": [%s]}
+                """.formatted(assignees, otherMember);
     }
 
     private RequestPostProcessor authenticated(UUID userId) {

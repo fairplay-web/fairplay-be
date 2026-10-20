@@ -99,7 +99,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamMembershipRepository teamMembers;
     @Autowired PlatformTransactionManager transactions;
 
-    private record Fixture(UUID manager, UUID leader, UUID member, UUID deputy, Long spaceId, Long teamId) { }
+    private record Fixture(UUID manager, UUID leader, UUID member, UUID colleague, Long spaceId, Long teamId) { }
 
     @AfterAll static void removeTemporaryFiles() throws IOException {
         try (var paths = Files.walk(STORAGE)) {
@@ -111,18 +111,18 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
     void returnsCurrentAssignedWorkAndLimitedDeliverableSummaries() throws Exception {
         // given
         Fixture fixture = fixture();
-        long shared = createTask(fixture, Map.of(fixture.member(), 40, fixture.deputy(), 60));
+        long shared = createTask(fixture, Map.of(fixture.member(), 40, fixture.colleague(), 60));
         describe(fixture.member(), shared, MY_DESCRIPTION);
-        describe(fixture.deputy(), shared, OTHER_DESCRIPTION);
+        describe(fixture.colleague(), shared, OTHER_DESCRIPTION);
         DeliverableResponse text = text(fixture, shared);
         DeliverableResponse file = deliverables.upload(fixture.member(), fixture.teamId(),
                 new UploadDeliverableRequest(shared, "보고서 파일", null, DeliverableCategory.OTHER),
                 new MockMultipartFile("file", "result.txt", "text/plain", ORIGINAL_TEXT.getBytes(StandardCharsets.UTF_8)));
-        for (String taskStatus : List.of("IN_PROGRESS", "PENDING_APPROVAL", "DONE")) {
+        for (String taskStatus : List.of("IN_PROGRESS", "REVISING", "DONE")) {
             long taskId = createTask(fixture, Map.of(fixture.member(), 100));
-            jdbc.update("UPDATE tasks SET status=? WHERE id=?", taskStatus, taskId);
+            jdbc.update("UPDATE tasks SET status=?, completed_at=CASE WHEN ?='DONE' THEN updated_at ELSE NULL END WHERE id=?", taskStatus, taskStatus, taskId);
         }
-        createTask(fixture, Map.of(fixture.deputy(), 100));
+        createTask(fixture, Map.of(fixture.colleague(), 100));
         deliverables.create(fixture.member(), fixture.teamId(),
                 new CreateDeliverableRequest(null, "연결되지 않은 자료", null, DeliverableCategory.OTHER, ORIGINAL_TEXT));
         long version = tasks.getTask(fixture.member(), shared).task().version();
@@ -133,7 +133,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
         // then
         assertThat(result).hasSize(4);
         assertThat(result).extracting(row -> row.get("status").asText())
-                .containsExactlyInAnyOrder("TODO", "IN_PROGRESS", "PENDING_APPROVAL", "DONE");
+                .containsExactlyInAnyOrder("TODO", "IN_PROGRESS", "REVISING", "DONE");
         for (JsonNode row : result) assertFields(row, "taskId", "title", "status", "weight", "startAt", "dueAt", "allocationPercent",
                 "contributionDescription", "contributionUpdatedAt", "taskVersion", "deliverableSummary");
         JsonNode sharedRow = task(result, shared);
@@ -156,14 +156,14 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
             assertThat(row.get("deliverableSummary")).isEmpty();
         }
         assertThat(result.toString()).doesNotContain(OTHER_DESCRIPTION, ORIGINAL_TEXT, "fileKey", "downloadPath", "originalFilename",
-                "evaluatorId", "scores", "approvalStatus", "연결되지 않은 자료");
+                "evaluatorId", "scores", "연결되지 않은 자료");
     }
 
     @Test @DisplayName("담당 변경·작업 삭제를 현재 목록에 반영하고 다른 팀의 같은 사용자 작업은 제외한다")
     void reflectsCurrentAssignmentsAndDeletionWithinSelectedTeam() throws Exception {
         // given
         Fixture fixture = fixture();
-        long reassigned = createTask(fixture, Map.of(fixture.member(), 40, fixture.deputy(), 60));
+        long reassigned = createTask(fixture, Map.of(fixture.member(), 40, fixture.colleague(), 60));
         describe(fixture.member(), reassigned, MY_DESCRIPTION);
         Fixture other = fixture();
         spaceMembers.save(new SpaceMembership(other.spaceId(), fixture.member(), SpaceMemberRole.USER));
@@ -173,7 +173,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
 
         // when
         tasks.updateTask(fixture.member(), reassigned, new UpdateTaskRequest(tasks.getTask(fixture.member(), reassigned).task().version(),
-                null, null, null, null, null, null, List.of(new TaskAssigneeRequest(fixture.deputy(), 100)), null));
+                null, null, null, null, null, null, List.of(new TaskAssigneeRequest(fixture.colleague(), 100))));
 
         // then
         assertThat(response(fixture.manager(), fixture.teamId(), fixture.member())).isEmpty();
@@ -214,7 +214,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
                         .with(as(fixture.manager()))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         mvc.perform(get("/api/teams/" + fixture.teamId() + "/members/not-a-uuid/contributions").with(as(fixture.manager())))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-        for (UUID actor : List.of(fixture.leader(), fixture.member(), fixture.deputy(), pending, spaceOnly, other.manager())) {
+        for (UUID actor : List.of(fixture.leader(), fixture.member(), fixture.colleague(), pending, spaceOnly, other.manager())) {
             expectError(actor, fixture.teamId(), fixture.member(), 403, "FORBIDDEN");
             expectError(actor, fixture.teamId(), UUID.randomUUID(), 403, "FORBIDDEN");
         }
@@ -225,7 +225,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
         }
     }
 
-    @Test @DisplayName("관리자 수행 조회가 팀 전용 작업 상세·수정·수행 설명 변경·완료 요청 권한을 부여하지 않는다")
+    @Test @DisplayName("관리자 수행 조회가 팀 전용 작업 상세·수정·수행 설명 변경·완료 권한을 부여하지 않는다")
     void preservesTeamOperationPermissionBoundary() throws Exception {
         // given
         Fixture fixture = fixture();
@@ -240,8 +240,8 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
         mvc.perform(patch("/api/tasks/" + task + "/contribution").with(as(fixture.manager())).with(csrf()).contentType("application/json")
                         .content(mapper.writeValueAsString(Map.of("expectedVersion", 0, "contributionDescription", "관리자가 대신 작성한 수행 설명입니다."))))
                 .andExpect(status().isForbidden());
-        mvc.perform(post("/api/tasks/" + task + "/completion-requests").with(as(fixture.manager())).with(csrf()).contentType("application/json")
-                        .content("{\"expectedVersion\":0}"))
+        mvc.perform(patch("/api/tasks/" + task).with(as(fixture.manager())).with(csrf()).contentType("application/json")
+                        .content("{\"expectedVersion\":0,\"status\":\"DONE\"}"))
                 .andExpect(status().isForbidden());
     }
 
@@ -272,7 +272,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
     void preservesOneReadSnapshotAcrossWorkAndDeliverables() throws Exception {
         // given
         Fixture fixture = fixture();
-        long task = createTask(fixture, Map.of(fixture.member(), 40, fixture.deputy(), 60));
+        long task = createTask(fixture, Map.of(fixture.member(), 40, fixture.colleague(), 60));
         long deliverable = text(fixture, task).id();
         setWorkState(fixture, task, deliverable, false);
         CyclicBarrier start = new CyclicBarrier(2);
@@ -312,7 +312,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
                     changed ? "변경된 작업" : "기존 작업", changed ? "IN_PROGRESS" : "TODO", changed ? 5 : 3, changed ? 20 : 10, task);
             jdbc.update("UPDATE task_assignments SET allocation_percent=?,contribution_description=?,contribution_updated_at=? WHERE task_id=? AND user_id=?",
                     changed ? 60 : 40, changed ? "변경된 수행 설명을 기록합니다." : MY_DESCRIPTION, NOW, task, fixture.member());
-            jdbc.update("UPDATE task_assignments SET allocation_percent=? WHERE task_id=? AND user_id=?", changed ? 40 : 60, task, fixture.deputy());
+            jdbc.update("UPDATE task_assignments SET allocation_percent=? WHERE task_id=? AND user_id=?", changed ? 40 : 60, task, fixture.colleague());
             jdbc.update("UPDATE deliverables SET title=?,version=? WHERE id=?", changed ? "변경된 산출물" : "기존 산출물", changed ? 2 : 1, deliverable);
         });
     }
@@ -321,18 +321,17 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
         UUID manager = user("관리자");
         var space = spaces.createSpace(manager, "프로젝트", null, NOW.minusDays(1), NOW.plusDays(10));
         spaces.updateTeamBuildingPeriod(manager, space.getId(), NOW.minusDays(1), NOW.plusDays(1), space.getVersion());
-        UUID leader = addSpaceUser(space.getId(), "리더"), member = addSpaceUser(space.getId(), "팀원"), deputy = addSpaceUser(space.getId(), "부리더");
+        UUID leader = addSpaceUser(space.getId(), "리더"), member = addSpaceUser(space.getId(), "팀원"), colleague = addSpaceUser(space.getId(), "팀원");
         long team = teams.createTeam(leader, space.getId(), "팀").id();
-        for (UUID user : List.of(member, deputy)) teamMembers.save(new TeamMembership(team, space.getId(), user, TeamMembershipStatus.APPROVED));
-        teams.assignDeputy(leader, team, deputy);
-        return new Fixture(manager, leader, member, deputy, space.getId(), team);
+        for (UUID user : List.of(member, colleague)) teamMembers.save(new TeamMembership(team, space.getId(), user, TeamMembershipStatus.APPROVED));
+
+        return new Fixture(manager, leader, member, colleague, space.getId(), team);
     }
 
     private long createTask(Fixture fixture, Map<UUID, Integer> allocation) {
-        UUID reviewer = List.of(fixture.leader(), fixture.member(), fixture.deputy()).stream().filter(user -> !allocation.containsKey(user)).findFirst().orElseThrow();
         return tasks.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("조사 결과 정리", "분석 방법과 결과를 기록합니다.", 3,
                 (NOW.plusDays(2)).minusDays(1),
-                NOW.plusDays(2), allocation.entrySet().stream().map(entry -> new TaskAssigneeRequest(entry.getKey(), entry.getValue())).toList(), reviewer)).id();
+                NOW.plusDays(2), allocation.entrySet().stream().map(entry -> new TaskAssigneeRequest(entry.getKey(), entry.getValue())).toList())).id();
     }
 
     private void describe(UUID user, long taskId, String description) {

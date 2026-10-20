@@ -1,7 +1,5 @@
 package com.fairplay.evaluation;
 
-import com.fairplay.approval.dto.ApprovalResponse;
-import com.fairplay.approval.service.ApprovalService;
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.common.api.ApiException;
@@ -90,7 +88,6 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     @Autowired EvaluationRoundService rounds;
     @Autowired PeerEvaluationService peerEvaluations;
     @Autowired MidFeedbackService midFeedback;
-    @Autowired ApprovalService approvals;
     @Autowired DeliverableService deliverables;
     @Autowired SpaceService spaces;
     @Autowired TeamService teams;
@@ -357,29 +354,28 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("FINAL 작업 마감 뒤에는 작업과 산출물, 완료 승인 쓰기를 막고 조회는 유지한다")
+    @DisplayName("FINAL 작업 마감 뒤에는 작업과 산출물, 완료·재수정 쓰기를 막고 조회는 유지한다")
     void blocksWorkWritesAfterFinalDeadlineWhileKeepingReadsAvailable() {
         Fixture fixture = fixture();
         TaskResponse task = tasks.createTask(fixture.leader(), fixture.team().id(), new CreateTaskRequest(
-                "작업", "설명", 3, (NOW.plusDays(1)).minusDays(1), NOW.plusDays(1), List.of(new TaskAssigneeRequest(fixture.leader(), 100)), fixture.member()));
+                "작업", "설명", 3, (NOW.plusDays(1)).minusDays(1), NOW.plusDays(1), List.of(new TaskAssigneeRequest(fixture.leader(), 100))));
         DeliverableResponse unlinked = deliverables.create(fixture.leader(), fixture.team().id(),
                 new CreateDeliverableRequest(null, "공통 산출물", null, DeliverableCategory.DEVELOPMENT, "공통 산출물 본문"));
         deliverables.create(fixture.leader(), fixture.team().id(),
                 new CreateDeliverableRequest(task.id(), "작업 산출물", null, DeliverableCategory.DEVELOPMENT, "작업 산출물 본문"));
         TaskResponse inProgress = tasks.updateTask(fixture.leader(), task.id(), new UpdateTaskRequest(
                 tasks.getTask(fixture.leader(), task.id()).task().version(), null, null, null, null, null,
-                TaskStatus.IN_PROGRESS, null, null));
-        ApprovalResponse pendingApproval = approvals.requestCompletion(fixture.leader(), inProgress.id(), inProgress.version());
+                TaskStatus.IN_PROGRESS, null));
         EvaluationRoundResponse finalRound = scheduleFinalRound(fixture);
         testClock.set(finalRound.closesAt());
 
         assertThat(tasks.getTask(fixture.leader(), task.id()).task().completionBlockReason())
                 .isEqualTo(CompletionBlockReason.WORK_PERIOD_CLOSED);
         assertThat(apiCode(() -> tasks.updateTask(fixture.leader(), task.id(),
-                new UpdateTaskRequest(0L, "수정", null, null, null, null, null, null, null))))
+                new UpdateTaskRequest(0L, "수정", null, null, null, null, null, null))))
                 .isEqualTo("TASK_WORK_CLOSED");
         assertThat(apiCode(() -> tasks.createTask(fixture.leader(), fixture.team().id(), new CreateTaskRequest(
-                "새 작업", "설명", 3, (NOW.plusDays(1)).minusDays(1), NOW.plusDays(1), List.of(new TaskAssigneeRequest(fixture.leader(), 100)), fixture.member()))))
+                "새 작업", "설명", 3, (NOW.plusDays(1)).minusDays(1), NOW.plusDays(1), List.of(new TaskAssigneeRequest(fixture.leader(), 100))))))
                 .isEqualTo("TASK_WORK_CLOSED");
         assertThat(apiCode(() -> tasks.updateContribution(fixture.leader(), task.id(), contributionUpdate(task.version()))))
                 .isEqualTo("TASK_WORK_CLOSED");
@@ -392,11 +388,8 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
                 .isEqualTo("TASK_WORK_CLOSED");
         assertThat(apiCode(() -> deliverables.delete(fixture.leader(), unlinked.id(), unlinked.version())))
                 .isEqualTo("TASK_WORK_CLOSED");
-        assertThat(apiCode(() -> approvals.requestCompletion(fixture.leader(), task.id(), inProgress.version())))
-                .isEqualTo("TASK_WORK_CLOSED");
-        assertThat(apiCode(() -> approvals.approve(fixture.member(), pendingApproval.id())))
-                .isEqualTo("TASK_WORK_CLOSED");
-        assertThat(apiCode(() -> approvals.reject(fixture.member(), pendingApproval.id(), "반려 사유를 충분히 설명합니다.")))
+        assertThat(apiCode(() -> tasks.updateTask(fixture.leader(), task.id(), new UpdateTaskRequest(
+                inProgress.version(), null, null, null, null, null, TaskStatus.DONE, null))))
                 .isEqualTo("TASK_WORK_CLOSED");
     }
 

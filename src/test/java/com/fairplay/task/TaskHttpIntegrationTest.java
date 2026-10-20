@@ -63,7 +63,7 @@ class TaskHttpIntegrationTest extends PostgresIntegrationTest {
         String team = leader.request("POST", "/api/spaces/" + space + "/teams", "{\"name\":\"작업 팀\"}", 201).get("id").asText();
         String soloTask = """
                 {"title":"첫 작업","description":"설명","weight":1,"startAt":"2026-09-01T00:00:00Z","dueAt":"2026-10-10T00:00:00Z",
-                 "assignees":[{"userId":"%s","allocationPercent":100}],"completionReviewerId":"%s"}
+                 "assignees":[{"userId":"%s","allocationPercent":100}]}
                 """.formatted(leaderUser.get("id").asText(), memberUser.get("id").asText());
         assertThat(leader.request("GET", "/api/teams/" + team, null, 200).get("canCreateTask").asBoolean()).isFalse();
         assertThat(leader.request("POST", "/api/teams/" + team + "/tasks", soloTask, 409).get("code").asText())
@@ -77,7 +77,7 @@ class TaskHttpIntegrationTest extends PostgresIntegrationTest {
 
         JsonNode task = member.request("POST", "/api/teams/" + team + "/tasks", """
                 {"title":"회원 탈퇴","description":"정책 반영","weight":3,"startAt":"2026-09-01T00:00:00Z","dueAt":"2026-10-10T18:00:00+09:00",
-                 "assignees":[{"userId":"%s","allocationPercent":100}],"completionReviewerId":"%s"}
+                 "assignees":[{"userId":"%s","allocationPercent":100}]}
                 """.formatted(memberUser.get("id").asText(), leaderUser.get("id").asText()), 201);
         String taskId = task.get("id").asText();
         assertThat(task.get("version").asLong()).isZero();
@@ -85,11 +85,11 @@ class TaskHttpIntegrationTest extends PostgresIntegrationTest {
         assertThat(task.get("dueAt").asText()).isEqualTo("2026-10-10T09:00:00Z");
         assertThat(task.properties()).extracting(Entry::getKey).containsExactlyInAnyOrder(
                 "id", "teamId", "title", "description", "weight", "startAt", "dueAt", "status", "version",
-                "createdAt", "updatedAt", "lastActivityAt", "completionReviewerId", "assignees", "completionBlockReason");
+                "createdAt", "updatedAt", "lastActivityAt", "completedAt", "assignees", "completionBlockReason");
         assertThat(task.get("completionBlockReason").asText()).isEqualTo("INVALID_TASK_STATE");
         JsonNode active = member.request("PATCH", "/api/tasks/" + taskId,
                 "{\"expectedVersion\":0,\"status\":\"IN_PROGRESS\"}", 200);
-        assertThat(active.get("completionBlockReason").asText()).isEqualTo("DELIVERABLE_REQUIRED");
+        assertThat(active.get("completionBlockReason").asText()).isEqualTo("CONTRIBUTION_DESCRIPTION_REQUIRED");
         JsonNode assigneeEdit = member.request("PATCH", "/api/tasks/" + taskId, """
                 {"expectedVersion":1,"title":"담당자 수정","description":"범위 조정","weight":5,
                  "startAt":"2026-09-01T00:00:00Z","dueAt":"2026-10-20T00:00:00Z","assignees":[{"userId":"%s","allocationPercent":100}]}
@@ -110,17 +110,13 @@ class TaskHttpIntegrationTest extends PostgresIntegrationTest {
 
         JsonNode full = leader.request("POST", "/api/teams/" + team + "/tasks", """
                 {"title":"공동 작업","description":"둘 다 담당","weight":1,"startAt":"2026-09-01T00:00:00Z","dueAt":"2026-10-10T00:00:00Z",
-                 "assignees":[{"userId":"%s","allocationPercent":50},{"userId":"%s","allocationPercent":50}],
-                 "completionReviewerId":"%s"}
+                 "assignees":[{"userId":"%s","allocationPercent":50},{"userId":"%s","allocationPercent":50}]}
                 """.formatted(leaderUser.get("id").asText(), memberUser.get("id").asText(), leaderUser.get("id").asText()), 201);
-        assertThat(leader.request("PATCH", "/api/tasks/" + full.get("id").asText(),
-                "{\"completionReviewerId\":\"" + memberUser.get("id").asText() + "\",\"expectedVersion\":0}", 400)
-                .get("code").asText()).isEqualTo("INVALID_REVIEWER");
         JsonNode fullActive = member.request("PATCH", "/api/tasks/" + full.get("id").asText(),
                 "{\"expectedVersion\":0,\"status\":\"IN_PROGRESS\"}", 200);
         assertThat(fullActive.get("completionBlockReason").asText()).isEqualTo("CONTRIBUTION_DESCRIPTION_REQUIRED");
         JsonNode ownReview = leader.request("GET", "/api/tasks/" + full.get("id").asText(), null, 200).get("task");
-        assertThat(ownReview.get("completionBlockReason").asText()).isEqualTo("REVIEWER_IS_REQUESTER");
+        assertThat(ownReview.get("completionBlockReason").asText()).isEqualTo("CONTRIBUTION_DESCRIPTION_REQUIRED");
         leader.request("DELETE", "/api/tasks/" + full.get("id").asText() + "?expectedVersion=1", null, 204);
         member.request("DELETE", "/api/tasks/" + taskId + "?expectedVersion=3", null, 403);
         leader.request("DELETE", "/api/tasks/" + taskId + "?expectedVersion=3", null, 204);

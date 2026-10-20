@@ -99,7 +99,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     @Autowired ObjectMapper mapper;
     @Autowired ContributionReportRepository reports;
 
-    private record Fixture(UUID manager, UUID leader, UUID member, UUID deputy, Long spaceId, Long teamId) {}
+    private record Fixture(UUID manager, UUID leader, UUID member, UUID colleague, Long spaceId, Long teamId) {}
 
     @Test @DisplayName("대시보드 MID·FINAL은 마감 직전 OPEN·정각부터 CLOSED를 표시하며 회차와 제출 집계를 바꾸지 않는다")
     void displaysRoundDeadlineUsingDashboardAsOf() throws Exception {
@@ -162,13 +162,13 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         JsonNode selected = httpDashboard(fixture.manager(), fixture.spaceId(), fixture.teamId());
 
         assertFields(all, "spaceId", "spaceName", "teamId", "asOf", "totalTeamCount", "unassignedCount",
-                "pendingApplications", "overdueTaskCount", "staleTaskCount", "pendingApprovalCount", "teams", "missingPeerSubmissions");
+                "pendingApplications", "overdueTaskCount", "staleTaskCount", "teams", "missingPeerSubmissions");
         assertThat(all.get("asOf").asText()).isEqualTo("2026-10-14T07:00:00Z");
         assertThat(all.get("teamId").isNull()).isTrue();
         assertThat(all.get("missingPeerSubmissions").isEmpty()).isTrue();
         assertFields(all.get("teams").get(0), "teamId", "teamName", "leaderId", "leaderName", "approvedMemberCount",
                 "hasMinimumMembers", "pendingApplications", "totalTaskCount", "todoTaskCount", "inProgressTaskCount",
-                "pendingApprovalCount", "doneTaskCount", "completionRate", "overdueTaskCount", "staleTaskCount", "deliverableCount",
+                "revisingTaskCount", "doneTaskCount", "completionRate", "overdueTaskCount", "staleTaskCount", "deliverableCount",
                 "reportId", "reportStatus");
         assertThat(all.get("teams").get(0).get("completionRate").isNull()).isTrue();
         assertThat(all.get("teams").get(0).get("reportId").isNull()).isTrue();
@@ -179,15 +179,15 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         assertThat(selected.get("teamId").asLong()).isEqualTo(fixture.teamId());
         assertThat(selectedTeam.get("members")).hasSize(3);
         assertFields(selectedTeam.get("members").get(0), "userId", "name", "assignedTaskCount", "todoTaskCount",
-                "inProgressTaskCount", "pendingApprovalCount", "doneTaskCount", "overdueTaskCount",
-                "approvedWorkWeight", "missingContributionDescriptionCount");
+                "inProgressTaskCount", "revisingTaskCount", "doneTaskCount", "overdueTaskCount",
+                "completedWorkWeight", "missingContributionDescriptionCount");
     }
 
     @Test @DisplayName("대시보드는 팀별 미생성·비공개·공개 리포트를 구분하고 팀 필터와 기존 집계를 유지한다")
     void returnsTeamReportStatesWithinDashboardScope() throws Exception {
         // given
         Fixture fixture = fixture();
-        long done = createTask(fixture, 3, "DONE", Map.of(fixture.member(), 40, fixture.deputy(), 60));
+        long done = createTask(fixture, 3, "DONE", Map.of(fixture.member(), 40, fixture.colleague(), 60));
         addStoredDeliverable(fixture, done);
         addStoredDeliverable(fixture, done);
         long publishedTeam = teams.createTeam(addSpaceUser(fixture.spaceId(), "다른 리더"), fixture.spaceId(), "공개 팀").id();
@@ -259,7 +259,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TEAM_NOT_FOUND"));
     }
 
-    @Test @DisplayName("대시보드 조회 권한은 관리자에게 팀 작업 수정·완료 요청·가입 승인 권한을 부여하지 않는다")
+    @Test @DisplayName("대시보드 조회 권한은 관리자에게 팀 작업 수정·작업 완료·가입 승인 권한을 부여하지 않는다")
     void preservesTeamWritePermissionBoundary() throws Exception {
         Fixture fixture = fixture();
         long taskId = createTask(fixture, 1, "IN_PROGRESS", Map.of(fixture.member(), 100));
@@ -271,8 +271,8 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         mvc.perform(patch("/api/tasks/{id}", taskId).with(authenticated(fixture.manager())).with(csrf())
                         .contentType("application/json").content("{\"expectedVersion\":0,\"title\":\"관리자 수정\"}"))
                 .andExpect(status().isForbidden());
-        mvc.perform(post("/api/tasks/{id}/completion-requests", taskId).with(authenticated(fixture.manager())).with(csrf())
-                        .contentType("application/json").content("{\"expectedVersion\":0}"))
+        mvc.perform(patch("/api/tasks/{id}", taskId).with(authenticated(fixture.manager())).with(csrf())
+                        .contentType("application/json").content("{\"expectedVersion\":0,\"status\":\"DONE\"}"))
                 .andExpect(status().isForbidden());
         mvc.perform(patch("/api/team-applications/{id}", application.getId()).with(authenticated(fixture.manager())).with(csrf())
                         .contentType("application/json").content("{\"status\":\"APPROVED\"}"))
@@ -331,7 +331,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         long roundId = rounds.create(fixture.manager(), fixture.spaceId(), new CreateEvaluationRoundRequest(
                 EvaluationRoundType.MID, AS_OF, AS_OF.plusHours(1))).id();
         rounds.open(fixture.manager(), roundId);
-        for (UUID target : List.of(fixture.member(), fixture.deputy())) {
+        for (UUID target : List.of(fixture.member(), fixture.colleague())) {
             savePeerResponse(fixture.leader(), roundId, target, new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null));
         }
         JsonNode saved = httpDashboard(fixture.manager(), fixture.spaceId(), null).get("missingPeerSubmissions").get(0);
@@ -361,7 +361,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         long roundId = rounds.create(fixture.manager(), fixture.spaceId(), new CreateEvaluationRoundRequest(
                 EvaluationRoundType.MID, AS_OF, AS_OF.plusHours(1))).id();
         rounds.open(fixture.manager(), roundId);
-        for (UUID target : List.of(fixture.member(), fixture.deputy())) {
+        for (UUID target : List.of(fixture.member(), fixture.colleague())) {
             savePeerResponse(fixture.leader(), roundId, target, new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null));
         }
         submitPeerResponse(fixture.leader(), roundId);
@@ -384,10 +384,10 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("전체 조회는 팀을 오름차순으로 반환하고 공동 담당·산출물 수로 작업 집계를 중복하지 않는다")
     void summarizesTeamsWithoutDuplicatingTasks() {
         Fixture fixture = fixture();
-        long done = createTask(fixture, 3, "DONE", Map.of(fixture.member(), 33, fixture.deputy(), 67));
+        long done = createTask(fixture, 3, "DONE", Map.of(fixture.member(), 33, fixture.colleague(), 67));
         createTask(fixture, 1, "TODO", Map.of(fixture.member(), 100));
-        createTask(fixture, 2, "IN_PROGRESS", Map.of(fixture.deputy(), 100));
-        createTask(fixture, 5, "PENDING_APPROVAL", Map.of(fixture.member(), 100));
+        createTask(fixture, 2, "IN_PROGRESS", Map.of(fixture.colleague(), 100));
+        createTask(fixture, 5, "REVISING", Map.of(fixture.member(), 100));
         addStoredDeliverable(fixture, done);
         addStoredDeliverable(fixture, done);
         deliverables.create(fixture.leader(), fixture.teamId(),
@@ -410,7 +410,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         assertThat(first.approvedMemberCount()).isEqualTo(3);
         assertThat(first.hasMinimumMembers()).isTrue();
         assertThat(first.totalTaskCount()).isEqualTo(4);
-        assertThat(List.of(first.todoTaskCount(), first.inProgressTaskCount(), first.pendingApprovalCount(), first.doneTaskCount()))
+        assertThat(List.of(first.todoTaskCount(), first.inProgressTaskCount(), first.revisingTaskCount(), first.doneTaskCount()))
                 .containsExactly(1, 1, 1, 1);
         assertThat(first.completionRate()).isEqualByComparingTo("27.27");
         assertThat(first.deliverableCount()).isEqualTo(3);
@@ -426,12 +426,12 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("팀 선택은 승인 전원을 포함하며 배분 완료 가중치·공동 설명 누락·개인 수행 지연을 구분한다")
     void summarizesCurrentApprovedMembers() {
         Fixture fixture = fixture();
-        createTask(fixture, 3, "DONE", Map.of(fixture.member(), 33, fixture.deputy(), 67));
-        long shared = createTask(fixture, 2, "IN_PROGRESS", Map.of(fixture.member(), 50, fixture.deputy(), 50));
+        createTask(fixture, 3, "DONE", Map.of(fixture.member(), 33, fixture.colleague(), 67));
+        long shared = createTask(fixture, 2, "IN_PROGRESS", Map.of(fixture.member(), 50, fixture.colleague(), 50));
         jdbc.update("UPDATE tasks SET due_at=? WHERE id=?", AS_OF.minusSeconds(1), shared);
         jdbc.update("UPDATE task_assignments SET contribution_description=?, contribution_updated_at=? WHERE task_id=? AND user_id=?",
-                "공동 작업의 수행 내용을 작성합니다.", AS_OF, shared, fixture.deputy());
-        long pending = createTask(fixture, 5, "PENDING_APPROVAL", Map.of(fixture.member(), 100));
+                "공동 작업의 수행 내용을 작성합니다.", AS_OF, shared, fixture.colleague());
+        long pending = createTask(fixture, 5, "REVISING", Map.of(fixture.member(), 100));
         jdbc.update("UPDATE tasks SET due_at=? WHERE id=?", AS_OF.minusSeconds(1), pending);
         createTask(fixture, 1, "TODO", Map.of(fixture.member(), 100));
         UUID applicant = addSpaceUser(fixture.spaceId(), "신청자");
@@ -447,20 +447,20 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         assertThat(team.overdueTaskCount()).isEqualTo(2);
         assertThat(team.pendingApplications()).isEqualTo(1);
         assertThat(team.members()).extracting(ManagerMemberOverview::userId)
-                .containsExactlyElementsOf(List.of(fixture.leader(), fixture.member(), fixture.deputy()).stream()
+                .containsExactlyElementsOf(List.of(fixture.leader(), fixture.member(), fixture.colleague()).stream()
                         .sorted(Comparator.comparing(UUID::toString)).toList());
         ManagerMemberOverview member = member(team, fixture.member());
         assertThat(member.assignedTaskCount()).isEqualTo(4);
-        assertThat(List.of(member.todoTaskCount(), member.inProgressTaskCount(), member.pendingApprovalCount(), member.doneTaskCount()))
+        assertThat(List.of(member.todoTaskCount(), member.inProgressTaskCount(), member.revisingTaskCount(), member.doneTaskCount()))
                 .containsExactly(1, 1, 1, 1);
-        assertThat(member.overdueTaskCount()).isEqualTo(1);
-        assertThat(member.approvedWorkWeight()).isEqualByComparingTo("0.99");
-        assertThat(member.missingContributionDescriptionCount()).isEqualTo(1);
-        assertThat(member(team, fixture.deputy()).approvedWorkWeight()).isEqualByComparingTo("2.01");
-        assertThat(member(team, fixture.deputy()).missingContributionDescriptionCount()).isZero();
+        assertThat(member.overdueTaskCount()).isEqualTo(2);
+        assertThat(member.completedWorkWeight()).isEqualByComparingTo("0.99");
+        assertThat(member.missingContributionDescriptionCount()).isEqualTo(3);
+        assertThat(member(team, fixture.colleague()).completedWorkWeight()).isEqualByComparingTo("2.01");
+        assertThat(member(team, fixture.colleague()).missingContributionDescriptionCount()).isZero();
         ManagerMemberOverview leader = member(team, fixture.leader());
         assertThat(leader.assignedTaskCount()).isZero();
-        assertThat(leader.approvedWorkWeight()).isEqualByComparingTo("0.00");
+        assertThat(leader.completedWorkWeight()).isEqualByComparingTo("0.00");
         assertThat(leader.missingContributionDescriptionCount()).isZero();
     }
 
@@ -472,7 +472,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         UUID applicant = addSpaceUser(fixture.spaceId(), "대기 사용자");
         addMembership(fixture, applicant, TeamMembershipStatus.PENDING);
         teamMembers.save(new TeamMembership(secondTeam, fixture.spaceId(), applicant, TeamMembershipStatus.PENDING, AS_OF));
-        addMembership(fixture, fixture.deputy(), TeamMembershipStatus.PENDING, secondTeam);
+        addMembership(fixture, fixture.colleague(), TeamMembershipStatus.PENDING, secondTeam);
         UUID rejected = addSpaceUser(fixture.spaceId(), "거절 사용자");
         addMembership(fixture, rejected, TeamMembershipStatus.REJECTED);
         addSpaceUser(fixture.spaceId(), "신청하지 않은 사용자");
@@ -493,10 +493,10 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         assertThat(selected.teams()).extracting(ManagerTeamOverview::teamId).containsExactly(fixture.teamId());
     }
 
-    @Test @DisplayName("지연은 마감 초과만 세고 정체는 IN_PROGRESS의 48시간 경계를 포함한다")
+    @Test @DisplayName("지연은 마감 초과만 세고 정체는 IN_PROGRESS·REVISING의 48시간 경계를 포함한다")
     void appliesOverdueAndStaleTimeBoundaries() {
         Fixture fixture = fixture();
-        for (String taskStatus : List.of("TODO", "IN_PROGRESS", "PENDING_APPROVAL", "DONE")) {
+        for (String taskStatus : List.of("TODO", "IN_PROGRESS", "REVISING", "DONE")) {
             for (int offset : List.of(-1, 0, 1)) {
                 long task = createTask(fixture, 1, taskStatus, Map.of(fixture.member(), 100));
                 jdbc.update("UPDATE tasks SET due_at=?, last_activity_at=? WHERE id=?", AS_OF.plusNanos(offset * 1000L),
@@ -507,10 +507,9 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         ManagerDashboardResponse result = dashboard.getDashboard(fixture.manager(), fixture.spaceId(), fixture.teamId());
 
         assertThat(result.overdueTaskCount()).isEqualTo(3);
-        assertThat(result.staleTaskCount()).isEqualTo(2);
-        assertThat(result.pendingApprovalCount()).isEqualTo(3);
+        assertThat(result.staleTaskCount()).isEqualTo(4);
         assertThat(result.teams().get(0).totalTaskCount()).isEqualTo(12);
-        assertThat(member(result.teams().get(0), fixture.member()).overdueTaskCount()).isEqualTo(2);
+        assertThat(member(result.teams().get(0), fixture.member()).overdueTaskCount()).isEqualTo(3);
         assertThat(result.teams().get(0).completionRate()).isEqualByComparingTo("25.00");
     }
 
@@ -527,7 +526,6 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         assertThat(result.pendingApplications()).isZero();
         assertThat(result.overdueTaskCount()).isZero();
         assertThat(result.staleTaskCount()).isZero();
-        assertThat(result.pendingApprovalCount()).isZero();
         assertThat(result.teams()).isEmpty();
     }
 
@@ -573,7 +571,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("팀·개인 집계 중 상태와 배분이 원자적으로 바뀌어도 동일 시점 결과를 반환한다")
     void preservesSnapshotAcrossTeamAndMemberTotals() throws Exception {
         Fixture fixture = fixture();
-        long task = createTask(fixture, 2, "TODO", Map.of(fixture.member(), 50, fixture.deputy(), 50));
+        long task = createTask(fixture, 2, "TODO", Map.of(fixture.member(), 50, fixture.colleague(), 50));
         CyclicBarrier start = new CyclicBarrier(2);
         var executor = Executors.newFixedThreadPool(2);
         try {
@@ -582,9 +580,9 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
                 for (int iteration = 0; iteration < 30; iteration++) {
                     boolean done = iteration % 2 == 0;
                     new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
-                        jdbc.update("UPDATE tasks SET status=?, weight=? WHERE id=?", done ? "DONE" : "TODO", done ? 8 : 2, task);
+                        jdbc.update("UPDATE tasks SET status=?, completed_at=CASE WHEN ? THEN updated_at ELSE NULL END, weight=? WHERE id=?", done ? "DONE" : "TODO", done, done ? 8 : 2, task);
                         jdbc.update("UPDATE task_assignments SET allocation_percent=? WHERE task_id=? AND user_id=?", done ? 25 : 50, task, fixture.member());
-                        jdbc.update("UPDATE task_assignments SET allocation_percent=? WHERE task_id=? AND user_id=?", done ? 75 : 50, task, fixture.deputy());
+                        jdbc.update("UPDATE task_assignments SET allocation_percent=? WHERE task_id=? AND user_id=?", done ? 75 : 50, task, fixture.colleague());
                     });
                 }
                 return null;
@@ -598,12 +596,12 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
                     if (team.doneTaskCount() == 1) {
                         assertThat(team.completionRate()).isEqualByComparingTo("100");
                         assertThat(member.doneTaskCount()).isEqualTo(1);
-                        assertThat(member.approvedWorkWeight()).isEqualByComparingTo("2");
+                        assertThat(member.completedWorkWeight()).isEqualByComparingTo("2");
                     } else {
                         assertThat(team.todoTaskCount()).isEqualTo(1);
                         assertThat(team.completionRate()).isEqualByComparingTo("0");
                         assertThat(member.todoTaskCount()).isEqualTo(1);
-                        assertThat(member.approvedWorkWeight()).isEqualByComparingTo("0");
+                        assertThat(member.completedWorkWeight()).isEqualByComparingTo("0");
                     }
                 }
                 return null;
@@ -627,12 +625,12 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         spaces.updateTeamBuildingPeriod(manager, spaceId, AS_OF.minusDays(1), AS_OF.plusDays(1), 0L);
         UUID leader = addSpaceUser(spaceId, "리더");
         UUID member = addSpaceUser(spaceId, "팀원");
-        UUID deputy = addSpaceUser(spaceId, "부리더");
+        UUID colleague = addSpaceUser(spaceId, "팀원");
         long teamId = teams.createTeam(leader, spaceId, "관리자 현황 팀").id();
-        Fixture fixture = new Fixture(manager, leader, member, deputy, spaceId, teamId);
+        Fixture fixture = new Fixture(manager, leader, member, colleague, spaceId, teamId);
         addMembership(fixture, member, TeamMembershipStatus.APPROVED);
-        addMembership(fixture, deputy, TeamMembershipStatus.APPROVED);
-        teams.assignDeputy(leader, teamId, deputy);
+        addMembership(fixture, colleague, TeamMembershipStatus.APPROVED);
+
         return fixture;
     }
 
@@ -656,13 +654,11 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     }
 
     private long createTask(Fixture fixture, int weight, String status, Map<UUID, Integer> allocation) {
-        UUID reviewer = List.of(fixture.leader(), fixture.member(), fixture.deputy()).stream()
-                .filter(user -> !allocation.containsKey(user)).findFirst().orElse(fixture.leader());
         List<TaskAssigneeRequest> assignees = allocation.entrySet().stream()
                 .map(entry -> new TaskAssigneeRequest(entry.getKey(), entry.getValue())).toList();
         long task = tasks.createTask(fixture.member(), fixture.teamId(), new CreateTaskRequest("작업 집계", "수행 결과를 작성합니다.",
-                weight, AS_OF.minusDays(1), AS_OF.plusDays(3), assignees, reviewer)).id();
-        jdbc.update("UPDATE tasks SET status=? WHERE id=?", status, task);
+                weight, AS_OF.minusDays(1), AS_OF.plusDays(3), assignees)).id();
+        jdbc.update("UPDATE tasks SET status=?, completed_at=CASE WHEN ?='DONE' THEN updated_at ELSE NULL END WHERE id=?", status, status, task);
         return task;
     }
 

@@ -55,7 +55,7 @@ class TeamIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    void spaceMemberCanCreateApplyApproveAndAssignDeputyWithoutUserIdHeader() throws Exception {
+    void spaceMemberCanCreateAndJoinWithoutUserIdHeader() throws Exception {
         UUID leaderId = createUser("leader");
         UUID applicantId = createUser("applicant");
         Space space = createSpace(leaderId);
@@ -72,20 +72,12 @@ class TeamIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("APPROVED"));
 
-        mvc.perform(patch("/api/teams/{teamId}/deputy", teamId)
-                        .with(authenticated(leaderId)).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"userId\":\"" + applicantId + "\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.deputyId").value(applicantId.toString()));
 
         mvc.perform(get("/api/spaces/{spaceId}/teams", space.getId()).with(authenticated(applicantId)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(teamId))
                 .andExpect(jsonPath("$[0].leaderId").value(leaderId.toString()));
 
-        assertThat(jdbc.queryForObject("SELECT deputy_id FROM teams WHERE id = ?", UUID.class, teamId))
-                .isEqualTo(applicantId);
     }
 
     private UUID createUser(String subject) {

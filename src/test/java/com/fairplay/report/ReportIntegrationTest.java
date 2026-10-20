@@ -2,8 +2,6 @@ package com.fairplay.report;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fairplay.approval.dto.ApprovalResponse;
-import com.fairplay.approval.service.ApprovalService;
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
@@ -99,7 +97,6 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamService teams;
     @Autowired TaskService tasks;
     @Autowired DeliverableService deliverables;
-    @Autowired ApprovalService approvals;
     @Autowired EvaluationRoundService rounds;
     @Autowired PeerEvaluationService peers;
     @Autowired EvaluationRoundClosingWorker closingWorker;
@@ -110,7 +107,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
     private record Fixture(String prefix, UUID manager, Long spaceId, Long teamId, List<UUID> members) {
         UUID leader() { return members.get(0); }
     }
-    private record PendingTask(Long taskId, UUID reviewer, ApprovalResponse approval) { }
+    private record ReadyTask(Long taskId, UUID assignee) { }
     private record EvaluationRounds(EvaluationRoundResponse mid, EvaluationRoundResponse finalRound) { }
 
     @BeforeEach void resetTime() { clock.set(NOW); }
@@ -119,7 +116,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
     void generatesPublishesAndLimitsDetailsByViewer() throws Exception {
         Fixture fixture = fixture("main", 3);
         UUID first = fixture.members().get(0), second = fixture.members().get(1), third = fixture.members().get(2);
-        approveTask(fixture, 5, Map.of(first, 60, second, 40));
+        completeTask(fixture, 5, Map.of(first, 60, second, 40));
         EvaluationRounds evaluation = finishRounds(fixture,
                 Map.of(first, new PeerScores(5, 4, 3, 4), second, new PeerScores(3, 2, 4, 3), third, score(3)),
                 Map.of(first, score(5), second, score(4), third, score(1)));
@@ -179,7 +176,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
     void connectsReportLifecycleToManagerDashboard() throws Exception {
         // given
         Fixture fixture = fixture("dashboard", 2);
-        approveTask(fixture, 1, Map.of(fixture.leader(), 100));
+        completeTask(fixture, 1, Map.of(fixture.leader(), 100));
         finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
         String endpoint = "/api/spaces/" + fixture.spaceId() + "/manager-dashboard";
         JsonNode before = json(mvc.perform(get(endpoint).with(as(fixture.manager()))).andExpect(status().isOk()).andReturn());
@@ -224,7 +221,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
         mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader()).content("{}"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         mvc.perform(get(path(fixture.teamId()) + "?reportId=1").with(as(fixture.manager()))).andExpect(status().isBadRequest());
-        approveTask(fixture, 1, Map.of(fixture.leader(), 100));
+        completeTask(fixture, 1, Map.of(fixture.leader(), 100));
         finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
         JsonNode report = generate(fixture);
         for (UUID actor : List.of(fixture.leader(), outsider, otherManager)) {
@@ -237,7 +234,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("MID·FINAL 회차가 없거나 아직 DB에 마감되지 않으면 리포트를 만들지 않는다")
     void requiresStoredClosedRounds() throws Exception {
         Fixture fixture = fixture("rounds", 2);
-        approveTask(fixture, 1, Map.of(fixture.leader(), 100));
+        completeTask(fixture, 1, Map.of(fixture.leader(), 100));
         expectGenerationError(fixture, "REPORT_INPUT_INCOMPLETE");
         EvaluationRounds evaluation = openRounds(fixture, uniformScores(fixture, 3));
         submit(fixture, evaluation.finalRound(), uniformScores(fixture, 3), fixture.members());
@@ -258,7 +255,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
         for (UUID userId : List.of(otherLeader, otherMember)) spaceMembers.save(new SpaceMembership(fixture.spaceId(), userId, SpaceMemberRole.USER));
         Long otherTeam = teams.createTeam(otherLeader, fixture.spaceId(), "다른 팀").id();
         teamMembers.save(new TeamMembership(otherTeam, fixture.spaceId(), otherMember, TeamMembershipStatus.APPROVED));
-        approveTask(fixture, 1, Map.of(fixture.leader(), 100));
+        completeTask(fixture, 1, Map.of(fixture.leader(), 100));
         EvaluationRounds evaluation = openRounds(fixture, uniformScores(fixture, 3));
         submit(fixture, evaluation.finalRound(), uniformScores(fixture, 3), List.of(fixture.leader()));
         // 미제출자에게 저장된 응답이 있어도 최종 제출과 같게 취급하지 않는다.
@@ -278,7 +275,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("MID·FINAL 고정 구성원이 다르거나 고정 인원이 부족하면 결과를 저장하지 않는다")
     void rejectsInconsistentOrTooSmallFixedMembership() throws Exception {
         Fixture fixture = fixture("membership", 2);
-        approveTask(fixture, 1, Map.of(fixture.leader(), 100));
+        completeTask(fixture, 1, Map.of(fixture.leader(), 100));
         EvaluationRounds evaluation = finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
         UUID removed = fixture.members().get(1);
         jdbc.update("DELETE FROM evaluation_round_participants WHERE round_id=? AND user_id=?", evaluation.finalRound().id(), removed);
@@ -287,26 +284,26 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
         expectGenerationError(fixture, "TEAM_TOO_SMALL");
     }
 
-    @Test @DisplayName("승인된 작업 원점수의 팀 합계가 0이면 균등배분하지 않고 계산 불가로 처리한다")
+    @Test @DisplayName("완료 작업 원점수의 팀 합계가 0이면 균등배분하지 않고 계산 불가로 처리한다")
     void rejectsZeroTeamWork() throws Exception {
         Fixture fixture = fixture("empty-work", 2);
         finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
         expectGenerationError(fixture, "REPORT_UNCALCULABLE");
     }
 
-    @Test @DisplayName("최신 승인 시각이 cutoff 이하인 DONE만 작업당 한 번 포함하고 미완료·승인 대기는 제외한다")
-    void limitsApprovedWorkToCutoff() throws Exception {
+    @Test @DisplayName("완료 시각이 cutoff 이하인 DONE만 작업당 한 번 포함하고 진행·수정 중 작업은 제외한다")
+    void limitsCompletedWorkToCutoff() throws Exception {
         Fixture fixture = fixture("cutoff", 3);
-        PendingTask before = approveTask(fixture, 1, Map.of(fixture.members().get(0), 100));
-        PendingTask exact = approveTask(fixture, 1, Map.of(fixture.members().get(1), 100));
-        PendingTask after = approveTask(fixture, 8, Map.of(fixture.members().get(2), 100));
-        pendingTask(fixture, 8, Map.of(fixture.members().get(2), 100));
+        ReadyTask before = completeTask(fixture, 1, Map.of(fixture.members().get(0), 100));
+        ReadyTask exact = completeTask(fixture, 1, Map.of(fixture.members().get(1), 100));
+        ReadyTask after = completeTask(fixture, 8, Map.of(fixture.members().get(2), 100));
+        readyTask(fixture, 8, Map.of(fixture.members().get(2), 100));
         tasks.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("미착수", "설명", 8, (NOW.plusDays(5)).minusDays(1), NOW.plusDays(5),
-                List.of(new TaskAssigneeRequest(fixture.members().get(2), 100)), fixture.leader()));
+                List.of(new TaskAssigneeRequest(fixture.members().get(2), 100))));
         EvaluationRounds evaluation = finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
-        jdbc.update("UPDATE task_approvals SET decided_at=? WHERE id=?", evaluation.finalRound().closesAt().minusSeconds(1), before.approval().id());
-        jdbc.update("UPDATE task_approvals SET decided_at=? WHERE id=?", evaluation.finalRound().closesAt(), exact.approval().id());
-        jdbc.update("UPDATE task_approvals SET decided_at=? WHERE id=?", evaluation.finalRound().closesAt().plusNanos(1000), after.approval().id());
+        jdbc.update("UPDATE tasks SET completed_at=? WHERE id=?", evaluation.finalRound().closesAt().minusSeconds(1), before.taskId());
+        jdbc.update("UPDATE tasks SET completed_at=? WHERE id=?", evaluation.finalRound().closesAt(), exact.taskId());
+        jdbc.update("UPDATE tasks SET completed_at=? WHERE id=?", evaluation.finalRound().closesAt().plusNanos(1000), after.taskId());
 
         JsonNode report = generate(fixture);
 
@@ -322,7 +319,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
         // given
         Fixture fixture = fixture("different-evaluators", 3);
         UUID first = fixture.members().get(0), second = fixture.members().get(1), third = fixture.members().get(2);
-        approveTask(fixture, 1, Map.of(first, 100));
+        completeTask(fixture, 1, Map.of(first, 100));
         clock.set(NOW.plusHours(1));
         EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.spaceId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, clock.now(), clock.now().plusHours(1)));
@@ -358,27 +355,18 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
         assertSumAndDetails(report);
     }
 
-    @Test @DisplayName("반려 후 수정·재요청한 작업은 최종 승인된 가중치로 한 번만 집계한다")
-    void countsResubmittedApprovedTaskOnce() throws Exception {
+    @Test @DisplayName("완료 후 수정·재완료한 작업은 최종 가중치로 한 번만 집계한다")
+    void countsRecompletedTaskOnce() throws Exception {
         // given
         Fixture fixture = fixture("resubmitted", 2);
         UUID first = fixture.members().get(0), second = fixture.members().get(1);
-        PendingTask pending = pendingTask(fixture, 1, Map.of(first, 100));
-        mvc.perform(post("/api/approvals/" + pending.approval().id() + "/reject")
-                        .with(as(pending.reviewer())).with(csrf().asHeader())
-                        .contentType("application/json").content(mapper.writeValueAsString(Map.of("reason", "검토 의견을 반영하여 결과를 보완해주세요."))))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("REJECTED"));
+        ReadyTask pending = readyTask(fixture, 1, Map.of(first, 100));
+        changeStatus(first, pending.taskId(), TaskStatus.DONE);
+        changeStatus(first, pending.taskId(), TaskStatus.REVISING);
         tasks.updateTask(first, pending.taskId(), new UpdateTaskRequest(tasks.getTask(first, pending.taskId()).task().version(),
-                null, null, 3, null, null, null, null, null));
-        JsonNode requested = json(mvc.perform(post("/api/tasks/" + pending.taskId() + "/completion-requests")
-                        .with(as(first)).with(csrf().asHeader()).contentType("application/json")
-                        .content(mapper.writeValueAsString(Map.of("expectedVersion", tasks.getTask(first, pending.taskId()).task().version()))))
-                .andExpect(status().isCreated()).andReturn());
-        assertThat(requested.get("id").asLong()).isNotEqualTo(pending.approval().id());
-        mvc.perform(post("/api/approvals/" + requested.get("id").asLong() + "/approve")
-                        .with(as(pending.reviewer())).with(csrf().asHeader()))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("APPROVED"));
-        approveTask(fixture, 1, Map.of(second, 100));
+                null, null, 3, null, null, null, null));
+        changeStatus(first, pending.taskId(), TaskStatus.DONE);
+        completeTask(fixture, 1, Map.of(second, 100));
         finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
 
         // when
@@ -396,7 +384,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
     void allocatesByExactRemainder() throws Exception {
         Fixture fixture = fixture("remainder", 3);
         List<UUID> sorted = fixture.members().stream().sorted(Comparator.comparing(UUID::toString)).toList();
-        for (UUID member : fixture.members()) approveTask(fixture, 1, Map.of(member, 100));
+        for (UUID member : fixture.members()) completeTask(fixture, 1, Map.of(member, 100));
         finishRounds(fixture, Map.of(sorted.get(0), score(3), sorted.get(1), score(4), sorted.get(2), score(5)), uniformScores(fixture, 3));
 
         JsonNode report = generate(fixture);
@@ -410,7 +398,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("같은 나머지는 UUID 문자열 순으로 보정하고 구성원 배열도 같은 순서로 반환한다")
     void breaksRemainderTiesByUuidString() throws Exception {
         Fixture fixture = fixture("tie", 3);
-        for (UUID member : fixture.members()) approveTask(fixture, 1, Map.of(member, 100));
+        for (UUID member : fixture.members()) completeTask(fixture, 1, Map.of(member, 100));
         finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
 
         JsonNode report = generate(fixture);
@@ -427,7 +415,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("동시 생성은 하나의 ID를 반환하고 동시 공개도 공개 시각과 감사 기록을 한 번 확정한다")
     void serializesConcurrentCreationAndPublication() throws Exception {
         Fixture fixture = fixture("concurrent", 2);
-        approveTask(fixture, 1, Map.of(fixture.leader(), 100));
+        completeTask(fixture, 1, Map.of(fixture.leader(), 100));
         finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
         var executor = Executors.newFixedThreadPool(2);
         try {
@@ -448,31 +436,31 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
         } finally { executor.shutdownNow(); }
     }
 
-    @Test @DisplayName("마감 직전 승인 트랜잭션이 끝난 뒤 리포트 입력을 읽어 승인 작업을 누락하지 않는다")
-    void waitsForApprovalCommitBeforeReadingInputs() throws Exception {
-        Fixture fixture = fixture("approval-race", 2);
-        approveTask(fixture, 1, Map.of(fixture.members().get(1), 100));
-        PendingTask pending = pendingTask(fixture, 3, Map.of(fixture.leader(), 100));
+    @Test @DisplayName("마감 직전 완료 트랜잭션이 끝난 뒤 리포트 입력을 읽어 완료 작업을 누락하지 않는다")
+    void waitsForCompletionCommitBeforeReadingInputs() throws Exception {
+        Fixture fixture = fixture("completion-race", 2);
+        completeTask(fixture, 1, Map.of(fixture.members().get(1), 100));
+        ReadyTask pending = readyTask(fixture, 3, Map.of(fixture.leader(), 100));
         EvaluationRounds evaluation = openRounds(fixture, uniformScores(fixture, 3));
         submit(fixture, evaluation.finalRound(), uniformScores(fixture, 3), fixture.members());
         clock.set(evaluation.finalRound().closesAt().minusSeconds(1));
-        CountDownLatch approvalStored = new CountDownLatch(1), commit = new CountDownLatch(1), generationStarted = new CountDownLatch(1);
+        CountDownLatch completionStored = new CountDownLatch(1), commit = new CountDownLatch(1), generationStarted = new CountDownLatch(1);
         var executor = Executors.newFixedThreadPool(2);
         try {
-            var approval = executor.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
-                approvals.approve(pending.reviewer(), pending.approval().id());
-                approvalStored.countDown();
-                try { if (!commit.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("승인 커밋 대기 시간 초과"); }
+            var completion = executor.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
+                changeStatus(pending.assignee(), pending.taskId(), TaskStatus.DONE);
+                completionStored.countDown();
+                try { if (!commit.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("완료 커밋 대기 시간 초과"); }
                 catch (InterruptedException failure) { Thread.currentThread().interrupt(); throw new IllegalStateException(failure); }
             }));
-            assertThat(approvalStored.await(10, TimeUnit.SECONDS)).isTrue();
+            assertThat(completionStored.await(10, TimeUnit.SECONDS)).isTrue();
             clock.set(evaluation.finalRound().closesAt());
             closingWorker.closeExpiredRounds();
             var generation = executor.submit(() -> { generationStarted.countDown(); return generate(fixture); });
             assertThat(generationStarted.await(10, TimeUnit.SECONDS)).isTrue();
             assertThatThrownBy(() -> generation.get(200, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
             commit.countDown();
-            approval.get(10, TimeUnit.SECONDS);
+            completion.get(10, TimeUnit.SECONDS);
             JsonNode report = generation.get(10, TimeUnit.SECONDS);
             assertDecimal(member(report, fixture.leader()).get("details").get("taskRatioPercent"), "75.0000");
             assertDecimal(member(report, fixture.members().get(1)).get("details").get("taskRatioPercent"), "25.0000");
@@ -482,7 +470,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("최초 공개는 해당 팀 필수 입력을 확인하며 실패 시 상태·시각·계산 결과를 바꾸지 않는다")
     void rejectsPublicationWithoutCompleteInputsAtomically() throws Exception {
         Fixture fixture = fixture("publication", 2);
-        approveTask(fixture, 1, Map.of(fixture.leader(), 100));
+        completeTask(fixture, 1, Map.of(fixture.leader(), 100));
         EvaluationRounds evaluation = finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
         JsonNode generated = generate(fixture);
         Long reportId = generated.get("id").asLong();
@@ -509,27 +497,31 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
         return new Fixture(prefix, manager, space.getId(), teamId, members);
     }
 
-    private PendingTask pendingTask(Fixture fixture, int weight, Map<UUID, Integer> allocation) {
-        UUID reviewer = fixture.members().stream().filter(userId -> !allocation.containsKey(userId)).findFirst().orElse(fixture.leader());
-        UUID requester = allocation.keySet().stream().filter(userId -> !userId.equals(reviewer)).findFirst().orElseThrow();
+    private ReadyTask readyTask(Fixture fixture, int weight, Map<UUID, Integer> allocation) {
+        UUID assignee = allocation.keySet().iterator().next();
         var task = tasks.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("결과 작성", "결과를 정리합니다.", weight,
-                (NOW.plusDays(5)).minusDays(1),
-                NOW.plusDays(5), allocation.entrySet().stream().map(entry -> new TaskAssigneeRequest(entry.getKey(), entry.getValue())).toList(), reviewer));
-        deliverables.create(requester, fixture.teamId(), new CreateDeliverableRequest(task.id(), "산출물", null, DeliverableCategory.OTHER, "완료 산출물 본문"));
-        if (allocation.size() > 1) for (UUID userId : allocation.keySet()) {
+                NOW.plusDays(4), NOW.plusDays(5), allocation.entrySet().stream()
+                        .map(entry -> new TaskAssigneeRequest(entry.getKey(), entry.getValue())).toList()));
+        deliverables.create(assignee, fixture.teamId(), new CreateDeliverableRequest(task.id(), "산출물", null, DeliverableCategory.OTHER, "완료 산출물 본문"));
+        for (UUID userId : allocation.keySet()) {
             var request = new UpdateTaskContributionRequest();
             request.setExpectedVersion(tasks.getTask(userId, task.id()).task().version());
             request.setContributionDescription(PRIVATE_CONTRIBUTION);
             tasks.updateContribution(userId, task.id(), request);
         }
-        tasks.updateTask(requester, task.id(), new UpdateTaskRequest(tasks.getTask(requester, task.id()).task().version(), null, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
-        return new PendingTask(task.id(), reviewer, approvals.requestCompletion(requester, task.id(), tasks.getTask(requester, task.id()).task().version()));
+        changeStatus(assignee, task.id(), TaskStatus.IN_PROGRESS);
+        return new ReadyTask(task.id(), assignee);
     }
 
-    private PendingTask approveTask(Fixture fixture, int weight, Map<UUID, Integer> allocation) {
-        PendingTask task = pendingTask(fixture, weight, allocation);
-        approvals.approve(task.reviewer(), task.approval().id());
+    private ReadyTask completeTask(Fixture fixture, int weight, Map<UUID, Integer> allocation) {
+        ReadyTask task = readyTask(fixture, weight, allocation);
+        changeStatus(task.assignee(), task.taskId(), TaskStatus.DONE);
         return task;
+    }
+
+    private void changeStatus(UUID assignee, Long taskId, TaskStatus status) {
+        tasks.updateTask(assignee, taskId, new UpdateTaskRequest(tasks.getTask(assignee, taskId).task().version(),
+                null, null, null, null, null, status, null));
     }
 
     private EvaluationRounds openRounds(Fixture fixture, Map<UUID, PeerScores> midScores) {

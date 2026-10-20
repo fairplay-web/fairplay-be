@@ -172,22 +172,22 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     void formerAuthorLosesWriteRights() {
         var task = task(f.member, f.other); var d = create(f.member, task.id(), "결과", "내용");
         tasks.updateTask(f.member, task.id(), new UpdateTaskRequest(1L, null, null, null, null, null, null,
-                List.of(new TaskAssigneeRequest(f.other, 100)), null));
+                List.of(new TaskAssigneeRequest(f.other, 100))));
         code(() -> service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"수정\"}"), null), "FORBIDDEN");
         code(() -> service.delete(f.member, d.id(), 0L), "FORBIDDEN");
         service.delete(f.other, d.id(), 0L);
     }
 
-    @Test @DisplayName("미연결 자료는 등록자가 관리하고 리더·부리더는 제목·분류만 정리한다")
+    @Test @DisplayName("미연결 자료는 등록자가 관리하고 리더만 제목·분류를 정리한다")
     void unlinkedPermissions() {
         var d = create(f.member, null, "제목", "원본");
         service.update(f.leader, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"정리\",\"category\":\"OTHER\"}"), null);
         code(() -> service.update(f.leader, d.id(), patchDto("{\"expectedVersion\":1,\"description\":null}"), null), "FORBIDDEN");
         code(() -> service.delete(f.leader, d.id(), 1L), "FORBIDDEN");
-        teams.assignDeputy(f.leader, f.team, f.other);
-        service.update(f.other, d.id(), patchDto("{\"expectedVersion\":1,\"title\":\"부리더 정리\"}"), null);
-        code(() -> service.update(f.other, d.id(), patchDto("{\"expectedVersion\":2,\"text\":\"변경\"}"), null), "FORBIDDEN");
-        service.delete(f.member, d.id(), 2L);
+
+        code(() -> service.update(f.other, d.id(), patchDto("{\"expectedVersion\":1,\"title\":\"정리\"}"), null), "FORBIDDEN");
+        code(() -> service.update(f.other, d.id(), patchDto("{\"expectedVersion\":1,\"text\":\"변경\"}"), null), "FORBIDDEN");
+        service.delete(f.member, d.id(), 1L);
     }
 
     @Test @DisplayName("PATCH 생략·null·빈 수정·유형/연결 변경을 계약에 맞게 검증한다")
@@ -219,11 +219,11 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         code(() -> service.delete(f.member, d.id(), 0L), "VERSION_CONFLICT");
     }
 
-    @Test @DisplayName("승인 대기·완료 상태의 등록·수정·삭제 및 타 팀 연결을 차단한다")
+    @Test @DisplayName("완료 상태의 등록·수정·삭제 및 타 팀 연결을 차단한다")
     void locksStatesAndTeamBoundaries() {
         var task = task(f.member); var d = create(f.member, task.id(), "자료", "내용");
-        for (String state : List.of("PENDING_APPROVAL", "DONE")) {
-            jdbc.update("UPDATE tasks SET status=? WHERE id=?", state, task.id());
+        for (String state : List.of("DONE")) {
+            jdbc.update("UPDATE tasks SET status=?, completed_at=CASE WHEN ?='DONE' THEN updated_at ELSE NULL END WHERE id=?", state, state, task.id());
             code(() -> create(f.member, task.id(), "추가", "내용"), "TASK_LOCKED");
             code(() -> service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"변경\"}"), null), "TASK_LOCKED");
             code(() -> service.delete(f.member, d.id(), 0L), "TASK_LOCKED");
@@ -536,7 +536,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     private OffsetDateTime at(String value) { return OffsetDateTime.parse(value); }
     private TaskResponse task(UUID... users) {
         return tasks.createTask(f.leader, f.team, new CreateTaskRequest("작업", "설명", 3, (at("2026-10-10T00:00:00Z")).minusDays(1), at("2026-10-10T00:00:00Z"),
-                java.util.stream.IntStream.range(0, users.length).mapToObj(i -> new TaskAssigneeRequest(users[i], 100/users.length)).toList(), f.leader));
+                java.util.stream.IntStream.range(0, users.length).mapToObj(i -> new TaskAssigneeRequest(users[i], 100/users.length)).toList()));
     }
     private DeliverableResponse create(UUID user, Long taskId, String title, String content) { return service.create(user, f.team,
             new CreateDeliverableRequest(taskId, title, "설명", DeliverableCategory.DEVELOPMENT, content)); }
