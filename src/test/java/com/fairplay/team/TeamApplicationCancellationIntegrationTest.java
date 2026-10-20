@@ -209,21 +209,31 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
     }
 
     @Test
-    @DisplayName("양수가 아닌 팀 ID와 본문·쿼리 입력을 거절하고 신청을 보존한다")
-    void rejectsUnsupportedInput() throws Exception {
+    @DisplayName("잘못된 팀 ID를 거절하고 신청을 보존한다")
+    void rejectsInvalidTeamId() throws Exception {
         for (String invalidId : List.of("0", "-1", "abc", "9223372036854775808")) {
             mvc.perform(delete("/api/teams/" + invalidId + "/applications/me").with(as(applicant)).with(csrf().asHeader()))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
-        for (String body : List.of("{}", " ", "{\"userId\":\"" + member + "\"}", "{\"applicationId\":" + applicationId + "}")) {
-            mvc.perform(delete(path()).with(as(applicant)).with(csrf().asHeader()).contentType(MediaType.APPLICATION_JSON).content(body))
-                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-        }
-        mvc.perform(delete(path() + "?userId=" + member).with(as(applicant)).with(csrf().asHeader()))
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-        mvc.perform(delete(path()).param("expectedVersion", "0").with(as(applicant)).with(csrf().asHeader()))
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         assertThat(teamMembers.findById(applicationId)).isPresent();
+    }
+
+    @Test
+    @DisplayName("추가 본문·쿼리를 무시하고 경로의 팀과 세션 사용자 본인의 신청만 취소한다")
+    void ignoresExtraInputAndCancelsOnlySessionUsersApplication() throws Exception {
+        UUID otherApplicant = user();
+        spaceMembers.save(new SpaceMembership(spaceId, otherApplicant, SpaceMemberRole.USER));
+        Long otherApplication = teams.apply(otherApplicant, teamId).getId();
+
+        mvc.perform(delete(path() + "?userId=" + member + "&applicationId=" + otherApplication + "&expectedVersion=invalid")
+                        .with(as(applicant)).with(csrf().asHeader()).contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of("userId", otherApplicant, "applicationId", otherApplication))))
+                .andExpect(status().isNoContent()).andExpect(content().string(""));
+
+        assertThat(teamMembers.findById(applicationId)).isEmpty();
+        assertThat(teamMembers.findById(otherApplication).orElseThrow().getStatus()).isEqualTo(TeamMembershipStatus.PENDING);
+        assertThat(teamMembers.findByTeamIdAndUserId(teamId, member).orElseThrow().getStatus())
+                .isEqualTo(TeamMembershipStatus.APPROVED);
     }
 
     @ParameterizedTest
@@ -455,7 +465,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
     }
 
     @Test
-    @DisplayName("실제 HTTP 세션과 CSRF로 신청·취소·재신청을 처리하고 길이를 모르는 본문도 거절한다")
+    @DisplayName("실제 HTTP 세션과 CSRF로 추가 본문을 무시하고 신청·취소·재신청을 처리한다")
     void runsCancellationOverHttpWithSessionAndCsrf() throws Exception {
         String identity = UUID.randomUUID().toString();
         when(google.authenticate("cancel-login")).thenReturn(new GoogleIdentity(identity, identity + "@example.com", "HTTP 신청자"));
@@ -472,11 +482,10 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         HttpRequest chunked = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path()))
                 .timeout(Duration.ofSeconds(10)).header("X-CSRF-TOKEN", token).header("Content-Type", "application/json")
                 .method("DELETE", HttpRequest.BodyPublishers.ofInputStream(
-                        () -> new ByteArrayInputStream("{}".getBytes(StandardCharsets.UTF_8)))).build();
-        HttpResponse<String> rejected = client.send(chunked, HttpResponse.BodyHandlers.ofString());
-        assertThat(rejected.statusCode()).isEqualTo(400);
-        assertThat(mapper.readTree(rejected.body()).get("code").asText()).isEqualTo("INVALID_REQUEST");
-        assertThat(http(client, "DELETE", path(), null, token, 204).body()).isEmpty();
+                        () -> new ByteArrayInputStream("ignored payload".getBytes(StandardCharsets.UTF_8)))).build();
+        HttpResponse<String> cancelled = client.send(chunked, HttpResponse.BodyHandlers.ofString());
+        assertThat(cancelled.statusCode()).isEqualTo(204);
+        assertThat(cancelled.body()).isEmpty();
         http(client, "DELETE", path(), null, token, 404);
         JsonNode detail = mapper.readTree(http(client, "GET", "/api/teams/" + teamId, null, null, 200).body());
         assertThat(detail.get("myMembershipStatus").isNull()).isTrue();
@@ -485,6 +494,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         assertThat(reapplied.get("id")).isNotEqualTo(application.get("id"));
         assertThat(reapplied.get("status").asText()).isEqualTo("PENDING");
         assertThat(reapplied.get("decidedAt").isNull()).isTrue();
+        assertThat(http(client, "DELETE", path(), null, token, 204).body()).isEmpty();
         http(client, "POST", "/api/auth/logout", null, token, 204);
     }
 
