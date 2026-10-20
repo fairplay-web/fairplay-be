@@ -407,25 +407,36 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("다른 팀 대기 신청은 가능하지만 동시 승인 소속은 하나이며 신청 안내도 다시 계산한다")
-    void concurrentApprovalsAcrossTeams() throws Exception {
+    @DisplayName("같은 스페이스의 두 팀에 동시에 신청하면 하나만 성공하고 모든 팀의 신청 안내를 갱신한다")
+    void concurrentApplicationsAcrossTeams() throws Exception {
         Fixture f = fixture();
         UUID leader2 = user("leader2");
         memberships.save(new SpaceMembership(f.space().getId(), leader2, SpaceMemberRole.USER));
         TeamDetailResponse second = teams.createTeam(leader2, f.space().getId(), "다른 팀");
-        TeamMembership a = teams.apply(f.applicant(), f.team().id());
-        TeamMembership b = teams.apply(f.applicant(), second.id());
-        assertThat(race(() -> teams.decideApplication(f.leader(), a.getId(), TeamMembershipStatus.APPROVED),
-                () -> teams.decideApplication(leader2, b.getId(), TeamMembershipStatus.APPROVED)))
-                .containsExactlyInAnyOrder("OK", "ALREADY_TEAM_MEMBER");
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM team_memberships WHERE user_id = ? AND status = 'APPROVED'",
+        assertThat(race(() -> teams.apply(f.applicant(), f.team().id()),
+                () -> teams.apply(f.applicant(), second.id())))
+                .containsExactlyInAnyOrder("OK", "APPLICATION_CONFLICT");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM team_memberships WHERE user_id = ? AND status = 'PENDING'",
                 Long.class, f.applicant())).isEqualTo(1);
-        Long pendingTeam = jdbc.queryForObject("SELECT team_id FROM team_memberships WHERE user_id = ? AND status = 'PENDING'",
-                Long.class, f.applicant());
-        UUID pendingLeader = pendingTeam.equals(f.team().id()) ? f.leader() : leader2;
-        mvc.perform(get("/api/teams/" + pendingTeam + "/applications").with(as(pendingLeader)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[0].canApprove").value(false));
-        assertCode(() -> teams.createTeam(f.applicant(), f.space().getId(), "세 번째"), "ALREADY_TEAM_MEMBER");
+        for (Long teamId : List.of(f.team().id(), second.id())) {
+            mvc.perform(get("/api/teams/" + teamId).with(as(f.applicant())))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.canApply").value(false));
+        }
+        assertCode(() -> teams.createTeam(f.applicant(), f.space().getId(), "세 번째"), "APPLICATION_CONFLICT");
+    }
+
+    @Test
+    @DisplayName("팀 생성과 가입 신청이 경합해도 같은 스페이스에는 대기 신청 또는 승인 소속 하나만 생긴다")
+    void concurrentTeamCreationAndApplication() throws Exception {
+        Fixture fixture = fixture();
+
+        List<String> results = race(() -> teams.apply(fixture.applicant(), fixture.team().id()),
+                () -> teams.createTeam(fixture.applicant(), fixture.space().getId(), "직접 만든 팀"));
+
+        assertThat(results).containsOnlyOnce("OK");
+        assertThat(results).containsAnyOf("APPLICATION_CONFLICT", "ALREADY_TEAM_MEMBER");
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM team_memberships WHERE space_id=? AND user_id=? AND status IN ('PENDING','APPROVED')",
+                Long.class, fixture.space().getId(), fixture.applicant())).isEqualTo(1);
     }
 
     @Test

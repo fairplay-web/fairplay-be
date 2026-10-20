@@ -471,8 +471,10 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         long secondTeam = teams.createTeam(secondLeader, fixture.spaceId(), "다른 팀").id();
         UUID applicant = addSpaceUser(fixture.spaceId(), "대기 사용자");
         addMembership(fixture, applicant, TeamMembershipStatus.PENDING);
-        teamMembers.save(new TeamMembership(secondTeam, fixture.spaceId(), applicant, TeamMembershipStatus.PENDING, AS_OF));
-        addMembership(fixture, fixture.colleague(), TeamMembershipStatus.PENDING, secondTeam);
+        UUID secondApplicant = addSpaceUser(fixture.spaceId(), "두 번째 대기 사용자");
+        teamMembers.save(new TeamMembership(secondTeam, fixture.spaceId(), secondApplicant, TeamMembershipStatus.PENDING, AS_OF));
+        UUID thirdApplicant = addSpaceUser(fixture.spaceId(), "세 번째 대기 사용자");
+        addMembership(fixture, thirdApplicant, TeamMembershipStatus.PENDING, secondTeam);
         UUID rejected = addSpaceUser(fixture.spaceId(), "거절 사용자");
         addMembership(fixture, rejected, TeamMembershipStatus.REJECTED);
         addSpaceUser(fixture.spaceId(), "신청하지 않은 사용자");
@@ -485,7 +487,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         ManagerDashboardResponse selected = dashboard.getDashboard(fixture.manager(), fixture.spaceId(), fixture.teamId());
 
         assertThat(all.totalTeamCount()).isEqualTo(2);
-        assertThat(all.unassignedCount()).isEqualTo(3);
+        assertThat(all.unassignedCount()).isEqualTo(5);
         assertThat(all.pendingApplications()).isEqualTo(3);
         assertThat(selected.totalTeamCount()).isEqualTo(all.totalTeamCount());
         assertThat(selected.unassignedCount()).isEqualTo(all.unassignedCount());
