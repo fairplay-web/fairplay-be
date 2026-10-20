@@ -21,7 +21,9 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -66,6 +68,7 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
     UUID member;
     UUID colleague;
     Long teamId;
+    Map<UUID, String> displayNames = new HashMap<>();
 
     @BeforeEach
     void prepareTeam() {
@@ -87,7 +90,7 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("승인 팀원은 모든 작업 상태에서 댓글을 작성하고 생성 순서로 조회한다")
+    @DisplayName("승인 팀원은 댓글을 작성하고 생성 순서로 조회한다")
     void createsAndListsCommentsWithoutChangingTask() throws Exception {
         TaskResponse task = createTask(TaskStatus.TODO);
         long version = task.version();
@@ -97,7 +100,7 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.taskId").value(task.id()))
                 .andExpect(jsonPath("$.authorId").value(member.toString()))
-                .andExpect(jsonPath("$.authorName").value(member.toString()))
+                .andExpect(jsonPath("$.authorName").value(displayNames.get(member)))
                 .andExpect(jsonPath("$.content").value("첫 댓글\n내용"))
                 .andReturn().getResponse().getContentAsString();
         mvc.perform(post("/api/tasks/{taskId}/comments", task.id()).with(as(leader)).with(csrf())
@@ -147,7 +150,7 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
     @Test
     @DisplayName("댓글은 관리자만의 권한을 허용하지 않고 삭제 동의 중에는 쓰기를 막되 조회는 허용한다")
     void separatesMembershipReadAndWritePermissionsFromDeletionFreeze() throws Exception {
-        TaskResponse task = createTask(TaskStatus.REVISING);
+        TaskResponse task = createTask(TaskStatus.IN_PROGRESS);
         mvc.perform(post("/api/tasks/{taskId}/comments", task.id()).with(as(member))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"CSRF 없는 댓글\"}"))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("INVALID_CSRF_TOKEN"));
@@ -188,8 +191,11 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
     }
 
     private UUID user() {
-        String id = UUID.randomUUID().toString();
-        return auth.login(new GoogleIdentity(id, id + "@example.com", id)).id();
+        String subject = UUID.randomUUID().toString();
+        String displayName = "사용자-" + subject;
+        UUID userId = auth.login(new GoogleIdentity(subject, subject + "@example.com", displayName)).id();
+        displayNames.put(userId, displayName);
+        return userId;
     }
 
     private OffsetDateTime now() {
