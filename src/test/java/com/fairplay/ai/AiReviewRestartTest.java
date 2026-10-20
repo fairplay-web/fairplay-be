@@ -72,8 +72,8 @@ class AiReviewRestartTest {
                 var team = first.getBean(TeamService.class).createTeam(leader, space.getId(), "팀");
                 first.getBean(TeamMembershipRepository.class).save(new TeamMembership(team.id(), space.getId(), member, TeamMembershipStatus.APPROVED));
                 TaskService tasks = first.getBean(TaskService.class);
-                processingTaskId = tasks.createTask(member, team.id(), task(member, leader, now)).id();
-                pendingTaskId = tasks.createTask(member, team.id(), task(member, leader, now)).id();
+                processingTaskId = tasks.createTask(member, team.id(), task(member, now)).id();
+                pendingTaskId = tasks.createTask(member, team.id(), task(member, now)).id();
                 DeliverableService deliverables = first.getBean(DeliverableService.class);
                 for (Long taskId : List.of(processingTaskId, pendingTaskId)) deliverables.create(member, team.id(),
                         new CreateDeliverableRequest(taskId, "결과", null, DeliverableCategory.OTHER, "작성한 결과입니다."));
@@ -101,7 +101,7 @@ class AiReviewRestartTest {
         }
     }
 
-    private CreateTaskRequest task(UUID member, UUID reviewer, OffsetDateTime now) {
-        return new CreateTaskRequest("작업", "결과 정리", 1, (now.plusDays(10)).minusDays(1), now.plusDays(10), List.of(new TaskAssigneeRequest(member, 100)), reviewer);
+    private CreateTaskRequest task(UUID member, OffsetDateTime now) {
+        return new CreateTaskRequest("작업", "결과 정리", 1, (now.plusDays(10)).minusDays(1), now.plusDays(10), List.of(new TaskAssigneeRequest(member, 100)));
     }
 }

@@ -95,7 +95,7 @@ class SpaceTeamHttpIntegrationTest extends PostgresIntegrationTest {
         assertThat(configured.get("version").asLong()).isEqualTo(1);
         JsonNode team = leader.request("POST", "/api/spaces/" + spaceId + "/teams", "{\"name\":\"HTTP 팀\"}", 201);
         assertThat(team.properties()).extracting(Entry::getKey).containsExactlyInAnyOrder(
-                "id", "spaceId", "name", "leaderId", "deputyId", "createdAt", "myMembershipStatus",
+                "id", "spaceId", "name", "leaderId", "createdAt", "myMembershipStatus",
                 "approvedMemberCount", "teamBuildingStatus", "canApply", "canCreateTask");
         assertThat(team.get("myMembershipStatus").asText()).isEqualTo("APPROVED");
         assertThat(team.get("approvedMemberCount").asInt()).isEqualTo(1);
@@ -114,15 +114,10 @@ class SpaceTeamHttpIntegrationTest extends PostgresIntegrationTest {
         assertThat(decided.properties()).extracting(Entry::getKey)
                 .containsExactlyInAnyOrderElementsOf(application.properties().stream().map(Entry::getKey).toList());
         assertThat(decided.get("canApprove").asBoolean()).isFalse();
-        JsonNode deputy = leader.request("PATCH", "/api/teams/" + teamId + "/deputy",
-                "{\"userId\":\"" + applicantUser.get("id").asText() + "\"}", 200);
         assertThat(applicant.request("GET", "/api/teams/" + teamId + "/members", null, 200).size()).isEqualTo(2);
         JsonNode detail = applicant.request("GET", "/api/teams/" + teamId, null, 200);
-        assertThat(deputy.properties()).extracting(Entry::getKey)
-                .containsExactlyInAnyOrderElementsOf(team.properties().stream().map(Entry::getKey).toList());
         assertThat(detail.properties()).extracting(Entry::getKey)
                 .containsExactlyInAnyOrderElementsOf(team.properties().stream().map(Entry::getKey).toList());
-        assertThat(deputy.get("deputyId")).isEqualTo(applicantUser.get("id"));
         assertThat(detail.get("canCreateTask").asBoolean()).isTrue();
         assertThat(detail.get("approvedMemberCount").asInt()).isEqualTo(2);
 

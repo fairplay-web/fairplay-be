@@ -1,7 +1,5 @@
 package com.fairplay.report.service;
 
-import com.fairplay.approval.entity.TaskApproval;
-import com.fairplay.approval.repository.TaskApprovalRepository;
 import com.fairplay.auth.entity.User;
 import com.fairplay.auth.repository.UserRepository;
 import com.fairplay.evaluation.dto.PeerScores;
@@ -13,7 +11,7 @@ import com.fairplay.evaluation.repository.EvaluationRoundParticipantRepository;
 import com.fairplay.evaluation.repository.EvaluationRoundRepository;
 import com.fairplay.evaluation.repository.PeerEvaluationRepository;
 import com.fairplay.report.entity.ReportSnapshot;
-import com.fairplay.report.entity.ReportSnapshot.ApprovedTask;
+import com.fairplay.report.entity.ReportSnapshot.CompletedTask;
 import com.fairplay.report.entity.ReportSnapshot.Assignment;
 import com.fairplay.report.exception.ReportException;
 import com.fairplay.report.service.ReportCalculator.MemberInput;
@@ -45,7 +43,6 @@ public class ReportInputService {
     private final EvaluationRoundRepository roundRepository;
     private final EvaluationRoundParticipantRepository participantRepository;
     private final PeerEvaluationRepository peerEvaluationRepository;
-    private final TaskApprovalRepository approvalRepository;
     private final TaskRepository taskRepository;
     private final TaskAssignmentRepository assignmentRepository;
     private final UserRepository userRepository;
@@ -80,9 +77,9 @@ public class ReportInputService {
     }
 
     private ReportSnapshot calculateSnapshot(Long teamId, RoundInputs rounds) {
-        List<ApprovedTask> tasks = approvedTasks(teamId, rounds.finalRound().getClosesAt(), rounds.memberIds());
+        List<CompletedTask> tasks = completedTasks(teamId, rounds.finalRound().getClosesAt(), rounds.memberIds());
         Map<UUID, BigInteger> workTotals = zeroTotals(rounds.memberIds());
-        for (ApprovedTask task : tasks) {
+        for (CompletedTask task : tasks) {
             for (Assignment assignment : task.assignments()) {
                 BigInteger units = BigInteger.valueOf(task.weight()).multiply(BigInteger.valueOf(assignment.allocationPercent()));
                 workTotals.merge(assignment.userId(), units, BigInteger::add);
@@ -97,18 +94,16 @@ public class ReportInputService {
         return new ReportSnapshot(rounds.finalRound().getClosesAt(), rounds.mid().getId(), rounds.finalRound().getId(), tasks, calculator.calculate(inputs));
     }
 
-    private List<ApprovedTask> approvedTasks(Long teamId, OffsetDateTime cutoffAt, Set<UUID> memberIds) {
-        List<TaskApproval> approvals = approvalRepository.findReportApprovals(teamId, cutoffAt);
-        List<Long> taskIds = approvals.stream().map(TaskApproval::getTaskId).toList();
-        Map<Long, Task> tasks = taskRepository.findAllById(taskIds).stream().collect(Collectors.toMap(Task::getId, Function.identity()));
+    private List<CompletedTask> completedTasks(Long teamId, OffsetDateTime cutoffAt, Set<UUID> memberIds) {
+        List<Task> tasks = taskRepository.findCompletedForReport(teamId, cutoffAt);
+        List<Long> taskIds = tasks.stream().map(Task::getId).toList();
         Map<Long, List<TaskAssignment>> assignments = assignmentRepository.findByTaskIdInOrderByIdAsc(taskIds).stream()
                 .collect(Collectors.groupingBy(TaskAssignment::getTaskId));
-        return approvals.stream().map(approval -> {
-            Task task = tasks.get(approval.getTaskId());
+        return tasks.stream().map(task -> {
             List<TaskAssignment> taskAssignments = assignments.getOrDefault(task.getId(), List.of());
             if (taskAssignments.isEmpty() || taskAssignments.stream().mapToInt(TaskAssignment::getAllocationPercent).sum() != 100
                     || taskAssignments.stream().anyMatch(assignment -> !memberIds.contains(assignment.getUserId()))) throw ReportException.uncalculable();
-            return new ApprovedTask(task.getId(), approval.getId(), approval.getDecidedAt(), task.getWeight(),
+            return new CompletedTask(task.getId(), task.getCompletedAt(), task.getWeight(),
                     taskAssignments.stream().sorted(Comparator.comparing(assignment -> assignment.getUserId().toString()))
                             .map(assignment -> new Assignment(assignment.getUserId(), assignment.getAllocationPercent())).toList());
         }).toList();

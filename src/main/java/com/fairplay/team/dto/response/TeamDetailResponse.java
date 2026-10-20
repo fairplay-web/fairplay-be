@@ -6,7 +6,7 @@ import java.time.OffsetDateTime;
 import java.util.UUID;
 
 public record TeamDetailResponse(
-        Long id, Long spaceId, String name, UUID leaderId, UUID deputyId, OffsetDateTime createdAt,
+        Long id, Long spaceId, String name, UUID leaderId, OffsetDateTime createdAt,
         TeamMembershipStatus myMembershipStatus, long approvedMemberCount,
         TeamBuildingStatus teamBuildingStatus, boolean canApply, boolean canCreateTask
 ) {

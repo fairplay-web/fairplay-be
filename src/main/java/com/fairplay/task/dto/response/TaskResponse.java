@@ -4,7 +4,6 @@ import com.fairplay.task.entity.Task;
 import com.fairplay.task.entity.TaskStatus;
 import java.time.OffsetDateTime;
 import java.util.List;
-import java.util.UUID;
 
 public record TaskResponse(
         Long id,
@@ -19,7 +18,7 @@ public record TaskResponse(
         OffsetDateTime createdAt,
         OffsetDateTime updatedAt,
         OffsetDateTime lastActivityAt,
-        UUID completionReviewerId,
+        OffsetDateTime completedAt,
         List<TaskAssigneeResponse> assignees,
         CompletionBlockReason completionBlockReason
 ) {
@@ -38,7 +37,7 @@ public record TaskResponse(
                 task.getCreatedAt(),
                 task.getUpdatedAt(),
                 task.getLastActivityAt(),
-                task.getCompletionReviewerId(),
+                task.getCompletedAt(),
                 assignees,
                 reason
         );

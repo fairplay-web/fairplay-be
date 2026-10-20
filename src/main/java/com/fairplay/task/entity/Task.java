@@ -10,7 +10,6 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.time.OffsetDateTime;
-import java.util.UUID;
 import lombok.Getter;
 
 @Getter
@@ -57,14 +56,14 @@ public class Task {
     @Column(nullable = false)
     private OffsetDateTime lastActivityAt;
 
-    @Column(nullable = false)
-    private UUID completionReviewerId;
+    @Column(name = "completed_at")
+    private OffsetDateTime completedAt;
 
     protected Task() {
     }
 
     public Task(Long teamId, String title, String description, int weight, OffsetDateTime startAt, OffsetDateTime dueAt,
-                OffsetDateTime now, UUID completionReviewerId) {
+                OffsetDateTime now) {
         this.teamId = teamId;
         this.title = title;
         this.description = description;
@@ -75,6 +74,5 @@ public class Task {
         this.createdAt = now;
         this.updatedAt = this.createdAt;
         this.lastActivityAt = now;
-        this.completionReviewerId = completionReviewerId;
     }
 }

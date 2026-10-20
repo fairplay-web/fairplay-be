@@ -36,9 +36,6 @@ public class TeamException extends ApiException {
         return new TeamException(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "신청 상태는 승인 또는 거절로만 변경할 수 있습니다.");
     }
 
-    public static TeamException invalidDeputy() {
-        return new TeamException(HttpStatus.BAD_REQUEST, "INVALID_DEPUTY", "리더를 제외한 승인된 같은 팀원만 부리더로 지정할 수 있습니다.");
-    }
 
     public static TeamException deletionRequestNotFound() {
         return new TeamException(HttpStatus.NOT_FOUND, "TEAM_DELETION_REQUEST_NOT_FOUND", "팀 삭제 요청을 찾을 수 없습니다.");
@@ -73,6 +70,6 @@ public class TeamException extends ApiException {
     }
 
     public static TeamException leaveHasDependencies() {
-        return new TeamException(HttpStatus.CONFLICT, "TEAM_LEAVE_HAS_DEPENDENCIES", "담당 작업, 승인 또는 미연결 산출물을 먼저 정리해야 합니다.");
+        return new TeamException(HttpStatus.CONFLICT, "TEAM_LEAVE_HAS_DEPENDENCIES", "담당 작업 또는 미연결 산출물을 먼저 정리해야 합니다.");
     }
 }

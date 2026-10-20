@@ -17,7 +17,7 @@ public record ManagerTeamOverview(
         int totalTaskCount,
         int todoTaskCount,
         int inProgressTaskCount,
-        int pendingApprovalCount,
+        int revisingTaskCount,
         int doneTaskCount,
         BigDecimal completionRate,
         int overdueTaskCount,

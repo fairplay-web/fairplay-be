@@ -14,6 +14,5 @@ public record MyWorkSummaryResponse(
         BigDecimal myAssignedShare,
         BigDecimal myCompletedContributionRate,
         BigDecimal myTaskCompletionRate,
-        int myPendingApprovalCount,
         int myOverdueTaskCount
 ) {}

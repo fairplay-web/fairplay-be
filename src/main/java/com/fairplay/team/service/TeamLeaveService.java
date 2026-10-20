@@ -1,8 +1,6 @@
 package com.fairplay.team.service;
 
 import com.fairplay.activity.service.ActivityLogService;
-import com.fairplay.approval.entity.ApprovalStatus;
-import com.fairplay.approval.repository.TaskApprovalRepository;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.entity.Deliverable;
@@ -11,7 +9,6 @@ import com.fairplay.space.entity.Space;
 import com.fairplay.space.exception.SpaceException;
 import com.fairplay.space.repository.SpaceRepository;
 import com.fairplay.task.entity.Task;
-import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.repository.TaskAssignmentRepository;
 import com.fairplay.task.repository.TaskRepository;
 import com.fairplay.team.entity.Team;
@@ -39,7 +36,6 @@ public class TeamLeaveService {
     private final TeamMembershipRepository teamMembershipRepository;
     private final TaskRepository taskRepository;
     private final TaskAssignmentRepository taskAssignmentRepository;
-    private final TaskApprovalRepository taskApprovalRepository;
     private final DeliverableRepository deliverableRepository;
     private final TeamLifecycleGuard lifecycleGuard;
     private final MembershipAccess membershipAccess;
@@ -59,7 +55,6 @@ public class TeamLeaveService {
         boolean leaderLeaving = team.getLeaderId().equals(userId);
         requireNoLeaveDependencies(teamId, userId);
         if (leaderLeaving) team.transferLeadership(nextLeaderId);
-        else team.clearDeputyIf(userId);
         teamMembershipRepository.deleteByTeamIdAndUserId(teamId, userId);
         team.incrementMembershipVersion();
         teamMembershipRepository.flush();
@@ -83,9 +78,7 @@ public class TeamLeaveService {
     private void requireNoLeaveDependencies(Long teamId, UUID userId) {
         for (Task task : taskRepository.findByTeamIdOrderByCreatedAtDescIdDesc(teamId)) {
             boolean hasAssignment = hasTaskAssignment(task, userId);
-            boolean isReviewer = isActiveCompletionReviewer(task, userId);
-            boolean hasPendingApproval = hasPendingApproval(task, userId);
-            if (hasAssignment || isReviewer || hasPendingApproval) throw TeamException.leaveHasDependencies();
+            if (hasAssignment) throw TeamException.leaveHasDependencies();
         }
         if (teamDeliverables(teamId).stream()
                 .anyMatch(deliverable -> deliverable.getTaskId() == null && userId.equals(deliverable.getAuthorId()))) {
@@ -96,17 +89,6 @@ public class TeamLeaveService {
     private boolean hasTaskAssignment(Task task, UUID userId) {
         return taskAssignmentRepository.findByTaskIdOrderByIdAsc(task.getId()).stream()
                 .anyMatch(assignment -> assignment.getUserId().equals(userId));
-    }
-
-    private boolean isActiveCompletionReviewer(Task task, UUID userId) {
-        return (task.getStatus() == TaskStatus.TODO || task.getStatus() == TaskStatus.IN_PROGRESS)
-                && userId.equals(task.getCompletionReviewerId());
-    }
-
-    private boolean hasPendingApproval(Task task, UUID userId) {
-        return taskApprovalRepository.findByTaskIdOrderByRequestedAtDescIdDesc(task.getId()).stream()
-                .anyMatch(approval -> approval.getStatus() == ApprovalStatus.PENDING
-                        && (userId.equals(approval.getRequesterId()) || userId.equals(approval.getReviewerId())));
     }
 
     private List<Deliverable> teamDeliverables(Long teamId) {

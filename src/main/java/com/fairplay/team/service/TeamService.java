@@ -22,7 +22,6 @@ import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.repository.TeamRepository;
 import java.time.Clock;
 import java.time.OffsetDateTime;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -112,21 +111,6 @@ public class TeamService {
         return application;
     }
 
-    public TeamDetailResponse assignDeputy(UUID leaderId, Long teamId, UUID deputyId) {
-        Team team = teamRepository.findByIdForUpdate(teamId).orElseThrow(TeamException::teamNotFound);
-        membershipAccess.requireTeamLeader(team, leaderId);
-        if (team.getLeaderId().equals(deputyId)
-                || !teamMembershipRepository.existsByTeamIdAndUserIdAndStatus(teamId, deputyId, TeamMembershipStatus.APPROVED)) {
-            throw TeamException.invalidDeputy();
-        }
-        Map<String, Object> before = new HashMap<>();
-        before.put("deputyId", team.getDeputyId());
-        team.assignDeputy(deputyId);
-        teamRepository.flush();
-        activityLogs.record(leaderId, "TEAM_DEPUTY_ASSIGNED", "TEAM", teamId,
-                before, Map.of("deputyId", deputyId), OffsetDateTime.now(clock));
-        return buildTeamDetailResponse(team, leaderId);
-    }
 
     @Transactional(readOnly = true)
     public TeamDetailResponse getTeamDetail(UUID userId, Long teamId) {
@@ -146,7 +130,7 @@ public class TeamService {
                 && !hasApprovedTeam(space.getId(), userId);
         long approvedMemberCount = teamMembershipRepository.countByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED);
         return new TeamDetailResponse(team.getId(), team.getSpaceId(), team.getName(), team.getLeaderId(),
-                team.getDeputyId(), team.getCreatedAt(), membershipStatus,
+                team.getCreatedAt(), membershipStatus,
                 approvedMemberCount, teamBuildingStatus, canApply,
                 membershipStatus == TeamMembershipStatus.APPROVED && approvedMemberCount >= 2
                         && !evaluationWorkGuard.isWorkClosed(teamId));

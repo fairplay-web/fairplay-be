@@ -13,7 +13,6 @@ public record ManagerDashboardResponse(
         int pendingApplications,
         int overdueTaskCount,
         int staleTaskCount,
-        int pendingApprovalCount,
         List<ManagerTeamOverview> teams,
         List<RoundSubmissionAggregate> missingPeerSubmissions
 ) {}

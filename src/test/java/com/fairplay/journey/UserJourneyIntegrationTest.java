@@ -109,38 +109,37 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("로그인한 팀원이 산출물을 보완·승인하고 MID·FINAL 제출 후 관리자가 리포트를 공개한다")
+    @DisplayName("로그인한 팀원이 산출물을 보완·완료하고 MID·FINAL 제출 후 관리자가 리포트를 공개한다")
     void completesProjectFromLoginThroughPublishedReport() throws Exception {
         Actor manager = login("manager");
         Actor leader = login("leader");
         Actor member = login("member");
-        Actor reviewer = login("reviewer");
+        Actor otherMember = login("otherMember");
         Actor outsider = login("outsider");
         long spaceId = createSpace(manager);
         assertThat(manager.get("/api/spaces/" + spaceId, 200).get("myRole").asText()).isEqualTo("MANAGER");
-        invite(manager, spaceId, List.of(leader, member, reviewer));
+        invite(manager, spaceId, List.of(leader, member, otherMember));
         leader.error("POST", "/api/spaces/" + spaceId + "/teams", Map.of("name", "설문 팀"),
                 409, "TEAM_BUILDING_NOT_CONFIGURED");
         configureTeamBuilding(manager, spaceId);
         long teamId = leader.post("/api/spaces/" + spaceId + "/teams", Map.of("name", "설문 팀"), 201).get("id").asLong();
-        leader.error("POST", taskList(teamId), taskBody(leader, leader), 409, "INSUFFICIENT_TEAM_MEMBERS");
+        leader.error("POST", taskList(teamId), taskBody(leader), 409, "INSUFFICIENT_TEAM_MEMBERS");
         joinTeam(leader, member, teamId);
-        joinTeam(leader, reviewer, teamId);
-        leader.patch("/api/teams/" + teamId + "/deputy", Map.of("userId", reviewer.id), 200);
+        joinTeam(leader, otherMember, teamId);
         member.error("POST", "/api/spaces/" + spaceId + "/teams", Map.of("name", "중복 팀"), 409, "ALREADY_TEAM_MEMBER");
         outsider.error("GET", taskList(teamId), null, 403, "FORBIDDEN");
         assertThat(leader.get("/api/teams/" + teamId + "/members", 200)).hasSize(3);
 
-        JsonNode created = member.post(taskList(teamId), taskBody(leader, reviewer, member), 201);
+        JsonNode created = member.post(taskList(teamId), taskBody(leader, member), 201);
         assertThat(created.get("startAt").asText()).isEqualTo(START.plusSeconds(300).toString());
         long taskId = created.get("id").asLong();
         member.patch(taskPath(taskId), Map.of("expectedVersion", created.get("version").asLong(),
                 "status", "IN_PROGRESS", "description", "설문 20건을 문항별로 집계하고 주요 발견과 개선안을 보고서로 정리합니다."), 200);
-        leader.error("POST", completionPath(taskId), expectedTaskVersion(leader, taskId),
+        leader.error("PATCH", taskPath(taskId), completionBody(leader, taskId),
                 409, "CONTRIBUTION_DESCRIPTION_REQUIRED");
         contribute(leader, taskId, "문항별 응답 수와 비율을 집계하고 주요 발견을 정리했습니다.");
         contribute(member, taskId, "주요 발견을 바탕으로 서비스 개선안을 작성하고 보고서를 교정했습니다.");
-        leader.error("POST", completionPath(taskId), expectedTaskVersion(leader, taskId), 409, "DELIVERABLE_REQUIRED");
+        leader.error("PATCH", taskPath(taskId), completionBody(leader, taskId), 409, "DELIVERABLE_REQUIRED");
         JsonNode text = leader.post("/api/teams/" + teamId + "/deliverables", Map.of("taskId", taskId,
                 "title", "설문 분석 보고서", "category", "DEVELOPMENT", "text", "20명의 설문 응답을 집계하고 서비스 개선안 세 가지를 정리했습니다."), 201);
         JsonNode file = member.multipart("POST", "/api/teams/" + teamId + "/deliverables/files",
@@ -152,26 +151,20 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         manager.error("POST", reviewPath, null, 403, "FORBIDDEN");
         assertThat(member.post(reviewPath, null, 202).get("status").asText()).isEqualTo("PENDING");
         reviewWorker.processOne();
-        JsonNode feedback = reviewer.get(reviewPath, 200);
+        JsonNode feedback = member.get(reviewPath, 200);
         assertThat(feedback.get("status").asText()).isEqualTo("COMPLETED");
         assertThat(feedback.get("isCurrent").asBoolean()).isTrue();
         assertThat(feedback.get("strengths").get(0).get("references").get(0).get("deliverableId").asLong()).isEqualTo(text.get("id").asLong());
 
-        JsonNode pending = leader.post(completionPath(taskId), expectedTaskVersion(leader, taskId), 201);
-        long approvalId = pending.get("id").asLong();
-        assertThat(leader.get("/api/teams/" + teamId + "/my-work-summary", 200).get("myPendingApprovalCount").asInt()).isEqualTo(1);
+        leader.patch(taskPath(taskId), completionBody(leader, taskId), 200);
         leader.error("PATCH", "/api/deliverables/" + text.get("id").asLong(),
-                Map.of("expectedVersion", text.get("version").asLong(), "text", "승인 대기 중 수정을 시도합니다."), 409, "TASK_LOCKED");
-        manager.error("POST", "/api/approvals/" + approvalId + "/approve", null, 403, "FORBIDDEN");
-        reviewer.post("/api/approvals/" + approvalId + "/reject", Map.of("reason", "개선안과 설문 결과의 연결을 더 구체적으로 작성해주세요."), 200);
-        assertThat(leader.get(taskPath(taskId), 200).get("task").get("status").asText()).isEqualTo("IN_PROGRESS");
+                Map.of("expectedVersion", text.get("version").asLong(), "text", "완료 상태 수정"), 409, "TASK_LOCKED");
+        manager.error("PATCH", taskPath(taskId), Map.of("expectedVersion", expectedTaskVersion(leader, taskId).get("expectedVersion"), "status", "REVISING"), 403, "FORBIDDEN");
+        leader.patch(taskPath(taskId), Map.of("expectedVersion", expectedTaskVersion(leader, taskId).get("expectedVersion"), "status", "REVISING"), 200);
         leader.patch("/api/deliverables/" + text.get("id").asLong(), Map.of("expectedVersion", text.get("version").asLong(),
                 "text", "20명의 설문 응답을 문항별로 집계하고 결과별 개선안과 우선순위를 정리했습니다."), 200);
         assertThat(member.get(reviewPath, 200).get("isCurrent").asBoolean()).isFalse();
-        JsonNode resubmitted = member.post(completionPath(taskId), expectedTaskVersion(member, taskId), 201);
-        JsonNode approved = reviewer.post("/api/approvals/" + resubmitted.get("id").asLong() + "/approve", null, 200);
-        assertThat(approved.get("status").asText()).isEqualTo("APPROVED");
-        assertThat(leader.get(taskPath(taskId) + "/approvals", 200)).hasSize(2);
+        member.patch(taskPath(taskId), completionBody(member, taskId), 200);
         assertDecimal(leader.get("/api/teams/" + teamId + "/my-work-summary", 200).get("myCompletedContributionRate"), "60");
         assertDecimal(member.get("/api/teams/" + teamId + "/my-work-summary", 200).get("myCompletedContributionRate"), "40");
         assertDecimal(dashboardTeam(manager, spaceId, teamId).get("completionRate"), "100");
@@ -187,7 +180,7 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         time.set(START.plusSeconds(3600));
         assertThat(manager.post(roundPath(midId) + "/open", null, 200).get("participantCount").asInt()).isEqualTo(3);
         member.error("DELETE", "/api/teams/" + teamId + "/members/me", null, 409, "MEMBERSHIP_LOCKED");
-        completePeerRound(List.of(leader, member, reviewer), midId);
+        completePeerRound(List.of(leader, member, otherMember), midId);
         manager.error("GET", roundPath(midId) + "/teams/" + teamId + "/responses", null, 409, "ROUND_NOT_CLOSED");
         time.set(START.plusSeconds(7200));
         closingWorker.closeExpiredRounds();
@@ -198,12 +191,12 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         assertThat(manager.get(roundPath(midId) + "/teams/" + teamId + "/responses", 200).get("responses")).hasSize(6);
         member.error("GET", roundPath(midId) + "/teams/" + teamId + "/responses", null, 403, "FORBIDDEN");
         manager.post(roundPath(finalId) + "/open", null, 200);
-        completePeerRound(List.of(leader, member, reviewer), finalId);
+        completePeerRound(List.of(leader, member, otherMember), finalId);
         String reportPath = "/api/teams/" + teamId + "/report";
         manager.error("POST", reportPath, null, 409, "REPORT_INPUT_INCOMPLETE");
         time.set(START.plusSeconds(10800));
         assertThat(manager.get("/api/spaces/" + spaceId + "/evaluation-rounds", 200).get(1).get("status").asText()).isEqualTo("CLOSED");
-        member.error("POST", taskList(teamId), taskBody(leader, reviewer, member), 409, "TASK_WORK_CLOSED");
+        member.error("POST", taskList(teamId), taskBody(leader, member), 409, "TASK_WORK_CLOSED");
         leader.error("PATCH", "/api/deliverables/" + text.get("id").asLong(),
                 Map.of("expectedVersion", 1, "text", "마감 후 수정을 시도합니다."), 409, "TASK_WORK_CLOSED");
         member.error("POST", reviewPath, null, 409, "TASK_WORK_CLOSED");
@@ -216,7 +209,7 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         assertThat(generated.get("status").asText()).isEqualTo("UNPUBLISHED");
         assertDecimal(reportMember(generated, leader).get("contributionPercent"), "52.0");
         assertDecimal(reportMember(generated, member).get("contributionPercent"), "38.0");
-        assertDecimal(reportMember(generated, reviewer).get("contributionPercent"), "10.0");
+        assertDecimal(reportMember(generated, otherMember).get("contributionPercent"), "10.0");
         assertThat(manager.post(reportPath, null, 200)).isEqualTo(generated);
         assertThat(member.get(reportPath, 200).isNull()).isTrue();
         assertThat(dashboardTeam(manager, spaceId, teamId).get("reportStatus").asText()).isEqualTo("UNPUBLISHED");
@@ -256,7 +249,7 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         assertThat(transferred.get("leaderId").asText()).isEqualTo(successor.id.toString());
         assertThat(transferred.get("approvedMemberCount").asInt()).isEqualTo(2);
         leader.error("GET", taskList(teamId), null, 403, "FORBIDDEN");
-        JsonNode task = successor.post(taskList(teamId), taskBody(successor, successor, colleague), 201);
+        JsonNode task = successor.post(taskList(teamId), taskBody(successor, colleague), 201);
         long taskId = task.get("id").asLong();
         successor.patch(taskPath(taskId), Map.of("expectedVersion", task.get("version").asLong(), "status", "IN_PROGRESS"), 200);
         contribute(successor, taskId, "집계 기준과 보고서 구조를 설계하고 자료를 정리했습니다.");
@@ -271,10 +264,7 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         assertThat(storedFileCount()).isEqualTo(2);
         fileCleanup.processDueFileCleanupJobs();
         assertThat(storedFileCount()).isEqualTo(1);
-        successor.error("POST", completionPath(taskId), expectedTaskVersion(successor, taskId), 409, "REVIEWER_IS_REQUESTER");
-        JsonNode pending = colleague.post(completionPath(taskId), expectedTaskVersion(colleague, taskId), 201);
-        assertThat(pending.get("reviewerId").asText()).isEqualTo(successor.id.toString());
-        successor.post("/api/approvals/" + pending.get("id").asLong() + "/approve", null, 200);
+        colleague.patch(taskPath(taskId), completionBody(colleague, taskId), 200);
         assertThat(colleague.get(taskPath(taskId), 200).get("task").get("status").asText()).isEqualTo("DONE");
 
         JsonNode deletion = successor.post("/api/teams/" + teamId + "/deletion-requests", null, 201);
@@ -282,7 +272,7 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         assertThat(deletion.get("taskCount").asInt()).isEqualTo(1);
         assertThat(deletion.get("deliverableCount").asInt()).isEqualTo(1);
         assertThat(deletion.get("workFrozen").asBoolean()).isTrue();
-        colleague.error("POST", taskList(teamId), taskBody(successor, successor, colleague), 409, "TEAM_DELETION_IN_PROGRESS");
+        colleague.error("POST", taskList(teamId), taskBody(successor, colleague), 409, "TEAM_DELETION_IN_PROGRESS");
         successor.error("DELETE", deleteTeamPath(teamId, deletion), null, 409, "TEAM_DELETION_CONSENT_INCOMPLETE");
         JsonNode cancelled = colleague.put("/api/team-deletion-requests/" + requestId + "/consent", Map.of("agree", false), 200);
         assertThat(cancelled.get("status").asText()).isEqualTo("CANCELLED");
@@ -346,13 +336,17 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         leader.patch("/api/team-applications/" + application.get("id").asLong(), Map.of("status", "APPROVED"), 200);
     }
 
-    private Map<String, Object> taskBody(Actor firstAssignee, Actor reviewer, Actor... otherAssignees) {
+    private Map<String, Object> taskBody(Actor firstAssignee, Actor... otherAssignees) {
         List<Map<String, Object>> assignees = otherAssignees.length == 0
                 ? List.of(Map.of("userId", firstAssignee.id, "allocationPercent", 100))
                 : List.of(Map.of("userId", firstAssignee.id, "allocationPercent", 60),
                         Map.of("userId", otherAssignees[0].id, "allocationPercent", 40));
         return Map.of("title", "설문 결과 보고서 작성", "description", "설문 응답을 집계하고 주요 발견과 개선안을 보고서로 정리합니다.",
-                "weight", 5, "startAt", START.plusSeconds(300).toString(), "dueAt", START.plusSeconds(1800).toString(), "assignees", assignees, "completionReviewerId", reviewer.id);
+                "weight", 5, "startAt", START.plusSeconds(300).toString(), "dueAt", START.plusSeconds(1800).toString(), "assignees", assignees);
+    }
+
+    private Map<String, Object> completionBody(Actor user, long taskId) throws Exception {
+        return Map.of("expectedVersion", expectedTaskVersion(user, taskId).get("expectedVersion"), "status", "DONE");
     }
 
     private void contribute(Actor actor, long taskId, String description) throws Exception {
@@ -398,7 +392,6 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
 
     private static String taskList(long teamId) { return "/api/teams/" + teamId + "/tasks"; }
     private static String taskPath(long taskId) { return "/api/tasks/" + taskId; }
-    private static String completionPath(long taskId) { return taskPath(taskId) + "/completion-requests"; }
     private static String roundPath(long roundId) { return "/api/evaluation-rounds/" + roundId; }
     private static String deleteTeamPath(long teamId, JsonNode request) {
         return "/api/teams/" + teamId + "?deletionRequestId=" + request.get("id").asLong() + "&expectedVersion=" + request.get("version").asLong();

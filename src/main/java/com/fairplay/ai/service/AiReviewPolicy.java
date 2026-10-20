@@ -4,7 +4,6 @@ import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.evaluation.service.EvaluationWorkGuard;
 import com.fairplay.task.entity.Task;
-import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.exception.TaskException;
 import com.fairplay.task.repository.TaskAssignmentRepository;
 import com.fairplay.team.entity.TeamMembershipStatus;
@@ -34,7 +33,7 @@ public class AiReviewPolicy {
 
     public void requireExecutable(Task task) {
         evaluationWorkGuard.requireWorkOpen(task.getTeamId());
-        if (task.getStatus() != TaskStatus.TODO && task.getStatus() != TaskStatus.IN_PROGRESS) throw TaskException.locked();
+        if (!task.getStatus().isEditable()) throw TaskException.locked();
         lifecycleGuard.requireWorkUnlocked(task.getTeamId());
         if (teamMembershipRepository.countByTeamIdAndStatus(task.getTeamId(), TeamMembershipStatus.APPROVED) < 2) {
             throw TaskException.insufficientTeamMembers();

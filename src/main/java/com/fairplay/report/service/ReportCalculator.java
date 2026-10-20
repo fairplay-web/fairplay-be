@@ -15,12 +15,12 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class ReportCalculator {
-    public record MemberInput(UUID userId, String name, BigInteger approvedWorkUnits,
+    public record MemberInput(UUID userId, String name, BigInteger completedWorkUnits,
                               BigInteger midScoreTotal, BigInteger finalScoreTotal) { }
     private record ExactResult(MemberInput input, BigInteger tenths, BigInteger remainder) { }
 
     public List<MemberResult> calculate(List<MemberInput> inputs) {
-        BigInteger totalWork = inputs.stream().map(MemberInput::approvedWorkUnits).reduce(BigInteger.ZERO, BigInteger::add);
+        BigInteger totalWork = inputs.stream().map(MemberInput::completedWorkUnits).reduce(BigInteger.ZERO, BigInteger::add);
         BigInteger totalMid = inputs.stream().map(MemberInput::midScoreTotal).reduce(BigInteger.ZERO, BigInteger::add);
         BigInteger totalFinal = inputs.stream().map(MemberInput::finalScoreTotal).reduce(BigInteger.ZERO, BigInteger::add);
         if (totalWork.signum() == 0 || totalMid.signum() == 0 || totalFinal.signum() == 0) throw ReportException.uncalculable();
@@ -28,7 +28,7 @@ public class ReportCalculator {
         // 공통 분모를 사용해 중간 반올림 없이 0.1%p 단위와 나머지를 정확히 비교한다.
         BigInteger denominator = totalWork.multiply(totalMid).multiply(totalFinal);
         List<ExactResult> exactResults = inputs.stream().map(input -> {
-            BigInteger numerator = input.approvedWorkUnits().multiply(totalMid).multiply(totalFinal).multiply(BigInteger.valueOf(70))
+            BigInteger numerator = input.completedWorkUnits().multiply(totalMid).multiply(totalFinal).multiply(BigInteger.valueOf(70))
                     .add(input.midScoreTotal().multiply(totalWork).multiply(totalFinal).multiply(BigInteger.TEN))
                     .add(input.finalScoreTotal().multiply(totalWork).multiply(totalMid).multiply(BigInteger.valueOf(20)));
             BigInteger[] division = numerator.multiply(BigInteger.TEN).divideAndRemainder(denominator);
@@ -44,14 +44,14 @@ public class ReportCalculator {
             finalTenths.put(result.input().userId(), result.tenths().add(index < remainingTenths ? BigInteger.ONE : BigInteger.ZERO));
         }
         return inputs.stream().sorted(Comparator.comparing(input -> input.userId().toString())).map(input -> {
-            BigDecimal taskPart = percent(input.approvedWorkUnits(), totalWork, 70);
+            BigDecimal taskPart = percent(input.completedWorkUnits(), totalWork, 70);
             BigDecimal midPart = percent(input.midScoreTotal(), totalMid, 10);
             BigDecimal finalPart = percent(input.finalScoreTotal(), totalFinal, 20);
             BigDecimal total = new BigDecimal(finalTenths.get(input.userId()), 1);
-            ContributionDetails details = new ContributionDetails(percent(input.approvedWorkUnits(), totalWork, 100),
+            ContributionDetails details = new ContributionDetails(percent(input.completedWorkUnits(), totalWork, 100),
                     percent(input.midScoreTotal(), totalMid, 100), percent(input.finalScoreTotal(), totalFinal, 100),
                     taskPart, midPart, finalPart, total.subtract(taskPart.add(midPart).add(finalPart)), total);
-            return new MemberResult(input.userId(), input.name(), input.approvedWorkUnits(), input.midScoreTotal(),
+            return new MemberResult(input.userId(), input.name(), input.completedWorkUnits(), input.midScoreTotal(),
                     input.finalScoreTotal(), total, details);
         }).toList();
     }

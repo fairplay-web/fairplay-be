@@ -429,8 +429,8 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("동일 신청의 동시 승인·거절은 하나만 처리하고 부리더 변경은 기간 밖에서도 감사 기록과 함께 처리한다")
-    void concurrentDecisionAndDeputyAudit() throws Exception {
+    @DisplayName("동일 가입 신청의 동시 승인·거절은 하나만 처리한다")
+    void concurrentMembershipDecisions() throws Exception {
         Fixture f = fixture();
         TeamMembership a = teams.apply(f.applicant(), f.team().id());
         assertThat(race(() -> teams.decideApplication(f.leader(), a.getId(), TeamMembershipStatus.APPROVED),
@@ -441,64 +441,11 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
             teams.decideApplication(f.leader(), a.getId(), TeamMembershipStatus.APPROVED);
         }
         setBuilding(f.space().getId(), "LOCKED");
-        mvc.perform(patch("/api/teams/" + f.team().id() + "/deputy").with(as(f.leader())).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"userId\":\"" + f.applicant() + "\"}"))
-                .andExpect(status().isOk());
         mvc.perform(get("/api/teams/" + f.team().id() + "/members").with(as(f.leader())))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[0].role").value("DEPUTY"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].role").value("MEMBER"));
         mvc.perform(get("/api/teams/" + f.team().id()).with(as(f.applicant())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.canCreateTask").value(true))
                 .andExpect(jsonPath("$.canApply").value(false));
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs WHERE action = 'TEAM_DEPUTY_ASSIGNED'", Long.class))
-                .isEqualTo(1);
-    }
-
-    @Test
-    @DisplayName("동시 부리더 변경의 감사 기록은 앞선 변경 결과를 다음 변경 이전 값으로 보존한다")
-    void concurrentDeputyChangesPreserveAuditChain() throws Exception {
-        Fixture f = fixture();
-        TeamMembership application = teams.apply(f.applicant(), f.team().id());
-        teams.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.APPROVED);
-        UUID other = user("other-deputy");
-        memberships.save(new SpaceMembership(f.space().getId(), other, SpaceMemberRole.USER));
-        TeamMembership second = teams.apply(other, f.team().id());
-        teams.decideApplication(f.leader(), second.getId(), TeamMembershipStatus.APPROVED);
-
-        assertThat(race(() -> teams.assignDeputy(f.leader(), f.team().id(), f.applicant()),
-                () -> teams.assignDeputy(f.leader(), f.team().id(), other)))
-                .containsExactly("OK", "OK");
-
-        var logs = jdbc.queryForList("""
-                SELECT before_json->>'deputyId' AS previous, after_json->>'deputyId' AS current
-                FROM activity_logs WHERE action = 'TEAM_DEPUTY_ASSIGNED' AND target_id = ? ORDER BY id
-                """, f.team().id());
-        assertThat(logs).hasSize(2);
-        assertThat(logs.get(0).get("previous")).isNull();
-        assertThat(logs.get(1).get("previous")).isEqualTo(logs.get(0).get("current"));
-        assertThat(jdbc.queryForObject("SELECT deputy_id::text FROM teams WHERE id = ?", String.class,
-                f.team().id())).isEqualTo(logs.get(1).get("current"));
-    }
-
-    @Test
-    @DisplayName("부리더 변경은 스페이스 잠금을 기다리지 않는다")
-    void deputyChangeDoesNotWaitForSpaceLock() {
-        Fixture f = fixture();
-        TeamMembership application = teams.apply(f.applicant(), f.team().id());
-        teams.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.APPROVED);
-        var executor = Executors.newSingleThreadExecutor();
-        try {
-            new TransactionTemplate(transactions).executeWithoutResult(tx -> {
-                spaceRepository.findByIdForUpdate(f.space().getId()).orElseThrow();
-                var change = executor.submit(() -> teams.assignDeputy(f.leader(), f.team().id(), f.applicant()));
-                try {
-                    assertThat(change.get(5, TimeUnit.SECONDS).deputyId()).isEqualTo(f.applicant());
-                } catch (Exception exception) {
-                    throw new IllegalStateException("부리더 변경이 스페이스 잠금을 기다리면 안 됩니다", exception);
-                }
-            });
-        } finally {
-            executor.shutdownNow();
-        }
     }
 
     @Test

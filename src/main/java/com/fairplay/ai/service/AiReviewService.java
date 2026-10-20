@@ -7,12 +7,7 @@ import com.fairplay.ai.dto.AiReviewResponse.Status;
 import com.fairplay.ai.entity.TaskAiReview;
 import com.fairplay.ai.exception.AiReviewException;
 import com.fairplay.ai.repository.TaskAiReviewRepository;
-import com.fairplay.approval.entity.ApprovalStatus;
-import com.fairplay.approval.repository.TaskApprovalRepository;
-import com.fairplay.auth.security.MembershipAccess;
-import com.fairplay.common.api.ApiException;
 import com.fairplay.task.entity.Task;
-import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.exception.TaskException;
 import com.fairplay.task.repository.TaskRepository;
 import com.fairplay.team.service.TeamLifecycleGuard;
@@ -32,8 +27,6 @@ import org.springframework.transaction.annotation.Transactional;
 public class AiReviewService {
     private final TaskRepository taskRepository;
     private final TaskAiReviewRepository reviewRepository;
-    private final TaskApprovalRepository approvalRepository;
-    private final MembershipAccess membershipAccess;
     private final TeamLifecycleGuard lifecycleGuard;
     private final AiReviewPolicy reviewPolicy;
     private final ReviewInputService inputService;
@@ -71,14 +64,7 @@ public class AiReviewService {
     public AiReviewResponse get(UUID userId, Long taskId) {
         lifecycleGuard.workForTask(taskId);
         Task task = taskRepository.findByIdForUpdate(taskId).orElseThrow(TaskException::notFound);
-        membershipAccess.requireApprovedTeamMember(task.getTeamId(), userId);
-        UUID reviewerId = task.getCompletionReviewerId();
-        if (task.getStatus() == TaskStatus.PENDING_APPROVAL) {
-            reviewerId = approvalRepository.findFirstByTaskIdOrderByRequestedAtDescIdDesc(taskId)
-                    .filter(approval -> approval.getStatus() == ApprovalStatus.PENDING)
-                    .map(approval -> approval.getReviewerId()).orElse(null);
-        }
-        if (!reviewPolicy.isAssignee(taskId, userId) && !userId.equals(reviewerId)) throw ApiException.forbidden();
+        reviewPolicy.requireAssignee(task, userId);
         TaskAiReview review = reviewRepository.findByTaskId(taskId).orElseThrow(AiReviewException::notFound);
         expire(review, OffsetDateTime.now(clock));
         return response(review);

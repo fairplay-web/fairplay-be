@@ -10,7 +10,6 @@ import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.PositiveOrZero;
 import java.time.OffsetDateTime;
 import java.util.List;
-import java.util.UUID;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -46,15 +45,11 @@ public class UpdateTaskRequest {
     @Size(min = 1)
     private List<@NotNull @Valid TaskAssigneeRequest> assignees;
 
-    @JsonSetter(nulls = Nulls.FAIL)
-    private UUID completionReviewerId;
-
     public boolean hasNoChanges() {
         return !changesDetails() && status == null;
     }
 
     public boolean changesDetails() {
-        return title != null || description != null || weight != null || startAt != null || dueAt != null || assignees != null
-                || completionReviewerId != null;
+        return title != null || description != null || weight != null || startAt != null || dueAt != null || assignees != null;
     }
 }
