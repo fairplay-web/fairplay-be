@@ -139,7 +139,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         when(client.review(any(), any())).thenAnswer(call -> completed(call.getArgument(0)));
     }
 
-    @Test @DisplayName("세션·CSRF로 본문 없이 검토를 접수하고 실행·조회는 같은 DTO를 반환한다")
+    @Test @DisplayName("실제 HTTP 세션·CSRF로 추가 본문·쿼리를 무시하고 경로 작업의 검토를 접수·조회한다")
     void sessionAndCsrfFlow() throws Exception {
         TaskResponse task = task();
         text(task.id(), "제출 자료");
@@ -154,15 +154,21 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         token = mapper.readTree(browser.send(HttpRequest.newBuilder(uri("/api/auth/csrf")).GET().build(), HttpResponse.BodyHandlers.ofString()).body()).get("token").asText();
         String path = path(task.id());
         assertThat(browser.send(HttpRequest.newBuilder(uri(path)).POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(403);
-        var accepted = browser.send(HttpRequest.newBuilder(uri(path)).header("X-CSRF-TOKEN", token).POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString());
+        var accepted = browser.send(HttpRequest.newBuilder(uri(path + "?taskId=99999999&model=ignored"))
+                .header("X-CSRF-TOKEN", token).header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"taskId\":99999999,\"title\":\"무시할 제목\",\"deliverableIds\":[99999999]}"))
+                .build(), HttpResponse.BodyHandlers.ofString());
         assertThat(accepted.statusCode()).isEqualTo(202);
         JsonNode response = mapper.readTree(accepted.body());
         assertThat(response.properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder("id", "taskId", "status", "isCurrent",
                 "summary", "strengths", "improvements", "limitations", "failureCode", "failureDeliverableId", "createdAt", "updatedAt");
         assertThat(response.get("status").asText()).isEqualTo("PENDING");
+        assertThat(response.get("taskId").asLong()).isEqualTo(task.id());
         assertThat(response.get("summary").isNull()).isTrue();
         assertThat(response.get("strengths")).isEmpty();
-        assertThat(browser.send(HttpRequest.newBuilder(uri(path)).GET().build(), HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
+        assertThat(browser.send(HttpRequest.newBuilder(uri(path + "?reviewId=99999999&expectedVersion=invalid"))
+                .header("Content-Type", "application/json").method("GET", HttpRequest.BodyPublishers.ofString("ignored payload"))
+                .build(), HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
         worker.processOne();
         var finished = mapper.readTree(browser.send(HttpRequest.newBuilder(uri(path)).GET().build(), HttpResponse.BodyHandlers.ofString()).body());
         assertThat(finished.get("status").asText()).isEqualTo("COMPLETED");
@@ -179,16 +185,14 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         mvc.perform(get(path(99999999L)).with(as(member))).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TASK_NOT_FOUND"));
         mvc.perform(get(path(task.id())).with(as(member))).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("AI_REVIEW_NOT_FOUND"));
         for (UUID actor : List.of(leader, otherMember, manager, pending, outsider)) {
-            mvc.perform(post(path(task.id())).with(as(actor)).with(csrf().asHeader())).andExpect(status().isForbidden());
+            mvc.perform(post(path(task.id()) + "?userId=" + member).with(as(actor)).with(csrf().asHeader())
+                    .content("{\"userId\":\"" + member + "\"}")).andExpect(status().isForbidden());
         }
         reviews.request(member, task.id());
         mvc.perform(get(path(task.id())).with(as(member))).andExpect(status().isOk());
-        for (UUID actor : List.of(leader, otherMember, manager, colleague, pending, outsider)) mvc.perform(get(path(task.id())).with(as(actor))).andExpect(status().isForbidden());
-        for (String invalid : List.of("?unexpected=1", "?expectedVersion=1")) mvc.perform(get(path(task.id()) + invalid).with(as(member))).andExpect(status().isBadRequest());
-        for (String method : List.of("GET", "POST")) {
-            var request = method.equals("GET") ? get(path(task.id())) : post(path(task.id()));
-            mvc.perform(request.with(as(member)).with(csrf().asHeader()).content("{}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-        }
+        for (UUID actor : List.of(leader, otherMember, manager, colleague, pending, outsider))
+            mvc.perform(get(path(task.id()) + "?userId=" + member).with(as(actor)))
+                    .andExpect(status().isForbidden());
         mvc.perform(get("/api/tasks/0/ai-review").with(as(member))).andExpect(status().isBadRequest());
         jdbc.update("DELETE FROM team_memberships WHERE team_id=? AND user_id=?", teamId, member);
         mvc.perform(get(path(task.id())).with(as(member))).andExpect(status().isForbidden());
