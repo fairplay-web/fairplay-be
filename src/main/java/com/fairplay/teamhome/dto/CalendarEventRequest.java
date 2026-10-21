@@ -1,0 +1,39 @@
+package com.fairplay.teamhome.dto;
+
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+import java.time.OffsetDateTime;
+
+import lombok.AllArgsConstructor;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+
+@Getter
+@NoArgsConstructor
+@AllArgsConstructor
+public class CalendarEventRequest {
+    @NotBlank @Size(max = 80)
+    private String title;
+
+    @NotNull @Pattern(regexp = "meeting|milestone|work|review|other")
+    private String kind;
+
+    @JsonSetter(nulls = Nulls.FAIL) @Size(max = 1000)
+    private String notes;
+
+    @NotNull
+    private Boolean allDay;
+
+    @NotNull
+    private OffsetDateTime startAt;
+
+    @NotNull
+    private OffsetDateTime endAt;
+
+    @NotNull
+    private CalendarSchedule schedule;
+}
