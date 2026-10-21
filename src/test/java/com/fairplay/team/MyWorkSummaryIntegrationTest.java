@@ -23,7 +23,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
@@ -63,14 +63,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class MyWorkSummaryIntegrationTest extends PostgresIntegrationTest {
     private static final Instant NOW = Instant.parse("2026-10-14T05:30:00Z");
-    private static final OffsetDateTime AS_OF = NOW.atOffset(ZoneOffset.UTC);
+    private static final LocalDateTime AS_OF = LocalDateTime.ofInstant(NOW, ZoneOffset.ofHours(9));
     private static final List<String> FIELDS = List.of("teamId", "asOf", "teamTotalWeight", "teamDoneWeight",
             "myAssignedWeight", "myDoneWeight", "teamProgressRate", "myAssignedShare", "myCompletedContributionRate",
             "myTaskCompletionRate", "myOverdueTaskCount");
 
     @TestConfiguration
     static class FixedTime {
-        @Bean @Primary Clock testClock() { return Clock.fixed(NOW, ZoneOffset.UTC); }
+        @Bean @Primary Clock testClock() { return Clock.fixed(NOW, ZoneOffset.ofHours(9)); }
     }
 
     @Autowired MockMvc mvc;
@@ -102,7 +102,7 @@ class MyWorkSummaryIntegrationTest extends PostgresIntegrationTest {
 
         assertThat(summary.properties()).extracting(Entry::getKey).containsExactlyInAnyOrderElementsOf(FIELDS);
         assertThat(summary.get("teamId").asLong()).isEqualTo(fixture.teamId());
-        assertThat(summary.get("asOf").asText()).isEqualTo("2026-10-14T05:30:00Z");
+        assertThat(summary.get("asOf").asText()).isEqualTo("2026-10-14T14:30:00");
         assertNumbers(summary, "20", "10", "6", "4", "50", "30", "20", "66.67");
         assertThat(summary.get("myOverdueTaskCount").asInt()).isZero();
         JsonNode leader = summary(fixture.leader(), fixture.teamId());
@@ -157,7 +157,7 @@ class MyWorkSummaryIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("수행 지연은 기한 지난 TODO·IN_PROGRESS·REVISING을 세고 동일 시각·DONE을 제외한다")
     void appliesOverdueStateAndTimeBoundaries() throws Exception {
         Fixture fixture = fixture();
-        OffsetDateTime before = AS_OF.minusNanos(1000);
+        LocalDateTime before = AS_OF.minusNanos(1000);
         createDueTask(fixture, "TODO", before, fixture.member());
         createDueTask(fixture, "TODO", AS_OF, fixture.member());
         createDueTask(fixture, "TODO", AS_OF.plusNanos(1000), fixture.member());
@@ -321,7 +321,7 @@ class MyWorkSummaryIntegrationTest extends PostgresIntegrationTest {
         return task.id();
     }
 
-    private void createDueTask(Fixture fixture, String taskStatus, OffsetDateTime dueAt, UUID assignee) {
+    private void createDueTask(Fixture fixture, String taskStatus, LocalDateTime dueAt, UUID assignee) {
         long taskId = createTask(fixture, 1, taskStatus, Map.of(assignee, 100));
         jdbc.update("UPDATE tasks SET due_at=? WHERE id=?", dueAt, taskId);
     }

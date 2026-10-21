@@ -33,7 +33,7 @@ import com.fairplay.team.service.TeamService;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Comparator;
@@ -79,7 +79,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 class ReportIntegrationTest extends PostgresIntegrationTest {
-    private static final OffsetDateTime NOW = OffsetDateTime.parse("2026-10-03T12:00:00Z");
+    private static final LocalDateTime NOW = LocalDateTime.parse("2026-10-03T21:00:00");
     private static final String PRIVATE_REASON = "개별 평가 사유 원문은 리포트에 복사하지 않습니다.";
     private static final String PRIVATE_CONTRIBUTION = "담당자가 작성한 개인 수행 설명 원문입니다.";
 
@@ -129,7 +129,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
         assertThat(generated.get("status").asText()).isEqualTo("UNPUBLISHED");
         assertThat(generated.get("publishedAt").isNull()).isTrue();
         assertThat(generated.get("myDetails").isNull()).isTrue();
-        assertThat(OffsetDateTime.parse(generated.get("cutoffAt").asText()).toInstant()).isEqualTo(evaluation.finalRound().closesAt().toInstant());
+        assertThat(LocalDateTime.parse(generated.get("cutoffAt").asText()).toInstant(ZoneOffset.ofHours(9))).isEqualTo(evaluation.finalRound().closesAt().toInstant(ZoneOffset.ofHours(9)));
         assertDecimal(member(generated, first).get("contributionPercent"), "56.0");
         assertDecimal(member(generated, second).get("contributionPercent"), "39.0");
         assertDecimal(member(generated, third).get("contributionPercent"), "5.0");
@@ -634,10 +634,10 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
         return authentication(UsernamePasswordAuthenticationToken.authenticated(userId.toString(), null, List.of(new SimpleGrantedAuthority("ROLE_USER"))));
     }
     static class MutableClock extends Clock {
-        private final AtomicReference<Instant> current = new AtomicReference<>(NOW.toInstant());
-        void set(OffsetDateTime value) { current.set(value.toInstant()); }
-        OffsetDateTime now() { return OffsetDateTime.now(this); }
-        @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+        private final AtomicReference<Instant> current = new AtomicReference<>(NOW.toInstant(ZoneOffset.ofHours(9)));
+        void set(LocalDateTime value) { current.set(value.toInstant(ZoneOffset.ofHours(9))); }
+        LocalDateTime now() { return LocalDateTime.now(this); }
+        @Override public ZoneId getZone() { return ZoneOffset.ofHours(9); }
         @Override public Clock withZone(ZoneId zone) { return Clock.fixed(instant(), zone); }
         @Override public Instant instant() { return current.get(); }
     }

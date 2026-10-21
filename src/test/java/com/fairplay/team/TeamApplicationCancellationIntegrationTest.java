@@ -35,7 +35,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
@@ -110,7 +110,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
     @BeforeEach
     void prepareApplications() {
         when(clock.instant()).thenReturn(START);
-        when(clock.getZone()).thenReturn(ZoneOffset.UTC);
+        when(clock.getZone()).thenReturn(ZoneOffset.ofHours(9));
         manager = user();
         leader = user();
         member = user();
@@ -240,9 +240,9 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
     @ValueSource(strings = {"NOT_CONFIGURED", "SCHEDULED", "CLOSED"})
     @DisplayName("팀빌딩 기간 미설정·시작 전·종료 후에도 취소할 수 있으나 재신청은 기존 기간 제한을 따른다")
     void allowsCancellationOutsideBuildingPeriod(String periodStatus) throws Exception {
-        OffsetDateTime opensAt = periodStatus.equals("NOT_CONFIGURED") ? null
+        LocalDateTime opensAt = periodStatus.equals("NOT_CONFIGURED") ? null
                 : periodStatus.equals("SCHEDULED") ? now().plusHours(1) : now().minusHours(2);
-        OffsetDateTime closesAt = periodStatus.equals("NOT_CONFIGURED") ? null
+        LocalDateTime closesAt = periodStatus.equals("NOT_CONFIGURED") ? null
                 : periodStatus.equals("SCHEDULED") ? now().plusHours(2) : now().minusHours(1);
         jdbc.update("UPDATE spaces SET team_building_opens_at=?,team_building_closes_at=? WHERE id=?", opensAt, closesAt, spaceId);
 
@@ -257,7 +257,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
     @Test
     @DisplayName("취소 후 기간 내 재신청은 새 ID와 요청 시각으로 대기하며 결정 시각은 비어 있다")
     void createsNewApplicationWhenReapplying() throws Exception {
-        OffsetDateTime requestedAt = teamMembers.findById(applicationId).orElseThrow().getRequestedAt();
+        LocalDateTime requestedAt = teamMembers.findById(applicationId).orElseThrow().getRequestedAt();
         cancel(applicant);
         when(clock.instant()).thenReturn(START.plusSeconds(60));
 
@@ -364,7 +364,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
                 now().plusHours(2), now().plusHours(3)));
         var finalRound = rounds.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL,
                 now().plusHours(4), now().plusHours(5)));
-        when(clock.instant()).thenReturn(mid.opensAt().toInstant());
+        when(clock.instant()).thenReturn(mid.opensAt().toInstant(ZoneOffset.ofHours(9)));
         rounds.open(manager, mid.id());
         Map<String, List<Map<String, Object>>> beforeMidCancellation = preservedData();
 
@@ -373,9 +373,9 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         assertThat(preservedData()).isEqualTo(beforeMidCancellation);
         assertThat(teams.getTeamDetail(applicant, teamId).canApply()).isFalse();
         assertThat(outcome(() -> teams.apply(applicant, teamId))).isEqualTo("MEMBERSHIP_LOCKED");
-        when(clock.instant()).thenReturn(finalRound.opensAt().toInstant());
+        when(clock.instant()).thenReturn(finalRound.opensAt().toInstant(ZoneOffset.ofHours(9)));
         rounds.open(manager, finalRound.id());
-        when(clock.instant()).thenReturn(finalRound.closesAt().toInstant());
+        when(clock.instant()).thenReturn(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)));
         Map<String, List<Map<String, Object>>> beforeFinalCancellation = preservedData();
 
         cancel(manager);
@@ -585,8 +585,8 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         return authentication(new UsernamePasswordAuthenticationToken(userId, null, List.of()));
     }
 
-    private OffsetDateTime now() {
-        return OffsetDateTime.now(clock);
+    private LocalDateTime now() {
+        return LocalDateTime.now(clock);
     }
 
     private String outcome(Runnable action) {

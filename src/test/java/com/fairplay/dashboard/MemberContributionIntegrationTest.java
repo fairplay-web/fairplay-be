@@ -29,7 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -71,7 +71,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = "app.ai-review.enabled=false")
 @AutoConfigureMockMvc
 class MemberContributionIntegrationTest extends PostgresIntegrationTest {
-    private static final OffsetDateTime NOW = OffsetDateTime.parse("2026-10-20T12:00:00Z");
+    private static final LocalDateTime NOW = LocalDateTime.parse("2026-10-20T21:00:00");
     private static final String MY_DESCRIPTION = "제가 자료를 분석하고 주요 결과를 정리했습니다.";
     private static final String OTHER_DESCRIPTION = "다른 담당자가 직접 작성한 수행 설명입니다.";
     private static final String ORIGINAL_TEXT = "산출물 원본에만 들어 있는 내용입니다.";
@@ -83,7 +83,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
 
     @TestConfiguration
     static class TimeConfiguration {
-        @Bean @Primary Clock contributionClock() { return Clock.fixed(NOW.toInstant(), ZoneOffset.UTC); }
+        @Bean @Primary Clock contributionClock() { return Clock.fixed(NOW.toInstant(ZoneOffset.ofHours(9)), ZoneOffset.ofHours(9)); }
     }
 
     @Autowired MockMvc mvc;
@@ -139,10 +139,10 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
         JsonNode sharedRow = task(result, shared);
         assertThat(sharedRow.get("title").asText()).isEqualTo("조사 결과 정리");
         assertThat(sharedRow.get("weight").asInt()).isEqualTo(3);
-        assertThat(OffsetDateTime.parse(sharedRow.get("dueAt").asText()).toInstant()).isEqualTo(NOW.plusDays(2).toInstant());
+        assertThat(LocalDateTime.parse(sharedRow.get("dueAt").asText()).toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusDays(2).toInstant(ZoneOffset.ofHours(9)));
         assertThat(sharedRow.get("allocationPercent").asInt()).isEqualTo(40);
         assertThat(sharedRow.get("contributionDescription").asText()).isEqualTo(MY_DESCRIPTION);
-        assertThat(OffsetDateTime.parse(sharedRow.get("contributionUpdatedAt").asText()).toInstant()).isEqualTo(NOW.toInstant());
+        assertThat(LocalDateTime.parse(sharedRow.get("contributionUpdatedAt").asText()).toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.toInstant(ZoneOffset.ofHours(9)));
         assertThat(sharedRow.get("taskVersion").asLong()).isEqualTo(version);
         assertThat(sharedRow.get("deliverableSummary")).hasSize(2);
         assertThat(sharedRow.get("deliverableSummary")).extracting(row -> row.get("id").asLong()).containsExactly(text.id(), file.id());

@@ -24,7 +24,7 @@ import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamService;
 import java.nio.file.Files;
 import java.sql.DriverManager;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Comparator;
 import java.util.List;
@@ -63,7 +63,7 @@ class AiReviewRestartTest {
                 UUID leader = auth.login(new GoogleIdentity("leader", "leader@example.com", "리더")).id();
                 member = auth.login(new GoogleIdentity("member", "member@example.com", "담당자")).id();
                 SpaceService spaces = first.getBean(SpaceService.class);
-                OffsetDateTime now = OffsetDateTime.now(ZoneOffset.UTC);
+                LocalDateTime now = LocalDateTime.now(ZoneOffset.ofHours(9));
                 var space = spaces.createSpace(manager, "프로젝트", null, now.plusDays(1), now.plusDays(30));
                 spaces.updateTeamBuildingPeriod(manager, space.getId(), now.minusMinutes(1), now.plusMinutes(5), 0L);
                 var memberships = first.getBean(SpaceMembershipRepository.class);
@@ -101,7 +101,7 @@ class AiReviewRestartTest {
         }
     }
 
-    private CreateTaskRequest task(UUID member, OffsetDateTime now) {
+    private CreateTaskRequest task(UUID member, LocalDateTime now) {
         return new CreateTaskRequest("작업", "결과 정리", 1, (now.plusDays(10)).minusDays(1), now.plusDays(10), List.of(new TaskAssigneeRequest(member, 100)));
     }
 }

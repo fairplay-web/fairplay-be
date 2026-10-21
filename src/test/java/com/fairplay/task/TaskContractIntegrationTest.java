@@ -30,7 +30,7 @@ import com.fairplay.team.service.TeamService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
@@ -93,41 +93,41 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
 
     @BeforeEach
     void setTime() {
-        when(clock.getZone()).thenReturn(ZoneOffset.UTC);
+        when(clock.getZone()).thenReturn(ZoneOffset.ofHours(9));
         when(clock.instant()).thenReturn(NOW);
     }
 
     @Test
-    @DisplayName("계획 시작일을 UTC로 생성·조회하며 미래 시작일이어도 담당자는 작업을 진행한다")
+    @DisplayName("계획 시작일을 한국 시간으로 생성·조회하며 미래 시작일이어도 담당자는 작업을 진행한다")
     void createsAndReadsPlannedScheduleWithoutBlockingWork() throws Exception {
         Fixture fixture = fixture();
-        var response = createScheduled(fixture, "\"startAt\":\"2026-10-10T18:00:00+09:00\",", "2026-10-12T00:00:00Z")
-                .andExpect(status().isCreated()).andExpect(jsonPath("$.startAt").value("2026-10-10T09:00:00Z"))
+        var response = createScheduled(fixture, "\"startAt\":\"2026-10-10T18:00:00\",", "2026-10-12T09:00:00")
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.startAt").value("2026-10-10T18:00:00"))
                 .andReturn().getResponse().getContentAsString();
         long taskId = mapper.readTree(response).get("id").asLong();
         mvc.perform(get("/api/teams/" + fixture.team().id() + "/tasks").with(as(fixture.member())))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[0].startAt").value("2026-10-10T09:00:00Z"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].startAt").value("2026-10-10T18:00:00"));
         mvc.perform(get("/api/tasks/" + taskId).with(as(fixture.member())))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.task.startAt").value("2026-10-10T09:00:00Z"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.task.startAt").value("2026-10-10T18:00:00"));
         mvc.perform(get("/api/teams/" + fixture.team().id() + "/members/" + fixture.member() + "/contributions")
                         .with(as(fixture.manager())))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[0].startAt").value("2026-10-10T09:00:00Z"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].startAt").value("2026-10-10T18:00:00"));
         change(fixture.member(), taskId, "{\"expectedVersion\":0,\"status\":\"IN_PROGRESS\"}")
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("IN_PROGRESS"));
     }
 
     @Test
-    @DisplayName("생성은 계획 시작일 필수이며 오프셋 누락·잘못된 시각·마감 이후 시작을 저장하지 않는다")
+    @DisplayName("생성은 계획 시작일 필수이며 오프셋 포함·잘못된 시각·마감 이후 시작을 저장하지 않는다")
     void rejectsInvalidCreationSchedule() throws Exception {
         Fixture fixture = fixture();
-        for (String start : List.of("", "\"startAt\":null,", "\"startAt\":\"2026-10-10T00:00:00\",",
-                "\"startAt\":\"invalid\",", "\"startAt\":\"2026-10-11T00:00:00Z\",")) {
-            createScheduled(fixture, start, "2026-10-10T00:00:00Z")
+        for (String start : List.of("", "\"startAt\":null,", "\"startAt\":\"2026-10-10T00:00:00Z\",",
+                "\"startAt\":\"invalid\",", "\"startAt\":\"2026-10-11T09:00:00\",")) {
+            createScheduled(fixture, start, "2026-10-10T09:00:00")
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
         assertThat(tasks.getTasks(fixture.member(), fixture.team().id())).isEmpty();
-        createScheduled(fixture, "\"startAt\":\"2026-01-01T09:00:00+09:00\",", "2026-01-01T00:00:00Z")
-                .andExpect(status().isCreated()).andExpect(jsonPath("$.startAt").value("2026-01-01T00:00:00Z"));
+        createScheduled(fixture, "\"startAt\":\"2026-01-01T09:00:00\",", "2026-01-01T09:00:00")
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.startAt").value("2026-01-01T09:00:00"));
     }
 
     @Test
@@ -137,18 +137,18 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = create(fixture, fixture.member());
         long logs = taskLogCount(task.id());
         TaskResponse before = tasks.getTask(fixture.member(), task.id()).task();
-        for (String fields : List.of("\"startAt\":\"2026-01-02T00:00:00Z\"", "\"dueAt\":\"2025-12-30T00:00:00Z\"")) {
+        for (String fields : List.of("\"startAt\":\"2026-01-02T09:00:00\"", "\"dueAt\":\"2025-12-30T09:00:00\"")) {
             change(fixture.member(), task.id(), "{\"expectedVersion\":0,\"title\":\"저장하지 않을 제목\"," + fields + "}")
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
             assertThat(tasks.getTask(fixture.member(), task.id()).task()).isEqualTo(before);
             assertThat(taskLogCount(task.id())).isEqualTo(logs);
         }
         change(fixture.member(), task.id(), """
-                {"expectedVersion":0,"startAt":"2026-01-02T00:00:00Z","dueAt":"2026-01-02T09:00:00+09:00"}
+                {"expectedVersion":0,"startAt":"2026-01-02T09:00:00","dueAt":"2026-01-02T09:00:00"}
                 """).andExpect(status().isOk()).andExpect(jsonPath("$.version").value(1))
-                .andExpect(jsonPath("$.startAt").value("2026-01-02T00:00:00Z"));
+                .andExpect(jsonPath("$.startAt").value("2026-01-02T09:00:00"));
         change(fixture.member(), task.id(), "{\"expectedVersion\":1,\"title\":\"일정 유지\"}")
-                .andExpect(status().isOk()).andExpect(jsonPath("$.startAt").value("2026-01-02T00:00:00Z"));
+                .andExpect(status().isOk()).andExpect(jsonPath("$.startAt").value("2026-01-02T09:00:00"));
     }
 
     @Test
@@ -156,7 +156,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     void appliesPermissionsVersionsAndStateLocksToStartAt() throws Exception {
         Fixture fixture = fixture();
         TaskResponse task = create(fixture, fixture.member());
-        String fields = ",\"startAt\":\"2025-12-30T00:00:00Z\"}";
+        String fields = ",\"startAt\":\"2025-12-30T09:00:00\"}";
         for (UUID actor : List.of(fixture.otherMember(), fixture.manager())) {
             change(actor, task.id(), "{\"expectedVersion\":0" + fields)
                     .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
@@ -180,16 +180,16 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     void preservesPlannedStartWhenOtherFieldsChange() throws Exception {
         Fixture fixture = fixture();
         TaskResponse task = create(fixture, fixture.member());
-        String plannedStart = task.startAt().toInstant().toString();
+        String plannedStart = mapper.writeValueAsString(task.startAt()).replace("\"", "");
         change(fixture.member(), task.id(), "{\"expectedVersion\":0,\"title\":\"일정 유지\"}")
                 .andExpect(status().isOk()).andExpect(jsonPath("$.startAt").value(plannedStart));
-        assertThat(tasks.getTask(fixture.member(), task.id()).task().startAt().toInstant())
-                .isEqualTo(task.startAt().toInstant());
+        assertThat(tasks.getTask(fixture.member(), task.id()).task().startAt().toInstant(ZoneOffset.ofHours(9)))
+                .isEqualTo(task.startAt().toInstant(ZoneOffset.ofHours(9)));
         mvc.perform(get("/api/teams/" + fixture.team().id() + "/members/" + fixture.member() + "/contributions")
                         .with(as(fixture.manager())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].startAt").value(plannedStart));
-        change(fixture.member(), task.id(), "{\"expectedVersion\":1,\"startAt\":\"2025-12-31T00:00:00Z\"}")
-                .andExpect(status().isOk()).andExpect(jsonPath("$.startAt").value("2025-12-31T00:00:00Z"));
+        change(fixture.member(), task.id(), "{\"expectedVersion\":1,\"startAt\":\"2025-12-31T09:00:00\"}")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.startAt").value("2025-12-31T09:00:00"));
     }
 
     private ResultActions createScheduled(Fixture fixture, String startField, String dueAt) throws Exception {
@@ -227,17 +227,17 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
         change(f.member(), task.id(), """
                 {"expectedVersion":0,"title":"담당자 수정","description":"범위 변경","weight":5,
-                 "startAt":"2026-09-01T00:00:00Z","dueAt":"2026-10-20T18:00:00+09:00","status":"IN_PROGRESS",
+                 "startAt":"2026-09-01T09:00:00","dueAt":"2026-10-20T18:00:00","status":"IN_PROGRESS",
                  "assignees":[{"userId":"%s","allocationPercent":100}]}
                 """.formatted(f.otherMember())).andExpect(status().isOk())
                 .andExpect(jsonPath("$.title").value("담당자 수정"))
                 .andExpect(jsonPath("$.description").value("범위 변경"))
                 .andExpect(jsonPath("$.weight").value(5))
-                .andExpect(jsonPath("$.dueAt").value("2026-10-20T09:00:00Z"))
+                .andExpect(jsonPath("$.dueAt").value("2026-10-20T18:00:00"))
                 .andExpect(jsonPath("$.status").value("IN_PROGRESS"))
                 .andExpect(jsonPath("$.assignees[0].userId").value(f.otherMember().toString()))
                 .andExpect(jsonPath("$.version").value(1))
-                .andExpect(jsonPath("$.lastActivityAt").value("2026-10-03T12:01:00Z"))
+                .andExpect(jsonPath("$.lastActivityAt").value("2026-10-03T21:01:00"))
                 .andExpect(jsonPath("$.completionBlockReason").value("NOT_ASSIGNEE"));
         for (String field : List.of("\"title\":\"재수정\"", "\"status\":\"TODO\"",
                 "\"assignees\":[{\"userId\":\"" + f.member() + "\",\"allocationPercent\":100}]")) {
@@ -393,9 +393,9 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         TaskResponse noOp = tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(0L, task.title(), null, null, null, null, null, null));
         assertThat(noOp.version()).isEqualTo(1);
         assertThat(noOp.lastActivityAt()).isEqualTo(task.lastActivityAt());
-        assertThat(noOp.updatedAt().toInstant()).isEqualTo(NOW.plusSeconds(60));
+        assertThat(noOp.updatedAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
         TaskResponse changed = tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(1L, "새 제목", null, null, null, null, null, null));
-        assertThat(changed.lastActivityAt().toInstant()).isEqualTo(NOW.plusSeconds(60));
+        assertThat(changed.lastActivityAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
         when(clock.instant()).thenReturn(NOW.plusSeconds(120));
         assertThat(tasks.getTask(f.member(), task.id()).task().lastActivityAt()).isEqualTo(changed.lastActivityAt());
         String before = jdbc.queryForObject("SELECT before_json::text FROM activity_logs WHERE action='TASK_UPDATED'"
@@ -435,7 +435,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         mvc.perform(get("/api/tasks/" + first.id()).with(as(f.member())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.task.id").value(first.id()))
                 .andExpect(jsonPath("$.deliverableSummary").isEmpty())
-                .andExpect(jsonPath("$.task.lastActivityAt").value("2026-10-03T12:00:00Z"));
+                .andExpect(jsonPath("$.task.lastActivityAt").value("2026-10-03T21:00:00"));
         mvc.perform(get("/api/tasks/999999").with(as(f.member())))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TASK_NOT_FOUND"));
         mvc.perform(get("/api/tasks/" + first.id())).andExpect(status().isUnauthorized());
@@ -449,8 +449,8 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         Fixture f = fixture();
         TeamDetailResponse solo = teams.createTeam(f.manager(), f.space().getId(), "1인 팀");
         CreateTaskRequest request = new CreateTaskRequest("작업", "설명", 1,
-                (OffsetDateTime.parse("2026-01-01T00:00:00Z")).minusDays(1),
-                OffsetDateTime.parse("2026-01-01T00:00:00Z"), List.of(new TaskAssigneeRequest(f.manager(), 100)));
+                (LocalDateTime.parse("2026-01-01T09:00:00")).minusDays(1),
+                LocalDateTime.parse("2026-01-01T09:00:00"), List.of(new TaskAssigneeRequest(f.manager(), 100)));
         assertThatThrownBy(() -> tasks.createTask(f.manager(), solo.id(), request))
                 .isInstanceOf(ApiException.class).extracting("code").isEqualTo("INSUFFICIENT_TEAM_MEMBERS");
         assertThat(teams.getTeamDetail(f.manager(), solo.id()).canCreateTask()).isFalse();
@@ -543,10 +543,10 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     private Fixture fixture() {
         UUID manager = user("manager"), leader = user("leader"), colleague = user("colleague"),
                 member = user("member"), otherMember = user("otherMember"), pending = user("pending"), outsider = user("outsider");
-        Space space = spaces.createSpace(manager, "공간", "설명", OffsetDateTime.parse("2026-11-01T00:00:00Z"),
-                OffsetDateTime.parse("2026-12-01T00:00:00Z"));
-        spaces.updateTeamBuildingPeriod(manager, space.getId(), OffsetDateTime.parse("2026-10-02T00:00:00Z"),
-                OffsetDateTime.parse("2026-10-04T00:00:00Z"), 0L);
+        Space space = spaces.createSpace(manager, "공간", "설명", LocalDateTime.parse("2026-11-01T09:00:00"),
+                LocalDateTime.parse("2026-12-01T09:00:00"));
+        spaces.updateTeamBuildingPeriod(manager, space.getId(), LocalDateTime.parse("2026-10-02T09:00:00"),
+                LocalDateTime.parse("2026-10-04T09:00:00"), 0L);
         for (UUID id : List.of(leader, colleague, member, otherMember, pending)) {
             spaceMembers.save(new SpaceMembership(space.getId(), id, SpaceMemberRole.USER));
         }
@@ -567,8 +567,8 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
 
     private TaskResponse create(Fixture f, UUID... assignees) {
         return tasks.createTask(f.leader(), f.team().id(), new CreateTaskRequest("작업", "설명", 3,
-                (OffsetDateTime.parse("2026-01-01T00:00:00Z")).minusDays(1),
-                OffsetDateTime.parse("2026-01-01T00:00:00Z"), IntStream.range(0, assignees.length)
+                (LocalDateTime.parse("2026-01-01T09:00:00")).minusDays(1),
+                LocalDateTime.parse("2026-01-01T09:00:00"), IntStream.range(0, assignees.length)
                 .mapToObj(i -> new TaskAssigneeRequest(assignees[i], i == assignees.length - 1
                         ? 100 - (assignees.length - 1) * (100 / assignees.length) : 100 / assignees.length)).toList()));
     }

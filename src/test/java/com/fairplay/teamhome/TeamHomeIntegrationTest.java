@@ -28,7 +28,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
@@ -88,7 +88,7 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
     @BeforeEach
     void prepareTeam() {
         when(clock.instant()).thenReturn(NOW);
-        when(clock.getZone()).thenReturn(ZoneOffset.UTC);
+        when(clock.getZone()).thenReturn(ZoneOffset.ofHours(9));
         manager = user(); leader = user(); member = user(); colleague = user(); pending = user();
         var space = spaces.createSpace(manager, "팀 홈 계약", null, now().plusDays(5), now().plusDays(30));
         spaceId = space.getId();
@@ -103,14 +103,14 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
         teams.apply(pending, teamId);
     }
 
-    @Test @DisplayName("팀원 모두가 타인의 일정을 수정·삭제하며 UTC와 원본 작성자를 유지한다")
+    @Test @DisplayName("팀원 모두가 타인의 일정을 수정·삭제하며 한국 시간과 원본 작성자를 유지한다")
     void sharesEditingAndDeletionBetweenOrdinaryMembers() throws Exception {
-        var request = event("single", "2026-10-21T10:00:00+09:00", "2026-10-21T11:00:00+09:00");
+        var request = event("single", "2026-10-21T10:00:00", "2026-10-21T11:00:00");
         JsonNode created = mapper.readTree(mvc.perform(post("/api/teams/{id}/calendar-events", teamId)
                         .with(as(member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(request)))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.title").value("공유 일정"))
-                .andExpect(jsonPath("$.startAt").value("2026-10-21T01:00:00Z"))
+                .andExpect(jsonPath("$.startAt").value("2026-10-21T10:00:00"))
                 .andExpect(jsonPath("$.version").value(0)).andReturn().getResponse().getContentAsString());
         long eventId = created.path("id").asLong();
         mvc.perform(patch("/api/calendar-events/{id}", eventId).with(as(colleague)).with(csrf())
@@ -126,17 +126,17 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
 
     @Test @DisplayName("연속 기간은 조회 시작과 겹치면 반환하며 종료 경계는 제외한다")
     void returnsContinuousRangeOnlyWhileOverlapping() throws Exception {
-        var event = events.create(member, teamId, event("range", "2026-10-20T10:00:00Z", "2026-10-23T11:00:00Z"));
+        var event = events.create(member, teamId, event("range", "2026-10-20T10:00:00", "2026-10-23T11:00:00"));
         assertThat(list("2026-10-21", "2026-10-22")).extracting(CalendarEventResponse::id).containsExactly(event.id());
         assertThat(list("2026-10-23", "2026-10-23")).hasSize(1);
         assertThat(list("2026-10-24", "2026-10-24")).isEmpty();
-        events.create(member, teamId, event("range", "2026-10-20T10:00:00Z", "2026-10-21T00:00:00Z"));
+        events.create(member, teamId, event("range", "2026-10-20T10:00:00", "2026-10-21T00:00:00"));
         assertThat(list("2026-10-21", "2026-10-21")).hasSize(1);
     }
 
     @Test @DisplayName("주간 반복은 요일·시작일·포함 종료일을 적용하고 규칙을 한 번만 반환한다")
     void filtersWeeklyRulesByActualOccurrences() {
-        var weekly = request("2026-10-21T10:00:00Z", "2026-10-21T11:00:00Z", false,
+        var weekly = request("2026-10-21T10:00:00", "2026-10-21T11:00:00", false,
                 new CalendarSchedule("repeat", null, "weekly", List.of(5, 1), LocalDate.parse("2026-11-02")));
         var created = events.create(member, teamId, weekly);
         assertThat(created.schedule().weekdays()).containsExactly(1, 5);
@@ -148,9 +148,9 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
 
     @Test @DisplayName("월간 31일과 연간 윤일은 존재하지 않는 날짜를 건너뛰고 무기한 반복을 조회한다")
     void skipsMissingMonthlyAndYearlyDates() {
-        events.create(member, teamId, request("2024-01-31T10:00:00Z", "2024-01-31T11:00:00Z", false,
+        events.create(member, teamId, request("2024-01-31T10:00:00", "2024-01-31T11:00:00", false,
                 new CalendarSchedule("repeat", null, "monthly", null, null)));
-        events.create(member, teamId, request("2024-02-29T10:00:00Z", "2024-02-29T11:00:00Z", false,
+        events.create(member, teamId, request("2024-02-29T10:00:00", "2024-02-29T11:00:00", false,
                 new CalendarSchedule("repeat", null, "yearly", null, null)));
         assertThat(list("2025-02-01", "2025-02-28")).isEmpty();
         assertThat(list("2025-03-01", "2025-03-31")).hasSize(1);
@@ -159,19 +159,19 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
 
     @Test @DisplayName("다중 날짜와 자정을 넘는 반복은 실제 겹치는 날짜에만 조회된다")
     void handlesMultipleDatesAndOvernightOccurrences() {
-        events.create(member, teamId, request("2026-10-21T23:00:00Z", "2026-10-22T01:00:00Z", false,
+        events.create(member, teamId, request("2026-10-21T23:00:00", "2026-10-22T01:00:00", false,
                 new CalendarSchedule("multiple", List.of(LocalDate.parse("2026-10-23"), LocalDate.parse("2026-10-21")), null, null, null)));
         assertThat(list("2026-10-22", "2026-10-22")).hasSize(1);
         assertThat(list("2026-10-24", "2026-10-24")).hasSize(1);
         assertThat(list("2026-10-25", "2026-10-25")).isEmpty();
-        events.create(member, teamId, request("2026-10-21T23:00:00Z", "2026-10-22T01:00:00Z", false,
+        events.create(member, teamId, request("2026-10-21T23:00:00", "2026-10-22T01:00:00", false,
                 new CalendarSchedule("repeat", null, "weekly", List.of(3), LocalDate.parse("2026-10-21"))));
         assertThat(list("2026-10-22", "2026-10-22")).hasSize(2);
     }
 
     @Test @DisplayName("종일 일정의 종료는 미포함이고 62일 조회와 빈 결과를 지원한다")
     void validatesWindowAndAllDayBoundaries() throws Exception {
-        events.create(member, teamId, request("2026-10-21T00:00:00Z", "2026-10-22T00:00:00Z", true,
+        events.create(member, teamId, request("2026-10-21T00:00:00", "2026-10-22T00:00:00", true,
                 new CalendarSchedule("single", null, null, null, null)));
         assertThat(list("2026-10-22", "2026-10-22")).isEmpty();
         mvc.perform(get("/api/teams/{id}/calendar-events", teamId).with(as(member))
@@ -187,7 +187,7 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
 
     @ParameterizedTest @ValueSource(strings = {
             "{\"title\":\" \"}", "{\"title\":null}", "{\"notes\":null}", "{\"kind\":\"invalid\"}",
-            "{\"startAt\":\"2026-10-21T10:00:00\"}", "{\"endAt\":\"2026-10-21T10:00:00Z\"}",
+            "{\"startAt\":\"2026-10-21T10:00:00Z\"}", "{\"endAt\":\"2026-10-21T10:00:00\"}",
             "{\"allDay\":true}", "{\"schedule\":{\"mode\":\"unknown\"}}",
             "{\"schedule\":{\"mode\":\"repeat\",\"frequency\":\"weekly\",\"weekdays\":[1,1]}}",
             "{\"schedule\":{\"mode\":\"repeat\",\"frequency\":\"weekly\",\"weekdays\":[7]}}",
@@ -196,7 +196,7 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
             "{\"schedule\":{\"mode\":\"single\",\"weekdays\":[1]}}"
     }) @DisplayName("잘못된 일정 필드와 모드별 조합은400이고 기존 일정은 보존한다")
     void rejectsInvalidCalendarPayloads(String change) throws Exception {
-        JsonNode payload = mapper.valueToTree(event("single", "2026-10-21T10:00:00Z", "2026-10-21T11:00:00Z"));
+        JsonNode payload = mapper.valueToTree(event("single", "2026-10-21T10:00:00", "2026-10-21T11:00:00"));
         ((ObjectNode) payload).setAll((ObjectNode) mapper.readTree(change));
         mvc.perform(post("/api/teams/{id}/calendar-events", teamId).with(as(member)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(payload)))
@@ -206,7 +206,7 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
 
     @Test @DisplayName("버전 불일치 수정·삭제는409이며 같은 버전 동시 수정은 하나만 적용한다")
     void serializesVersionedEditsAndPreservesConflicts() throws Exception {
-        var request = event("single", "2026-10-21T10:00:00Z", "2026-10-21T11:00:00Z");
+        var request = event("single", "2026-10-21T10:00:00", "2026-10-21T11:00:00");
         var created = events.create(member, teamId, request);
         var results = concurrently(() -> editResult(colleague, created.id(), update(0, request)),
                 () -> editResult(leader, created.id(), update(0, request)));
@@ -219,7 +219,7 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
 
     @Test @DisplayName("관리자·대기 신청자·외부 사용자는 일정과 개인 설정에 접근할 수 없다")
     void enforcesApprovedMembershipAndCsrf() throws Exception {
-        var created = events.create(member, teamId, event("single", "2026-10-21T10:00:00Z", "2026-10-21T11:00:00Z"));
+        var created = events.create(member, teamId, event("single", "2026-10-21T10:00:00", "2026-10-21T11:00:00"));
         for (UUID userId : List.of(manager, pending, user())) {
             mvc.perform(get("/api/teams/{id}/calendar-events", teamId).with(as(userId))
                             .param("from", "2026-10-21").param("to", "2026-10-21")).andExpect(status().isForbidden());
@@ -272,7 +272,7 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
 
     @Test @DisplayName("삭제 동의 중 일정 쓰기는 막고 조회와 개인 설정 변경은 허용한다")
     void freezesSharedWritesOnly() throws Exception {
-        var request = event("single", "2026-10-21T10:00:00Z", "2026-10-21T11:00:00Z");
+        var request = event("single", "2026-10-21T10:00:00", "2026-10-21T11:00:00");
         var created = events.create(member, teamId, request);
         deletions.createDeletionRequest(leader, teamId);
         mvc.perform(post("/api/teams/{id}/calendar-events", teamId).with(as(colleague)).with(csrf())
@@ -289,7 +289,7 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
 
     @Test @DisplayName("탈퇴 시 개인 설정만 제거하고 공유 일정은 남아 다른 팀원이 관리한다")
     void cleansPrivatePreferencesOnLeaveAndStartsFreshOnRejoin() throws Exception {
-        var request = event("single", "2026-10-21T10:00:00Z", "2026-10-21T11:00:00Z");
+        var request = event("single", "2026-10-21T10:00:00", "2026-10-21T11:00:00");
         var created = events.create(member, teamId, request);
         preferences.update(member, teamId, new UpdateHomePreferencesRequest(List.of(), "탈퇴 전"));
         leaves.leaveTeam(member, teamId, null);
@@ -303,7 +303,7 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
 
     @Test @DisplayName("전원 동의 팀 삭제는 일정과 개인 설정을 제거하고 재조회는404이다")
     void removesTeamHomeDataWithTeam() throws Exception {
-        var created = events.create(member, teamId, event("single", "2026-10-21T10:00:00Z", "2026-10-21T11:00:00Z"));
+        var created = events.create(member, teamId, event("single", "2026-10-21T10:00:00", "2026-10-21T11:00:00"));
         preferences.update(member, teamId, new UpdateHomePreferencesRequest(null, "삭제 대상"));
         var deletion = deletions.createDeletionRequest(leader, teamId).response();
         for (UUID userId : List.of(leader, member, colleague)) {
@@ -318,7 +318,7 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("1인 팀도 일정을 작성하고 설정을 저장할 수 있다")
     void permitsSingleMemberTeamHome() {
         long oneMemberTeam = teams.createTeam(pendingAfterCancellation(), spaceId, "1인 팀").id();
-        events.create(pending, oneMemberTeam, event("single", "2026-10-21T10:00:00Z", "2026-10-21T11:00:00Z"));
+        events.create(pending, oneMemberTeam, event("single", "2026-10-21T10:00:00", "2026-10-21T11:00:00"));
         assertThat(preferences.update(pending, oneMemberTeam, new UpdateHomePreferencesRequest(null, "1인 팀"))
                 .memo()).isEqualTo("1인 팀");
     }
@@ -331,7 +331,7 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
                 now().plusDays(4), now().plusDays(5)));
         when(clock.instant()).thenReturn(NOW.plusSeconds(2 * 86400));
         rounds.open(manager, mid.id());
-        var request = event("single", "2026-10-30T10:00:00Z", "2026-10-30T11:00:00Z");
+        var request = event("single", "2026-10-30T10:00:00", "2026-10-30T11:00:00");
         var created = events.create(member, teamId, request);
         when(clock.instant()).thenReturn(NOW.plusSeconds(4 * 86400));
         rounds.open(manager, finalRound.id());
@@ -344,11 +344,11 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
 
     @Test @DisplayName("텍스트와 다중 날짜의 길이·누락·중복 경계를 검증한다")
     void validatesTextAndScheduleLimits() throws Exception {
-        var base = event("single", "2026-10-21T10:00:00Z", "2026-10-21T11:00:00Z");
+        var base = event("single", "2026-10-21T10:00:00", "2026-10-21T11:00:00");
         for (var change : List.of(Map.of("title", "가".repeat(81)), Map.of("notes", "가".repeat(1001)),
                 Map.of("schedule", Map.of("mode", "multiple", "dates", List.of("2026-10-21", "2026-10-21"))),
                 Map.of("schedule", Map.of("mode", "repeat", "frequency", "weekly", "weekdays", List.of())),
-                Map.of("endAt", "2026-10-22T11:00:01Z"))) {
+                Map.of("endAt", "2026-10-22T11:00:01"))) {
             var payload = mapper.valueToTree(base);
             ((ObjectNode) payload).setAll(
                     (ObjectNode) mapper.valueToTree(change));
@@ -384,13 +384,36 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
 
     @Test @DisplayName("같은 날짜 일정도 다섯 개로 자르지 않고 시작·ID 순서로 반환한다")
     void returnsEveryMatchingEventInStableOrder() {
-        var later = events.create(member, teamId, event("single", "2026-10-21T11:00:00Z", "2026-10-21T12:00:00Z"));
+        var later = events.create(member, teamId, event("single", "2026-10-21T11:00:00", "2026-10-21T12:00:00"));
         var earlierIds = new ArrayList<Long>();
         for (int index = 0; index < 6; index++) earlierIds.add(events.create(member, teamId,
-                event("single", "2026-10-21T10:00:00Z", "2026-10-21T11:00:00Z")).id());
+                event("single", "2026-10-21T10:00:00", "2026-10-21T11:00:00")).id());
         var expected = new ArrayList<>(earlierIds);
         expected.add(later.id());
         assertThat(list("2026-10-21", "2026-10-21")).extracting(CalendarEventResponse::id).containsExactlyElementsOf(expected);
+    }
+
+    @Test @DisplayName("매월 1일 오전8시 반복은 한국 달력의 다음 달1일에 발생한다")
+    void repeatsOnTheKoreanFirstDayOfEveryMonth() throws Exception {
+        var created = events.create(member, teamId, request("2026-10-01T08:00:00", "2026-10-01T09:00:00", false,
+                new CalendarSchedule("repeat", null, "monthly", null, null)));
+        assertThat(list("2026-10-31", "2026-10-31")).isEmpty();
+        assertThat(list("2026-11-01", "2026-11-01")).extracting(CalendarEventResponse::id).containsExactly(created.id());
+        mvc.perform(get("/api/teams/{id}/calendar-events", teamId).with(as(colleague))
+                        .param("from", "2026-11-01").param("to", "2026-11-01"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].startAt").value("2026-10-01T08:00:00"));
+    }
+
+    @Test @DisplayName("한국 자정의 종일 일정은 선택한 날짜만 포함하며 다음날에는 조회되지 않는다")
+    void acceptsKoreanMidnightAllDaySchedules() throws Exception {
+        var body = request("2026-10-21T00:00:00", "2026-10-22T00:00:00", true,
+                new CalendarSchedule("single", null, null, null, null));
+        mvc.perform(post("/api/teams/{id}/calendar-events", teamId).with(as(member)).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(body)))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.startAt").value("2026-10-21T00:00:00"))
+                .andExpect(jsonPath("$.endAt").value("2026-10-22T00:00:00"));
+        assertThat(list("2026-10-21", "2026-10-21")).hasSize(1);
+        assertThat(list("2026-10-22", "2026-10-22")).isEmpty();
     }
 
     private UUID pendingAfterCancellation() {
@@ -438,7 +461,7 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
 
     private CalendarEventRequest request(String start, String end, boolean allDay, CalendarSchedule schedule) {
         return new CalendarEventRequest(" 공유 일정 ", "meeting", "", allDay,
-                OffsetDateTime.parse(start), OffsetDateTime.parse(end), schedule);
+                LocalDateTime.parse(start), LocalDateTime.parse(end), schedule);
     }
 
     private UpdateCalendarEventRequest update(long version, CalendarEventRequest request) {
@@ -451,7 +474,7 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
         return auth.login(new GoogleIdentity(subject, subject + "@example.com", "팀 홈 사용자")).id();
     }
 
-    private OffsetDateTime now() { return NOW.atOffset(ZoneOffset.UTC); }
+    private LocalDateTime now() { return LocalDateTime.ofInstant(NOW, ZoneOffset.ofHours(9)); }
     private RequestPostProcessor as(UUID userId) {
         return authentication(new UsernamePasswordAuthenticationToken(userId.toString(), null, List.of()));
     }

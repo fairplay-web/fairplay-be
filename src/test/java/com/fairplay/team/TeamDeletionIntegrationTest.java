@@ -10,7 +10,7 @@ import com.fairplay.space.service.SpaceService;
 import com.fairplay.support.PostgresIntegrationTest;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
@@ -124,10 +124,10 @@ class TeamDeletionIntegrationTest extends PostgresIntegrationTest {
 
     private Space createSpace(UUID manager) {
         Space space = spaces.createSpace(manager, "삭제 테스트", "설명",
-                OffsetDateTime.of(2026, 9, 1, 9, 0, 0, 0, ZoneOffset.ofHours(9)),
-                OffsetDateTime.of(2026, 12, 20, 18, 0, 0, 0, ZoneOffset.ofHours(9)));
-        spaces.updateTeamBuildingPeriod(manager, space.getId(), OffsetDateTime.now(ZoneOffset.UTC).minusDays(1),
-                OffsetDateTime.now(ZoneOffset.UTC).plusDays(1), 0L);
+                LocalDateTime.of(2026, 9, 1, 9, 0, 0, 0),
+                LocalDateTime.of(2026, 12, 20, 18, 0, 0, 0));
+        spaces.updateTeamBuildingPeriod(manager, space.getId(), LocalDateTime.now(ZoneOffset.ofHours(9)).minusDays(1),
+                LocalDateTime.now(ZoneOffset.ofHours(9)).plusDays(1), 0L);
         return space;
     }
 
