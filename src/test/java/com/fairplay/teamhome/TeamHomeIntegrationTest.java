@@ -169,6 +169,40 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
         assertThat(list("2026-10-22", "2026-10-22")).hasSize(2);
     }
 
+    @Test @DisplayName("월 조회는 이미 끝난 월내 일정과 양쪽 달에 걸친 기간을 포함하고 구간 밖 일정은 제외한다")
+    void returnsAllOverlappingEventsRegardlessOfCurrentTime() {
+        var encompassing = events.create(member, teamId, event("range", "2026-09-01T10:00:00", "2026-11-01T10:00:00"));
+        var entering = events.create(member, teamId, event("range", "2026-09-30T23:00:00", "2026-10-02T01:00:00"));
+        var finished = events.create(member, teamId, event("single", "2026-10-05T10:00:00", "2026-10-05T11:00:00"));
+        var leaving = events.create(member, teamId, event("range", "2026-10-30T10:00:00", "2026-11-02T10:00:00"));
+        events.create(member, teamId, event("single", "2026-09-30T23:00:00", "2026-10-01T00:00:00"));
+        events.create(member, teamId, event("single", "2026-11-01T00:00:00", "2026-11-01T01:00:00"));
+
+        assertThat(list("2026-10-01", "2026-10-31")).extracting(CalendarEventResponse::id)
+                .containsExactly(encompassing.id(), entering.id(), finished.id(), leaving.id());
+    }
+
+    @Test @DisplayName("마지막 반복·다중 날짜가 전날이어도 자정을 넘어 겹치면 포함하고 종료 정각부터는 제외한다")
+    void retainsLastOvernightOccurrenceAcrossMonths() {
+        var lastDate = LocalDate.parse("2026-09-30");
+        var schedules = List.of(
+                new CalendarSchedule("repeat", null, "weekly", List.of(3), lastDate),
+                new CalendarSchedule("repeat", null, "monthly", null, lastDate),
+                new CalendarSchedule("repeat", null, "yearly", null, lastDate),
+                new CalendarSchedule("multiple", List.of(lastDate, LocalDate.parse("2025-09-30")), null, null, null));
+        var overlappingIds = new ArrayList<Long>();
+        for (var schedule : schedules) {
+            overlappingIds.add(events.create(member, teamId,
+                    request("2025-09-30T23:00:00", "2025-10-01T01:00:00", false, schedule)).id());
+            events.create(member, teamId,
+                    request("2025-09-30T23:00:00", "2025-10-01T00:00:00", false, schedule));
+        }
+
+        assertThat(list("2026-10-01", "2026-10-01")).extracting(CalendarEventResponse::id)
+                .containsExactlyElementsOf(overlappingIds);
+        assertThat(list("2026-10-02", "2026-10-02")).isEmpty();
+    }
+
     @Test @DisplayName("종일 일정의 종료는 미포함이고 62일 조회와 빈 결과를 지원한다")
     void validatesWindowAndAllDayBoundaries() throws Exception {
         events.create(member, teamId, request("2026-10-21T00:00:00", "2026-10-22T00:00:00", true,
