@@ -38,7 +38,7 @@ public class CalendarEventService {
         if (!CalendarSchedule.validDate(from) || !CalendarSchedule.validDate(to)
                 || to.isBefore(from) || ChronoUnit.DAYS.between(from, to) >= 62) throw ApiException.invalidRequest();
         requireMember(teamId, userId);
-        return calendarEventRepository.findByTeamIdAndStartAtBeforeOrderByStartAtAscIdAsc(teamId,
+        return calendarEventRepository.findOverlappingCandidates(teamId, from.atStartOfDay(),
                         to.plusDays(1).atStartOfDay()).stream()
                 .filter(event -> event.overlaps(from, to)).map(CalendarEventResponse::from).toList();
     }
