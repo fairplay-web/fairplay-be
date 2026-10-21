@@ -1,13 +1,13 @@
 package com.fairplay.dashboard.dto;
 
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.List;
 
 public record ManagerDashboardResponse(
         Long spaceId,
         String spaceName,
         Long teamId,
-        OffsetDateTime asOf,
+        LocalDateTime asOf,
         int totalTeamCount,
         int unassignedCount,
         int pendingApplications,

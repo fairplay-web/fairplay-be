@@ -1,11 +1,11 @@
 package com.fairplay.team.dto.response;
 
 import java.math.BigDecimal;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 
 public record MyWorkSummaryResponse(
         Long teamId,
-        OffsetDateTime asOf,
+        LocalDateTime asOf,
         BigDecimal teamTotalWeight,
         BigDecimal teamDoneWeight,
         BigDecimal myAssignedWeight,

@@ -1,7 +1,7 @@
 package com.fairplay.taskcomment.dto.response;
 
 import com.fairplay.taskcomment.entity.TaskComment;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.UUID;
 
 public record TaskCommentResponse(
@@ -10,8 +10,8 @@ public record TaskCommentResponse(
         UUID authorId,
         String authorName,
         String content,
-        OffsetDateTime createdAt,
-        OffsetDateTime updatedAt
+        LocalDateTime createdAt,
+        LocalDateTime updatedAt
 ) {
     public static TaskCommentResponse from(TaskComment comment, String authorName) {
         return new TaskCommentResponse(comment.getId(), comment.getTaskId(), comment.getAuthorId(), authorName,

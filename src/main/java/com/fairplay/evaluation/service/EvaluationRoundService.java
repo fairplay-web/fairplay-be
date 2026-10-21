@@ -23,7 +23,7 @@ import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.repository.TeamRepository;
 import java.time.Clock;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -47,7 +47,7 @@ public class EvaluationRoundService {
     public EvaluationRoundResponse create(UUID userId, Long spaceId, CreateEvaluationRoundRequest request) {
         Space space = lockSpace(spaceId);
         membershipAccess.requireSpaceManager(spaceId, userId);
-        OffsetDateTime now = now();
+        LocalDateTime now = now();
         validateWindow(request.opensAt(), request.closesAt(), now);
         validateSchedule(space, request.type(), request.opensAt(), request.closesAt());
         if (roundRepository.findBySpaceIdAndType(spaceId, request.type()).isPresent()) {
@@ -63,7 +63,7 @@ public class EvaluationRoundService {
     @Transactional(readOnly = true)
     public List<EvaluationRoundResponse> list(UUID userId, Long spaceId) {
         membershipAccess.requireSpaceMember(spaceId, userId);
-        OffsetDateTime asOf = now();
+        LocalDateTime asOf = now();
         return roundRepository.findBySpaceIdOrderByOpensAtAscIdAsc(spaceId).stream()
                 .map(round -> loadRoundResponse(round, userId, asOf)).toList();
     }
@@ -72,7 +72,7 @@ public class EvaluationRoundService {
         EvaluationRound round = lockRound(roundId);
         Space space = lockSpace(round.getSpaceId());
         membershipAccess.requireSpaceManager(space.getId(), userId);
-        OffsetDateTime now = now();
+        LocalDateTime now = now();
         if (!round.getVersion().equals(request.expectedVersion())) throw SpaceException.versionConflict();
         switch (round.getStatus()) {
             case DRAFT -> updateDraftSchedule(round, space, request, now);
@@ -89,7 +89,7 @@ public class EvaluationRoundService {
         EvaluationRound round = lockRound(roundId);
         Space space = lockSpace(round.getSpaceId());
         membershipAccess.requireSpaceManager(space.getId(), userId);
-        OffsetDateTime now = now();
+        LocalDateTime now = now();
         if (round.getType() == EvaluationRoundType.MID) openMidRound(round, space, now);
         else openFinalRound(round, now);
         round.open(now);
@@ -100,7 +100,7 @@ public class EvaluationRoundService {
     }
 
     private void updateDraftSchedule(EvaluationRound round, Space space,
-                                     UpdateEvaluationRoundRequest request, OffsetDateTime now) {
+                                     UpdateEvaluationRoundRequest request, LocalDateTime now) {
         if (request.opensAt() == null) throw ApiException.invalidRequest();
         validateWindow(request.opensAt(), request.closesAt(), now);
         validateSchedule(space, round.getType(), request.opensAt(), request.closesAt());
@@ -108,14 +108,14 @@ public class EvaluationRoundService {
     }
 
     private void updateOpenSchedule(EvaluationRound round, Space space,
-                                    UpdateEvaluationRoundRequest request, OffsetDateTime now) {
+                                    UpdateEvaluationRoundRequest request, LocalDateTime now) {
         if (request.opensAt() != null || !request.closesAt().isAfter(now)) throw ApiException.invalidRequest();
         round.reviseOpenClosingTime(request.closesAt(), now);
         if (!round.getOpensAt().isBefore(request.closesAt())) throw EvaluationException.invalidWindow();
         validateSchedule(space, round.getType(), round.getOpensAt(), request.closesAt());
     }
 
-    private void openMidRound(EvaluationRound round, Space space, OffsetDateTime now) {
+    private void openMidRound(EvaluationRound round, Space space, LocalDateTime now) {
         if (space.getTeamBuildingClosesAt() == null) throw SpaceException.teamBuildingNotConfigured();
         if (now.isBefore(space.getTeamBuildingClosesAt())) throw EvaluationException.teamBuildingOpen();
         List<Team> teams = teamRepository.findBySpaceIdOrderByCreatedAtDescIdDesc(space.getId());
@@ -131,7 +131,7 @@ public class EvaluationRoundService {
         space.lockMembership(now);
     }
 
-    private void openFinalRound(EvaluationRound round, OffsetDateTime now) {
+    private void openFinalRound(EvaluationRound round, LocalDateTime now) {
         EvaluationRound mid = roundRepository.findBySpaceIdAndType(round.getSpaceId(), EvaluationRoundType.MID)
                 .orElseThrow(EvaluationException::midNotClosed);
         mid.closeIfExpired(now);
@@ -143,7 +143,7 @@ public class EvaluationRoundService {
                         round.getId(), participant.getUserId(), participant.getTeamId())).toList());
     }
 
-    private void validateSchedule(Space space, EvaluationRoundType type, OffsetDateTime opensAt, OffsetDateTime closesAt) {
+    private void validateSchedule(Space space, EvaluationRoundType type, LocalDateTime opensAt, LocalDateTime closesAt) {
         if (type == EvaluationRoundType.MID) {
             if (space.getTeamBuildingClosesAt() == null) throw SpaceException.teamBuildingNotConfigured();
             if (opensAt.isBefore(space.getTeamBuildingClosesAt())) throw EvaluationException.scheduleConflict();
@@ -157,7 +157,7 @@ public class EvaluationRoundService {
         }
     }
 
-    private EvaluationRoundResponse loadRoundResponse(EvaluationRound round, UUID userId, OffsetDateTime asOf) {
+    private EvaluationRoundResponse loadRoundResponse(EvaluationRound round, UUID userId, LocalDateTime asOf) {
         EvaluationRoundParticipant participant = participantRepository
                 .findByRoundIdAndUserId(round.getId(), userId).orElse(null);
         SubmissionStatus status = participant == null ? SubmissionStatus.NOT_PARTICIPATING
@@ -173,11 +173,11 @@ public class EvaluationRoundService {
         return roundRepository.findByIdForUpdate(roundId).orElseThrow(EvaluationException::roundNotFound);
     }
 
-    private OffsetDateTime now() {
-        return OffsetDateTime.now(clock);
+    private LocalDateTime now() {
+        return LocalDateTime.now(clock);
     }
 
-    private void validateWindow(OffsetDateTime opensAt, OffsetDateTime closesAt, OffsetDateTime now) {
+    private void validateWindow(LocalDateTime opensAt, LocalDateTime closesAt, LocalDateTime now) {
         if (!opensAt.isBefore(closesAt) || !closesAt.isAfter(now)) throw EvaluationException.invalidWindow();
     }
 }

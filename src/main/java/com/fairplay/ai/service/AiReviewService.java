@@ -14,7 +14,7 @@ import com.fairplay.team.service.TeamLifecycleGuard;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -42,7 +42,7 @@ public class AiReviewService {
         reviewPolicy.requireAssignee(task, userId);
         reviewPolicy.requireExecutable(task);
         if (!properties.isEnabled()) throw AiReviewException.unavailable();
-        OffsetDateTime now = OffsetDateTime.now(clock);
+        LocalDateTime now = LocalDateTime.now(clock);
         TaskAiReview existing = reviewRepository.findByTaskId(taskId).orElse(null);
         expire(existing, now);
         if (existing != null && existing.isCurrent() && (existing.getStatus() == Status.COMPLETED || existing.isActive())) {
@@ -66,11 +66,11 @@ public class AiReviewService {
         Task task = taskRepository.findByIdForUpdate(taskId).orElseThrow(TaskException::notFound);
         reviewPolicy.requireAssignee(task, userId);
         TaskAiReview review = reviewRepository.findByTaskId(taskId).orElseThrow(AiReviewException::notFound);
-        expire(review, OffsetDateTime.now(clock));
+        expire(review, LocalDateTime.now(clock));
         return response(review);
     }
 
-    private void expire(TaskAiReview review, OffsetDateTime now) {
+    private void expire(TaskAiReview review, LocalDateTime now) {
         if (review != null && review.isActive() && !now.isBefore(review.getCreatedAt().plus(properties.getExecutionTimeout()))) {
             review.fail(AiReviewResponse.FailureCode.REVIEW_TIMEOUT, null, now);
         }

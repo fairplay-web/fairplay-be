@@ -7,7 +7,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import java.util.UUID;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.Objects;
 import lombok.Getter;
 
@@ -32,7 +32,7 @@ public class TaskAssignment {
     @Column(length = 1000)
     private String contributionDescription;
 
-    private OffsetDateTime contributionUpdatedAt;
+    private LocalDateTime contributionUpdatedAt;
 
     protected TaskAssignment() {
     }
@@ -47,7 +47,7 @@ public class TaskAssignment {
         this.allocationPercent = allocationPercent;
     }
 
-    public boolean reviseContribution(String description, OffsetDateTime now) {
+    public boolean reviseContribution(String description, LocalDateTime now) {
         if (Objects.equals(contributionDescription, description)) return false;
         this.contributionDescription = description;
         this.contributionUpdatedAt = description == null ? null : now;

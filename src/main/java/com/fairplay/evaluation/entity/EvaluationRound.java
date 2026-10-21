@@ -11,7 +11,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import jakarta.persistence.Version;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import lombok.Getter;
 
 @Getter
@@ -31,16 +31,16 @@ public class EvaluationRound {
     @Column(nullable = false)
     private EvaluationRoundStatus status;
     @Column(nullable = false)
-    private OffsetDateTime opensAt;
+    private LocalDateTime opensAt;
     @Column(nullable = false)
-    private OffsetDateTime closesAt;
+    private LocalDateTime closesAt;
     @Version
     private Long version;
 
     protected EvaluationRound() {
     }
 
-    public EvaluationRound(Long spaceId, EvaluationRoundType type, OffsetDateTime opensAt, OffsetDateTime closesAt) {
+    public EvaluationRound(Long spaceId, EvaluationRoundType type, LocalDateTime opensAt, LocalDateTime closesAt) {
         this.spaceId = spaceId;
         this.type = type;
         this.status = EvaluationRoundStatus.DRAFT;
@@ -48,38 +48,38 @@ public class EvaluationRound {
         this.closesAt = closesAt;
     }
 
-    public void reviseDraftWindow(OffsetDateTime opensAt, OffsetDateTime closesAt) {
+    public void reviseDraftWindow(LocalDateTime opensAt, LocalDateTime closesAt) {
         requireStatus(EvaluationRoundStatus.DRAFT);
         this.opensAt = opensAt;
         this.closesAt = closesAt;
     }
 
-    public void reviseOpenClosingTime(OffsetDateTime closesAt, OffsetDateTime now) {
+    public void reviseOpenClosingTime(LocalDateTime closesAt, LocalDateTime now) {
         requireStatus(EvaluationRoundStatus.OPEN);
         if (!now.isBefore(this.closesAt)) throw EvaluationException.roundOutsideWindow();
         this.closesAt = closesAt;
     }
 
-    public void open(OffsetDateTime now) {
+    public void open(LocalDateTime now) {
         requireStatus(EvaluationRoundStatus.DRAFT);
         if (now.isBefore(opensAt) || !now.isBefore(closesAt)) throw EvaluationException.roundOutsideWindow();
         status = EvaluationRoundStatus.OPEN;
     }
 
-    public boolean closeIfExpired(OffsetDateTime now) {
+    public boolean closeIfExpired(LocalDateTime now) {
         if (status != EvaluationRoundStatus.OPEN || now.isBefore(closesAt)) return false;
         status = EvaluationRoundStatus.CLOSED;
         return true;
     }
 
-    public EvaluationRoundStatus statusAt(OffsetDateTime asOf) {
+    public EvaluationRoundStatus statusAt(LocalDateTime asOf) {
         if (status == EvaluationRoundStatus.OPEN && !asOf.isBefore(closesAt)) {
             return EvaluationRoundStatus.CLOSED;
         }
         return status;
     }
 
-    public void requireOpenBeforeClosingTime(OffsetDateTime now) {
+    public void requireOpenBeforeClosingTime(LocalDateTime now) {
         closeIfExpired(now);
         if (status != EvaluationRoundStatus.OPEN) throw EvaluationException.roundClosed();
     }

@@ -2,7 +2,7 @@ package com.fairplay.deliverable.storage;
 
 import com.fairplay.deliverable.exception.DeliverableException;
 import java.time.Clock;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -22,7 +22,7 @@ public class FileCleanupService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void reservePreparedFileCleanup(String fileKey) {
         jdbcTemplate.update("INSERT INTO file_cleanup_jobs(file_key, not_before) VALUES (?, ?)",
-                fileKey, OffsetDateTime.now(clock).plusHours(1));
+                fileKey, LocalDateTime.now(clock).plusHours(1));
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -36,17 +36,17 @@ public class FileCleanupService {
     public void enqueueFileCleanup(String fileKey) {
         if (fileKey == null) return;
         jdbcTemplate.update("INSERT INTO file_cleanup_jobs(file_key,not_before) VALUES (?,?) ON CONFLICT(file_key) DO NOTHING",
-                fileKey, OffsetDateTime.now(clock));
+                fileKey, LocalDateTime.now(clock));
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void schedulePreparedFileCleanupNow(String fileKey) {
-        jdbcTemplate.update("UPDATE file_cleanup_jobs SET not_before=? WHERE file_key=?", OffsetDateTime.now(clock), fileKey);
+        jdbcTemplate.update("UPDATE file_cleanup_jobs SET not_before=? WHERE file_key=?", LocalDateTime.now(clock), fileKey);
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void processDueFileCleanupJobs() {
-        OffsetDateTime now = OffsetDateTime.now(clock);
+        LocalDateTime now = LocalDateTime.now(clock);
         List<String> dueFileKeys = jdbcTemplate.queryForList("""
                 SELECT file_key FROM file_cleanup_jobs WHERE not_before <= ?
                 ORDER BY not_before, file_key LIMIT 100 FOR UPDATE SKIP LOCKED
@@ -54,7 +54,7 @@ public class FileCleanupService {
         for (String fileKey : dueFileKeys) processFileCleanupJob(fileKey, now);
     }
 
-    private void processFileCleanupJob(String fileKey, OffsetDateTime now) {
+    private void processFileCleanupJob(String fileKey, LocalDateTime now) {
         // 정상 참조가 있는 원본은 정리하지 않는다.
         if (isReferencedByDeliverable(fileKey)) {
             deleteCleanupJob(fileKey);

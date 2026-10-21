@@ -3,7 +3,7 @@ package com.fairplay.task.dto.response;
 import com.fairplay.deliverable.entity.Deliverable;
 import com.fairplay.task.entity.TaskAssignment;
 import java.util.List;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.UUID;
 
 public record TaskDetailResponse(
@@ -18,7 +18,7 @@ public record TaskDetailResponse(
         }
     }
 
-    public record TaskContribution(UUID userId, String contributionDescription, OffsetDateTime contributionUpdatedAt) {
+    public record TaskContribution(UUID userId, String contributionDescription, LocalDateTime contributionUpdatedAt) {
         public static TaskContribution from(TaskAssignment assignment) {
             return new TaskContribution(assignment.getUserId(), assignment.getContributionDescription(),
                     assignment.getContributionUpdatedAt());

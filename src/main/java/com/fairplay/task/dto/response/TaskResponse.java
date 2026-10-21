@@ -2,7 +2,7 @@ package com.fairplay.task.dto.response;
 
 import com.fairplay.task.entity.Task;
 import com.fairplay.task.entity.TaskStatus;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.List;
 
 public record TaskResponse(
@@ -11,14 +11,14 @@ public record TaskResponse(
         String title,
         String description,
         int weight,
-        OffsetDateTime startAt,
-        OffsetDateTime dueAt,
+        LocalDateTime startAt,
+        LocalDateTime dueAt,
         TaskStatus status,
         Long version,
-        OffsetDateTime createdAt,
-        OffsetDateTime updatedAt,
-        OffsetDateTime lastActivityAt,
-        OffsetDateTime completedAt,
+        LocalDateTime createdAt,
+        LocalDateTime updatedAt,
+        LocalDateTime lastActivityAt,
+        LocalDateTime completedAt,
         List<TaskAssigneeResponse> assignees,
         CompletionBlockReason completionBlockReason
 ) {

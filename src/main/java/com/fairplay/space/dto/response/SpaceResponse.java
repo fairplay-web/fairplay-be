@@ -3,24 +3,24 @@ package com.fairplay.space.dto.response;
 import com.fairplay.space.entity.Space;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.TeamBuildingStatus;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 
 public record SpaceResponse(
         Long id,
         String name,
         String description,
-        OffsetDateTime startAt,
-        OffsetDateTime endAt,
-        OffsetDateTime teamBuildingOpensAt,
-        OffsetDateTime teamBuildingClosesAt,
+        LocalDateTime startAt,
+        LocalDateTime endAt,
+        LocalDateTime teamBuildingOpensAt,
+        LocalDateTime teamBuildingClosesAt,
         TeamBuildingStatus teamBuildingStatus,
-        OffsetDateTime membershipLockedAt,
+        LocalDateTime membershipLockedAt,
         Long version,
-        OffsetDateTime createdAt,
-        OffsetDateTime updatedAt,
+        LocalDateTime createdAt,
+        LocalDateTime updatedAt,
         SpaceMemberRole myRole
 ) {
-    public static SpaceResponse from(Space space, SpaceMemberRole role, OffsetDateTime now) {
+    public static SpaceResponse from(Space space, SpaceMemberRole role, LocalDateTime now) {
         return new SpaceResponse(
                 space.getId(),
                 space.getName(),

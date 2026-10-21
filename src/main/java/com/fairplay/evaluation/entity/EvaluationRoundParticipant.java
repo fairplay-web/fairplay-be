@@ -7,7 +7,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.UUID;
 import lombok.Getter;
 
@@ -26,7 +26,7 @@ public class EvaluationRoundParticipant {
     @Column(name = "team_id", nullable = false)
     private Long teamId;
     @Column(name = "submitted_at")
-    private OffsetDateTime submittedAt;
+    private LocalDateTime submittedAt;
 
     protected EvaluationRoundParticipant() {
     }
@@ -37,7 +37,7 @@ public class EvaluationRoundParticipant {
         this.teamId = teamId;
     }
 
-    public void submit(OffsetDateTime submittedAt) {
+    public void submit(LocalDateTime submittedAt) {
         if (this.submittedAt == null) this.submittedAt = submittedAt;
     }
 }

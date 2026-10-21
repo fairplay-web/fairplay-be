@@ -3,7 +3,7 @@ package com.fairplay.space.repository;
 import com.fairplay.space.entity.Space;
 import jakarta.persistence.LockModeType;
 import java.util.Optional;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
@@ -21,7 +21,7 @@ public interface SpaceRepository extends JpaRepository<Space, Long> {
                               updated_at = :now, version = version + 1
             WHERE id = :id AND version = :expectedVersion
             """, nativeQuery = true)
-    int updateTeamBuildingPeriod(@Param("id") Long id, @Param("opensAt") OffsetDateTime opensAt,
-                                 @Param("closesAt") OffsetDateTime closesAt, @Param("now") OffsetDateTime now,
+    int updateTeamBuildingPeriod(@Param("id") Long id, @Param("opensAt") LocalDateTime opensAt,
+                                 @Param("closesAt") LocalDateTime closesAt, @Param("now") LocalDateTime now,
                                  @Param("expectedVersion") Long expectedVersion);
 }

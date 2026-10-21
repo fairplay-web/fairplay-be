@@ -6,7 +6,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.UUID;
 import lombok.Getter;
 
@@ -32,12 +32,12 @@ public class Team {
     private Long membershipVersion;
 
     @Column(nullable = false)
-    private OffsetDateTime createdAt;
+    private LocalDateTime createdAt;
 
     protected Team() {
     }
 
-    public Team(Long spaceId, String name, UUID leaderId, OffsetDateTime now) {
+    public Team(Long spaceId, String name, UUID leaderId, LocalDateTime now) {
         this.spaceId = spaceId;
         this.name = name;
         this.leaderId = leaderId;

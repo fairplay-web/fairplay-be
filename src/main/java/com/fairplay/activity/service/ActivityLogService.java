@@ -3,7 +3,7 @@ package com.fairplay.activity.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fairplay.activity.repository.ActivityLogRepository;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -19,7 +19,7 @@ public class ActivityLogService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void record(UUID actorId, String action, String targetType, Long targetId,
-                       Map<String, ?> beforeSnapshot, Map<String, ?> afterSnapshot, OffsetDateTime occurredAt) {
+                       Map<String, ?> beforeSnapshot, Map<String, ?> afterSnapshot, LocalDateTime occurredAt) {
         String beforeJson = serializeSnapshot(beforeSnapshot);
         String afterJson = serializeSnapshot(afterSnapshot);
         activityLogRepository.insert(actorId, action, targetType, targetId, beforeJson, afterJson, occurredAt);

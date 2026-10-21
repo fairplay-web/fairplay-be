@@ -9,7 +9,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.Objects;
 import java.util.UUID;
 import lombok.Getter;
@@ -35,14 +35,14 @@ public class Deliverable {
     @Column(length = 100) private String contentType;
     private Long sizeBytes;
     @Column(nullable = false) private Long version;
-    @Column(nullable = false) private OffsetDateTime createdAt;
-    @Column(nullable = false) private OffsetDateTime updatedAt;
+    @Column(nullable = false) private LocalDateTime createdAt;
+    @Column(nullable = false) private LocalDateTime updatedAt;
 
     protected Deliverable() {}
 
     public Deliverable(Long teamId, Long taskId, UUID authorId, String title, String description,
                        DeliverableCategory category, DeliverableType type, String text,
-                       PreparedFile preparedFile, OffsetDateTime now) {
+                       PreparedFile preparedFile, LocalDateTime now) {
         this.teamId = teamId; this.taskId = taskId; this.authorId = authorId;
         this.title = title; this.description = description; this.category = category;
         this.type = type; this.text = text;
@@ -51,7 +51,7 @@ public class Deliverable {
     }
 
     public boolean revise(String title, String description, DeliverableCategory category, String text,
-                          PreparedFile replacementFile, OffsetDateTime now) {
+                          PreparedFile replacementFile, LocalDateTime now) {
         boolean hasActualChanges = !Objects.equals(this.title, title) || !Objects.equals(this.description, description)
                 || this.category != category || !Objects.equals(this.text, text)
                 || replacementFile != null;

@@ -5,7 +5,7 @@ import com.fairplay.evaluation.entity.EvaluationRoundType;
 import com.fairplay.report.entity.ReportStatus;
 import com.fairplay.team.entity.Team;
 import java.math.BigDecimal;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.Query;
@@ -125,7 +125,7 @@ public interface ManagerDashboardRepository extends Repository<Team, Long> {
             ORDER BY team.id
             """, nativeQuery = true)
     List<TeamTotals> summarizeTeams(@Param("spaceId") Long spaceId, @Param("teamId") Long teamId,
-                                   @Param("asOf") OffsetDateTime asOf, @Param("staleBefore") OffsetDateTime staleBefore);
+                                   @Param("asOf") LocalDateTime asOf, @Param("staleBefore") LocalDateTime staleBefore);
 
     @Query(value = """
             WITH selected_assignments AS (
@@ -152,7 +152,7 @@ public interface ManagerDashboardRepository extends Repository<Team, Long> {
             WHERE membership.team_id = :teamId AND membership.status = 'APPROVED'
             GROUP BY membership.user_id, member.name ORDER BY membership.user_id
             """, nativeQuery = true)
-    List<MemberTotals> summarizeMembers(@Param("teamId") Long teamId, @Param("asOf") OffsetDateTime asOf);
+    List<MemberTotals> summarizeMembers(@Param("teamId") Long teamId, @Param("asOf") LocalDateTime asOf);
 
     @Query(value = """
             WITH selected_teams AS (
@@ -177,5 +177,5 @@ public interface ManagerDashboardRepository extends Repository<Team, Long> {
             ORDER BY CASE round.type WHEN 'MID' THEN 0 ELSE 1 END, team.id
             """, nativeQuery = true)
     List<RoundTeamTotals> summarizeRoundSubmissions(@Param("spaceId") Long spaceId, @Param("teamId") Long teamId,
-                                                   @Param("asOf") OffsetDateTime asOf);
+                                                   @Param("asOf") LocalDateTime asOf);
 }

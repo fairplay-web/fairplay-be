@@ -7,7 +7,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -33,10 +33,10 @@ public class UpdateCalendarEventRequest {
     private Boolean allDay;
 
     @NotNull
-    private OffsetDateTime startAt;
+    private LocalDateTime startAt;
 
     @NotNull
-    private OffsetDateTime endAt;
+    private LocalDateTime endAt;
 
     @NotNull
     private CalendarSchedule schedule;

@@ -6,7 +6,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import lombok.Getter;
 
 @Getter
@@ -25,15 +25,15 @@ public class SpaceJoinCode {
     private String code;
 
     @Column(nullable = false)
-    private OffsetDateTime createdAt;
+    private LocalDateTime createdAt;
 
     @Column(nullable = false)
-    private OffsetDateTime expiresAt;
+    private LocalDateTime expiresAt;
 
     protected SpaceJoinCode() {
     }
 
-    public boolean isActiveAt(OffsetDateTime now) {
+    public boolean isActiveAt(LocalDateTime now) {
         return now.isBefore(expiresAt);
     }
 

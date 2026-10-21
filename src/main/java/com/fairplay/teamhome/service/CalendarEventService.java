@@ -14,8 +14,7 @@ import com.fairplay.teamhome.exception.CalendarEventException;
 import com.fairplay.teamhome.repository.CalendarEventRepository;
 import java.time.Clock;
 import java.time.LocalDate;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
+import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
@@ -40,7 +39,7 @@ public class CalendarEventService {
                 || to.isBefore(from) || ChronoUnit.DAYS.between(from, to) >= 62) throw ApiException.invalidRequest();
         requireMember(teamId, userId);
         return calendarEventRepository.findByTeamIdAndStartAtBeforeOrderByStartAtAscIdAsc(teamId,
-                        to.plusDays(1).atStartOfDay().atOffset(ZoneOffset.UTC)).stream()
+                        to.plusDays(1).atStartOfDay()).stream()
                 .filter(event -> event.overlaps(from, to)).map(CalendarEventResponse::from).toList();
     }
 
@@ -48,12 +47,12 @@ public class CalendarEventService {
         lifecycleGuard.work(teamId);
         requireMember(teamId, userId);
         lifecycleGuard.requireWorkUnlocked(teamId);
-        return CalendarEventResponse.from(calendarEventRepository.save(new CalendarEvent(teamId, userId, request, OffsetDateTime.now(clock))));
+        return CalendarEventResponse.from(calendarEventRepository.save(new CalendarEvent(teamId, userId, request, LocalDateTime.now(clock))));
     }
 
     public CalendarEventResponse update(UUID userId, Long eventId, UpdateCalendarEventRequest request) {
         CalendarEvent event = lockEvent(userId, eventId, request.getExpectedVersion());
-        event.revise(request.toEventRequest(), OffsetDateTime.now(clock));
+        event.revise(request.toEventRequest(), LocalDateTime.now(clock));
         return CalendarEventResponse.from(event);
     }
 

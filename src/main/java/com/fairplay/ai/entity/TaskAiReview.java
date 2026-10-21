@@ -10,7 +10,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.UUID;
 import lombok.Getter;
 import org.hibernate.annotations.JdbcTypeCode;
@@ -28,12 +28,12 @@ public class TaskAiReview {
     @JdbcTypeCode(SqlTypes.JSON) @Column(columnDefinition = "jsonb") private String resultJson;
     @Enumerated(EnumType.STRING) @Column(length = 50) private FailureCode failureCode;
     private Long failureDeliverableId;
-    @Column(nullable = false) private OffsetDateTime createdAt;
-    @Column(nullable = false) private OffsetDateTime updatedAt;
+    @Column(nullable = false) private LocalDateTime createdAt;
+    @Column(nullable = false) private LocalDateTime updatedAt;
 
     protected TaskAiReview() {}
 
-    public TaskAiReview(Long taskId, UUID requestedBy, OffsetDateTime now) {
+    public TaskAiReview(Long taskId, UUID requestedBy, LocalDateTime now) {
         this.taskId = taskId;
         this.requestedBy = requestedBy;
         this.status = Status.PENDING;
@@ -43,13 +43,13 @@ public class TaskAiReview {
     }
 
     public boolean isActive() { return status == Status.PENDING || status == Status.PROCESSING; }
-    public void start(OffsetDateTime now) { status = Status.PROCESSING; updatedAt = now; }
-    public void complete(String resultJson, OffsetDateTime now) {
+    public void start(LocalDateTime now) { status = Status.PROCESSING; updatedAt = now; }
+    public void complete(String resultJson, LocalDateTime now) {
         status = Status.COMPLETED;
         this.resultJson = resultJson;
         updatedAt = now;
     }
-    public void fail(FailureCode code, Long deliverableId, OffsetDateTime now) {
+    public void fail(FailureCode code, Long deliverableId, LocalDateTime now) {
         status = Status.FAILED;
         resultJson = null;
         failureCode = code;

@@ -12,8 +12,7 @@ import jakarta.persistence.Table;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalTime;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
+import java.time.LocalDateTime;
 import java.util.UUID;
 import lombok.Getter;
 import org.hibernate.annotations.JdbcTypeCode;
@@ -38,36 +37,36 @@ public class CalendarEvent {
     @Column(name = "all_day", nullable = false)
     private boolean allDay;
     @Column(name = "start_at", nullable = false)
-    private OffsetDateTime startAt;
+    private LocalDateTime startAt;
     @Column(name = "end_at", nullable = false)
-    private OffsetDateTime endAt;
+    private LocalDateTime endAt;
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(nullable = false, columnDefinition = "jsonb")
     private CalendarSchedule schedule;
     @Column(nullable = false)
     private long version;
     @Column(name = "created_at", nullable = false)
-    private OffsetDateTime createdAt;
+    private LocalDateTime createdAt;
     @Column(name = "updated_at", nullable = false)
-    private OffsetDateTime updatedAt;
+    private LocalDateTime updatedAt;
 
     protected CalendarEvent() { }
 
-    public CalendarEvent(Long teamId, UUID authorId, CalendarEventRequest request, OffsetDateTime now) {
+    public CalendarEvent(Long teamId, UUID authorId, CalendarEventRequest request, LocalDateTime now) {
         this.teamId = teamId;
         this.authorId = authorId;
         this.createdAt = now;
         apply(request, now);
     }
 
-    public void revise(CalendarEventRequest request, OffsetDateTime now) {
+    public void revise(CalendarEventRequest request, LocalDateTime now) {
         apply(request, now);
         version++;
     }
 
-    private void apply(CalendarEventRequest request, OffsetDateTime now) {
-        OffsetDateTime proposedStart = request.getStartAt().withOffsetSameInstant(ZoneOffset.UTC);
-        OffsetDateTime proposedEnd = request.getEndAt().withOffsetSameInstant(ZoneOffset.UTC);
+    private void apply(CalendarEventRequest request, LocalDateTime now) {
+        LocalDateTime proposedStart = request.getStartAt();
+        LocalDateTime proposedEnd = request.getEndAt();
         if (!CalendarSchedule.validDate(proposedStart.toLocalDate())
                 || !CalendarSchedule.validDate(proposedEnd.toLocalDate()) || !proposedEnd.isAfter(proposedStart)) {
             throw ApiException.invalidRequest();
@@ -89,8 +88,8 @@ public class CalendarEvent {
     }
 
     public boolean overlaps(LocalDate from, LocalDate to) {
-        OffsetDateTime windowStart = from.atStartOfDay().atOffset(ZoneOffset.UTC);
-        OffsetDateTime windowEnd = to.plusDays(1).atStartOfDay().atOffset(ZoneOffset.UTC);
+        LocalDateTime windowStart = from.atStartOfDay();
+        LocalDateTime windowEnd = to.plusDays(1).atStartOfDay();
         if ("single".equals(schedule.mode()) || "range".equals(schedule.mode())) {
             return startAt.isBefore(windowEnd) && endAt.isAfter(windowStart);
         }
@@ -98,7 +97,7 @@ public class CalendarEvent {
         // A timed occurrence may cross midnight, so also inspect the preceding date.
         for (LocalDate date = from.minusDays(1); !date.isAfter(to); date = date.plusDays(1)) {
             if (!schedule.occursOn(date, startAt.toLocalDate())) continue;
-            OffsetDateTime occurrenceStart = date.atTime(startAt.toLocalTime()).atOffset(ZoneOffset.UTC);
+            LocalDateTime occurrenceStart = date.atTime(startAt.toLocalTime());
             if (occurrenceStart.isBefore(windowEnd) && occurrenceStart.plus(duration).isAfter(windowStart)) return true;
         }
         return false;

@@ -33,7 +33,7 @@ import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamLifecycleGuard;
 import java.io.InputStream;
 import java.time.Clock;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -317,7 +317,7 @@ public class DeliverableService {
         if (task != null) aiReviewRepository.invalidateCurrentInput(task.getId(), now());
     }
     private Team getExistingTeam(Long teamId) { return teamRepository.findById(teamId).orElseThrow(TeamException::teamNotFound); }
-    private OffsetDateTime now() { return OffsetDateTime.now(clock); }
+    private LocalDateTime now() { return LocalDateTime.now(clock); }
     private void validateText(String text) {
         if (text == null || text.isBlank() || text.length() > 20000) throw DeliverableException.invalidRequest();
     }

@@ -1,7 +1,7 @@
 package com.fairplay.space.repository;
 
 import com.fairplay.space.entity.SpaceJoinCode;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
@@ -27,6 +27,6 @@ public interface SpaceJoinCodeRepository extends JpaRepository<SpaceJoinCode, Lo
             ON CONFLICT (code) DO NOTHING
             """, nativeQuery = true)
     int insertIfCodeAvailable(@Param("spaceId") Long spaceId, @Param("code") String code,
-                              @Param("createdAt") OffsetDateTime createdAt,
-                              @Param("expiresAt") OffsetDateTime expiresAt);
+                              @Param("createdAt") LocalDateTime createdAt,
+                              @Param("expiresAt") LocalDateTime expiresAt);
 }

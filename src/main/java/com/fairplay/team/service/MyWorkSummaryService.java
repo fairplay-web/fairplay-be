@@ -8,7 +8,7 @@ import com.fairplay.team.repository.TeamRepository;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -27,7 +27,7 @@ public class MyWorkSummaryService {
     public MyWorkSummaryResponse getMyWorkSummary(UUID userId, Long teamId) {
         if (!teamRepository.existsById(teamId)) throw TeamException.teamNotFound();
         membershipAccess.requireApprovedTeamMember(teamId, userId);
-        OffsetDateTime asOf = OffsetDateTime.now(clock);
+        LocalDateTime asOf = LocalDateTime.now(clock);
         var totals = taskRepository.summarizeMyWork(teamId, userId, asOf);
         return new MyWorkSummaryResponse(teamId, asOf,
                 totals.getTeamTotalWeight(), totals.getTeamDoneWeight(), totals.getMyAssignedWeight(), totals.getMyDoneWeight(),

@@ -1,5 +1,5 @@
 package com.fairplay.evaluation.dto.response;
 
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 
-public record PeerSubmissionResponse(Long roundId, OffsetDateTime submittedAt) { }
+public record PeerSubmissionResponse(Long roundId, LocalDateTime submittedAt) { }

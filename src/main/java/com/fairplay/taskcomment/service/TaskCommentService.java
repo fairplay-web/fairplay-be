@@ -15,7 +15,7 @@ import com.fairplay.taskcomment.exception.TaskCommentException;
 import com.fairplay.taskcomment.repository.TaskCommentRepository;
 import com.fairplay.team.service.TeamLifecycleGuard;
 import java.time.Clock;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -114,8 +114,8 @@ public class TaskCommentService {
         return normalized;
     }
 
-    private OffsetDateTime now() {
-        return OffsetDateTime.now(clock);
+    private LocalDateTime now() {
+        return LocalDateTime.now(clock);
     }
 
     private record LockedComment(Task task, TaskComment comment) {

@@ -21,7 +21,7 @@ import com.fairplay.team.exception.TeamException;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.repository.TeamRepository;
 import java.time.Clock;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -57,7 +57,7 @@ public class TeamService {
     public TeamDetailResponse createTeam(UUID userId, Long spaceId, String name) {
         Space space = lockSpace(spaceId);
         membershipAccess.requireSpaceMember(spaceId, userId);
-        OffsetDateTime now = OffsetDateTime.now(clock);
+        LocalDateTime now = LocalDateTime.now(clock);
         space.requireTeamBuildingOpen(now);
         requireNoApprovedTeam(spaceId, userId);
         requireNoPendingApplication(spaceId, userId);
@@ -70,7 +70,7 @@ public class TeamService {
     public TeamMembership apply(UUID userId, Long teamId) {
         Space space = lockTeamSpace(teamId);
         membershipAccess.requireSpaceMember(space.getId(), userId);
-        OffsetDateTime now = OffsetDateTime.now(clock);
+        LocalDateTime now = LocalDateTime.now(clock);
         space.requireTeamBuildingOpen(now);
         TeamMembership existing = teamMembershipRepository.findByTeamIdAndUserId(teamId, userId).orElse(null);
         if (existing != null && existing.getStatus() != TeamMembershipStatus.REJECTED) {
@@ -109,7 +109,7 @@ public class TeamService {
         membershipAccess.requireTeamLeader(team, leaderId);
         if (status == TeamMembershipStatus.PENDING) throw TeamException.invalidDecision();
         if (application.getStatus() != TeamMembershipStatus.PENDING) throw TeamException.alreadyDecided();
-        OffsetDateTime now = OffsetDateTime.now(clock);
+        LocalDateTime now = LocalDateTime.now(clock);
         if (status == TeamMembershipStatus.APPROVED) {
             space.requireTeamBuildingOpen(now);
             requireNoApprovedTeam(spaceId, application.getUserId());
@@ -136,7 +136,7 @@ public class TeamService {
         Space space = getSpace(team.getSpaceId());
         TeamMembershipStatus membershipStatus = teamMembershipRepository.findByTeamIdAndUserId(teamId, userId)
                 .map(TeamMembership::getStatus).orElse(null);
-        TeamBuildingStatus teamBuildingStatus = space.teamBuildingStatus(OffsetDateTime.now(clock));
+        TeamBuildingStatus teamBuildingStatus = space.teamBuildingStatus(LocalDateTime.now(clock));
         boolean canApply = teamBuildingStatus == TeamBuildingStatus.OPEN
                 && (membershipStatus == null || membershipStatus == TeamMembershipStatus.REJECTED)
                 && !hasApprovedTeam(space.getId(), userId)
@@ -167,7 +167,7 @@ public class TeamService {
     public List<TeamApplicationResponse> getApplications(UUID userId, Long teamId, TeamMembershipStatus status) {
         Team team = getTeam(teamId);
         membershipAccess.requireTeamLeader(team, userId);
-        boolean teamBuildingOpen = getSpace(team.getSpaceId()).teamBuildingStatus(OffsetDateTime.now(clock)) == TeamBuildingStatus.OPEN;
+        boolean teamBuildingOpen = getSpace(team.getSpaceId()).teamBuildingStatus(LocalDateTime.now(clock)) == TeamBuildingStatus.OPEN;
         List<TeamMembership> memberships = teamMembershipRepository
                 .findByTeamIdAndStatusOrderByRequestedAtDescIdDesc(teamId, status);
         Map<UUID, String> names = memberNamesByUserId(memberships);
@@ -185,7 +185,7 @@ public class TeamService {
         Team team = getTeam(membership.getTeamId());
         boolean canApprove = team.getLeaderId().equals(callerId)
                 && membership.getStatus() == TeamMembershipStatus.PENDING
-                && getSpace(team.getSpaceId()).teamBuildingStatus(OffsetDateTime.now(clock)) == TeamBuildingStatus.OPEN
+                && getSpace(team.getSpaceId()).teamBuildingStatus(LocalDateTime.now(clock)) == TeamBuildingStatus.OPEN
                 && !teamMembershipRepository.existsBySpaceIdAndUserIdAndStatus(team.getSpaceId(),
                     membership.getUserId(), TeamMembershipStatus.APPROVED);
         String name = userRepository.findById(membership.getUserId()).orElseThrow().getName();

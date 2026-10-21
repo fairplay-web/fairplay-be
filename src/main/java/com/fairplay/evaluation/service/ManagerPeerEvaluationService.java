@@ -17,7 +17,7 @@ import com.fairplay.evaluation.repository.EvaluationRoundRepository;
 import com.fairplay.evaluation.repository.PeerEvaluationRepository;
 import com.fairplay.team.exception.TeamException;
 import com.fairplay.team.repository.TeamRepository;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -47,7 +47,7 @@ public class ManagerPeerEvaluationService {
 
         List<EvaluationRoundParticipant> participants = participantRepository
                 .findByRoundIdAndTeamIdOrderByUserIdAsc(roundId, teamId);
-        Map<UUID, OffsetDateTime> submissions = participants.stream()
+        Map<UUID, LocalDateTime> submissions = participants.stream()
                 .filter(participant -> participant.getSubmittedAt() != null)
                 .collect(Collectors.toMap(EvaluationRoundParticipant::getUserId, EvaluationRoundParticipant::getSubmittedAt));
         Map<UUID, String> names = userRepository.findAllById(participants.stream()

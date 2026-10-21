@@ -26,7 +26,7 @@ import com.fairplay.team.repository.TeamRepository;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -58,7 +58,7 @@ public class MidFeedbackService {
 
         EvaluationRound mid = roundRepository.findBySpaceIdAndTypeForUpdate(team.getSpaceId(), EvaluationRoundType.MID)
                 .orElseThrow(EvaluationException::roundNotFound);
-        OffsetDateTime asOf = OffsetDateTime.now(clock);
+        LocalDateTime asOf = LocalDateTime.now(clock);
         mid.closeIfExpired(asOf);
         if (mid.getStatus() != EvaluationRoundStatus.CLOSED) throw EvaluationException.midFeedbackNotReady();
 

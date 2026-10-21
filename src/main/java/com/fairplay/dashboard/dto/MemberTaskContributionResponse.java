@@ -2,10 +2,10 @@ package com.fairplay.dashboard.dto;
 
 import com.fairplay.task.dto.response.TaskDetailResponse.DeliverableSummary;
 import com.fairplay.task.entity.TaskStatus;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.List;
 
 public record MemberTaskContributionResponse(Long taskId, String title, TaskStatus status, int weight,
-                                             OffsetDateTime startAt, OffsetDateTime dueAt, int allocationPercent,
-                                             String contributionDescription, OffsetDateTime contributionUpdatedAt,
+                                             LocalDateTime startAt, LocalDateTime dueAt, int allocationPercent,
+                                             String contributionDescription, LocalDateTime contributionUpdatedAt,
                                              Long taskVersion, List<DeliverableSummary> deliverableSummary) { }

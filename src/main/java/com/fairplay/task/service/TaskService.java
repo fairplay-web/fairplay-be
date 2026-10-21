@@ -32,7 +32,7 @@ import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.repository.TeamRepository;
 import com.fairplay.team.service.TeamLifecycleGuard;
 import java.time.Clock;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -102,7 +102,7 @@ public class TaskService {
         lifecycleGuard.requireWorkUnlocked(task.getTeamId());
         if (locked.teamContext().approvedMemberIds().size() < 2) throw TaskException.insufficientTeamMembers();
         if (!request.isValidDescription()) throw ApiException.invalidRequest();
-        OffsetDateTime now = OffsetDateTime.now(clock);
+        LocalDateTime now = LocalDateTime.now(clock);
         boolean hasActualChange = assignment.reviseContribution(request.getContributionDescription(), now);
         if (taskRepository.updateContributionVersion(taskId, now, hasActualChange ? now : task.getLastActivityAt(),
                 request.getExpectedVersion()) != 1) throw TaskException.versionConflict();
@@ -123,7 +123,7 @@ public class TaskService {
         validateSchedule(request.startAt(), request.dueAt());
         validateAssignees(teamContext, request.assignees());
         Task task = taskRepository.save(new Task(teamId, request.title(), request.description(), request.weight(),
-                request.startAt(), request.dueAt(), OffsetDateTime.now(clock)));
+                request.startAt(), request.dueAt(), LocalDateTime.now(clock)));
         List<TaskAssignment> saved = saveAssignments(task.getId(), request.assignees());
         return buildTaskResponse(task, saved, userId, teamContext);
     }
@@ -147,7 +147,7 @@ public class TaskService {
         boolean hasActualChanges = proposedValues.hasChangesFrom(task) || !proposedAllocationByUserId.equals(allocationByUserId(previous));
         boolean hasReviewInputChanges = !Objects.equals(task.getTitle(), proposedValues.title())
                 || !Objects.equals(task.getDescription(), proposedValues.description());
-        OffsetDateTime now = OffsetDateTime.now(clock);
+        LocalDateTime now = LocalDateTime.now(clock);
         if (proposedValues.status() == TaskStatus.DONE) requireCompletionReady(task, previous);
         persistTaskUpdate(task, request.getExpectedVersion(), proposedValues, hasActualChanges, now);
         List<TaskAssignment> current = request.getAssignees() == null ? previous : replaceAssignments(taskId, request.getAssignees());
@@ -194,7 +194,7 @@ public class TaskService {
     }
 
     private void persistTaskUpdate(Task task, Long expectedVersion, TaskUpdateValues proposedValues,
-                                   boolean hasActualChanges, OffsetDateTime now) {
+                                   boolean hasActualChanges, LocalDateTime now) {
         if (taskRepository.updateTask(task.getId(), proposedValues.title(), proposedValues.description(), proposedValues.weight(),
                 proposedValues.startAt(), proposedValues.dueAt(), proposedValues.status().name(),
                 proposedValues.status() == TaskStatus.DONE ? now : null, now,
@@ -330,7 +330,7 @@ public class TaskService {
     }
 
     private void recordChanges(UUID actorId, String action, Long taskId, Map<String, Object> previousSnapshot,
-                               Map<String, Object> currentSnapshot, OffsetDateTime now) {
+                               Map<String, Object> currentSnapshot, LocalDateTime now) {
         Map<String, Object> before = new HashMap<>();
         Map<String, Object> after = new HashMap<>();
         for (String field : previousSnapshot.keySet()) {
@@ -348,11 +348,11 @@ public class TaskService {
     private record LockedTask(Task task, TeamContext teamContext) {
     }
 
-    private void validateSchedule(OffsetDateTime startAt, OffsetDateTime dueAt) {
+    private void validateSchedule(LocalDateTime startAt, LocalDateTime dueAt) {
         if (startAt.isAfter(dueAt)) throw ApiException.invalidRequest();
     }
 
-    private record TaskUpdateValues(String title, String description, int weight, OffsetDateTime startAt, OffsetDateTime dueAt,
+    private record TaskUpdateValues(String title, String description, int weight, LocalDateTime startAt, LocalDateTime dueAt,
                                     TaskStatus status) {
         private static TaskUpdateValues from(Task task, UpdateTaskRequest request) {
             return new TaskUpdateValues(
@@ -366,12 +366,12 @@ public class TaskService {
 
         private boolean hasChangesFrom(Task task) {
             return !title.equals(task.getTitle()) || !description.equals(task.getDescription())
-                    || weight != task.getWeight() || !sameInstant(startAt, task.getStartAt()) || !sameInstant(dueAt, task.getDueAt())
+                    || weight != task.getWeight() || !sameTime(startAt, task.getStartAt()) || !sameTime(dueAt, task.getDueAt())
                     || status != task.getStatus();
         }
 
-        private boolean sameInstant(OffsetDateTime first, OffsetDateTime second) {
-            return first.toInstant().equals(second.toInstant());
+        private boolean sameTime(LocalDateTime first, LocalDateTime second) {
+            return first.equals(second);
         }
     }
 }

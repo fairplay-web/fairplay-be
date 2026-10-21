@@ -21,7 +21,7 @@ import com.fairplay.task.repository.TaskAssignmentRepository;
 import com.fairplay.task.repository.TaskRepository;
 import com.fairplay.team.entity.Team;
 import java.math.BigInteger;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -94,7 +94,7 @@ public class ReportInputService {
         return new ReportSnapshot(rounds.finalRound().getClosesAt(), rounds.mid().getId(), rounds.finalRound().getId(), tasks, calculator.calculate(inputs));
     }
 
-    private List<CompletedTask> completedTasks(Long teamId, OffsetDateTime cutoffAt, Set<UUID> memberIds) {
+    private List<CompletedTask> completedTasks(Long teamId, LocalDateTime cutoffAt, Set<UUID> memberIds) {
         List<Task> tasks = taskRepository.findCompletedForReport(teamId, cutoffAt);
         List<Long> taskIds = tasks.stream().map(Task::getId).toList();
         Map<Long, List<TaskAssignment>> assignments = assignmentRepository.findByTaskIdInOrderByIdAsc(taskIds).stream()

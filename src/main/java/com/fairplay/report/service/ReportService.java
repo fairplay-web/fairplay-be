@@ -15,7 +15,7 @@ import com.fairplay.team.exception.TeamException;
 import com.fairplay.team.repository.TeamRepository;
 import com.fairplay.team.service.TeamLifecycleGuard;
 import java.time.Clock;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -76,7 +76,7 @@ public class ReportService {
     }
 
     private Team requireTeam(Long teamId) { return teamRepository.findById(teamId).orElseThrow(TeamException::teamNotFound); }
-    private OffsetDateTime now() { return OffsetDateTime.now(clock); }
+    private LocalDateTime now() { return LocalDateTime.now(clock); }
 
     private void recordActivity(UUID userId, String action, ContributionReport report) {
         activityLogs.record(userId, action, "CONTRIBUTION_REPORT", report.getId(), Map.of(),

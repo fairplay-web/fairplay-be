@@ -3,7 +3,7 @@ package com.fairplay.task.repository;
 import com.fairplay.task.entity.Task;
 import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -35,7 +35,7 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
             WHERE t.team_id = :teamId
             """, nativeQuery = true)
     MyWorkSummaryTotals summarizeMyWork(@Param("teamId") Long teamId, @Param("userId") UUID userId,
-                                       @Param("asOf") OffsetDateTime asOf);
+                                       @Param("asOf") LocalDateTime asOf);
 
     @Query("select task.teamId from Task task where task.id = :id")
     Optional<Long> findTeamIdById(@Param("id") Long id);
@@ -44,18 +44,18 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
             UPDATE tasks SET version = version + 1, updated_at = :now, last_activity_at = :activity
             WHERE id = :taskId AND version = :expectedVersion
             """, nativeQuery = true)
-    int updateContributionVersion(@Param("taskId") Long taskId, @Param("now") OffsetDateTime now,
-                                  @Param("activity") OffsetDateTime activity, @Param("expectedVersion") Long expectedVersion);
+    int updateContributionVersion(@Param("taskId") Long taskId, @Param("now") LocalDateTime now,
+                                  @Param("activity") LocalDateTime activity, @Param("expectedVersion") Long expectedVersion);
 
     @Modifying(flushAutomatically = true)
     @Query(value = "UPDATE tasks SET version=version+1, updated_at=:updatedAt, last_activity_at=:lastActivityAt WHERE id=:taskId", nativeQuery = true)
     int updateTaskVersionAndActivityForDeliverableChange(@Param("taskId") Long taskId,
-            @Param("updatedAt") OffsetDateTime updatedAt, @Param("lastActivityAt") OffsetDateTime lastActivityAt);
+            @Param("updatedAt") LocalDateTime updatedAt, @Param("lastActivityAt") LocalDateTime lastActivityAt);
 
     List<Task> findByTeamIdOrderByCreatedAtDescIdDesc(Long teamId);
 
     @Query("select task from Task task where task.teamId = :teamId and task.status = com.fairplay.task.entity.TaskStatus.DONE and task.completedAt <= :cutoffAt order by task.id")
-    List<Task> findCompletedForReport(@Param("teamId") Long teamId, @Param("cutoffAt") OffsetDateTime cutoffAt);
+    List<Task> findCompletedForReport(@Param("teamId") Long teamId, @Param("cutoffAt") LocalDateTime cutoffAt);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select t from Task t where t.id = :id")
@@ -69,9 +69,9 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
             WHERE id = :id AND version = :expectedVersion
             """, nativeQuery = true)
     int updateTask(@Param("id") Long id, @Param("title") String title, @Param("description") String description,
-                   @Param("weight") int weight, @Param("startAt") OffsetDateTime startAt, @Param("dueAt") OffsetDateTime dueAt,
-                   @Param("status") String status, @Param("completedAt") OffsetDateTime completedAt,
-                   @Param("now") OffsetDateTime now, @Param("lastActivityAt") OffsetDateTime lastActivityAt,
+                   @Param("weight") int weight, @Param("startAt") LocalDateTime startAt, @Param("dueAt") LocalDateTime dueAt,
+                   @Param("status") String status, @Param("completedAt") LocalDateTime completedAt,
+                   @Param("now") LocalDateTime now, @Param("lastActivityAt") LocalDateTime lastActivityAt,
                    @Param("expectedVersion") Long expectedVersion);
 
 

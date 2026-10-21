@@ -8,7 +8,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.PositiveOrZero;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.List;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
@@ -33,10 +33,10 @@ public class UpdateTaskRequest {
     private Integer weight;
 
     @JsonSetter(nulls = Nulls.FAIL)
-    private OffsetDateTime startAt;
+    private LocalDateTime startAt;
 
     @JsonSetter(nulls = Nulls.FAIL)
-    private OffsetDateTime dueAt;
+    private LocalDateTime dueAt;
 
     @JsonSetter(nulls = Nulls.FAIL)
     private TaskStatus status;

@@ -12,12 +12,9 @@ spring:
     username: ${DB_USERNAME:fairplay}
     password: ${DB_PASSWORD}
     hikari:
-      connection-init-sql: SET TIME ZONE 'UTC'
+      connection-init-sql: SET TIME ZONE 'Asia/Seoul'
   jpa:
     open-in-view: false
-    properties:
-      hibernate.jdbc.time_zone: UTC
-      hibernate.timezone.default_storage: NORMALIZE_UTC
     hibernate:
       ddl-auto: validate
   session:
