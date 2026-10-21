@@ -5,12 +5,12 @@ import com.fairplay.report.entity.ContributionReport;
 import com.fairplay.report.entity.ReportSnapshot.ContributionDetails;
 import com.fairplay.report.entity.ReportStatus;
 import java.math.BigDecimal;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
-public record ReportResponse(Long id, Long teamId, ReportStatus status, OffsetDateTime cutoffAt,
-                             BigDecimal totalPercent, OffsetDateTime createdAt, OffsetDateTime publishedAt,
+public record ReportResponse(Long id, Long teamId, ReportStatus status, LocalDateTime cutoffAt,
+                             BigDecimal totalPercent, LocalDateTime createdAt, LocalDateTime publishedAt,
                              List<Member> members, ContributionDetails myDetails) {
     public record Member(UUID userId, String name, BigDecimal contributionPercent,
                          @JsonInclude(JsonInclude.Include.NON_NULL) ContributionDetails details) { }

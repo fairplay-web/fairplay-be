@@ -19,7 +19,7 @@ import com.fairplay.team.service.TeamService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.List;
@@ -73,7 +73,7 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
     @BeforeEach
     void prepareTeam() {
         when(clock.instant()).thenReturn(START);
-        when(clock.getZone()).thenReturn(ZoneOffset.UTC);
+        when(clock.getZone()).thenReturn(ZoneOffset.ofHours(9));
         manager = user();
         leader = user();
         member = user();
@@ -198,8 +198,8 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
         return userId;
     }
 
-    private OffsetDateTime now() {
-        return OffsetDateTime.now(clock);
+    private LocalDateTime now() {
+        return LocalDateTime.now(clock);
     }
 
     private RequestPostProcessor as(UUID userId) {

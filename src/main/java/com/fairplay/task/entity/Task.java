@@ -9,7 +9,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import lombok.Getter;
 
 @Getter
@@ -34,10 +34,10 @@ public class Task {
     private int weight;
 
     @Column(name = "due_at", nullable = false)
-    private OffsetDateTime dueAt;
+    private LocalDateTime dueAt;
 
     @Column(name = "start_at", nullable = false)
-    private OffsetDateTime startAt;
+    private LocalDateTime startAt;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
@@ -48,22 +48,22 @@ public class Task {
     private Long version;
 
     @Column(name = "created_at", nullable = false)
-    private OffsetDateTime createdAt;
+    private LocalDateTime createdAt;
 
     @Column(name = "updated_at", nullable = false)
-    private OffsetDateTime updatedAt;
+    private LocalDateTime updatedAt;
 
     @Column(nullable = false)
-    private OffsetDateTime lastActivityAt;
+    private LocalDateTime lastActivityAt;
 
     @Column(name = "completed_at")
-    private OffsetDateTime completedAt;
+    private LocalDateTime completedAt;
 
     protected Task() {
     }
 
-    public Task(Long teamId, String title, String description, int weight, OffsetDateTime startAt, OffsetDateTime dueAt,
-                OffsetDateTime now) {
+    public Task(Long teamId, String title, String description, int weight, LocalDateTime startAt, LocalDateTime dueAt,
+                LocalDateTime now) {
         this.teamId = teamId;
         this.title = title;
         this.description = description;

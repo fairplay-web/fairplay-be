@@ -4,6 +4,8 @@ import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import java.util.List;
 import java.util.Optional;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import java.util.UUID;
@@ -18,6 +20,10 @@ public interface TeamMembershipRepository extends JpaRepository<TeamMembership, 
     List<TeamMembership> findByTeamIdAndStatus(Long teamId, TeamMembershipStatus status);
 
     Optional<TeamMembership> findByTeamIdAndUserId(Long teamId, UUID userId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select m from TeamMembership m where m.teamId = :teamId and m.userId = :userId")
+    Optional<TeamMembership> findByTeamIdAndUserIdForUpdate(@Param("teamId") Long teamId, @Param("userId") UUID userId);
 
     long countByTeamIdAndStatus(Long teamId, TeamMembershipStatus status);
 

@@ -18,7 +18,7 @@ import com.fairplay.space.repository.SpaceJoinCodeRepository;
 import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.space.repository.SpaceRepository;
 import java.time.Clock;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,10 +43,10 @@ public class SpaceService {
     private final EvaluationRoundRepository evaluationRoundRepository;
     private final Clock clock;
 
-    public Space createSpace(UUID managerId, String name, String description, OffsetDateTime startAt,
-                             OffsetDateTime endAt) {
+    public Space createSpace(UUID managerId, String name, String description, LocalDateTime startAt,
+                             LocalDateTime endAt) {
         if (!startAt.isBefore(endAt)) throw SpaceException.invalidPeriod();
-        OffsetDateTime now = OffsetDateTime.now(clock);
+        LocalDateTime now = LocalDateTime.now(clock);
         Space space = spaceRepository.save(new Space(
                 managerId, name, description, startAt, endAt, now));
         spaceMembershipRepository.save(new SpaceMembership(space.getId(), managerId, SpaceMemberRole.MANAGER, now));
@@ -58,25 +58,25 @@ public class SpaceService {
         Space space = getExistingSpace(spaceId);
         SpaceMembership membership = spaceMembershipRepository.findBySpaceIdAndUserId(spaceId, userId)
                 .orElseThrow(ApiException::forbidden);
-        return SpaceResponse.from(space, membership.getRole(), OffsetDateTime.now(clock));
+        return SpaceResponse.from(space, membership.getRole(), LocalDateTime.now(clock));
     }
 
     @Transactional(readOnly = true)
     public List<MySpaceSummaryResponse> getMySpaces(UUID userId) {
         List<SpaceMembership> memberships = spaceMembershipRepository.findByUserIdOrderByJoinedAtDescSpaceIdDesc(userId);
         Map<Long, Space> spacesById = findSpacesByMemberships(memberships);
-        OffsetDateTime now = OffsetDateTime.now(clock);
+        LocalDateTime now = LocalDateTime.now(clock);
         return memberships.stream()
                 .map(membership -> MySpaceSummaryResponse.from(spacesById.get(membership.getSpaceId()), membership, now))
                 .toList();
     }
 
-    public SpaceResponse updateTeamBuildingPeriod(UUID userId, Long spaceId, OffsetDateTime opensAt,
-                                                  OffsetDateTime closesAt, Long expectedVersion) {
+    public SpaceResponse updateTeamBuildingPeriod(UUID userId, Long spaceId, LocalDateTime opensAt,
+                                                  LocalDateTime closesAt, Long expectedVersion) {
         Space space = lockSpace(spaceId);
         membershipAccess.requireSpaceManager(spaceId, userId);
         space.requireTeamBuildingPeriodEditable(expectedVersion);
-        OffsetDateTime now = OffsetDateTime.now(clock);
+        LocalDateTime now = LocalDateTime.now(clock);
         validateTeamBuildingPeriod(opensAt, closesAt, now);
         evaluationRoundRepository.findBySpaceIdAndTypeAndStatus(spaceId, EvaluationRoundType.MID,
                 EvaluationRoundStatus.DRAFT).ifPresent(mid -> {
@@ -101,7 +101,7 @@ public class SpaceService {
     public SpaceJoinCode getActiveJoinCode(UUID userId, Long spaceId) {
         getExistingSpace(spaceId);
         membershipAccess.requireSpaceManager(spaceId, userId);
-        OffsetDateTime now = OffsetDateTime.now(clock);
+        LocalDateTime now = LocalDateTime.now(clock);
         return spaceJoinCodeRepository.findBySpaceId(spaceId)
                 .filter(joinCode -> joinCode.isActiveAt(now)).orElseThrow(SpaceException::joinCodeNotFound);
     }
@@ -117,7 +117,7 @@ public class SpaceService {
         Space space = lockSpace(spaceId);
         // Reload after rotation/revocation's lock; do not cache the code entity before locking.
         SpaceJoinCode joinCode = spaceJoinCodeRepository.findByCode(code).orElseThrow(SpaceException::invalidJoinCode);
-        OffsetDateTime now = OffsetDateTime.now(clock);
+        LocalDateTime now = LocalDateTime.now(clock);
         if (!joinCode.isActiveAt(now)) throw SpaceException.joinCodeExpired();
         if (spaceMembershipRepository.existsBySpaceIdAndUserId(spaceId, userId)) throw SpaceException.alreadySpaceMember();
         spaceMembershipRepository.save(new SpaceMembership(spaceId, userId, SpaceMemberRole.USER, now));
@@ -125,7 +125,7 @@ public class SpaceService {
     }
 
     private SpaceJoinCode issueUniqueJoinCode(Long spaceId, Long expirationMinutes, String previousCode) {
-        OffsetDateTime now = OffsetDateTime.now(clock);
+        LocalDateTime now = LocalDateTime.now(clock);
         while (true) {
             String generatedCode = generateJoinCode();
             if (generatedCode.equals(previousCode)) continue;
@@ -153,14 +153,14 @@ public class SpaceService {
         return spaceRepository.findByIdForUpdate(spaceId).orElseThrow(SpaceException::spaceNotFound);
     }
 
-    private void validateTeamBuildingPeriod(OffsetDateTime opensAt, OffsetDateTime closesAt, OffsetDateTime now) {
+    private void validateTeamBuildingPeriod(LocalDateTime opensAt, LocalDateTime closesAt, LocalDateTime now) {
         if ((opensAt == null) != (closesAt == null)
                 || (opensAt != null && !opensAt.isBefore(closesAt))) throw SpaceException.invalidPeriod();
         if (!closesAt.isAfter(now)) throw SpaceException.invalidPeriod();
     }
 
-    private Space updateTeamBuildingPeriodAndReload(Long spaceId, OffsetDateTime opensAt, OffsetDateTime closesAt,
-                                                    OffsetDateTime now, Long expectedVersion) {
+    private Space updateTeamBuildingPeriodAndReload(Long spaceId, LocalDateTime opensAt, LocalDateTime closesAt,
+                                                    LocalDateTime now, Long expectedVersion) {
         if (spaceRepository.updateTeamBuildingPeriod(spaceId, opensAt, closesAt, now, expectedVersion) != 1) {
             throw SpaceException.versionConflict();
         }

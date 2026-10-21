@@ -35,7 +35,7 @@ import com.fairplay.team.service.TeamDeletionService;
 import com.fairplay.team.service.TeamService;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Comparator;
 import java.util.List;
@@ -76,11 +76,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     private static final Instant NOW = Instant.parse("2026-10-14T07:00:00Z");
-    private static final OffsetDateTime AS_OF = NOW.atOffset(ZoneOffset.UTC);
+    private static final LocalDateTime AS_OF = LocalDateTime.ofInstant(NOW, ZoneOffset.ofHours(9));
 
     @TestConfiguration
     static class FixedTime {
-        @Bean @Primary Clock testClock() { return Clock.fixed(NOW, ZoneOffset.UTC); }
+        @Bean @Primary Clock testClock() { return Clock.fixed(NOW, ZoneOffset.ofHours(9)); }
     }
 
     @Autowired AuthService auth;
@@ -126,7 +126,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
                 JsonNode result = httpDashboard(fixture.manager(), fixture.spaceId(), fixture.teamId());
                 JsonNode round = StreamSupport.stream(result.get("missingPeerSubmissions").spliterator(), false)
                         .filter(value -> value.get("roundId").asLong() == roundId).findFirst().orElseThrow();
-                assertThat(result.get("asOf").asText()).isEqualTo("2026-10-14T07:00:00Z");
+                assertThat(result.get("asOf").asText()).isEqualTo("2026-10-14T16:00:00");
                 assertThat(round.get("status").asText()).isEqualTo(offset > 0 ? "OPEN" : "CLOSED");
                 assertSubmissionCounts(round, 3, 1, 2);
                 assertThat(jdbc.queryForList("SELECT * FROM evaluation_rounds ORDER BY id")).isEqualTo(before);
@@ -163,7 +163,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
 
         assertFields(all, "spaceId", "spaceName", "teamId", "asOf", "totalTeamCount", "unassignedCount",
                 "pendingApplications", "overdueTaskCount", "staleTaskCount", "teams", "missingPeerSubmissions");
-        assertThat(all.get("asOf").asText()).isEqualTo("2026-10-14T07:00:00Z");
+        assertThat(all.get("asOf").asText()).isEqualTo("2026-10-14T16:00:00");
         assertThat(all.get("teamId").isNull()).isTrue();
         assertThat(all.get("missingPeerSubmissions").isEmpty()).isTrue();
         assertFields(all.get("teams").get(0), "teamId", "teamName", "leaderId", "leaderName", "approvedMemberCount",
@@ -688,7 +688,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     }
 
     private long storedRound(Fixture fixture, EvaluationRoundType type, String roundStatus,
-                             OffsetDateTime opensAt, OffsetDateTime closesAt) {
+                             LocalDateTime opensAt, LocalDateTime closesAt) {
         return jdbc.queryForObject("INSERT INTO evaluation_rounds(space_id,type,status,opens_at,closes_at,version) VALUES(?,?,?,?,?,0) RETURNING id",
                 Long.class, fixture.spaceId(), type.name(), roundStatus, opensAt, closesAt);
     }

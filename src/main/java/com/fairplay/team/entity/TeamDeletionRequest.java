@@ -6,7 +6,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.UUID;
 import lombok.Getter;
 
@@ -21,7 +21,7 @@ public class TeamDeletionRequest {
     @Column(nullable = false)
     private UUID requestedBy;
     @Column(nullable = false)
-    private OffsetDateTime requestedAt;
+    private LocalDateTime requestedAt;
     @Column(nullable = false)
     private Long targetMembershipVersion;
     @Column(nullable = false)
@@ -36,7 +36,7 @@ public class TeamDeletionRequest {
 
     protected TeamDeletionRequest() { }
 
-    public TeamDeletionRequest(Long teamId, UUID requestedBy, OffsetDateTime requestedAt,
+    public TeamDeletionRequest(Long teamId, UUID requestedBy, LocalDateTime requestedAt,
                                Long targetMembershipVersion, int taskCount,
                                int deliverableCount) {
         this.teamId = teamId;

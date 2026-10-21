@@ -7,7 +7,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.UUID;
 import lombok.Getter;
@@ -34,13 +34,13 @@ public class PeerEvaluation {
     @Column(length = 500)
     private String reason;
     @Column(name = "updated_at", nullable = false)
-    private OffsetDateTime updatedAt;
+    private LocalDateTime updatedAt;
 
     protected PeerEvaluation() {
     }
 
     public PeerEvaluation(Long roundId, UUID evaluatorId, UUID targetId, Map<String, Integer> scores,
-                          String reason, OffsetDateTime updatedAt) {
+                          String reason, LocalDateTime updatedAt) {
         this.roundId = roundId;
         this.evaluatorId = evaluatorId;
         this.targetId = targetId;
@@ -49,7 +49,7 @@ public class PeerEvaluation {
         this.updatedAt = updatedAt;
     }
 
-    public void revise(Map<String, Integer> scores, String reason, OffsetDateTime updatedAt) {
+    public void revise(Map<String, Integer> scores, String reason, LocalDateTime updatedAt) {
         this.scores = scores;
         this.reason = reason;
         this.updatedAt = updatedAt;

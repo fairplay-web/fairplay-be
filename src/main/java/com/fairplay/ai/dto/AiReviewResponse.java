@@ -1,11 +1,11 @@
 package com.fairplay.ai.dto;
 
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.List;
 
 public record AiReviewResponse(Long id, Long taskId, Status status, boolean isCurrent, String summary,
         List<Strength> strengths, List<Improvement> improvements, List<String> limitations,
-        FailureCode failureCode, Long failureDeliverableId, OffsetDateTime createdAt, OffsetDateTime updatedAt) {
+        FailureCode failureCode, Long failureDeliverableId, LocalDateTime createdAt, LocalDateTime updatedAt) {
     public enum Status { PENDING, PROCESSING, COMPLETED, FAILED }
     public enum FailureCode {
         REVIEW_INPUT_CHANGED, REVIEW_NOT_EXECUTABLE, UNSUPPORTED_REVIEW_FORMAT, DOCUMENT_UNREADABLE,

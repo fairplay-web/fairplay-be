@@ -28,6 +28,8 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.time.ZoneOffset;
 import java.util.Comparator;
 import java.util.List;
@@ -80,7 +82,7 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
     void prepareExternalResponsesAndTime() throws Exception {
         time.set(START);
         requestCount = 0;
-        when(clock.getZone()).thenReturn(ZoneOffset.UTC);
+        when(clock.getZone()).thenReturn(ZoneOffset.ofHours(9));
         when(clock.instant()).thenAnswer(ignored -> time.get());
         when(reviewClient.review(any(), any())).thenAnswer(invocation -> {
             ReviewInput input = invocation.getArgument(0);
@@ -131,7 +133,7 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         assertThat(leader.get("/api/teams/" + teamId + "/members", 200)).hasSize(3);
 
         JsonNode created = member.post(taskList(teamId), taskBody(leader, member), 201);
-        assertThat(created.get("startAt").asText()).isEqualTo(START.plusSeconds(300).toString());
+        assertThat(created.get("startAt").asText()).isEqualTo(koreanTime(START.plusSeconds(300)));
         long taskId = created.get("id").asLong();
         member.patch(taskPath(taskId), Map.of("expectedVersion", created.get("version").asLong(),
                 "status", "IN_PROGRESS", "description", "설문 20건을 문항별로 집계하고 주요 발견과 개선안을 보고서로 정리합니다."), 200);
@@ -307,14 +309,14 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
     }
 
     private long createSpace(Actor manager) throws Exception {
-        return manager.post("/api/spaces", Map.of("name", "설문 프로젝트", "startAt", START.toString(),
-                "endAt", START.plusSeconds(86400 * 30).toString()), 201).get("id").asLong();
+        return manager.post("/api/spaces", Map.of("name", "설문 프로젝트", "startAt", koreanTime(START),
+                "endAt", koreanTime(START.plusSeconds(86400 * 30))), 201).get("id").asLong();
     }
 
     private void configureTeamBuilding(Actor manager, long spaceId) throws Exception {
         JsonNode space = manager.get("/api/spaces/" + spaceId, 200);
         manager.patch("/api/spaces/" + spaceId + "/team-building-period", Map.of("expectedVersion", space.get("version").asLong(),
-                "teamBuildingOpensAt", START.minusSeconds(60).toString(), "teamBuildingClosesAt", START.plusSeconds(3600).toString()), 200);
+                "teamBuildingOpensAt", koreanTime(START.minusSeconds(60)), "teamBuildingClosesAt", koreanTime(START.plusSeconds(3600))), 200);
     }
 
     private void invite(Actor manager, long spaceId, List<Actor> actors) throws Exception {
@@ -342,7 +344,7 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
                 : List.of(Map.of("userId", firstAssignee.id, "allocationPercent", 60),
                         Map.of("userId", otherAssignees[0].id, "allocationPercent", 40));
         return Map.of("title", "설문 결과 보고서 작성", "description", "설문 응답을 집계하고 주요 발견과 개선안을 보고서로 정리합니다.",
-                "weight", 5, "startAt", START.plusSeconds(300).toString(), "dueAt", START.plusSeconds(1800).toString(), "assignees", assignees);
+                "weight", 5, "startAt", koreanTime(START.plusSeconds(300)), "dueAt", koreanTime(START.plusSeconds(1800)), "assignees", assignees);
     }
 
     private Map<String, Object> completionBody(Actor user, long taskId) throws Exception {
@@ -358,9 +360,13 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         return Map.of("expectedVersion", actor.get(taskPath(taskId), 200).get("task").get("version").asLong());
     }
 
+    private String koreanTime(Instant instant) {
+        return LocalDateTime.ofInstant(instant, ZoneOffset.ofHours(9)).format(DateTimeFormatter.ISO_LOCAL_DATE_TIME);
+    }
+
     private long createRound(Actor manager, long spaceId, String type, Instant opensAt, Instant closesAt) throws Exception {
         return manager.post("/api/spaces/" + spaceId + "/evaluation-rounds", Map.of("type", type,
-                "opensAt", opensAt.toString(), "closesAt", closesAt.toString()), 201).get("id").asLong();
+                "opensAt", koreanTime(opensAt), "closesAt", koreanTime(closesAt)), 201).get("id").asLong();
     }
 
     private void completePeerRound(List<Actor> actors, long roundId) throws Exception {

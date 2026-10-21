@@ -37,7 +37,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
@@ -102,10 +102,10 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     private Fixture f;
 
     @BeforeEach void fixture() {
-        when(clock.getZone()).thenReturn(ZoneOffset.UTC); when(clock.instant()).thenReturn(NOW);
+        when(clock.getZone()).thenReturn(ZoneOffset.ofHours(9)); when(clock.instant()).thenReturn(NOW);
         UUID manager = user("manager"), leader = user("leader"), member = user("member"), other = user("other"), pending = user("pending"), outsider = user("outsider");
-        var space = spaces.createSpace(manager, "공간", null, at("2026-11-01T00:00:00Z"), at("2026-12-01T00:00:00Z"));
-        spaces.updateTeamBuildingPeriod(manager, space.getId(), at("2026-10-02T00:00:00Z"), at("2026-10-04T00:00:00Z"), 0L);
+        var space = spaces.createSpace(manager, "공간", null, at("2026-11-01T09:00:00"), at("2026-12-01T09:00:00"));
+        spaces.updateTeamBuildingPeriod(manager, space.getId(), at("2026-10-02T09:00:00"), at("2026-10-04T09:00:00"), 0L);
         for (UUID id : List.of(leader, member, other, pending, outsider)) spaceMembers.save(new SpaceMembership(space.getId(), id, SpaceMemberRole.USER));
         var team = teams.createTeam(leader, space.getId(), "팀");
         teamMembers.save(new TeamMembership(team.id(), space.getId(), member, TeamMembershipStatus.APPROVED));
@@ -161,7 +161,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         assertThat(updated.authorId()).isEqualTo(f.member); assertThat(updated.version()).isEqualTo(1);
         var detail = tasks.getTask(f.member, task.id());
         assertThat(detail.deliverableSummary()).hasSize(1); assertThat(detail.task().version()).isEqualTo(2);
-        assertThat(detail.task().lastActivityAt().toInstant()).isEqualTo(NOW.plusSeconds(60));
+        assertThat(detail.task().lastActivityAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
         code(() -> service.update(f.leader, d.id(), patchDto("{\"expectedVersion\":1,\"title\":\"리더\"}"), null), "FORBIDDEN");
         service.delete(f.other, d.id(), 1L);
         assertThat(tasks.getTask(f.member, task.id()).deliverableSummary()).isEmpty();
@@ -212,10 +212,10 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         var task = task(f.member); var d = create(f.member, task.id(), "제목", "내용");
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
         var changed = service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"제목\"}"), null);
-        assertThat(changed.version()).isEqualTo(1); assertThat(changed.updatedAt().toInstant()).isEqualTo(NOW.plusSeconds(60));
+        assertThat(changed.version()).isEqualTo(1); assertThat(changed.updatedAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
         var t = tasks.getTask(f.member, task.id()).task();
-        assertThat(t.version()).isEqualTo(2); assertThat(t.updatedAt().toInstant()).isEqualTo(NOW.plusSeconds(60));
-        assertThat(t.lastActivityAt().toInstant()).isEqualTo(NOW);
+        assertThat(t.version()).isEqualTo(2); assertThat(t.updatedAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
+        assertThat(t.lastActivityAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW);
         code(() -> service.delete(f.member, d.id(), 0L), "VERSION_CONFLICT");
     }
 
@@ -295,7 +295,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         var task = task(f.member); var d = upload(f.member, task.id(), text("same.txt", "같은 내용"));
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
         service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0}"), text("same.txt", replacementText));
-        assertThat(tasks.getTask(f.member, task.id()).task().lastActivityAt().toInstant()).isEqualTo(NOW.plusSeconds(60));
+        assertThat(tasks.getTask(f.member, task.id()).task().lastActivityAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
         assertThat(jobCount()).isEqualTo(1); cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isZero();
         try (var stream = service.download(f.member, d.id()).stream()) { assertThat(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo(replacementText); }
         catch (java.io.IOException e) { throw new IllegalStateException(e); }
@@ -533,9 +533,9 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
     }
-    private OffsetDateTime at(String value) { return OffsetDateTime.parse(value); }
+    private LocalDateTime at(String value) { return LocalDateTime.parse(value); }
     private TaskResponse task(UUID... users) {
-        return tasks.createTask(f.leader, f.team, new CreateTaskRequest("작업", "설명", 3, (at("2026-10-10T00:00:00Z")).minusDays(1), at("2026-10-10T00:00:00Z"),
+        return tasks.createTask(f.leader, f.team, new CreateTaskRequest("작업", "설명", 3, (at("2026-10-10T09:00:00")).minusDays(1), at("2026-10-10T09:00:00"),
                 java.util.stream.IntStream.range(0, users.length).mapToObj(i -> new TaskAssigneeRequest(users[i], 100/users.length)).toList()));
     }
     private DeliverableResponse create(UUID user, Long taskId, String title, String content) { return service.create(user, f.team,

@@ -27,7 +27,7 @@ import com.fairplay.team.repository.TeamDeletionRequestRepository;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.repository.TeamRepository;
 import java.time.Clock;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.List;
@@ -76,7 +76,7 @@ public class TeamDeletionService {
         int taskCount = taskRepository.findByTeamIdOrderByCreatedAtDescIdDesc(teamId).size();
         int deliverableCount = teamDeliverables(teamId).size();
         TeamDeletionRequest request = deletionRequestRepository.saveAndFlush(new TeamDeletionRequest(teamId, userId,
-                OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS), team.getMembershipVersion(), taskCount, deliverableCount));
+                LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS), team.getMembershipVersion(), taskCount, deliverableCount));
         deletionConsentRepository.saveAll(approved.stream()
                 .map(member -> new TeamDeletionConsent(request.getId(), member.getUserId())).toList());
         return new DeletionRequestCreation(deletionResponse(request, team, userId), true);
@@ -110,7 +110,7 @@ public class TeamDeletionService {
             }
             throw TeamException.deletionRequestCancelled();
         }
-        if (consent.setAgreed(agree, OffsetDateTime.now(clock).truncatedTo(ChronoUnit.MICROS))) {
+        if (consent.setAgreed(agree, LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS))) {
             request.incrementVersion();
             if (!agree) request.cancel();
             deletionRequestRepository.flush();
@@ -134,7 +134,7 @@ public class TeamDeletionService {
         teamRepository.delete(team);
         teamRepository.flush();
         activityLogs.record(userId, "TEAM_DELETED", "TEAM", teamId, Map.of(),
-                Map.of("teamId", teamId, "deletionRequestId", requestId), OffsetDateTime.now(clock));
+                Map.of("teamId", teamId, "deletionRequestId", requestId), LocalDateTime.now(clock));
     }
 
     private void requireMatchingDeletionRequest(TeamDeletionRequest request, Team team,

@@ -6,7 +6,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.UUID;
 import lombok.Getter;
 
@@ -28,15 +28,15 @@ public class TaskComment {
     private String content;
 
     @Column(name = "created_at", nullable = false)
-    private OffsetDateTime createdAt;
+    private LocalDateTime createdAt;
 
     @Column(name = "updated_at", nullable = false)
-    private OffsetDateTime updatedAt;
+    private LocalDateTime updatedAt;
 
     protected TaskComment() {
     }
 
-    public TaskComment(Long taskId, UUID authorId, String content, OffsetDateTime now) {
+    public TaskComment(Long taskId, UUID authorId, String content, LocalDateTime now) {
         this.taskId = taskId;
         this.authorId = authorId;
         this.content = content;
@@ -44,7 +44,7 @@ public class TaskComment {
         this.updatedAt = now;
     }
 
-    public void revise(String content, OffsetDateTime now) {
+    public void revise(String content, LocalDateTime now) {
         this.content = content;
         this.updatedAt = now;
     }

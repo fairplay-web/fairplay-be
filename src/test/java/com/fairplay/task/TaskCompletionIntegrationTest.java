@@ -28,7 +28,7 @@ import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
@@ -81,7 +81,7 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
     @BeforeEach
     void prepareTeam() {
         when(clock.instant()).thenReturn(START);
-        when(clock.getZone()).thenReturn(ZoneOffset.UTC);
+        when(clock.getZone()).thenReturn(ZoneOffset.ofHours(9));
         manager = user(); leader = user(); member = user(); colleague = user();
         var space = spaces.createSpace(manager, "완료 계약", null, now().plusDays(10), now().plusDays(20));
         spaceId = space.getId();
@@ -105,7 +105,7 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
         assertThat(current(task.id()).completionBlockReason()).isNull();
         change(member, task.id(), Map.of("expectedVersion", current(task.id()).version(), "status", "DONE"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DONE"))
-                .andExpect(jsonPath("$.completedAt").value(START.toString()));
+                .andExpect(jsonPath("$.completedAt").value("2026-10-20T12:00:00"));
     }
 
     @Test @DisplayName("공동 담당자의 수행 설명은 전원 필수이며 팀 공용 산출물은 완료 조건을 대신하지 않는다")
@@ -142,7 +142,7 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isOk());
         when(clock.instant()).thenReturn(START.plusSeconds(120));
         TaskResponse done = transition(member, task.id(), TaskStatus.DONE);
-        assertThat(done.completedAt().toInstant()).isEqualTo(START.plusSeconds(120));
+        assertThat(done.completedAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(START.plusSeconds(120));
         assertThat(summaries.getMyWorkSummary(member, teamId).teamDoneWeight()).isEqualByComparingTo("3");
     }
 
@@ -230,7 +230,7 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
         TaskResponse ready = ready(), done = transition(member, ready().id(), TaskStatus.DONE);
         rounds.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.MID, now().plusHours(2), now().plusHours(3)));
         var finalRound = rounds.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, now().plusHours(3), now().plusHours(4)));
-        when(clock.instant()).thenReturn(finalRound.closesAt().toInstant());
+        when(clock.instant()).thenReturn(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)));
         change(member, ready.id(), Map.of("expectedVersion", ready.version(), "status", "DONE"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_WORK_CLOSED"));
         change(member, done.id(), Map.of("expectedVersion", done.version(), "status", "REVISING"))
@@ -325,6 +325,6 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
         contribute(actor, taskId, Map.of("expectedVersion", current(taskId).version(), "contributionDescription", description)).andExpect(status().isOk());
     }
     private UUID user() { String id = UUID.randomUUID().toString(); return auth.login(new GoogleIdentity(id, id + "@example.com", id)).id(); }
-    private OffsetDateTime now() { return OffsetDateTime.now(clock); }
+    private LocalDateTime now() { return LocalDateTime.now(clock); }
     private RequestPostProcessor as(UUID userId) { return authentication(new UsernamePasswordAuthenticationToken(userId.toString(), null, List.of())); }
 }

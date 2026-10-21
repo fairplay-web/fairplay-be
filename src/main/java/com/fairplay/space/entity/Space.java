@@ -8,7 +8,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.UUID;
 import lombok.Getter;
 
@@ -26,24 +26,24 @@ public class Space {
     @Column(length = 500)
     private String description;
     @Column(nullable = false)
-    private OffsetDateTime startAt;
+    private LocalDateTime startAt;
     @Column(nullable = false)
-    private OffsetDateTime endAt;
-    private OffsetDateTime teamBuildingOpensAt;
-    private OffsetDateTime teamBuildingClosesAt;
-    private OffsetDateTime membershipLockedAt;
+    private LocalDateTime endAt;
+    private LocalDateTime teamBuildingOpensAt;
+    private LocalDateTime teamBuildingClosesAt;
+    private LocalDateTime membershipLockedAt;
     @Version
     private Long version;
     @Column(nullable = false)
-    private OffsetDateTime createdAt;
+    private LocalDateTime createdAt;
     @Column(nullable = false)
-    private OffsetDateTime updatedAt;
+    private LocalDateTime updatedAt;
 
     protected Space() {
     }
 
-    public Space(UUID managerId, String name, String description, OffsetDateTime startAt,
-                 OffsetDateTime endAt, OffsetDateTime now) {
+    public Space(UUID managerId, String name, String description, LocalDateTime startAt,
+                 LocalDateTime endAt, LocalDateTime now) {
         this.managerId = managerId;
         this.name = name;
         this.description = description;
@@ -53,7 +53,7 @@ public class Space {
         this.updatedAt = now;
     }
 
-    public TeamBuildingStatus teamBuildingStatus(OffsetDateTime now) {
+    public TeamBuildingStatus teamBuildingStatus(LocalDateTime now) {
         if (membershipLockedAt != null) return TeamBuildingStatus.LOCKED;
         if (teamBuildingOpensAt == null) return TeamBuildingStatus.NOT_CONFIGURED;
         if (now.isBefore(teamBuildingOpensAt)) return TeamBuildingStatus.SCHEDULED;
@@ -61,7 +61,7 @@ public class Space {
         return TeamBuildingStatus.OPEN;
     }
 
-    public void requireTeamBuildingOpen(OffsetDateTime now) {
+    public void requireTeamBuildingOpen(LocalDateTime now) {
         switch (teamBuildingStatus(now)) {
             case LOCKED -> throw SpaceException.membershipLocked();
             case NOT_CONFIGURED -> throw SpaceException.teamBuildingNotConfigured();
@@ -75,7 +75,7 @@ public class Space {
         if (membershipLockedAt != null) throw SpaceException.membershipLocked();
     }
 
-    public void lockMembership(OffsetDateTime now) {
+    public void lockMembership(LocalDateTime now) {
         if (membershipLockedAt == null) {
             membershipLockedAt = now;
             updatedAt = now;

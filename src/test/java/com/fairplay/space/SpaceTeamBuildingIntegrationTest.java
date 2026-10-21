@@ -19,7 +19,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
@@ -62,13 +62,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
-    private static final OffsetDateTime NOW = OffsetDateTime.parse("2026-10-03T12:00:00Z");
+    private static final LocalDateTime NOW = LocalDateTime.parse("2026-10-03T21:00:00");
 
     @TestConfiguration
     static class FixedTime {
         @Bean @Primary
         Clock testClock() {
-            return Clock.fixed(Instant.parse("2026-10-03T12:00:00Z"), ZoneOffset.UTC);
+            return Clock.fixed(Instant.parse("2026-10-03T12:00:00Z"), ZoneOffset.ofHours(9));
         }
     }
 
@@ -89,13 +89,13 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         UUID manager = user("manager");
         JsonNode body = mapper.readTree(mvc.perform(post("/api/spaces").with(as(manager)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("""
-                                {"name":"공간","startAt":"2026-11-01T09:00:00+09:00","endAt":"2026-12-01T00:00:00Z"}
+                                {"name":"공간","startAt":"2026-11-01T09:00:00","endAt":"2026-12-01T09:00:00"}
                                 """))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.teamBuildingStatus").value("NOT_CONFIGURED"))
                 .andExpect(jsonPath("$.version").value(0))
                 .andExpect(jsonPath("$.status").doesNotExist())
-                .andExpect(jsonPath("$.createdAt").value(NOW.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)))
+                .andExpect(jsonPath("$.createdAt").value(NOW.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)))
                 .andReturn().getResponse().getContentAsString());
         assertThat(body.get("teamBuildingOpensAt").isNull()).isTrue();
         assertThat(body.get("membershipLockedAt").isNull()).isTrue();
@@ -114,7 +114,7 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         assertCode(() -> teams.createTeam(manager, space.getId(), "팀"), "TEAM_BUILDING_NOT_CONFIGURED");
         mvc.perform(patch("/api/spaces/" + space.getId() + "/team-building-period")
                         .with(as(manager)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"teamBuildingOpensAt\":\"2026-10-04T12:00:00Z\",\"expectedVersion\":0}"))
+                        .content("{\"teamBuildingOpensAt\":\"2026-10-04T21:00:00\",\"expectedVersion\":0}"))
                 .andExpect(status().isBadRequest());
         periodPatch(manager, space.getId(), NOW.plusDays(1), NOW.plusDays(2), 0)
                 .andExpect(status().isOk()).andExpect(jsonPath("$.teamBuildingStatus").value("SCHEDULED"));
@@ -252,7 +252,7 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         assertThat(count("space_memberships")).isEqualTo(2);
         mvc.perform(get("/api/spaces/" + space.getId() + "/join-code").with(as(manager)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.spaceId").value(space.getId()))
-                .andExpect(jsonPath("$.createdAt").value(NOW.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME))).andExpect(jsonPath("$.code").value(code));
+                .andExpect(jsonPath("$.createdAt").value(NOW.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME))).andExpect(jsonPath("$.code").value(code));
     }
 
     @Test
@@ -561,9 +561,9 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     }
 
     private void setBuilding(Long id, String state) {
-        OffsetDateTime opens = NOW.minusDays(1);
-        OffsetDateTime closes = NOW.plusDays(1);
-        OffsetDateTime locked = null;
+        LocalDateTime opens = NOW.minusDays(1);
+        LocalDateTime closes = NOW.plusDays(1);
+        LocalDateTime locked = null;
         switch (state) {
             case "NOT_CONFIGURED" -> { opens = null; closes = null; }
             case "SCHEDULED" -> opens = NOW.plusSeconds(1);
@@ -576,7 +576,7 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     }
 
     private ResultActions periodPatch(
-            UUID user, Long spaceId, OffsetDateTime opens, OffsetDateTime closes, long version) throws Exception {
+            UUID user, Long spaceId, LocalDateTime opens, LocalDateTime closes, long version) throws Exception {
         return mvc.perform(patch("/api/spaces/" + spaceId + "/team-building-period").with(as(user)).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"teamBuildingOpensAt\":\"" + opens + "\",\"teamBuildingClosesAt\":\"" + closes

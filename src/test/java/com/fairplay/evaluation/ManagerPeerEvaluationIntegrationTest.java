@@ -23,7 +23,7 @@ import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamService;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -57,7 +57,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = "app.ai-review.enabled=false")
 @AutoConfigureMockMvc
 class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
-    private static final OffsetDateTime NOW = OffsetDateTime.parse("2026-10-20T12:00:00Z");
+    private static final LocalDateTime NOW = LocalDateTime.parse("2026-10-20T21:00:00");
     private static final String SUBMITTED_REASON = "역할 조율이 늦었습니다.\n다음에는 진행 상황을 먼저 공유해주세요.";
     private static final String DRAFT_REASON = "최종 제출하지 않은 평가 사유입니다.";
 
@@ -95,7 +95,7 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
         peers.saveResponse(evaluator, mid.id(), firstTarget, new SavePeerResponseRequest(scores, SUBMITTED_REASON));
         peers.saveResponse(evaluator, mid.id(), secondTarget, new SavePeerResponseRequest(score(4), null));
         clock.set(clock.now().plusMinutes(1));
-        OffsetDateTime submittedAt = peers.submit(evaluator, mid.id()).submittedAt();
+        LocalDateTime submittedAt = peers.submit(evaluator, mid.id()).submittedAt();
         saveResponses(mid.id(), fixture.members().get(1), fixture.members(), DRAFT_REASON);
         submitResponses(mid.id(), fixture.otherMembers().get(0), fixture.otherMembers());
         close(mid);
@@ -114,7 +114,7 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
             assertFields(row, "evaluatorId", "evaluatorName", "targetId", "targetName", "scores", "reason", "submittedAt");
             assertThat(row.get("evaluatorId").asText()).isEqualTo(evaluator.toString());
             assertThat(row.get("targetId").asText()).isNotEqualTo(evaluator.toString());
-            assertThat(OffsetDateTime.parse(row.get("submittedAt").asText()).toInstant()).isEqualTo(submittedAt.toInstant());
+            assertThat(LocalDateTime.parse(row.get("submittedAt").asText()).toInstant(ZoneOffset.ofHours(9))).isEqualTo(submittedAt.toInstant(ZoneOffset.ofHours(9)));
             assertFields(row.get("scores"), "taskExecution", "responsibility", "collaboration", "communication");
         }
         JsonNode first = target(result, firstTarget), second = target(result, secondTarget);
@@ -377,10 +377,10 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
     }
 
     static class MutableClock extends Clock {
-        private final AtomicReference<Instant> current = new AtomicReference<>(NOW.toInstant());
-        void set(OffsetDateTime value) { current.set(value.toInstant()); }
-        OffsetDateTime now() { return OffsetDateTime.now(this); }
-        @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+        private final AtomicReference<Instant> current = new AtomicReference<>(NOW.toInstant(ZoneOffset.ofHours(9)));
+        void set(LocalDateTime value) { current.set(value.toInstant(ZoneOffset.ofHours(9))); }
+        LocalDateTime now() { return LocalDateTime.now(this); }
+        @Override public ZoneId getZone() { return ZoneOffset.ofHours(9); }
         @Override public Clock withZone(ZoneId zone) { return Clock.fixed(instant(), zone); }
         @Override public Instant instant() { return current.get(); }
     }

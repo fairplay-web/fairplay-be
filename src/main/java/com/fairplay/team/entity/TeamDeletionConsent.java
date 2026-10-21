@@ -8,7 +8,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.IdClass;
 import jakarta.persistence.Table;
 import java.io.Serializable;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.Objects;
 import java.util.UUID;
 import lombok.Getter;
@@ -22,7 +22,7 @@ public class TeamDeletionConsent {
     @Id @Column(name = "user_id") private UUID userId;
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 16) private TeamDeletionConsentDecision decision;
-    private OffsetDateTime consentedAt;
+    private LocalDateTime consentedAt;
 
     protected TeamDeletionConsent() { }
 
@@ -36,7 +36,7 @@ public class TeamDeletionConsent {
         return decision == TeamDeletionConsentDecision.AGREED;
     }
 
-    public boolean setAgreed(boolean agree, OffsetDateTime now) {
+    public boolean setAgreed(boolean agree, LocalDateTime now) {
         TeamDeletionConsentDecision nextDecision = agree
                 ? TeamDeletionConsentDecision.AGREED : TeamDeletionConsentDecision.REJECTED;
         if (decision == nextDecision) return false;

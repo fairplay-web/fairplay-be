@@ -9,8 +9,8 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.UUID;
 import lombok.Getter;
 
@@ -42,16 +42,16 @@ public class SpaceMembership {
     private SpaceMemberRole role;
 
     @Column(nullable = false)
-    private OffsetDateTime joinedAt;
+    private LocalDateTime joinedAt;
 
     protected SpaceMembership() {
     }
 
     public SpaceMembership(Long spaceId, UUID userId, SpaceMemberRole role) {
-        this(spaceId, userId, role, OffsetDateTime.now(ZoneOffset.UTC));
+        this(spaceId, userId, role, LocalDateTime.now(ZoneId.of("Asia/Seoul")));
     }
 
-    public SpaceMembership(Long spaceId, UUID userId, SpaceMemberRole role, OffsetDateTime joinedAt) {
+    public SpaceMembership(Long spaceId, UUID userId, SpaceMemberRole role, LocalDateTime joinedAt) {
         this.spaceId = spaceId;
         this.userId = userId;
         this.role = role;

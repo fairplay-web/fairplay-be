@@ -48,7 +48,7 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
     private static final Path ROOT = temp();
     @DynamicPropertySource static void storage(DynamicPropertyRegistry r) { r.add("app.deliverables.storage-root", () -> ROOT.toString()); }
     @TestConfiguration static class FixedTime {
-        @Bean @Primary Clock testClock() { return Clock.fixed(Instant.parse("2026-10-03T12:00:00Z"), ZoneOffset.UTC); }
+        @Bean @Primary Clock testClock() { return Clock.fixed(Instant.parse("2026-10-03T12:00:00Z"), ZoneOffset.ofHours(9)); }
     }
     @LocalServerPort int port;
     @Autowired ObjectMapper mapper;
@@ -59,7 +59,7 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
     void fullFlow() throws Exception {
         var f = fixture(); var member = f.member; var leader = f.leader;
         String task = member.json("POST", "/api/teams/"+f.team+"/tasks", """
-                {"title":"작업","description":"설명","weight":3,"startAt":"2026-09-01T00:00:00Z","dueAt":"2026-10-10T00:00:00Z",
+                {"title":"작업","description":"설명","weight":3,"startAt":"2026-09-01T09:00:00","dueAt":"2026-10-10T09:00:00",
                  "assignees":[{"userId":"%s","allocationPercent":100}]}
                 """.formatted(f.memberId, f.leaderId), 201).get("id").asText();
         String text = member.json("POST", "/api/teams/"+f.team+"/deliverables", """
@@ -200,8 +200,8 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
         when(google.authenticate("member-code")).thenReturn(new GoogleIdentity("member", "member@example.com", "팀원"));
         Browser leader = new Browser(), member = new Browser();
         String leaderId = leader.login("leader-code").get("id").asText(), memberId = member.login("member-code").get("id").asText();
-        String space = leader.json("POST", "/api/spaces", "{\"name\":\"공간\",\"startAt\":\"2026-11-01T00:00:00Z\",\"endAt\":\"2026-12-01T00:00:00Z\"}", 201).get("id").asText();
-        leader.json("PATCH", "/api/spaces/"+space+"/team-building-period", "{\"teamBuildingOpensAt\":\"2026-10-02T00:00:00Z\",\"teamBuildingClosesAt\":\"2026-10-04T00:00:00Z\",\"expectedVersion\":0}", 200);
+        String space = leader.json("POST", "/api/spaces", "{\"name\":\"공간\",\"startAt\":\"2026-11-01T09:00:00\",\"endAt\":\"2026-12-01T09:00:00\"}", 201).get("id").asText();
+        leader.json("PATCH", "/api/spaces/"+space+"/team-building-period", "{\"teamBuildingOpensAt\":\"2026-10-02T09:00:00\",\"teamBuildingClosesAt\":\"2026-10-04T09:00:00\",\"expectedVersion\":0}", 200);
         String code = leader.json("POST", "/api/spaces/"+space+"/join-code", "{\"expirationMinutes\":60}", 201).get("code").asText();
         member.json("POST", "/api/spaces/join", "{\"code\":\""+code+"\"}", 200);
         String team = leader.json("POST", "/api/spaces/"+space+"/teams", "{\"name\":\"팀\"}", 201).get("id").asText();

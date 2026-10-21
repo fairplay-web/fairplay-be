@@ -41,7 +41,7 @@ import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.service.TeamService;
 import java.time.Clock;
 import java.time.Instant;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -74,14 +74,14 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
-    private static final OffsetDateTime NOW = OffsetDateTime.parse("2026-10-03T12:00:00Z");
+    private static final LocalDateTime NOW = LocalDateTime.parse("2026-10-03T21:00:00");
 
     @TestConfiguration
     static class MutableTime {
         @Bean
         @Primary
         MutableClock testClock() {
-            return new MutableClock(NOW.toInstant(), ZoneOffset.UTC);
+            return new MutableClock(NOW.toInstant(ZoneOffset.ofHours(9)), ZoneOffset.ofHours(9));
         }
     }
 
@@ -145,7 +145,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         List<Map<String, Object>> responses = jdbc.queryForList("SELECT * FROM peer_evaluations ORDER BY id");
         EvaluationRoundResponse current = mid;
 
-        for (OffsetDateTime closesAt : List.of(mid.closesAt().plusMinutes(30), now().plusMinutes(5), finalRound.opensAt())) {
+        for (LocalDateTime closesAt : List.of(mid.closesAt().plusMinutes(30), now().plusMinutes(5), finalRound.opensAt())) {
             EvaluationRoundResponse updated = rounds.update(fixture.manager(), mid.id(),
                     new UpdateEvaluationRoundRequest(null, closesAt, current.version()));
             assertThat(updated.status()).isEqualTo(EvaluationRoundStatus.OPEN);
@@ -305,7 +305,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("MID 초안이 있으면 팀빌딩 마감은 MID 시작 시각 이후로 변경할 수 없다")
     void rejectsTeamBuildingPeriodThatConflictsWithDraftMidRound() {
         Fixture fixture = fixture();
-        OffsetDateTime midOpensAt = NOW.plusDays(2);
+        LocalDateTime midOpensAt = NOW.plusDays(2);
         rounds.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, midOpensAt, midOpensAt.plusDays(1)));
         var current = spaces.getSpace(fixture.manager(), fixture.space().getId());
@@ -439,7 +439,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     }
 
     private EvaluationRoundResponse scheduleFinalRound(Fixture fixture) {
-        OffsetDateTime midOpensAt = NOW.plusHours(2);
+        LocalDateTime midOpensAt = NOW.plusHours(2);
         EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, midOpensAt, midOpensAt.plusHours(1)));
         return rounds.create(fixture.manager(), fixture.space().getId(),
@@ -447,7 +447,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     }
 
     private void closeRound(EvaluationRoundResponse round) { testClock.set(round.closesAt()); }
-    private OffsetDateTime now() { return OffsetDateTime.now(testClock); }
+    private LocalDateTime now() { return LocalDateTime.now(testClock); }
 
     private UpdateTaskContributionRequest contributionUpdate(Long version) {
         UpdateTaskContributionRequest request = new UpdateTaskContributionRequest();
@@ -506,8 +506,8 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
             return currentInstant;
         }
 
-        private void set(OffsetDateTime time) {
-            currentInstant = time.toInstant();
+        private void set(LocalDateTime time) {
+            currentInstant = time.toInstant(ZoneOffset.ofHours(9));
         }
     }
 }

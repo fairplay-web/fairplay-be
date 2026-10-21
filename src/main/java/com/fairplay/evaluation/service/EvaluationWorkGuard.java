@@ -4,7 +4,7 @@ import com.fairplay.evaluation.repository.EvaluationRoundRepository;
 import com.fairplay.evaluation.entity.EvaluationRoundType;
 import com.fairplay.task.exception.TaskException;
 import java.time.Clock;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -19,7 +19,7 @@ public class EvaluationWorkGuard {
     }
 
     public boolean isWorkClosed(Long teamId) {
-        OffsetDateTime now = OffsetDateTime.now(clock);
+        LocalDateTime now = LocalDateTime.now(clock);
         return evaluationRoundRepository.findClosesAtByTeamIdAndType(teamId, EvaluationRoundType.FINAL)
                 .filter(closesAt -> !now.isBefore(closesAt)).isPresent();
     }

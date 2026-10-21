@@ -32,7 +32,7 @@ import com.fairplay.team.service.TeamService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
@@ -181,7 +181,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     void membershipFreezeBlocksChangesButAllowsProgressReads() {
         Fixture f = fixture();
         var request = ready(f);
-        jdbc.update("UPDATE spaces SET membership_locked_at=? WHERE id=?", OffsetDateTime.now(ZoneOffset.UTC), f.space);
+        jdbc.update("UPDATE spaces SET membership_locked_at=? WHERE id=?", LocalDateTime.now(ZoneOffset.ofHours(9)), f.space);
         assertThat(teamDeletions.getDeletionRequest(f.leader, f.team).canDelete()).isFalse();
         assertCode(() -> teamDeletions.createDeletionRequest(f.leader, f.team), "MEMBERSHIP_LOCKED");
         assertCode(() -> teamDeletions.updateDeletionConsent(f.member, request.id(), true), "MEMBERSHIP_LOCKED");
@@ -620,7 +620,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
 
     private Fixture fixture() {
         UUID leader = user(), member = user();
-        var now = OffsetDateTime.now(ZoneOffset.UTC);
+        var now = LocalDateTime.now(ZoneOffset.ofHours(9));
         Space space = spaces.createSpace(leader, "팀 계약", null, now.minusDays(1), now.plusDays(30));
         spaces.updateTeamBuildingPeriod(leader, space.getId(), now.minusHours(1), now.plusDays(1), 0L);
         spaceMembers.save(new SpaceMembership(space.getId(), member, SpaceMemberRole.USER));
@@ -642,8 +642,8 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
 
     private long createTask(Fixture f) {
         return tasks.createTask(f.member, f.team, new CreateTaskRequest("작업", "설명", 3,
-                (OffsetDateTime.now(ZoneOffset.UTC).plusDays(5)).minusDays(1),
-                OffsetDateTime.now(ZoneOffset.UTC).plusDays(5), List.of(new TaskAssigneeRequest(f.member, 100)))).id();
+                (LocalDateTime.now(ZoneOffset.ofHours(9)).plusDays(5)).minusDays(1),
+                LocalDateTime.now(ZoneOffset.ofHours(9)).plusDays(5), List.of(new TaskAssigneeRequest(f.member, 100)))).id();
     }
 
     private TeamDeletionRequestResponse ready(Fixture f) {

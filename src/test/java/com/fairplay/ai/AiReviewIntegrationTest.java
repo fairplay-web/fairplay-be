@@ -49,7 +49,7 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
@@ -121,7 +121,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     @BeforeEach
     void prepare() {
         time.set(START);
-        when(clock.getZone()).thenReturn(ZoneOffset.UTC);
+        when(clock.getZone()).thenReturn(ZoneOffset.ofHours(9));
         when(clock.instant()).thenAnswer(ignored -> time.get());
         properties.setEnabled(true);
         properties.setMaxDeliverables(10);
@@ -129,9 +129,9 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         properties.setSupportedExtensions(java.util.Set.of("txt", "md", "pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx"));
         manager = user("manager"); leader = user("leader"); member = user("member"); otherMember = user("otherMember");
         colleague = user("colleague"); pending = user("pending"); outsider = user("outsider");
-        var space = spaces.createSpace(manager, "프로젝트", null, at("2026-11-01T00:00:00Z"), at("2026-12-01T00:00:00Z"));
+        var space = spaces.createSpace(manager, "프로젝트", null, at("2026-11-01T09:00:00"), at("2026-12-01T09:00:00"));
         spaceId = space.getId();
-        spaces.updateTeamBuildingPeriod(manager, space.getId(), at("2026-10-02T00:00:00Z"), at("2026-10-04T00:00:00Z"), 0L);
+        spaces.updateTeamBuildingPeriod(manager, space.getId(), at("2026-10-02T09:00:00"), at("2026-10-04T09:00:00"), 0L);
         for (UUID userId : List.of(leader, member, otherMember, colleague, pending)) spaceMembers.save(new SpaceMembership(space.getId(), userId, SpaceMemberRole.USER));
         teamId = teams.createTeam(leader, space.getId(), "팀").id();
         for (UUID userId : List.of(member, otherMember, colleague)) teamMembers.save(new TeamMembership(teamId, space.getId(), userId, TeamMembershipStatus.APPROVED));
@@ -209,7 +209,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         var same = mapper.readValue("{\"expectedVersion\":0,\"title\":\"메타데이터 변경\"}", UpdateDeliverableRequest.class);
         deliverables.update(member, material.id(), same, null);
         tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, 5,
-                at("2026-10-08T00:00:00Z"), null, null, null));
+                at("2026-10-08T09:00:00"), null, null, null));
         tasks.updateContribution(member, task.id(), contribution(current(task.id()).version()));
         assertThat(reviews.get(member, task.id()).isCurrent()).isTrue();
         deliverables.update(member, material.id(), mapper.readValue("{\"expectedVersion\":1,\"text\":\"원문\"}", UpdateDeliverableRequest.class), null);
@@ -225,7 +225,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
 
     @Test @DisplayName("담당자들의 동시 새 요청은 하나만 접수하며 같은 진행 상태를 공유한다")
     void concurrentRequests() throws Exception {
-        var task = tasks.createTask(member, teamId, new CreateTaskRequest("공동 작업", "결과 작성", 1, (at("2026-10-10T00:00:00Z")).minusDays(1), at("2026-10-10T00:00:00Z"),
+        var task = tasks.createTask(member, teamId, new CreateTaskRequest("공동 작업", "결과 작성", 1, (at("2026-10-10T09:00:00")).minusDays(1), at("2026-10-10T09:00:00"),
                 List.of(new TaskAssigneeRequest(member, 50), new TaskAssigneeRequest(colleague, 50))));
         text(task.id(), "자료");
         var executor = Executors.newFixedThreadPool(2);
@@ -375,7 +375,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         TaskResponse unreviewedTask = task();
         text(unreviewedTask.id(), "아직 검토하지 않은 자료");
         EvaluationRoundResponse finalRound = openFinalRound();
-        time.set(finalRound.closesAt().toInstant().minusSeconds(1));
+        time.set(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)).minusSeconds(1));
 
         mvc.perform(post(path(reviewedTask.id())).with(as(member)).with(csrf().asHeader()))
                 .andExpect(status().isAccepted()).andExpect(jsonPath("$.status").value("PENDING"));
@@ -386,7 +386,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         var storedTasks = jdbc.queryForList("SELECT * FROM tasks ORDER BY id");
         Long activityCount = jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class);
 
-        for (Instant requestTime : List.of(finalRound.closesAt().toInstant(), finalRound.closesAt().toInstant().plusNanos(1))) {
+        for (Instant requestTime : List.of(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)), finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)).plusNanos(1))) {
             time.set(requestTime);
             for (Long taskId : List.of(reviewedTask.id(), unreviewedTask.id())) {
                 mvc.perform(post(path(taskId)).with(as(member)).with(csrf().asHeader()))
@@ -410,12 +410,12 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = task();
         text(task.id(), "검토할 자료");
         EvaluationRoundResponse finalRound = openFinalRound();
-        time.set(finalRound.closesAt().toInstant().minusSeconds(60));
+        time.set(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)).minusSeconds(60));
         mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
                 .andExpect(status().isAccepted());
         doThrow(new AssertionError("마감된 대기 검토는 제공자를 호출할 수 없습니다.")).when(client).review(any(), any());
 
-        time.set(finalRound.closesAt().toInstant());
+        time.set(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)));
         worker.processOne();
 
         mvc.perform(get(path(task.id())).with(as(member)))
@@ -438,7 +438,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = task();
         text(task.id(), "검토할 자료");
         EvaluationRoundResponse finalRound = openFinalRound();
-        time.set(finalRound.closesAt().toInstant().minusSeconds(1));
+        time.set(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)).minusSeconds(1));
         var submitted = reviews.request(member, task.id());
         CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
         doAnswer(call -> {
@@ -450,7 +450,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         try {
             var running = executor.submit(worker::processOne);
             assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
-            time.set(finalRound.closesAt().toInstant());
+            time.set(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)));
             mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
                     .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_WORK_CLOSED"));
             release.countDown();
@@ -470,12 +470,12 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     void allowsReviewAfterMidWithoutFinalRound() throws Exception {
         TaskResponse task = task();
         text(task.id(), "검토할 자료");
-        OffsetDateTime midOpensAt = at("2026-10-04T00:00:00Z");
+        LocalDateTime midOpensAt = at("2026-10-04T09:00:00");
         EvaluationRoundResponse mid = rounds.create(manager, spaceId,
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, midOpensAt, midOpensAt.plusMinutes(1)));
-        time.set(mid.opensAt().toInstant());
+        time.set(mid.opensAt().toInstant(ZoneOffset.ofHours(9)));
         rounds.open(manager, mid.id());
-        time.set(mid.closesAt().toInstant());
+        time.set(mid.closesAt().toInstant(ZoneOffset.ofHours(9)));
         closingRounds.closeExpiredRounds();
 
         mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
@@ -493,15 +493,15 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         EvaluationRoundResponse original = openFinalRound();
         EvaluationRoundResponse extended = rounds.update(manager, original.id(),
                 new UpdateEvaluationRoundRequest(null, original.closesAt().plusMinutes(2), original.version()));
-        time.set(original.closesAt().toInstant());
+        time.set(original.closesAt().toInstant(ZoneOffset.ofHours(9)));
 
         mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
                 .andExpect(status().isAccepted());
         worker.processOne();
         assertThat(reviews.get(member, task.id()).status()).isEqualTo(Status.COMPLETED);
-        OffsetDateTime earlierClosingTime = original.closesAt().plusSeconds(30);
+        LocalDateTime earlierClosingTime = original.closesAt().plusSeconds(30);
         rounds.update(manager, original.id(), new UpdateEvaluationRoundRequest(null, earlierClosingTime, extended.version()));
-        time.set(earlierClosingTime.toInstant());
+        time.set(earlierClosingTime.toInstant(ZoneOffset.ofHours(9)));
 
         mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_WORK_CLOSED"));
@@ -530,24 +530,24 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
 
     private UUID user(String subject) { return auth.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id(); }
     private EvaluationRoundResponse openFinalRound() {
-        OffsetDateTime midOpensAt = at("2026-10-04T00:00:00Z");
+        LocalDateTime midOpensAt = at("2026-10-04T09:00:00");
         EvaluationRoundResponse mid = rounds.create(manager, spaceId,
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, midOpensAt, midOpensAt.plusMinutes(1)));
         EvaluationRoundResponse finalRound = rounds.create(manager, spaceId,
                 new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusMinutes(3)));
-        time.set(mid.opensAt().toInstant());
+        time.set(mid.opensAt().toInstant(ZoneOffset.ofHours(9)));
         rounds.open(manager, mid.id());
-        time.set(finalRound.opensAt().toInstant());
+        time.set(finalRound.opensAt().toInstant(ZoneOffset.ofHours(9)));
         return rounds.open(manager, finalRound.id());
     }
     private TaskResponse task() {
-        return tasks.createTask(member, teamId, new CreateTaskRequest("작업", "자료를 정리합니다", 1, (at("2026-10-10T00:00:00Z")).minusDays(1), at("2026-10-10T00:00:00Z"), List.of(new TaskAssigneeRequest(member, 100))));
+        return tasks.createTask(member, teamId, new CreateTaskRequest("작업", "자료를 정리합니다", 1, (at("2026-10-10T09:00:00")).minusDays(1), at("2026-10-10T09:00:00"), List.of(new TaskAssigneeRequest(member, 100))));
     }
     private TaskResponse current(Long id) { return tasks.getTask(member, id).task(); }
     private DeliverableResponse text(Long taskId, String value) { return deliverables.create(member, teamId, new CreateDeliverableRequest(taskId, "결과", null, DeliverableCategory.OTHER, value)); }
     private String path(Long id) { return "/api/tasks/" + id + "/ai-review"; }
     private URI uri(String path) { return URI.create("http://localhost:" + port + path); }
-    private OffsetDateTime at(String value) { return OffsetDateTime.parse(value); }
+    private LocalDateTime at(String value) { return LocalDateTime.parse(value); }
     private UpdateTaskContributionRequest contribution(Long version) {
         var request = new UpdateTaskContributionRequest(); request.setExpectedVersion(version); request.setContributionDescription("실제 작업 수행 결과를 정리했습니다"); return request;
     }

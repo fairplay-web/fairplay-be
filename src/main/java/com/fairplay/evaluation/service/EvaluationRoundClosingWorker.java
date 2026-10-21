@@ -4,7 +4,7 @@ import com.fairplay.evaluation.entity.EvaluationRound;
 import com.fairplay.evaluation.entity.EvaluationRoundStatus;
 import com.fairplay.evaluation.repository.EvaluationRoundRepository;
 import java.time.Clock;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import lombok.RequiredArgsConstructor;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -20,9 +20,9 @@ public class EvaluationRoundClosingWorker {
     @Transactional
     public void closeExpiredRounds() {
         for (EvaluationRound candidate : roundRepository.findByStatusAndClosesAtLessThanEqual(
-                EvaluationRoundStatus.OPEN, OffsetDateTime.now(clock))) {
+                EvaluationRoundStatus.OPEN, LocalDateTime.now(clock))) {
             EvaluationRound round = roundRepository.findByIdForUpdate(candidate.getId()).orElse(null);
-            if (round != null) round.closeIfExpired(OffsetDateTime.now(clock));
+            if (round != null) round.closeIfExpired(LocalDateTime.now(clock));
         }
     }
 }

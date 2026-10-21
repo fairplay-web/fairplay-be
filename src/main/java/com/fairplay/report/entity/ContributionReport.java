@@ -8,7 +8,7 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import lombok.Getter;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
@@ -28,19 +28,19 @@ public class ContributionReport {
     @Column(name = "snapshot_json", nullable = false, updatable = false, columnDefinition = "jsonb")
     private ReportSnapshot snapshot;
     @Column(nullable = false, updatable = false)
-    private OffsetDateTime createdAt;
-    private OffsetDateTime publishedAt;
+    private LocalDateTime createdAt;
+    private LocalDateTime publishedAt;
 
     protected ContributionReport() { }
 
-    public ContributionReport(Long teamId, ReportSnapshot snapshot, OffsetDateTime createdAt) {
+    public ContributionReport(Long teamId, ReportSnapshot snapshot, LocalDateTime createdAt) {
         this.teamId = teamId;
         this.snapshot = snapshot;
         this.status = ReportStatus.UNPUBLISHED;
         this.createdAt = createdAt;
     }
 
-    public void publish(OffsetDateTime publishedAt) {
+    public void publish(LocalDateTime publishedAt) {
         if (status == ReportStatus.PUBLISHED) return;
         this.status = ReportStatus.PUBLISHED;
         this.publishedAt = publishedAt;

@@ -16,7 +16,7 @@ import com.fairplay.evaluation.repository.EvaluationRoundParticipantRepository;
 import com.fairplay.evaluation.repository.EvaluationRoundRepository;
 import com.fairplay.evaluation.repository.PeerEvaluationRepository;
 import java.time.Clock;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -38,7 +38,7 @@ public class PeerEvaluationService {
 
     public List<PeerTargetResponse> getTargets(UUID userId, Long roundId) {
         EvaluationRound round = lockRound(roundId);
-        round.requireOpenBeforeClosingTime(OffsetDateTime.now(clock));
+        round.requireOpenBeforeClosingTime(LocalDateTime.now(clock));
         EvaluationRoundParticipant evaluator = requireParticipant(roundId, userId);
         Map<UUID, PeerEvaluation> evaluationsByTargetId = peerEvaluationRepository
                 .findByRoundIdAndEvaluatorIdOrderByTargetIdAsc(roundId, userId).stream()
@@ -65,7 +65,7 @@ public class PeerEvaluationService {
 
     public PeerResponse saveResponse(UUID userId, Long roundId, UUID targetId, SavePeerResponseRequest request) {
         EvaluationRound round = lockRound(roundId);
-        round.requireOpenBeforeClosingTime(OffsetDateTime.now(clock));
+        round.requireOpenBeforeClosingTime(LocalDateTime.now(clock));
         EvaluationRoundParticipant evaluator = requireParticipant(roundId, userId);
         if (evaluator.getSubmittedAt() != null) throw EvaluationException.alreadySubmitted();
         EvaluationRoundParticipant target = participantRepository.findByRoundIdAndUserId(roundId, targetId)
@@ -79,7 +79,7 @@ public class PeerEvaluationService {
         if (!scores.isValid() || (scores.requiresReason() && (reason == null || reason.length() < 10))) {
             throw EvaluationException.invalidScores();
         }
-        OffsetDateTime now = OffsetDateTime.now(clock);
+        LocalDateTime now = LocalDateTime.now(clock);
         PeerEvaluation evaluation = peerEvaluationRepository
                 .findByRoundIdAndEvaluatorIdAndTargetId(roundId, userId, targetId)
                 .orElseGet(() -> new PeerEvaluation(roundId, userId, targetId, scores.toMap(), reason, now));
@@ -94,7 +94,7 @@ public class PeerEvaluationService {
         if (participant.getSubmittedAt() != null) {
             return new PeerSubmissionResponse(roundId, participant.getSubmittedAt());
         }
-        round.requireOpenBeforeClosingTime(OffsetDateTime.now(clock));
+        round.requireOpenBeforeClosingTime(LocalDateTime.now(clock));
         long targetCount = participantRepository
                 .findByRoundIdAndTeamIdOrderByUserIdAsc(roundId, participant.getTeamId()).stream()
                 .filter(target -> !target.getUserId().equals(userId))
@@ -102,7 +102,7 @@ public class PeerEvaluationService {
         int savedResponseCount = peerEvaluationRepository
                 .findByRoundIdAndEvaluatorIdOrderByTargetIdAsc(roundId, userId).size();
         if (savedResponseCount != targetCount) throw EvaluationException.responsesIncomplete();
-        OffsetDateTime submittedAt = OffsetDateTime.now(clock);
+        LocalDateTime submittedAt = LocalDateTime.now(clock);
         participant.submit(submittedAt);
         return new PeerSubmissionResponse(roundId, submittedAt);
     }

@@ -95,8 +95,8 @@ class SpaceAuthenticationIntegrationTest extends PostgresIntegrationTest {
                 {
                   "name": "캡스톤 프로젝트",
                   "description": "설명",
-                  "startAt": "2026-09-01T09:00:00+09:00",
-                  "endAt": "2026-12-20T18:00:00+09:00"
+                  "startAt": "2026-09-01T09:00:00",
+                  "endAt": "2026-12-20T18:00:00"
                 }
                 """;
     }

@@ -18,7 +18,7 @@ import com.fairplay.team.exception.TeamException;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.repository.TeamRepository;
 import java.time.Clock;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -59,7 +59,7 @@ public class TeamLeaveService {
         team.incrementMembershipVersion();
         teamMembershipRepository.flush();
         activityLogs.record(userId, "TEAM_LEFT", "TEAM", teamId, Map.of("teamId", teamId),
-                Map.of("teamId", teamId, "leaderId", team.getLeaderId()), OffsetDateTime.now(clock));
+                Map.of("teamId", teamId, "leaderId", team.getLeaderId()), LocalDateTime.now(clock));
     }
 
     private void requireValidNextLeader(Team team, UUID userId, UUID nextLeaderId,

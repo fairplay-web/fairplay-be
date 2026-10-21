@@ -15,7 +15,7 @@ import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamService;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
@@ -127,8 +127,8 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                                   "title": "API 구현",
                                   "description": "작업 API 구현",
                                   "weight": 4,
-                                  "startAt": "2026-09-01T00:00:00Z",
-                                  "dueAt": "2026-10-01T18:00:00+09:00",
+                                  "startAt": "2026-09-01T09:00:00",
+                                  "dueAt": "2026-10-01T18:00:00",
                                   "assignees": [{"userId": "%s", "allocationPercent": 100}]
                                 }
                                 """.formatted(fixture.memberId(), fixture.leaderId())))
@@ -170,12 +170,12 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
         long task = createTask(fixture.leaderId(), fixture.team().id(), assignments(fixture.leaderId(), 100));
         mvc.perform(patch("/api/tasks/" + task).with(authenticated(fixture.leaderId())).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"expectedVersion\":0,\"title\":\"수정한 제목\",\"dueAt\":\"2026-10-10T18:00:00+09:00\"}"))
+                        .content("{\"expectedVersion\":0,\"title\":\"수정한 제목\",\"dueAt\":\"2026-10-10T18:00:00\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.title").value("수정한 제목"))
                 .andExpect(jsonPath("$.description").value("팀 작업 API를 구현합니다."))
-                .andExpect(jsonPath("$.dueAt").value("2026-10-10T09:00:00Z"))
-                .andExpect(jsonPath("$.createdAt", org.hamcrest.Matchers.endsWith("Z")))
-                .andExpect(jsonPath("$.updatedAt", org.hamcrest.Matchers.endsWith("Z")));
+                .andExpect(jsonPath("$.dueAt").value("2026-10-10T18:00:00"))
+                .andExpect(jsonPath("$.createdAt", org.hamcrest.Matchers.matchesPattern("[0-9-]+T[0-9:.]+")))
+                .andExpect(jsonPath("$.updatedAt", org.hamcrest.Matchers.matchesPattern("[0-9-]+T[0-9:.]+")));
         for (String field : List.of("title", "description")) {
             mvc.perform(patch("/api/tasks/" + task).with(authenticated(fixture.leaderId())).with(csrf())
                             .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1,\"" + field + "\":\"   \"}"))
@@ -208,12 +208,12 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                 leaderId,
                 "캡스톤 스페이스",
                 "설명",
-                OffsetDateTime.of(2026, 9, 1, 9, 0, 0, 0, ZoneOffset.ofHours(9)),
-                OffsetDateTime.of(2026, 12, 20, 18, 0, 0, 0, ZoneOffset.ofHours(9))
+                LocalDateTime.of(2026, 9, 1, 9, 0, 0, 0),
+                LocalDateTime.of(2026, 12, 20, 18, 0, 0, 0)
         );
         spaceService.updateTeamBuildingPeriod(leaderId, space.getId(),
-                OffsetDateTime.now(ZoneOffset.UTC).minusDays(1),
-                OffsetDateTime.now(ZoneOffset.UTC).plusDays(1), 0L);
+                LocalDateTime.now(ZoneOffset.ofHours(9)).minusDays(1),
+                LocalDateTime.now(ZoneOffset.ofHours(9)).plusDays(1), 0L);
         spaceMembershipRepository.save(new SpaceMembership(space.getId(), memberId, SpaceMemberRole.USER));
         TeamDetailResponse team = teamService.createTeam(leaderId, space.getId(), "공정한 팀");
         teamMembershipRepository.save(new TeamMembership(
@@ -261,7 +261,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                   "title": "작업 API 구현",
                   "description": "팀 작업 API를 구현합니다.",
                   "weight": 3,
-                  "startAt":"2026-09-01T00:00:00Z","dueAt": "2026-10-01T18:00:00+09:00",
+                  "startAt":"2026-09-01T09:00:00","dueAt": "2026-10-01T18:00:00",
                   "assignees": [%s]}
                 """.formatted(assignees, otherMember);
     }

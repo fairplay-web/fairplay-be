@@ -4,7 +4,7 @@ import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.entity.DeliverableType;
 import com.fairplay.task.entity.Task;
 import com.fairplay.task.entity.TaskStatus;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.Query;
@@ -17,11 +17,11 @@ public interface MemberContributionRepository extends Repository<Task, Long> {
         String getTitle();
         TaskStatus getStatus();
         int getWeight();
-        OffsetDateTime getStartAt();
-        OffsetDateTime getDueAt();
+        LocalDateTime getStartAt();
+        LocalDateTime getDueAt();
         int getAllocationPercent();
         String getContributionDescription();
-        OffsetDateTime getContributionUpdatedAt();
+        LocalDateTime getContributionUpdatedAt();
         Long getTaskVersion();
     }
 

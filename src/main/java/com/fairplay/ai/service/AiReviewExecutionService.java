@@ -14,7 +14,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Duration;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
@@ -57,7 +57,7 @@ public class AiReviewExecutionService {
 
     private boolean prepareCall(LockedReview locked) {
         TaskAiReview review = locked.review();
-        OffsetDateTime now = now();
+        LocalDateTime now = now();
         if (expire(review, now)) return false;
         if (!review.isCurrent()) { review.fail(FailureCode.REVIEW_INPUT_CHANGED, null, now); return false; }
         try {
@@ -139,12 +139,12 @@ public class AiReviewExecutionService {
         return reviewRepository.findById(reviewId).map(review -> new LockedReview(task, review)).orElse(null);
     }
 
-    private boolean expire(TaskAiReview review, OffsetDateTime now) {
+    private boolean expire(TaskAiReview review, LocalDateTime now) {
         if (review.isActive() && !now.isBefore(review.getCreatedAt().plus(properties.getExecutionTimeout()))) {
             review.fail(FailureCode.REVIEW_TIMEOUT, null, now);
             return true;
         }
         return false;
     }
-    private OffsetDateTime now() { return OffsetDateTime.now(clock); }
+    private LocalDateTime now() { return LocalDateTime.now(clock); }
 }

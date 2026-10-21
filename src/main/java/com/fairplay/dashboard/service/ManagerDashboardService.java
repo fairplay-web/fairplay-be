@@ -20,7 +20,7 @@ import com.fairplay.team.repository.TeamRepository;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -42,7 +42,7 @@ public class ManagerDashboardService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ManagerDashboardResponse getDashboard(UUID userId, Long spaceId, Long selectedTeamId) {
-        OffsetDateTime asOf = OffsetDateTime.now(clock);
+        LocalDateTime asOf = LocalDateTime.now(clock);
         Space space = spaceRepository.findById(spaceId).orElseThrow(SpaceException::spaceNotFound);
         membershipAccess.requireSpaceManager(spaceId, userId);
         if (selectedTeamId != null) {
@@ -84,7 +84,7 @@ public class ManagerDashboardService {
                 totals.getMissingContributionDescriptionCount());
     }
 
-    private List<RoundSubmissionAggregate> roundSubmissions(Long spaceId, Long selectedTeamId, OffsetDateTime asOf) {
+    private List<RoundSubmissionAggregate> roundSubmissions(Long spaceId, Long selectedTeamId, LocalDateTime asOf) {
         Map<Long, List<RoundTeamTotals>> rounds = new LinkedHashMap<>();
         for (RoundTeamTotals totals : dashboardRepository.summarizeRoundSubmissions(spaceId, selectedTeamId, asOf)) {
             rounds.computeIfAbsent(totals.getRoundId(), ignored -> new ArrayList<>()).add(totals);

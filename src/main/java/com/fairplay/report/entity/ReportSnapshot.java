@@ -2,18 +2,18 @@ package com.fairplay.report.entity;
 
 import java.math.BigDecimal;
 import java.math.BigInteger;
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
-public record ReportSnapshot(OffsetDateTime cutoffAt, Long midRoundId, Long finalRoundId,
+public record ReportSnapshot(LocalDateTime cutoffAt, Long midRoundId, Long finalRoundId,
                              List<CompletedTask> tasks, List<MemberResult> members) {
     public ReportSnapshot {
         tasks = List.copyOf(tasks);
         members = List.copyOf(members);
     }
 
-    public record CompletedTask(Long taskId, OffsetDateTime completedAt, int weight,
+    public record CompletedTask(Long taskId, LocalDateTime completedAt, int weight,
                                List<Assignment> assignments) {
         public CompletedTask { assignments = List.copyOf(assignments); }
     }

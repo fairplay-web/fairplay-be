@@ -35,7 +35,7 @@ class SpaceTeamHttpIntegrationTest extends PostgresIntegrationTest {
     static class FixedTime {
         @Bean @Primary
         Clock testClock() {
-            return Clock.fixed(Instant.parse("2026-10-03T12:00:00Z"), ZoneOffset.UTC);
+            return Clock.fixed(Instant.parse("2026-10-03T12:00:00Z"), ZoneOffset.ofHours(9));
         }
     }
 
@@ -54,7 +54,7 @@ class SpaceTeamHttpIntegrationTest extends PostgresIntegrationTest {
         JsonNode applicantUser = applicant.login("applicant-code");
 
         JsonNode space = leader.request("POST", "/api/spaces", """
-                {"name":"HTTP 공간","startAt":"2026-11-01T00:00:00Z","endAt":"2026-12-01T00:00:00Z"}
+                {"name":"HTTP 공간","startAt":"2026-11-01T09:00:00","endAt":"2026-12-01T09:00:00"}
                 """, 201);
         assertThat(space.properties()).extracting(Entry::getKey).containsExactlyInAnyOrder(
                 "id", "name", "description", "startAt", "endAt", "teamBuildingOpensAt",
@@ -81,12 +81,12 @@ class SpaceTeamHttpIntegrationTest extends PostgresIntegrationTest {
         assertThat(leader.request("POST", "/api/spaces/" + spaceId + "/teams", "{\"name\":\"HTTP 팀\"}", 409)
                 .get("code").asText()).isEqualTo("TEAM_BUILDING_NOT_CONFIGURED");
         applicant.request("PATCH", "/api/spaces/" + spaceId + "/team-building-period", """
-                {"teamBuildingOpensAt":"2026-10-02T00:00:00Z",
-                 "teamBuildingClosesAt":"2026-10-04T00:00:00Z","expectedVersion":0}
+                {"teamBuildingOpensAt":"2026-10-02T09:00:00",
+                 "teamBuildingClosesAt":"2026-10-04T09:00:00","expectedVersion":0}
                 """, 403);
         JsonNode configured = leader.request("PATCH", "/api/spaces/" + spaceId + "/team-building-period", """
-                {"teamBuildingOpensAt":"2026-10-02T00:00:00Z",
-                 "teamBuildingClosesAt":"2026-10-04T00:00:00Z","expectedVersion":0}
+                {"teamBuildingOpensAt":"2026-10-02T09:00:00",
+                 "teamBuildingClosesAt":"2026-10-04T09:00:00","expectedVersion":0}
                 """, 200);
         assertThat(configured.get("teamBuildingStatus").asText()).isEqualTo("OPEN");
         assertThat(configured.properties()).extracting(Entry::getKey)
@@ -122,8 +122,8 @@ class SpaceTeamHttpIntegrationTest extends PostgresIntegrationTest {
         assertThat(detail.get("approvedMemberCount").asInt()).isEqualTo(2);
 
         JsonNode updated = leader.request("PATCH", "/api/spaces/" + spaceId + "/team-building-period", """
-                {"teamBuildingOpensAt":"2026-10-02T00:00:00Z",
-                 "teamBuildingClosesAt":"2026-10-05T00:00:00Z","expectedVersion":1}
+                {"teamBuildingOpensAt":"2026-10-02T09:00:00",
+                 "teamBuildingClosesAt":"2026-10-05T09:00:00","expectedVersion":1}
                 """, 200);
         assertThat(updated.get("version").asLong()).isEqualTo(2);
         JsonNode rotated = leader.request("POST", "/api/spaces/" + spaceId + "/join-code",

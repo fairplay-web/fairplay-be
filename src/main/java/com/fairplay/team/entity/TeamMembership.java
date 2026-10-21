@@ -9,8 +9,8 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.UUID;
 import lombok.Getter;
 
@@ -45,18 +45,18 @@ public class TeamMembership {
     private TeamMembershipStatus status;
 
     @Column(nullable = false)
-    private OffsetDateTime requestedAt;
+    private LocalDateTime requestedAt;
 
-    private OffsetDateTime decidedAt;
+    private LocalDateTime decidedAt;
 
     protected TeamMembership() {
     }
 
     public TeamMembership(Long teamId, Long spaceId, UUID userId, TeamMembershipStatus status) {
-        this(teamId, spaceId, userId, status, OffsetDateTime.now(ZoneOffset.UTC));
+        this(teamId, spaceId, userId, status, LocalDateTime.now(ZoneId.of("Asia/Seoul")));
     }
 
-    public TeamMembership(Long teamId, Long spaceId, UUID userId, TeamMembershipStatus status, OffsetDateTime now) {
+    public TeamMembership(Long teamId, Long spaceId, UUID userId, TeamMembershipStatus status, LocalDateTime now) {
         this.teamId = teamId;
         this.spaceId = spaceId;
         this.userId = userId;
@@ -65,12 +65,12 @@ public class TeamMembership {
         this.decidedAt = status == TeamMembershipStatus.PENDING ? null : this.requestedAt;
     }
 
-    public void decide(TeamMembershipStatus status, OffsetDateTime now) {
+    public void decide(TeamMembershipStatus status, LocalDateTime now) {
         this.status = status;
         this.decidedAt = now;
     }
 
-    public void reapply(OffsetDateTime now) {
+    public void reapply(LocalDateTime now) {
         this.status = TeamMembershipStatus.PENDING;
         this.requestedAt = now;
         this.decidedAt = null;
