@@ -19,7 +19,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class SessionSecurityTest extends PostgresIntegrationTest {
     @Autowired MockMvc mvc;
-    @Autowired JsonMapper mapper;
+    @Autowired JsonMapper jsonMapper;
 
     @Test
     void anonymousMeReturnsJsonWithoutRedirect() throws Exception {
@@ -38,7 +38,7 @@ class SessionSecurityTest extends PostgresIntegrationTest {
         assertThat(cookie.isHttpOnly()).isTrue();
         assertThat(cookie.getPath()).isEqualTo("/");
         assertThat(cookie.getAttribute("SameSite")).isEqualToIgnoringCase("Lax");
-        JsonNode csrf = mapper.readTree(result.getResponse().getContentAsString());
+        JsonNode csrf = jsonMapper.readTree(result.getResponse().getContentAsString());
         mvc.perform(post("/api/auth/logout").cookie(cookie)
                         .header(csrf.get("headerName").asText(), csrf.get("token").asText()))
                 .andExpect(status().isNoContent())

@@ -46,7 +46,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class TaskIntegrationTest extends PostgresIntegrationTest {
 
     @Autowired MockMvc mvc;
-    @Autowired JsonMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired UserRepository users;
     @Autowired AuthService auth;
@@ -190,11 +190,11 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("null 담당자와 없는 작업을 공통 오류로 처리한다")
     void nullAssigneeIsRejectedAndMissingTaskReturnsJsonNotFound() throws Exception {
         TeamFixture fixture = createTeamFixture();
-        var request = mapper.readTree(createTaskBody(fixture.team().id(), assignments(fixture.leaderId(), 100)));
+        var request = jsonMapper.readTree(createTaskBody(fixture.team().id(), assignments(fixture.leaderId(), 100)));
         ((tools.jackson.databind.node.ArrayNode) request.get("assignees")).removeAll().addNull();
         mvc.perform(post("/api/teams/" + fixture.team().id() + "/tasks")
                         .with(authenticated(fixture.leaderId())).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content(mapper.writeValueAsString(request)))
+                        .content(jsonMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         mvc.perform(patch("/api/tasks/999999").with(authenticated(fixture.leaderId())).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,\"title\":\"수정\"}"))
@@ -234,7 +234,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                 .andReturn()
                 .getResponse()
                 .getContentAsString();
-        return mapper.readTree(response).get("id").asLong();
+        return jsonMapper.readTree(response).get("id").asLong();
     }
 
     private List<Assignment> assignments(UUID firstUserId, int firstAllocation,

@@ -38,7 +38,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 class GoogleOAuthClientTest {
     private static final KeyPair KEY = generateKey();
-    private final JsonMapper mapper = JsonMapper.builder().build();
+    private final JsonMapper jsonMapper = JsonMapper.builder().build();
     private MockRestServiceServer server;
     private GoogleOAuthClient client;
 
@@ -50,7 +50,7 @@ class GoogleOAuthClientTest {
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
                 new JwtTimestampValidator(Duration.ofSeconds(60)), new GoogleClaimsValidator("test-client")));
         client = new GoogleOAuthClient(builder.build(), decoder,
-                new GoogleOAuthProperties("test-client", "test-secret", "http://localhost:3000"), mapper);
+                new GoogleOAuthProperties("test-client", "test-secret", "http://localhost:3000"), jsonMapper);
     }
 
     @Test
@@ -62,7 +62,7 @@ class GoogleOAuthClientTest {
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("code=one-time-code")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("redirect_uri=http%3A%2F%2Flocalhost%3A3000")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("grant_type=authorization_code")))
-                .andRespond(withSuccess(mapper.writeValueAsString(Map.of("id_token", token,
+                .andRespond(withSuccess(jsonMapper.writeValueAsString(Map.of("id_token", token,
                         "access_token", "must-not-be-stored", "refresh_token", "must-not-be-stored")), MediaType.APPLICATION_JSON));
         assertThat(client.authenticate("one-time-code"))
                 .isEqualTo(new GoogleIdentity("google-subject", "user@example.com", "사용자"));
@@ -89,7 +89,7 @@ class GoogleOAuthClientTest {
         String token = failure.equals("malformed") ? "not-a-jwt"
                 : sign(claims.build(), failure.equals("wrong-signature") ? generateKey() : KEY);
         server.expect(requestTo("https://oauth2.googleapis.com/token"))
-                .andRespond(withSuccess(mapper.writeValueAsString(Map.of("id_token", token)), MediaType.APPLICATION_JSON));
+                .andRespond(withSuccess(jsonMapper.writeValueAsString(Map.of("id_token", token)), MediaType.APPLICATION_JSON));
         assertThatThrownBy(() -> client.authenticate("code")).isInstanceOfSatisfying(AuthException.class,
                 error -> assertThat(error.getStatus()).isEqualTo(HttpStatus.UNAUTHORIZED));
     }
@@ -97,7 +97,7 @@ class GoogleOAuthClientTest {
     @Test
     void acceptsGoogleIssuerWithoutScheme() throws Exception {
         server.expect(requestTo("https://oauth2.googleapis.com/token"))
-                .andRespond(withSuccess(mapper.writeValueAsString(Map.of("id_token",
+                .andRespond(withSuccess(jsonMapper.writeValueAsString(Map.of("id_token",
                         sign(validClaims().issuer("accounts.google.com").build(), KEY))), MediaType.APPLICATION_JSON));
         assertThat(client.authenticate("code").subject()).isEqualTo("google-subject");
     }

@@ -51,7 +51,7 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
         @Bean @Primary Clock testClock() { return Clock.fixed(Instant.parse("2026-10-03T12:00:00Z"), ZoneOffset.ofHours(9)); }
     }
     @LocalServerPort int port;
-    @Autowired JsonMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired FileCleanupService cleanup;
     @MockitoBean GoogleOAuthClient google;
 
@@ -183,7 +183,7 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
     }
 
     private Part metadata(String title, String category, String taskId) throws Exception {
-        return part("metadata", null, "application/json", mapper.writeValueAsString(
+        return part("metadata", null, "application/json", jsonMapper.writeValueAsString(
                 new UploadDeliverableRequest(
                         taskId == null ? null : Long.valueOf(taskId), title, null,
                         DeliverableCategory.valueOf(category))));
@@ -222,7 +222,7 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
         }
         JsonNode json(String method, String path, String body, int status) throws Exception {
             var result = raw(method, path, body == null ? null : "application/json", body == null ? null : body.getBytes(StandardCharsets.UTF_8), true, status);
-            return result.body().length == 0 ? null : mapper.readTree(result.body());
+            return result.body().length == 0 ? null : jsonMapper.readTree(result.body());
         }
         JsonNode multipart(String method, String path, List<Part> parts, int status) throws Exception {
             String boundary = "FairplayBoundary"; var out = new ByteArrayOutputStream();
@@ -231,7 +231,7 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
                 out.write(p.bytes); out.write("\r\n".getBytes());
             }
             out.write(("--"+boundary+"--\r\n").getBytes());
-            return mapper.readTree(raw(method, path, "multipart/form-data; boundary="+boundary, out.toByteArray(), true, status).body());
+            return jsonMapper.readTree(raw(method, path, "multipart/form-data; boundary="+boundary, out.toByteArray(), true, status).body());
         }
         HttpResponse<byte[]> raw(String method, String path, String type, byte[] body, boolean csrf, int status) throws Exception {
             var builder = HttpRequest.newBuilder(URI.create("http://localhost:"+port+path)).timeout(Duration.ofSeconds(20));

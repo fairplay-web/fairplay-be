@@ -30,27 +30,27 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 public class OpenAiReviewClient {
     private final AiReviewProperties properties;
-    private final JsonMapper objectMapper;
+    private final JsonMapper jsonMapper;
     private final HttpClient httpClient;
     private final URI endpoint;
     private final String instructions;
     private final JsonNode schema;
 
     @Autowired
-    public OpenAiReviewClient(AiReviewProperties properties, JsonMapper objectMapper) {
-        this(properties, objectMapper, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build(),
+    public OpenAiReviewClient(AiReviewProperties properties, JsonMapper jsonMapper) {
+        this(properties, jsonMapper, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build(),
                 URI.create("https://api.openai.com/v1/responses"));
     }
 
-    public OpenAiReviewClient(AiReviewProperties properties, JsonMapper objectMapper, HttpClient httpClient, URI endpoint) {
+    public OpenAiReviewClient(AiReviewProperties properties, JsonMapper jsonMapper, HttpClient httpClient, URI endpoint) {
         this.properties = properties;
-        this.objectMapper = objectMapper;
+        this.jsonMapper = jsonMapper;
         this.httpClient = httpClient;
         this.endpoint = endpoint;
         try (var prompt = new ClassPathResource("ai/task-review.txt").getInputStream();
              var schemaResource = new ClassPathResource("ai/task-review-schema.json").getInputStream()) {
             instructions = new String(prompt.readAllBytes(), StandardCharsets.UTF_8);
-            schema = objectMapper.readTree(schemaResource);
+            schema = jsonMapper.readTree(schemaResource);
         } catch (IOException failure) { throw new IllegalStateException("AI 검토 프롬프트·출력 형식을 읽지 못했습니다.", failure); }
     }
 
@@ -59,7 +59,7 @@ public class OpenAiReviewClient {
         try {
             request = HttpRequest.newBuilder(endpoint).timeout(timeout)
                     .header("Authorization", "Bearer " + properties.getOpenaiApiKey()).header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(requestBody(input)), StandardCharsets.UTF_8)).build();
+                    .POST(HttpRequest.BodyPublishers.ofString(jsonMapper.writeValueAsString(requestBody(input)), StandardCharsets.UTF_8)).build();
         } catch (JacksonException failure) { throw new ReviewFailure(FailureCode.INVALID_REVIEW_RESPONSE, null, failure); }
         var responseFuture = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         try {
@@ -102,13 +102,13 @@ public class OpenAiReviewClient {
     }
 
     private String json(Object value) {
-        try { return objectMapper.writeValueAsString(value); }
+        try { return jsonMapper.writeValueAsString(value); }
         catch (JacksonException failure) { throw new ReviewFailure(FailureCode.INVALID_REVIEW_RESPONSE, null, failure); }
     }
 
     private String readOutput(String body) {
         try {
-            JsonNode response = objectMapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(body);
+            JsonNode response = jsonMapper.reader().with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).readTree(body);
             if (!response.path("status").asText().equals("completed") || !response.path("output").isArray()) throw invalidResponse();
             String output = null;
             for (JsonNode item : response.path("output")) {

@@ -87,7 +87,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Autowired MockMvc mvc;
-    @Autowired JsonMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired AuthService auth;
     @Autowired SpaceService spaces;
@@ -234,11 +234,11 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
 
         // when / then
         mvc.perform(get("/api/tasks/" + task).with(as(fixture.manager()))).andExpect(status().isForbidden());
-        String version = mapper.writeValueAsString(Map.of("expectedVersion", 0, "title", "관리자 수정"));
+        String version = jsonMapper.writeValueAsString(Map.of("expectedVersion", 0, "title", "관리자 수정"));
         mvc.perform(patch("/api/tasks/" + task).with(as(fixture.manager())).with(csrf()).contentType("application/json").content(version))
                 .andExpect(status().isForbidden());
         mvc.perform(patch("/api/tasks/" + task + "/contribution").with(as(fixture.manager())).with(csrf()).contentType("application/json")
-                        .content(mapper.writeValueAsString(Map.of("expectedVersion", 0, "contributionDescription", "관리자가 대신 작성한 수행 설명입니다."))))
+                        .content(jsonMapper.writeValueAsString(Map.of("expectedVersion", 0, "contributionDescription", "관리자가 대신 작성한 수행 설명입니다."))))
                 .andExpect(status().isForbidden());
         mvc.perform(patch("/api/tasks/" + task).with(as(fixture.manager())).with(csrf()).contentType("application/json")
                         .content("{\"expectedVersion\":0,\"status\":\"DONE\"}"))
@@ -352,7 +352,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
     }
 
     private JsonNode response(UUID userId, long teamId, UUID targetId) throws Exception {
-        return mapper.readTree(mvc.perform(get(path(teamId, targetId)).with(as(userId))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        return jsonMapper.readTree(mvc.perform(get(path(teamId, targetId)).with(as(userId))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
     }
     private void expectError(UUID userId, long teamId, UUID targetId, int httpStatus, String code) throws Exception {
         mvc.perform(get(path(teamId, targetId)).with(as(userId))).andExpect(status().is(httpStatus)).andExpect(jsonPath("$.code").value(code));

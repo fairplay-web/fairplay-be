@@ -67,7 +67,7 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Autowired MockMvc mvc;
-    @Autowired JsonMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired MutableClock clock;
     @Autowired AuthService auth;
@@ -118,7 +118,7 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
             assertFields(row.get("scores"), "taskExecution", "responsibility", "collaboration", "communication");
         }
         JsonNode first = target(result, firstTarget), second = target(result, secondTarget);
-        assertThat(first.get("scores")).isEqualTo(mapper.valueToTree(scores));
+        assertThat(first.get("scores")).isEqualTo(jsonMapper.valueToTree(scores));
         assertThat(first.get("reason").asText()).isEqualTo(SUBMITTED_REASON);
         assertThat(second.get("reason").isNull()).isTrue();
         assertThat(result.toString()).doesNotContain(DRAFT_REASON, fixture.otherMembers().get(0).toString());
@@ -346,7 +346,7 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
     }
 
     private JsonNode response(UUID actor, Long roundId, Long teamId) throws Exception {
-        return mapper.readTree(mvc.perform(get(path(roundId, teamId)).with(as(actor))).andExpect(status().isOk())
+        return jsonMapper.readTree(mvc.perform(get(path(roundId, teamId)).with(as(actor))).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString());
     }
 

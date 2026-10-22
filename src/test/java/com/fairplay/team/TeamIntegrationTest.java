@@ -40,7 +40,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class TeamIntegrationTest extends PostgresIntegrationTest {
 
     @Autowired MockMvc mvc;
-    @Autowired JsonMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired UserRepository users;
     @Autowired AuthService auth;
@@ -103,14 +103,14 @@ class TeamIntegrationTest extends PostgresIntegrationTest {
                         .with(authenticated(leaderId)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"공정한 팀\"}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
-        return mapper.readTree(response).get("id").asLong();
+        return jsonMapper.readTree(response).get("id").asLong();
     }
 
     private long apply(UUID applicantId, long teamId) throws Exception {
         String response = mvc.perform(post("/api/teams/{teamId}/applications", teamId)
                         .with(authenticated(applicantId)).with(csrf()))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
-        JsonNode body = mapper.readTree(response);
+        JsonNode body = jsonMapper.readTree(response);
         return body.get("id").asLong();
     }
 

@@ -40,7 +40,7 @@ class TaskHttpIntegrationTest extends PostgresIntegrationTest {
     }
 
     @LocalServerPort int port;
-    @Autowired JsonMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @MockitoBean GoogleOAuthClient google;
 
     @Test
@@ -148,7 +148,7 @@ class TaskHttpIntegrationTest extends PostgresIntegrationTest {
             request.method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
             HttpResponse<String> response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
             assertThat(response.statusCode()).as(method + " " + path).isEqualTo(expectedStatus);
-            return response.body().isBlank() ? null : mapper.readTree(response.body());
+            return response.body().isBlank() ? null : jsonMapper.readTree(response.body());
         }
     }
 }

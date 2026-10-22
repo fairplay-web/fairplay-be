@@ -30,7 +30,7 @@ public class AiReviewExecutionService {
     private final AiReviewPolicy reviewPolicy;
     private final AiReviewProperties properties;
     private final Clock clock;
-    private final JsonMapper objectMapper;
+    private final JsonMapper jsonMapper;
 
     public record Execution(Long reviewId, Long taskId) {}
     private record LockedReview(Task task, TaskAiReview review) {}
@@ -86,7 +86,7 @@ public class AiReviewExecutionService {
         if (locked == null || expire(locked.review(), now())) return;
         if (result.status() == Status.FAILED) locked.review().fail(result.failureCode(), result.failureDeliverableId(), now());
         else {
-            try { locked.review().complete(objectMapper.writeValueAsString(result.feedback()), now()); }
+            try { locked.review().complete(jsonMapper.writeValueAsString(result.feedback()), now()); }
             catch (JacksonException failure) { throw new IllegalStateException("AI 검토 결과를 저장하지 못했습니다.", failure); }
         }
     }

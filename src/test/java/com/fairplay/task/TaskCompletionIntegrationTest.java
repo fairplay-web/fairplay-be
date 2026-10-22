@@ -64,7 +64,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
     private static final Instant START = Instant.parse("2026-10-20T03:00:00Z");
     @Autowired MockMvc mvc;
-    @Autowired JsonMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired AuthService auth;
     @Autowired SpaceService spaces;
     @Autowired SpaceMembershipRepository spaceMembers;
@@ -186,7 +186,7 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
         change(leader, done.id(), Map.of("expectedVersion", done.version(), "title", "직접 수정"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_LOCKED"));
         mvc.perform(patch("/api/tasks/{taskId}/contribution", done.id()).with(as(member)).with(csrf())
-                        .contentType("application/json").content(mapper.writeValueAsString(Map.of("expectedVersion", done.version(), "contributionDescription", "완료 후 직접 수정하려고 합니다."))))
+                        .contentType("application/json").content(jsonMapper.writeValueAsString(Map.of("expectedVersion", done.version(), "contributionDescription", "완료 후 직접 수정하려고 합니다."))))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_LOCKED"));
         change(member, done.id(), Map.of("expectedVersion", done.version() - 1, "status", "REVISING"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
@@ -316,10 +316,10 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
     }
     private TaskResponse current(Long taskId) { return tasks.getTask(member, taskId).task(); }
     private ResultActions change(UUID actor, Long taskId, Map<String, ?> body) throws Exception {
-        return mvc.perform(patch("/api/tasks/{taskId}", taskId).with(as(actor)).with(csrf()).contentType("application/json").content(mapper.writeValueAsString(body)));
+        return mvc.perform(patch("/api/tasks/{taskId}", taskId).with(as(actor)).with(csrf()).contentType("application/json").content(jsonMapper.writeValueAsString(body)));
     }
     private ResultActions contribute(UUID actor, Long taskId, Map<String, ?> body) throws Exception {
-        return mvc.perform(patch("/api/tasks/{taskId}/contribution", taskId).with(as(actor)).with(csrf()).contentType("application/json").content(mapper.writeValueAsString(body)));
+        return mvc.perform(patch("/api/tasks/{taskId}/contribution", taskId).with(as(actor)).with(csrf()).contentType("application/json").content(jsonMapper.writeValueAsString(body)));
     }
     private void describe(UUID actor, Long taskId, String description) throws Exception {
         contribute(actor, taskId, Map.of("expectedVersion", current(taskId).version(), "contributionDescription", description)).andExpect(status().isOk());

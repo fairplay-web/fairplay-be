@@ -89,7 +89,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Autowired MockMvc mvc;
-    @Autowired JsonMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired MutableClock clock;
     @Autowired AuthService auth;
@@ -344,7 +344,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
         assertDecimal(member(report, fixture.members().get(0)).get("contributionPercent"), "45.0");
         assertDecimal(member(report, fixture.members().get(1)).get("contributionPercent"), "45.0");
         assertDecimal(member(report, fixture.members().get(2)).get("contributionPercent"), "10.0");
-        JsonNode snapshot = mapper.readTree(jdbc.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId()));
+        JsonNode snapshot = jsonMapper.readTree(jdbc.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId()));
         assertThat(snapshot.get("tasks")).hasSize(2);
     }
 
@@ -612,7 +612,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value(code));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM contribution_reports", Integer.class)).isZero();
     }
-    private JsonNode json(MvcResult result) throws Exception { return mapper.readTree(result.getResponse().getContentAsByteArray()); }
+    private JsonNode json(MvcResult result) throws Exception { return jsonMapper.readTree(result.getResponse().getContentAsByteArray()); }
     private JsonNode member(JsonNode report, UUID userId) {
         for (JsonNode row : report.get("members")) if (row.get("userId").asText().equals(userId.toString())) return row;
         throw new AssertionError("리포트에 고정 구성원이 없습니다.");

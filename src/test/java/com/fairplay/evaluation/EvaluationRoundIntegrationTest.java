@@ -95,7 +95,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceMembershipRepository memberships;
     @Autowired TaskService tasks;
     @Autowired MutableClock testClock;
-    @Autowired JsonMapper objectMapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired MockMvc mvc;
 
@@ -173,7 +173,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
                 String json = mvc.perform(get("/api/spaces/{id}/evaluation-rounds", fixture.space().getId())
                                 .with(authenticated(fixture.leader())))
                         .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-                var response = objectMapper.readTree(json);
+                var response = jsonMapper.readTree(json);
                 var round = StreamSupport.stream(response.spliterator(), false)
                         .filter(item -> item.get("id").asLong() == opened.id()).findFirst().orElseThrow();
                 assertThat(round.properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder(
@@ -458,7 +458,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
 
     private UpdateDeliverableRequest deliverableUpdate(Long version) {
         try {
-            return objectMapper.readValue("{\"expectedVersion\":" + version
+            return jsonMapper.readValue("{\"expectedVersion\":" + version
                     + ",\"description\":\"수정한 산출물 설명입니다.\"}", UpdateDeliverableRequest.class);
         } catch (JacksonException exception) {
             throw new IllegalStateException(exception);

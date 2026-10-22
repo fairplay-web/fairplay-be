@@ -25,15 +25,15 @@ public class GoogleOAuthClient {
     private final RestClient restClient;
     private final JwtDecoder idTokenDecoder;
     private final GoogleOAuthProperties properties;
-    private final JsonMapper objectMapper;
+    private final JsonMapper jsonMapper;
 
     public GoogleOAuthClient(@Qualifier("googleRestClient") RestClient restClient,
             @Qualifier("googleIdTokenDecoder") JwtDecoder idTokenDecoder,
-            GoogleOAuthProperties properties, JsonMapper objectMapper) {
+            GoogleOAuthProperties properties, JsonMapper jsonMapper) {
         this.restClient = restClient;
         this.idTokenDecoder = idTokenDecoder;
         this.properties = properties;
-        this.objectMapper = objectMapper;
+        this.jsonMapper = jsonMapper;
     }
 
     public GoogleIdentity authenticate(String code) {
@@ -73,7 +73,7 @@ public class GoogleOAuthClient {
         if (errorResponse.getStatusCode().value() == 400) {
             JsonNode errorBody;
             try {
-                errorBody = objectMapper.readTree(errorResponse.getBody());
+                errorBody = jsonMapper.readTree(errorResponse.getBody());
             } catch (IOException | JacksonException malformedResponse) {
                 throw AuthException.googleUpstreamError();
             }

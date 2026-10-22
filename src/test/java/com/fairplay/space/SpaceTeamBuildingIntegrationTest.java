@@ -73,7 +73,7 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Autowired MockMvc mvc;
-    @Autowired JsonMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired AuthService auth;
     @Autowired SpaceService spaces;
@@ -87,7 +87,7 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("일반 사용자가 기간 없이 생성하면 관리자와 전체 스페이스 DTO를 반환한다")
     void createWithoutBuildingPeriod() throws Exception {
         UUID manager = user("manager");
-        JsonNode body = mapper.readTree(mvc.perform(post("/api/spaces").with(as(manager)).with(csrf())
+        JsonNode body = jsonMapper.readTree(mvc.perform(post("/api/spaces").with(as(manager)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("""
                                 {"name":"공간","startAt":"2026-11-01T09:00:00","endAt":"2026-12-01T09:00:00"}
                                 """))
@@ -310,7 +310,7 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         String code = spaces.createJoinCode(manager, space.getId(), 60L).getCode();
         for (String invalid : List.of("abc12345", " " + code, code + " ", "GGGGGGGG", "1234567")) {
             mvc.perform(post("/api/spaces/join").with(as(member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                            .content(mapper.writeValueAsString(Map.of("code", invalid))))
+                            .content(jsonMapper.writeValueAsString(Map.of("code", invalid))))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
         jdbc.update("UPDATE space_join_codes SET expires_at = ? WHERE space_id = ?", NOW, space.getId());

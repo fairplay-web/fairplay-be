@@ -84,7 +84,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     @Autowired FileCleanupService cleanup;
     @Autowired LocalFileStore files;
     @Autowired PlatformTransactionManager transactions;
-    @Autowired JsonMapper mapper;
+    @Autowired JsonMapper jsonMapper;
 
     @Test
     void unansweredVotesFreezeWorkAndWithdrawalCancelsWithoutReusingVotes() throws Exception {
@@ -262,7 +262,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSUFFICIENT_TEAM_MEMBERS"));
         mvc.perform(multipart("/api/teams/{teamId}/deliverables/files", f.team)
                         .file(new MockMultipartFile("file", "new.txt", "text/plain", "새 파일".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
-                        .file(new MockMultipartFile("metadata", "", "application/json", mapper.writeValueAsBytes(new UploadDeliverableRequest(task, "새 파일", null, DeliverableCategory.OTHER))))
+                        .file(new MockMultipartFile("metadata", "", "application/json", jsonMapper.writeValueAsBytes(new UploadDeliverableRequest(task, "새 파일", null, DeliverableCategory.OTHER))))
                         .with(as(f.member)).with(csrf().asHeader()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSUFFICIENT_TEAM_MEMBERS"));
         for (long id : List.of(linkedText.id(), linkedFile.id())) {
@@ -413,7 +413,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         mvc.perform(get("/api/teams/{id}/deletion-request", f.team).with(as(f.member)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.workFrozen").value(true))
                 .andExpect(jsonPath("$.members[0].decision").value("UNANSWERED"));
-        var update = mapper.readValue("{\"expectedVersion\":0,\"title\":\"수정\"}", UpdateDeliverableRequest.class);
+        var update = jsonMapper.readValue("{\"expectedVersion\":0,\"title\":\"수정\"}", UpdateDeliverableRequest.class);
         List<Runnable> writes = List.of(
                 () -> createTask(f),
                 () -> tasks.updateTask(f.member, task, new UpdateTaskRequest(3L, "수정", null, null, null, null, null, null)),

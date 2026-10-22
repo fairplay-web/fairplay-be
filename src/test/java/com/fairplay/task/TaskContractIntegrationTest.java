@@ -75,7 +75,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class TaskContractIntegrationTest extends PostgresIntegrationTest {
     private static final Instant NOW = Instant.parse("2026-10-03T12:00:00Z");
     @Autowired MockMvc mvc;
-    @Autowired JsonMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired AuthService auth;
     @Autowired SpaceService spaces;
@@ -103,7 +103,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         var response = createScheduled(fixture, "\"startAt\":\"2026-10-10T18:00:00\",", "2026-10-12T09:00:00")
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.startAt").value("2026-10-10T18:00:00"))
                 .andReturn().getResponse().getContentAsString();
-        long taskId = mapper.readTree(response).get("id").asLong();
+        long taskId = jsonMapper.readTree(response).get("id").asLong();
         mvc.perform(get("/api/teams/" + fixture.team().id() + "/tasks").with(as(fixture.member())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].startAt").value("2026-10-10T18:00:00"));
         mvc.perform(get("/api/tasks/" + taskId).with(as(fixture.member())))
@@ -179,7 +179,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     void preservesPlannedStartWhenOtherFieldsChange() throws Exception {
         Fixture fixture = fixture();
         TaskResponse task = create(fixture, fixture.member());
-        String plannedStart = mapper.writeValueAsString(task.startAt()).replace("\"", "");
+        String plannedStart = jsonMapper.writeValueAsString(task.startAt()).replace("\"", "");
         change(fixture.member(), task.id(), "{\"expectedVersion\":0,\"title\":\"일정 유지\"}")
                 .andExpect(status().isOk()).andExpect(jsonPath("$.startAt").value(plannedStart));
         assertThat(tasks.getTask(fixture.member(), task.id()).task().startAt().toInstant(ZoneOffset.ofHours(9)))

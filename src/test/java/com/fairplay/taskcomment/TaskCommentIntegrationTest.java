@@ -54,7 +54,7 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
     private static final Instant START = Instant.parse("2026-10-20T03:00:00Z");
 
     @Autowired MockMvc mvc;
-    @Autowired JsonMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired AuthService auth;
     @Autowired SpaceService spaces;
     @Autowired SpaceMembershipRepository spaceMembers;
@@ -133,7 +133,7 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.content").value("수정 댓글"));
         for (String content : List.of("", " ", "가".repeat(2001))) {
             mvc.perform(post("/api/tasks/{taskId}/comments", task.id()).with(as(member)).with(csrf())
-                            .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(java.util.Map.of("content", content))))
+                            .contentType(MediaType.APPLICATION_JSON).content(jsonMapper.writeValueAsString(java.util.Map.of("content", content))))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
         mvc.perform(get("/api/tasks/{taskId}/comments", task.id()).param("page", "-1").with(as(member)))
@@ -185,8 +185,8 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
     }
 
     private long comment(UUID author, long taskId, String content) throws Exception {
-        return mapper.readTree(mvc.perform(post("/api/tasks/{taskId}/comments", taskId).with(as(author)).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(java.util.Map.of("content", content))))
+        return jsonMapper.readTree(mvc.perform(post("/api/tasks/{taskId}/comments", taskId).with(as(author)).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(jsonMapper.writeValueAsString(java.util.Map.of("content", content))))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).get("id").asLong();
     }
 

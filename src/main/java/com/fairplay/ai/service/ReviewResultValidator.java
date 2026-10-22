@@ -20,9 +20,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Component
 public class ReviewResultValidator {
-    private final JsonMapper objectMapper;
-    public ReviewResultValidator(JsonMapper objectMapper) {
-        this.objectMapper = objectMapper.rebuild().enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+    private final JsonMapper jsonMapper;
+    public ReviewResultValidator(JsonMapper jsonMapper) {
+        this.jsonMapper = jsonMapper.rebuild().enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
                 .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT).build();
     }
     public record ModelResult(Status status, String summary, List<Strength> strengths, List<Improvement> improvements,
@@ -31,7 +31,7 @@ public class ReviewResultValidator {
 
     public ValidatedResult validate(String output, ReviewInput input) {
         ModelResult result;
-        try { result = objectMapper.readValue(output, ModelResult.class); }
+        try { result = jsonMapper.readValue(output, ModelResult.class); }
         catch (JacksonException | IllegalArgumentException invalid) { throw invalidResponse(); }
         if (result == null || result.strengths() == null || result.improvements() == null || result.limitations() == null) {
             throw invalidResponse();

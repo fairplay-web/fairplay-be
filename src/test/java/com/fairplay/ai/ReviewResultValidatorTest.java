@@ -14,8 +14,8 @@ import tools.jackson.databind.json.JsonMapper;
 import static org.assertj.core.api.Assertions.*;
 
 class ReviewResultValidatorTest {
-    private final JsonMapper mapper = JsonMapper.builder().build();
-    private final ReviewResultValidator validator = new ReviewResultValidator(mapper);
+    private final JsonMapper jsonMapper = JsonMapper.builder().build();
+    private final ReviewResultValidator validator = new ReviewResultValidator(jsonMapper);
     private final ReviewInput textInput = new ReviewInput("설문", "결과 작성", List.of(
             new ReviewInput.Source(1L, DeliverableType.TEXT, "첫 문장\r\n응답 20명 중 6명입니다.\n개선안은 검색 필터입니다.", null, null, null)));
 
@@ -70,7 +70,7 @@ class ReviewResultValidatorTest {
 
     @Test @DisplayName("잘못된 JSON·추가 객체·누락 배열·알 수 없는 필드는 유효 피드백으로 저장하지 않는다")
     void rejectsInvalidResponseShapes() throws Exception {
-        String valid = mapper.writeValueAsString(new ModelResult(Status.COMPLETED, "요약", List.of(), List.of(), List.of(), null, null));
+        String valid = jsonMapper.writeValueAsString(new ModelResult(Status.COMPLETED, "요약", List.of(), List.of(), List.of(), null, null));
         for (String invalid : List.of("[]", valid + " {}", valid.replace("\"strengths\":[]", "\"strengths\":null"),
                 valid.replace("\"status\":\"COMPLETED\"", "\"status\":\"PENDING\""), "{\"unexpected\":true}")) {
             assertThatThrownBy(() -> validator.validate(invalid, textInput)).isInstanceOf(ReviewFailure.class)
@@ -82,10 +82,10 @@ class ReviewResultValidatorTest {
         return new ModelResult(Status.COMPLETED, "제출 내용 확인", List.of(new Strength("결과가 정리되어 있습니다.", List.of(reference))), List.of(), List.of(), null, null);
     }
     private ReviewResultValidator.ValidatedResult validate(ModelResult result, ReviewInput input) throws Exception {
-        return validator.validate(mapper.writeValueAsString(result), input);
+        return validator.validate(jsonMapper.writeValueAsString(result), input);
     }
     private void assertInvalid(ModelResult result, ReviewInput input) throws Exception {
-        String output = mapper.writeValueAsString(result);
+        String output = jsonMapper.writeValueAsString(result);
         assertThatThrownBy(() -> validator.validate(output, input)).isInstanceOf(ReviewFailure.class)
                 .extracting(failure -> ((ReviewFailure) failure).getCode()).isEqualTo(FailureCode.INVALID_REVIEW_RESPONSE);
     }

@@ -74,7 +74,7 @@ class MyWorkSummaryIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Autowired MockMvc mvc;
-    @Autowired JsonMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired AuthService auth;
     @Autowired SpaceService spaces;
@@ -329,13 +329,13 @@ class MyWorkSummaryIntegrationTest extends PostgresIntegrationTest {
     private JsonNode summary(UUID userId, Long teamId) throws Exception {
         String body = mvc.perform(get("/api/teams/{id}/my-work-summary", teamId).with(authenticated(userId)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        return mapper.readTree(body);
+        return jsonMapper.readTree(body);
     }
 
     private JsonNode taskDetail(UUID userId, long taskId) throws Exception {
         String body = mvc.perform(get("/api/tasks/{id}", taskId).with(authenticated(userId)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        return mapper.readTree(body).get("task");
+        return jsonMapper.readTree(body).get("task");
     }
 
 

@@ -32,7 +32,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class SpaceAuthenticationIntegrationTest extends PostgresIntegrationTest {
 
     @Autowired MockMvc mvc;
-    @Autowired JsonMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired UserRepository users;
     @Autowired AuthService auth;
@@ -73,7 +73,7 @@ class SpaceAuthenticationIntegrationTest extends PostgresIntegrationTest {
         String response = mvc.perform(post("/api/spaces").with(authenticated(managerId)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(createSpaceRequest()))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
-        return mapper.readTree(response).get("id").asLong();
+        return jsonMapper.readTree(response).get("id").asLong();
     }
 
     private String issueJoinCode(UUID managerId, long spaceId) throws Exception {
@@ -81,7 +81,7 @@ class SpaceAuthenticationIntegrationTest extends PostgresIntegrationTest {
                         .with(authenticated(managerId)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expirationMinutes\":60}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
-        JsonNode body = mapper.readTree(response);
+        JsonNode body = jsonMapper.readTree(response);
         return body.get("code").asText();
     }
 

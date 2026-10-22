@@ -38,7 +38,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class GoogleAuthIntegrationTest extends PostgresIntegrationTest {
     @Autowired MockMvc mvc;
-    @Autowired JsonMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired UserRepository users;
     @Autowired JdbcTemplate jdbc;
     @Autowired AuthService auth;
@@ -57,7 +57,7 @@ class GoogleAuthIntegrationTest extends PostgresIntegrationTest {
         MvcResult login = login(before);
         Cookie authenticated = login.getResponse().getCookie("FAIRPLAY_SESSION");
         assertThat(authenticated.getValue()).isNotEqualTo(before.cookie().getValue());
-        JsonNode user = mapper.readTree(login.getResponse().getContentAsString());
+        JsonNode user = jsonMapper.readTree(login.getResponse().getContentAsString());
         assertThat(user.has("pictureUrl")).isFalse();
         assertThat(user.has("googleSubject")).isFalse();
         assertThat(users.count()).isEqualTo(1);
@@ -187,7 +187,7 @@ class GoogleAuthIntegrationTest extends PostgresIntegrationTest {
         MvcResult result = mvc.perform(request).andExpect(status().isOk()).andReturn();
         Cookie issued = result.getResponse().getCookie("FAIRPLAY_SESSION");
         return new Csrf(issued == null ? cookie : issued,
-                mapper.readTree(result.getResponse().getContentAsString()).get("token").asText());
+                jsonMapper.readTree(result.getResponse().getContentAsString()).get("token").asText());
     }
 
     private record Csrf(Cookie cookie, String token) { }

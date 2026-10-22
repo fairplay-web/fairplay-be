@@ -40,7 +40,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class ApiContractIntegrationTest extends PostgresIntegrationTest {
     @Autowired MockMvc mvc;
-    @Autowired JsonMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired AuthService auth;
     @Autowired SpaceService spaces;
@@ -195,7 +195,7 @@ class ApiContractIntegrationTest extends PostgresIntegrationTest {
         String response = mvc.perform(post("/api/spaces").with(as(user)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(spaceBody("공간", start, end))).andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
-        return mapper.readTree(response);
+        return jsonMapper.readTree(response);
     }
 
     private String spaceBody(String name, String start, String end) {

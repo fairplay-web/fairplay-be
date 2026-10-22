@@ -40,7 +40,7 @@ class SpaceTeamHttpIntegrationTest extends PostgresIntegrationTest {
     }
 
     @LocalServerPort int port;
-    @Autowired JsonMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @MockitoBean GoogleOAuthClient google;
 
     @Test
@@ -165,7 +165,7 @@ class SpaceTeamHttpIntegrationTest extends PostgresIntegrationTest {
             }
             HttpResponse<String> response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
             assertThat(response.statusCode()).as(method + " " + path).isEqualTo(expectedStatus);
-            return response.body().isBlank() ? null : mapper.readTree(response.body());
+            return response.body().isBlank() ? null : jsonMapper.readTree(response.body());
         }
     }
 }

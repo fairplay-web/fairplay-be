@@ -41,7 +41,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class TeamDeletionIntegrationTest extends PostgresIntegrationTest {
     @Autowired MockMvc mvc;
-    @Autowired JsonMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired AuthService auth;
     @Autowired SpaceService spaces;
@@ -56,7 +56,7 @@ class TeamDeletionIntegrationTest extends PostgresIntegrationTest {
         long teamId = createTeam(leader, space.getId());
         approve(leader, member, teamId);
 
-        JsonNode created = mapper.readTree(mvc.perform(post("/api/teams/{teamId}/deletion-requests", teamId)
+        JsonNode created = jsonMapper.readTree(mvc.perform(post("/api/teams/{teamId}/deletion-requests", teamId)
                         .with(authenticated(leader)).with(csrf()))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("PENDING"))
@@ -78,7 +78,7 @@ class TeamDeletionIntegrationTest extends PostgresIntegrationTest {
                         .content("{\"agree\":true}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING"));
 
-        JsonNode ready = mapper.readTree(mvc.perform(put("/api/team-deletion-requests/{requestId}/consent", requestId)
+        JsonNode ready = jsonMapper.readTree(mvc.perform(put("/api/team-deletion-requests/{requestId}/consent", requestId)
                         .with(authenticated(leader)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"agree\":true}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("READY"))
@@ -135,14 +135,14 @@ class TeamDeletionIntegrationTest extends PostgresIntegrationTest {
         String body = mvc.perform(post("/api/spaces/{spaceId}/teams", spaceId).with(authenticated(leader)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"삭제 팀\"}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
-        return mapper.readTree(body).get("id").asLong();
+        return jsonMapper.readTree(body).get("id").asLong();
     }
 
     private void approve(UUID leader, UUID applicant, long teamId) throws Exception {
         String body = mvc.perform(post("/api/teams/{teamId}/applications", teamId).with(authenticated(applicant)).with(csrf()))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/api/team-applications/{applicationId}",
-                        mapper.readTree(body).get("id").asLong()).with(authenticated(leader)).with(csrf())
+                        jsonMapper.readTree(body).get("id").asLong()).with(authenticated(leader)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"APPROVED\"}"))
                 .andExpect(status().isOk());
     }

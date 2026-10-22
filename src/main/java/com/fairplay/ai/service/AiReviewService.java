@@ -32,7 +32,7 @@ public class AiReviewService {
     private final ReviewInputService inputService;
     private final AiReviewProperties properties;
     private final Clock clock;
-    private final JsonMapper objectMapper;
+    private final JsonMapper jsonMapper;
 
     public record Submission(AiReviewResponse response, boolean created) {}
 
@@ -85,7 +85,7 @@ public class AiReviewService {
     }
 
     private Feedback readFeedback(TaskAiReview review) {
-        try { return objectMapper.readValue(review.getResultJson(), Feedback.class); }
+        try { return jsonMapper.readValue(review.getResultJson(), Feedback.class); }
         catch (JacksonException failure) { throw new IllegalStateException("저장된 AI 검토 결과 형식을 확인해주세요.", failure); }
     }
 }

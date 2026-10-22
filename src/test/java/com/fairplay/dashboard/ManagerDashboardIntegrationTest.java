@@ -96,7 +96,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     @Autowired PlatformTransactionManager transactions;
     @Autowired EvaluationRoundService rounds;
     @Autowired MockMvc mvc;
-    @Autowired JsonMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired ContributionReportRepository reports;
 
     private record Fixture(UUID manager, UUID leader, UUID member, UUID colleague, Long spaceId, Long teamId) {}
@@ -225,7 +225,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
             assertThat(selected.get("teams").get(0).get("reportId")).isEqualTo(row.get("reportId"));
             assertThat(selected.get("teams").get(0).get("reportStatus")).isEqualTo(row.get("reportStatus"));
             assertThat(selected.get("teams").get(0).get("members").isArray()).isTrue();
-            assertThat(row.get("reportId")).isNotEqualTo(mapper.valueToTree(otherReport.getId()));
+            assertThat(row.get("reportId")).isNotEqualTo(jsonMapper.valueToTree(otherReport.getId()));
         }
         mvc.perform(get("/api/spaces/{id}/manager-dashboard", fixture.spaceId()).param("teamId", otherSpace.teamId().toString())
                         .with(authenticated(fixture.manager()))).andExpect(status().isForbidden());
@@ -684,7 +684,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     private JsonNode httpDashboard(UUID userId, Long spaceId, Long teamId) throws Exception {
         var request = get("/api/spaces/{id}/manager-dashboard", spaceId).with(authenticated(userId));
         if (teamId != null) request.param("teamId", teamId.toString());
-        return mapper.readTree(mvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        return jsonMapper.readTree(mvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
     }
 
     private long storedRound(Fixture fixture, EvaluationRoundType type, String roundStatus,
@@ -696,7 +696,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     private void savePeerResponse(UUID userId, long roundId, UUID targetId, SavePeerResponseRequest request) throws Exception {
         mvc.perform(put("/api/evaluation-rounds/{roundId}/responses/{targetId}", roundId, targetId)
                         .with(authenticated(userId)).with(csrf()).contentType("application/json")
-                        .content(mapper.writeValueAsString(request)))
+                        .content(jsonMapper.writeValueAsString(request)))
                 .andExpect(status().isOk());
     }
 

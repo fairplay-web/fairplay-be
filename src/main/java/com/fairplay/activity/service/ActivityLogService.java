@@ -15,7 +15,7 @@ import tools.jackson.databind.json.JsonMapper;
 @RequiredArgsConstructor
 public class ActivityLogService {
     private final ActivityLogRepository activityLogRepository;
-    private final JsonMapper objectMapper;
+    private final JsonMapper jsonMapper;
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void record(UUID actorId, String action, String targetType, Long targetId,
@@ -27,7 +27,7 @@ public class ActivityLogService {
 
     private String serializeSnapshot(Map<String, ?> snapshot) {
         try {
-            return objectMapper.writeValueAsString(snapshot);
+            return jsonMapper.writeValueAsString(snapshot);
         } catch (JacksonException exception) {
             throw new IllegalStateException("감사 기록을 직렬화할 수 없습니다.", exception);
         }
