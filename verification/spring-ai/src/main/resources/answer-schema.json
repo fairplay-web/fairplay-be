@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["answerable", "answer", "references", "limitations"],
+  "properties": {
+    "answerable": {"type": "boolean"},
+    "answer": {"type": "string"},
+    "limitations": {"type": "array", "items": {"type": "string"}},
+    "references": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sourceId", "quote"],
+        "properties": {
+          "sourceId": {"type": "string"},
+          "quote": {"type": "string"}
+        }
+      }
+    }
+  }
+}
