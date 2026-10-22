@@ -29,18 +29,22 @@ import com.fairplay.team.service.TeamDeletionService;
 import com.fairplay.team.service.TeamService;
 
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import tools.jackson.databind.json.JsonMapper;
 
+import java.nio.file.Path;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -49,6 +53,13 @@ import java.util.concurrent.atomic.AtomicReference;
 @SpringBootTest(properties = {"app.rag.enabled=true", "app.rag.openai-api-key=test-key"})
 @AutoConfigureMockMvc
 class RagIntegrationTest extends PostgresIntegrationTest {
+    @TempDir static Path storageRoot;
+
+    @DynamicPropertySource
+    static void storage(DynamicPropertyRegistry registry) {
+        registry.add("app.deliverables.storage-root", storageRoot::toString);
+    }
+
     @Autowired MockMvc mvc;
     @Autowired JsonMapper jsonMapper;
     @Autowired AuthService auth;
