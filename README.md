@@ -388,6 +388,12 @@ FINAL `closesAt` 정각부터 AI 검토 POST는 기존 결과 재사용·수동 
 
 접수·모델 호출 전 모두 같은 마감 조건을 확인합니다. 마감 전에 접수했지만 아직 호출하지 않은 검토는 `FAILED / REVIEW_NOT_EXECUTABLE`로 종료합니다. 이미 모델 호출을 시작한 검토는 기존 시간 제한·결과 검증 안에서 저장하며, 마감 후에도 기존 권한으로 GET 조회할 수 있습니다. FINAL 회차가 없으면 기존 작업 상태·팀 구성·팀 삭제 동결 조건만 적용합니다.
 
+## RAG 연동 검증
+
+RAG API·도메인 계약은 [Notion RAG 도메인 계약](https://app.notion.com/p/40121f76795a81eba173cd887ffec654)을 기준으로 합니다. 현재 서비스 API·인덱싱은 구현 전이며 Spring AI 연결은 별도 도구로 검증합니다. 서버 실행과 일반 테스트에서 RAG 유료 호출은 발생하지 않습니다.
+
+로컬 대체 제공자와 pgvector 검증은 `./gradlew verifySpringAi`, 별도 유료 실호출은 `./gradlew verifySpringAiLive`로 실행합니다. 준비·권한·비용·검증 범위는 [검증 도구 안내](verification/spring-ai/README.md)를 확인하세요.
+
 ## 팀 홈 본인 작업 현황
 
 `GET /api/teams/{teamId}/my-work-summary`는 현재 APPROVED 팀원에게 팀 전체 진행률과 본인의 담당·완료 비중, 담당분 완료율, 수행 지연 건수를 반환합니다. 로그인 세션으로 본인을 식별하며 GET에는 CSRF 헤더가 필요하지 않습니다. 리더도 본인 지표만 조회하고 MANAGER 역할만으로는 접근할 수 없습니다.
