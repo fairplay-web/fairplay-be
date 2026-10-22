@@ -37,6 +37,9 @@ server:
         same-site: ${SESSION_COOKIE_SAME_SITE:lax}
 
 app:
+  rag:
+    enabled: ${RAG_ENABLED:false}
+    openai-api-key: ${OPENAI_API_KEY:}
   ai-review:
     enabled: ${AI_REVIEW_ENABLED:false}
     model: ${AI_REVIEW_MODEL:gpt-6-luna}
@@ -56,3 +59,8 @@ app:
     client-id: ${GOOGLE_CLIENT_ID}
     client-secret: ${GOOGLE_CLIENT_SECRET}
     redirect-uri: ${GOOGLE_REDIRECT_URI:http://localhost:5173}
+
+logging:
+  level:
+    org.springframework.ai: ERROR
+    com.openai: ERROR
