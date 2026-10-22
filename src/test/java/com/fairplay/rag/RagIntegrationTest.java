@@ -1,0 +1,692 @@
+package com.fairplay.rag;
+
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import com.fairplay.auth.oauth.GoogleIdentity;
+import com.fairplay.auth.service.AuthService;
+import com.fairplay.deliverable.dto.*;
+import com.fairplay.deliverable.entity.DeliverableCategory;
+import com.fairplay.deliverable.service.DeliverableService;
+import com.fairplay.rag.client.OpenAiRagClient;
+import com.fairplay.rag.client.RagProviderFailure;
+import com.fairplay.rag.config.RagProperties;
+import com.fairplay.rag.service.RagIndexService;
+import com.fairplay.rag.service.RagIndexWorker;
+import com.fairplay.rag.service.RagQuestionService;
+import com.fairplay.space.entity.SpaceMemberRole;
+import com.fairplay.space.entity.SpaceMembership;
+import com.fairplay.space.repository.SpaceMembershipRepository;
+import com.fairplay.space.service.SpaceService;
+import com.fairplay.support.PostgresIntegrationTest;
+import com.fairplay.team.entity.TeamMembershipStatus;
+import com.fairplay.team.repository.TeamMembershipRepository;
+import com.fairplay.team.service.TeamDeletionService;
+import com.fairplay.team.service.TeamService;
+
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.RequestPostProcessor;
+
+import tools.jackson.databind.json.JsonMapper;
+
+import java.time.*;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
+
+@SpringBootTest(properties = {"app.rag.enabled=true", "app.rag.openai-api-key=test-key"})
+@AutoConfigureMockMvc
+class RagIntegrationTest extends PostgresIntegrationTest {
+    @Autowired MockMvc mvc;
+    @Autowired JsonMapper jsonMapper;
+    @Autowired AuthService auth;
+    @Autowired SpaceService spaces;
+    @Autowired SpaceMembershipRepository spaceMembers;
+    @Autowired TeamService teams;
+    @Autowired TeamMembershipRepository memberships;
+    @Autowired DeliverableService deliverables;
+    @Autowired RagIndexWorker worker;
+    @Autowired RagIndexService indexes;
+    @Autowired RagQuestionService rag;
+    @Autowired RagProperties properties;
+    @Autowired TeamDeletionService deletions;
+    @MockitoBean OpenAiRagClient client;
+    @MockitoBean Clock clock;
+    AtomicReference<Instant> instant = new AtomicReference<>(Instant.parse("2026-10-23T03:00:00Z"));
+    UUID manager, leader, member, colleague, pending;
+    long teamId, spaceId;
+    static final String TEXT = "전체 행사 예산은 30만 원입니다.";
+    static final String ANSWER =
+            "{\"answerable\":true,\"answer\":\"전체 행사 예산은 30만"
+                    + " 원입니다.\",\"references\":[{\"sourceId\":\"S1\",\"quote\":\"전체 행사 예산은 30만"
+                    + " 원입니다.\"}],\"limitations\":[]}";
+    static final String UNKNOWN =
+            "{\"answerable\":false,\"answer\":\"등록된 자료에서 확인할 수"
+                    + " 없습니다\",\"references\":[],\"limitations\":[]}";
+
+    @BeforeEach
+    void prepare() {
+        when(clock.instant()).thenAnswer(call -> instant.get());
+        when(clock.getZone()).thenReturn(ZoneOffset.ofHours(9));
+        properties.setEnabled(true);
+        properties.setOpenaiApiKey("test-key");
+        manager = user();
+        leader = user();
+        member = user();
+        colleague = user();
+        pending = user();
+        var space =
+                spaces.createSpace(manager, "RAG 계약", null, now().minusDays(1), now().plusDays(30));
+        spaceId = space.getId();
+        spaces.updateTeamBuildingPeriod(
+                manager, spaceId, now().minusHours(1), now().plusDays(1), space.getVersion());
+        for (UUID id : List.of(leader, member, colleague, pending))
+            spaceMembers.save(new SpaceMembership(spaceId, id, SpaceMemberRole.USER));
+        teamId = teams.createTeam(leader, spaceId, "자료 팀").id();
+        for (UUID id : List.of(member, colleague))
+            teams.decideApplication(
+                    leader, teams.apply(id, teamId).getId(), TeamMembershipStatus.APPROVED);
+        teams.apply(pending, teamId);
+        when(client.embed(anyList(), any())).thenAnswer(call -> vectors(call.getArgument(0)));
+        when(client.answer(anyString(), any())).thenReturn(ANSWER);
+    }
+
+    @Test
+    @DisplayName("준비 자료가 없으면 모델과 무관하게 자료 없음으로 응답하고 비활성 상태도 조회한다")
+    void noReadySourcesAndDisabledStatus() throws Exception {
+        when(client.embed(anyList(), any())).thenThrow(new AssertionError("준비 자료가 없으면 호출 불가"));
+        ask(leader)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reason").value("NO_READY_SOURCES"));
+        properties.setEnabled(false);
+        ask(leader)
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("RAG_UNAVAILABLE"));
+        mvc.perform(get(statusPath()).with(as(leader)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.enabled").value(false));
+    }
+
+    @Test
+    @DisplayName("현재 승인 팀원만 질문과 준비 상태를 조회하며 MANAGER 단독 권한은 없다")
+    void permissionsAndHttpInputs() throws Exception {
+        for (UUID id : List.of(manager, pending, user())) {
+            ask(id).andExpect(status().isForbidden());
+            mvc.perform(get(statusPath()).with(as(id))).andExpect(status().isForbidden());
+        }
+        mvc.perform(get(statusPath())).andExpect(status().isUnauthorized());
+        mvc.perform(
+                        post(questionPath())
+                                .with(as(leader))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"question\":\"예산\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("INVALID_CSRF_TOKEN"));
+        for (String body :
+                List.of(
+                        "{}",
+                        "null",
+                        "[]",
+                        "{\"question\":2}",
+                        "{\"question\":null}",
+                        "{\"question\":\" \"}",
+                        jsonMapper.writeValueAsString(Map.of("question", "가".repeat(1001))))) {
+            mvc.perform(
+                            post(questionPath())
+                                    .with(as(leader))
+                                    .with(csrf())
+                                    .contentType(MediaType.APPLICATION_JSON)
+                                    .content(body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        }
+        mvc.perform(get(statusPath()).with(as(leader)).param("page", "-1"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/teams/999999999/rag/index-status").with(as(leader)))
+                .andExpect(status().isNotFound());
+        memberships.save(
+                new com.fairplay.team.entity.TeamMembership(
+                        teamId, spaceId, manager, TeamMembershipStatus.APPROVED, now()));
+        mvc.perform(get(statusPath()).with(as(manager))).andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("현재 원문의 청크를 근거로 응답하고 추가 요청 필드가 모델과 팀 범위를 바꾸지 않는다")
+    void groundedAnswerAndServerOwnedSources() throws Exception {
+        var source = text(TEXT);
+        ready();
+        mvc.perform(
+                        post(questionPath())
+                                .with(as(member))
+                                .with(csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        "{\"question\":\"  전체 예산? "
+                                                + " \",\"model\":\"other\",\"userId\":\"other\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.answerable").value(true))
+                .andExpect(jsonPath("$.reason").isEmpty())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
+                .andExpect(jsonPath("$.references[0].deliverableVersion").value(0))
+                .andExpect(jsonPath("$.references[0].startLine").value(1))
+                .andExpect(jsonPath("$.references[0].quote").value(TEXT));
+    }
+
+    @Test
+    @DisplayName("준비 상태 집계와 페이지는 팀 전체 현재 자료를 기준으로 제공한다")
+    void indexStatusPagination() throws Exception {
+        text(TEXT);
+        text("홍보비는 5만 원입니다.");
+        deliverables.upload(
+                leader,
+                teamId,
+                new UploadDeliverableRequest(null, "PDF", null, DeliverableCategory.OTHER),
+                new MockMultipartFile(
+                        "file", "note.pdf", "application/pdf", "%PDF-1.4\n%%EOF".getBytes()));
+        worker.processOne();
+        mvc.perform(get(statusPath()).with(as(member)).param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.readyCount").value(1))
+                .andExpect(jsonPath("$.preparingCount").value(1))
+                .andExpect(jsonPath("$.unsupportedCount").value(1))
+                .andExpect(jsonPath("$.totalElements").value(3))
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].status").value("UNSUPPORTED"));
+    }
+
+    @Test
+    @DisplayName("MD 원문의 제목 경로와 정규화한 줄 범위를 출처에 제공한다")
+    void markdownSourceLocation() throws Exception {
+        var file =
+                deliverables.upload(
+                        leader,
+                        teamId,
+                        new UploadDeliverableRequest(null, "회의록", null, DeliverableCategory.OTHER),
+                        new MockMultipartFile(
+                                "file",
+                                "note.md",
+                                "text/markdown",
+                                ("\uFEFF# 행사\r\n\r\n## 예산\r\n" + TEXT)
+                                        .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        ready();
+        doReturn(ANSWER.replace("S1", "S2")).when(client).answer(anyString(), any());
+        mvc.perform(
+                        post(questionPath())
+                                .with(as(leader))
+                                .with(csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"question\":\"예산?\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(file.id()))
+                .andExpect(jsonPath("$.references[0].headingPath[1]").value("예산"))
+                .andExpect(jsonPath("$.references[0].startLine").value(3))
+                .andExpect(jsonPath("$.references[0].endLine").value(4));
+    }
+
+    @Test
+    @DisplayName("변경된 자료는 준비 완료 전 검색에서 제외하고 메타데이터 변경도 현재 버전을 다시 준비한다")
+    void revisionInvalidatesImmediately() throws Exception {
+        var source = text(TEXT);
+        ready();
+        var update =
+                jsonMapper.convertValue(
+                        Map.of("expectedVersion", 0, "title", "수정된 제목"),
+                        UpdateDeliverableRequest.class);
+        deliverables.update(leader, source.id(), update, null);
+        ask(leader)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reason").value("NO_READY_SOURCES"));
+        ready();
+        ask(leader)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableVersion").value(1));
+    }
+
+    @Test
+    @DisplayName("연결 자료가 모두 삭제되면 파생 자료와 검색 가능 상태도 제거한다")
+    void removalExcludesSources() throws Exception {
+        var source = text(TEXT);
+        ready();
+        deliverables.delete(leader, source.id(), 0L);
+        ask(leader)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reason").value("NO_READY_SOURCES"));
+        mvc.perform(get(statusPath()).with(as(leader)))
+                .andExpect(jsonPath("$.totalElements").value(0));
+    }
+
+    @Test
+    @DisplayName("모델이 근거를 찾지 못한 응답과 검색 결과가 없는 응답을 구분한다")
+    void distinguishesNoEvidenceAndNoMatch() throws Exception {
+        text(TEXT);
+        ready();
+        when(client.answer(anyString(), any())).thenReturn(UNKNOWN);
+        ask(leader)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reason").value("NO_EVIDENCE"))
+                .andExpect(jsonPath("$.references").isEmpty());
+        when(client.embed(anyList(), any())).thenReturn(List.of(vector(-1)));
+        ask(leader)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reason").value("NO_RELEVANT_SOURCES"));
+    }
+
+    @Test
+    @DisplayName("존재하지 않는 출처나 원문에 없는 인용과 누락된 응답은 실패로 처리한다")
+    void rejectsInvalidAnswers() throws Exception {
+        text(TEXT);
+        ready();
+        for (String bad :
+                List.of(
+                        ANSWER.replace("S1", "S9"),
+                        ANSWER.replace("quote\":\"전체 행사 예산은 30만 원입니다.", "quote\":\"300만 원"),
+                        "{}",
+                        ANSWER + " {}",
+                        ANSWER.replace("\"answerable\":true", "\"answerable\":\"true\""),
+                        ANSWER.replace("\"answer\":\"전체 행사 예산은 30만 원입니다.\"", "\"answer\":123"))) {
+            when(client.answer(anyString(), any())).thenReturn(bad);
+            ask(leader)
+                    .andExpect(status().isBadGateway())
+                    .andExpect(jsonPath("$.code").value("RAG_INVALID_RESPONSE"));
+            advance(60);
+        }
+    }
+
+    @Test
+    @DisplayName("인용하지 않은 전달 자료가 생성 중 바뀌어도 답변 전체를 폐기한다")
+    void rejectsChangedUncitedSource() throws Exception {
+        text(TEXT);
+        var second = text("두 번째 자료");
+        ready();
+        when(client.answer(anyString(), any()))
+                .thenAnswer(
+                        call -> {
+                            var update =
+                                    jsonMapper.convertValue(
+                                            Map.of("expectedVersion", 0, "text", "변경된 본문"),
+                                            UpdateDeliverableRequest.class);
+                            deliverables.update(leader, second.id(), update, null);
+                            return ANSWER;
+                        });
+        ask(leader)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("RAG_SOURCE_CHANGED"));
+    }
+
+    @Test
+    @DisplayName("생성 중 팀원 권한을 잃으면 답변을 반환하지 않는다")
+    void rejectsLostMembership() throws Exception {
+        text(TEXT);
+        ready();
+        when(client.answer(anyString(), any()))
+                .thenAnswer(
+                        call -> {
+                            memberships.delete(
+                                    memberships
+                                            .findByTeamIdAndUserId(teamId, member)
+                                            .orElseThrow());
+                            return ANSWER;
+                        });
+        ask(member).andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("늦게 완료된 이전 원문 준비는 수정된 자료를 준비 완료로 덮어쓰지 않는다")
+    void lateIndexCompletionCannotRestoreOldVersion() throws Exception {
+        var source = text(TEXT);
+        when(client.embed(anyList(), any()))
+                .thenAnswer(
+                        call -> {
+                            var update =
+                                    jsonMapper.convertValue(
+                                            Map.of("expectedVersion", 0, "text", TEXT + " 수정"),
+                                            UpdateDeliverableRequest.class);
+                            deliverables.update(leader, source.id(), update, null);
+                            return vectors(call.getArgument(0));
+                        });
+        worker.processOne();
+        mvc.perform(get(statusPath()).with(as(leader)))
+                .andExpect(jsonPath("$.items[0].deliverableVersion").value(1))
+                .andExpect(jsonPath("$.items[0].status").value("PREPARING"));
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        ready();
+        ask(leader)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableVersion").value(1));
+    }
+
+    @Test
+    @DisplayName("인덱싱 기술 재시도는 제공자 지연과 최대 두 번을 준수한다")
+    void transientIndexRetriesAreBounded() throws Exception {
+        text(TEXT);
+        when(client.embed(anyList(), any()))
+                .thenThrow(
+                        new RagProviderFailure(
+                                RagProviderFailure.Kind.UNAVAILABLE,
+                                true,
+                                Duration.ofSeconds(20),
+                                null));
+        assertThat(worker.processOne()).isTrue();
+        advance(19);
+        assertThat(worker.processOne()).isFalse();
+        advance(1);
+        assertThat(worker.processOne()).isTrue();
+        advance(59);
+        assertThat(worker.processOne()).isFalse();
+        advance(1);
+        assertThat(worker.processOne()).isTrue();
+        mvc.perform(get(statusPath()).with(as(leader)))
+                .andExpect(jsonPath("$.items[0].status").value("FAILED"))
+                .andExpect(jsonPath("$.items[0].failureCode").value("UPSTREAM_UNAVAILABLE"));
+        advance(600);
+        assertThat(worker.processOne()).isFalse();
+    }
+
+    @Test
+    @DisplayName("실행 기한 초과와 중단 복구 이후의 응답은 준비 완료로 저장하지 않는다")
+    void expiredAndInterruptedIndexesStayFailed() throws Exception {
+        text(TEXT);
+        when(client.embed(anyList(), any()))
+                .thenAnswer(
+                        call -> {
+                            advance(120);
+                            return vectors(call.getArgument(0));
+                        });
+        worker.processOne();
+        mvc.perform(get(statusPath()).with(as(leader)))
+                .andExpect(jsonPath("$.items[0].failureCode").value("INDEX_TIMEOUT"));
+        text(TEXT);
+        when(client.embed(anyList(), any()))
+                .thenAnswer(
+                        call -> {
+                            indexes.recoverInterrupted();
+                            return vectors(call.getArgument(0));
+                        });
+        worker.processOne();
+        mvc.perform(get(statusPath()).with(as(leader)))
+                .andExpect(jsonPath("$.items[0].failureCode").value("INDEX_INTERRUPTED"));
+    }
+
+    @Test
+    @DisplayName("지원 문서의 한도를 넘으면 부분 인덱싱 없이 실패하지만 원본은 유지한다")
+    void documentLimitsDoNotBreakOriginals() throws Exception {
+        var source =
+                deliverables.upload(
+                        leader,
+                        teamId,
+                        new UploadDeliverableRequest(null, "긴 문서", null, DeliverableCategory.OTHER),
+                        new MockMultipartFile(
+                                "file",
+                                "large.txt",
+                                "text/plain",
+                                "가"
+                                        .repeat(100001)
+                                        .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        ready();
+        mvc.perform(get(statusPath()).with(as(leader)))
+                .andExpect(jsonPath("$.items[0].failureCode").value("DOCUMENT_LIMIT_EXCEEDED"));
+        assertThat(deliverables.list(leader, teamId, null, 0, 20))
+                .extracting(DeliverableResponse::id)
+                .contains(source.id());
+    }
+
+    @Test
+    @DisplayName("질문 유료 실행은 사용자별 60초 5건이며 정확히 60초에 다시 허용한다")
+    void questionRateWindow() throws Exception {
+        text(TEXT);
+        ready();
+        for (int count = 0; count < 5; count++) ask(leader).andExpect(status().isOk());
+        ask(leader)
+                .andExpect(status().isTooManyRequests())
+                .andExpect(jsonPath("$.code").value("RAG_RATE_LIMITED"));
+        advance(60);
+        ask(leader).andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("동일 사용자 중복과 서버 동시 두 건 한도를 구분하며 종료하면 실행권을 반환한다")
+    void concurrentQuestions() throws Exception {
+        text(TEXT);
+        ready();
+        var entered = new CountDownLatch(2);
+        var release = new CountDownLatch(1);
+        when(client.answer(anyString(), any()))
+                .thenAnswer(
+                        call -> {
+                            entered.countDown();
+                            if (!release.await(10, TimeUnit.SECONDS))
+                                throw new IllegalStateException("검증 대기 초과");
+                            return ANSWER;
+                        });
+        try (var calls = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = calls.submit(() -> rag.answer(leader, teamId, "예산"));
+            var second = calls.submit(() -> rag.answer(member, teamId, "예산"));
+            try {
+                assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+                ask(leader)
+                        .andExpect(status().isTooManyRequests())
+                        .andExpect(jsonPath("$.code").value("RAG_IN_PROGRESS"));
+                ask(colleague)
+                        .andExpect(status().isTooManyRequests())
+                        .andExpect(jsonPath("$.code").value("RAG_BUSY"));
+            } finally {
+                release.countDown();
+            }
+            assertThat(first.get(5, TimeUnit.SECONDS).answerable()).isTrue();
+            assertThat(second.get(5, TimeUnit.SECONDS).answerable()).isTrue();
+        }
+        ask(colleague).andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("제공자 장애와 시간 초과는 근거 없음으로 바꾸지 않고 실패 실행도 한도에 포함한다")
+    void providerFailuresAreNotAnswers() throws Exception {
+        text(TEXT);
+        ready();
+        for (int count = 0; count < 5; count++) {
+            doThrow(
+                            new RagProviderFailure(
+                                    RagProviderFailure.Kind.TIMEOUT, false, Duration.ZERO, null))
+                    .when(client)
+                    .embed(anyList(), any());
+            ask(leader)
+                    .andExpect(status().isGatewayTimeout())
+                    .andExpect(jsonPath("$.code").value("RAG_TIMEOUT"));
+        }
+        ask(leader).andExpect(status().isTooManyRequests());
+    }
+
+    @Test
+    @DisplayName("다른 팀 자료가 먼저 등록되어 검색 상위를 차지해도 선택 팀 안에서 top-k를 계산한다")
+    void filtersTeamBeforeTopK() throws Exception {
+        UUID otherLeader = user();
+        spaceMembers.save(new SpaceMembership(spaceId, otherLeader, SpaceMemberRole.USER));
+        long otherTeam = teams.createTeam(otherLeader, spaceId, "다른 팀").id();
+        for (int index = 0; index < 5; index++)
+            deliverables.create(
+                    otherLeader,
+                    otherTeam,
+                    new CreateDeliverableRequest(
+                            null, "비공개 자료", null, DeliverableCategory.OTHER, "다른 팀 비공개 내용"));
+        var own = text(TEXT);
+        ready();
+        doAnswer(
+                        call -> {
+                            assertThat((String) call.getArgument(0)).doesNotContain("다른 팀 비공개 내용");
+                            return ANSWER;
+                        })
+                .when(client)
+                .answer(anyString(), any());
+        ask(leader)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(own.id()));
+    }
+
+    @Test
+    @DisplayName("검색 준비 후 한 명만 남아도 팀원은 자료를 질문할 수 있다")
+    void singleRemainingMemberCanRead() throws Exception {
+        text(TEXT);
+        ready();
+        memberships.delete(memberships.findByTeamIdAndUserId(teamId, member).orElseThrow());
+        memberships.delete(memberships.findByTeamIdAndUserId(teamId, colleague).orElseThrow());
+        ask(leader).andExpect(status().isOk()).andExpect(jsonPath("$.answerable").value(true));
+    }
+
+    @Test
+    @DisplayName("문서가 삭제되는 동안 끝난 인덱싱은 삭제 자료를 복원하지 않는다")
+    void deletedDuringIndexing() throws Exception {
+        var source = text(TEXT);
+        doAnswer(
+                        call -> {
+                            deliverables.delete(leader, source.id(), 0L);
+                            return vectors(call.getArgument(0));
+                        })
+                .when(client)
+                .embed(anyList(), any());
+        worker.processOne();
+        ask(leader)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reason").value("NO_READY_SOURCES"));
+        mvc.perform(get(statusPath()).with(as(leader)))
+                .andExpect(jsonPath("$.totalElements").value(0));
+    }
+
+    @Test
+    @DisplayName("긴 제목 경로 때문에 모델 입력에 후보 하나도 담을 수 없으면 크기 오류로 안내한다")
+    void oversizedContextIsExplicit() throws Exception {
+        deliverables.upload(
+                leader,
+                teamId,
+                new UploadDeliverableRequest(null, "큰 제목 경로", null, DeliverableCategory.OTHER),
+                new MockMultipartFile(
+                        "file",
+                        "heading.md",
+                        "text/markdown",
+                        ("# " + "가".repeat(12000) + "\n\n" + TEXT)
+                                .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        ready();
+        ask(leader)
+                .andExpect(status().isPayloadTooLarge())
+                .andExpect(jsonPath("$.code").value("RAG_CONTEXT_TOO_LARGE"));
+    }
+
+    @Test
+    @DisplayName("팀 삭제 동의 중에도 조회하고 실제 팀 삭제 후에는 자료와 준비 상태를 제공하지 않는다")
+    void teamDeletionLifecycle() throws Exception {
+        text(TEXT);
+        ready();
+        var request = deletions.createDeletionRequest(leader, teamId).response();
+        ask(member).andExpect(status().isOk());
+        for (UUID userId : List.of(leader, member, colleague))
+            deletions.updateDeletionConsent(userId, request.id(), true);
+        var current = deletions.getDeletionRequest(leader, teamId);
+        deletions.deleteTeam(leader, teamId, current.id(), current.version());
+        ask(leader)
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("TEAM_NOT_FOUND"));
+        mvc.perform(get(statusPath()).with(as(leader))).andExpect(status().isNotFound());
+    }
+
+    @Test
+    @DisplayName("MD의 밑줄 제목을 경로로 제공하고 코드 블록의 제목 문법을 경로로 사용하지 않는다")
+    void markdownSetextAndFences() throws Exception {
+        deliverables.upload(
+                leader,
+                teamId,
+                new UploadDeliverableRequest(null, "제목 문맥", null, DeliverableCategory.OTHER),
+                new MockMultipartFile(
+                        "file",
+                        "setext.md",
+                        "text/markdown",
+                        ("행사\n====\n\n예산\n----\n\n````\n# 코드\n```\n# 코드2\n````\n\n" + TEXT)
+                                .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        ready();
+        doAnswer(
+                        call -> {
+                            var sources =
+                                    jsonMapper
+                                            .readTree((String) call.getArgument(0))
+                                            .path("sources");
+                            for (var entry : sources.properties())
+                                if (entry.getValue().path("content").asText().contains(TEXT))
+                                    return ANSWER.replace("S1", entry.getKey());
+                            throw new AssertionError("본문 근거 없음");
+                        })
+                .when(client)
+                .answer(anyString(), any());
+        ask(leader)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].headingPath[0]").value("행사"))
+                .andExpect(jsonPath("$.references[0].headingPath[1]").value("예산"))
+                .andExpect(jsonPath("$.references[0].headingPath.length()").value(2));
+    }
+
+    private DeliverableResponse text(String content) {
+        return deliverables.create(
+                leader,
+                teamId,
+                new CreateDeliverableRequest(
+                        null, "팀 자료", null, DeliverableCategory.OTHER, content));
+    }
+
+    private void ready() {
+        for (int count = 0; count < 30 && worker.processOne(); count++) {}
+    }
+
+    private List<float[]> vectors(List<String> texts) {
+        return texts.stream().map(text -> vector(1)).toList();
+    }
+
+    private float[] vector(float value) {
+        float[] vector = new float[512];
+        vector[0] = value;
+        return vector;
+    }
+
+    private org.springframework.test.web.servlet.ResultActions ask(UUID userId) throws Exception {
+        return mvc.perform(
+                post(questionPath())
+                        .with(as(userId))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"예산?\"}"));
+    }
+
+    private String questionPath() {
+        return "/api/teams/" + teamId + "/rag/questions";
+    }
+
+    private String statusPath() {
+        return "/api/teams/" + teamId + "/rag/index-status";
+    }
+
+    private RequestPostProcessor as(UUID userId) {
+        return authentication(
+                new UsernamePasswordAuthenticationToken(userId.toString(), null, List.of()));
+    }
+
+    private UUID user() {
+        String subject = UUID.randomUUID().toString();
+        return auth.login(new GoogleIdentity(subject, subject + "@example.com", "팀원")).id();
+    }
+
+    private LocalDateTime now() {
+        return LocalDateTime.ofInstant(instant.get(), ZoneOffset.ofHours(9));
+    }
+
+    private void advance(long seconds) {
+        instant.updateAndGet(value -> value.plusSeconds(seconds));
+    }
+}
