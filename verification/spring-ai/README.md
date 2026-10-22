@@ -1,8 +1,8 @@
 # Spring AI 연결 검증
 
-Fairplay의 API·인덱싱 구현에 앞서 Java 21 / Boot 4.1.2 / Jackson 3.1.7과 Spring AI 2.0.1의 연결을 확인하는 별도 도구입니다. 운영 API, 인증 구현, 인덱싱 워커, Flyway 마이그레이션을 추가하지 않습니다. Spring AI 의존성은 `ragVerification` 실행 경로에만 포함되며 서버 실행 파일에는 포함되지 않습니다.
+Fairplay의 API·인덱싱 구현에 앞서 Java 21 / Boot 4.1.2 / Jackson 3.1.7과 Spring AI 2.0.1의 연결을 확인하는 별도 도구입니다. 이 도구 자체는 별도 실행 경로이며 실제 RAG API·인덱싱 구현과 구분합니다. 서비스 구현 이후 Spring AI 공통 의존성은 서버에도 포함되지만 검증 도구 코드·샘플은 서버 실행 파일에 포함되지 않습니다.
 
-API와 도메인 계약의 기준은 [RAG 도메인 계약](https://app.notion.com/p/40121f76795a81eba173cd887ffec654)입니다. 계약 확정과 연결 검증 통과를 서비스 구현·운영 배포 완료로 해석하지 않습니다.
+API와 도메인 계약의 기준은 [RAG 도메인 계약](https://app.notion.com/p/40121f76795a81eba173cd887ffec654)입니다. 연결 검증 기록은 실제 서비스 API 테스트·운영 배포 검증과 구분합니다.
 
 ## 실행 준비
 
@@ -55,10 +55,10 @@ psql -X -h localhost -d fairplay_rag_practice -c 'CREATE EXTENSION vector;'
 
 Spring AI의 `EmbeddingModel`과 `ChatClient`는 RAG에 사용할 수 있습니다. Spring AI 2.0의 OpenAI ChatClient 경로는 Chat Completions이므로, 기존 AI 검토의 직접 Responses API 구현을 바꾸지 않습니다.
 
-PgVectorStore의 metadata 필터는 같은 팀만 제한하지만 원본 산출물 테이블의 현재 version·준비 상태와 JOIN하지 않습니다. 검증 자료에 남겨 둔 오래된 청크와 PREPARING 청크가 단순 metadata 조회에 포함되는 것을 확인하고, 원본과 JOIN하는 전용 조회에서는 제외되는지 비교합니다. 서비스 구현은 비즈니스 상태를 JPA로 다루고 원본 JOIN·벡터 정렬을 수행하는 전용 조회를 사용합니다. 유료 임베딩 호출은 DB 트랜잭션 밖에서 수행하고, 저장·READY 전환은 후속 구현에서 원자적으로 처리해야 합니다.
+PgVectorStore의 metadata 필터는 같은 팀만 제한하지만 원본 산출물 테이블의 현재 version·준비 상태와 JOIN하지 않습니다. 검증 자료에 남겨 둔 오래된 청크와 PREPARING 청크가 단순 metadata 조회에 포함되는 것을 확인하고, 원본과 JOIN하는 전용 조회에서는 제외되는지 비교합니다. 실제 서비스는 비즈니스 상태를 JPA로 다루고 원본 JOIN·벡터 정렬을 수행하는 전용 조회를 사용합니다. 외부 임베딩은 DB 트랜잭션 밖에서 호출하고 저장·READY 전환은 원자적으로 처리합니다.
 
 이 도구는 인증 세션·CSRF·가입/탈퇴 경합·현재 서비스의 실제 산출물 생명주기·워커 재시작·부하·일반 질문 품질을 검증하지 않습니다. 합성 자료에 대한 기술 연결 결과이며 서비스 API 계약 테스트는 API 구현 때 작성합니다. Spring AI/OpenAI SDK의 내부 직렬화에는 Jackson 2 의존성이 포함되지만, 애플리케이션의 JsonMapper 계약은 Jackson 3을 유지합니다.
 
-Spring AI의 빈 choices 응답 경고에는 원래 prompt가 포함됩니다. 도구의 전용 로그 설정에서 Spring AI·SDK 로그를 ERROR로 제한합니다. 실제 서비스 연동에서도 본문을 포함할 수 있는 라이브러리 로그를 제한하고 계약에 필요한 처리 시간·개수·사용량만 별도로 기록해야 합니다.
+Spring AI의 빈 choices 응답 경고에는 원래 prompt가 포함됩니다. 도구의 전용 로그 설정에서 Spring AI·SDK 로그를 ERROR로 제한합니다. 실제 서비스도 본문을 포함할 수 있는 라이브러리 로그를 제한하고 처리 시간·개수·사용량을 별도로 기록합니다.
 
 공식 문서: [Spring AI 시작하기](https://docs.spring.io/spring-ai/reference/getting-started.html), [OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html), [pgvector](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html).

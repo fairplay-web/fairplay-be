@@ -388,11 +388,26 @@ FINAL `closesAt` 정각부터 AI 검토 POST는 기존 결과 재사용·수동 
 
 접수·모델 호출 전 모두 같은 마감 조건을 확인합니다. 마감 전에 접수했지만 아직 호출하지 않은 검토는 `FAILED / REVIEW_NOT_EXECUTABLE`로 종료합니다. 이미 모델 호출을 시작한 검토는 기존 시간 제한·결과 검증 안에서 저장하며, 마감 후에도 기존 권한으로 GET 조회할 수 있습니다. FINAL 회차가 없으면 기존 작업 상태·팀 구성·팀 삭제 동결 조건만 적용합니다.
 
-## RAG 연동 검증
+## 팀 자료 질문·검색 준비
 
-RAG API·도메인 계약은 [Notion RAG 도메인 계약](https://app.notion.com/p/40121f76795a81eba173cd887ffec654)을 기준으로 합니다. 현재 서비스 API·인덱싱은 구현 전이며 Spring AI 연결은 별도 도구로 검증합니다. 서버 실행과 일반 테스트에서 RAG 유료 호출은 발생하지 않습니다.
+[RAG 도메인 계약](https://app.notion.com/p/40121f76795a81eba173cd887ffec654)을 기준으로 현재 승인된 팀원이 팀 자료에 질문할 수 있습니다. 스페이스 MANAGER 역할만으로는 사용할 수 없습니다. AI 검토·작업 완료·기여도 산정과 독립적입니다.
 
-로컬 대체 제공자와 pgvector 검증은 `./gradlew verifySpringAi`, 별도 유료 실호출은 `./gradlew verifySpringAiLive`로 실행합니다. 준비·권한·비용·검증 범위는 [검증 도구 안내](verification/spring-ai/README.md)를 확인하세요.
+- `POST /api/teams/{teamId}/rag/questions`: 세션·CSRF와 `{"question":"전체 예산은 얼마인가요?"}`를 전송합니다. 답변·원문 인용·줄 범위를 동기로 반환합니다. 모델이 답을 확인하지 못하면 답변 불가로 안내하며, 통신 실패와 구분합니다.
+- `GET /api/teams/{teamId}/rag/index-status`: 세션으로 팀 전체 상태 개수와 산출물별 준비 상태를 조회합니다. `page=0`, `size=20`이 기본이며 최대100건입니다. 비활성 상태에서도 조회할 수 있습니다.
+- TEXT 본문·UTF-8 TXT/MD를 검색 준비합니다. 등록·수정과 예약은 같은 트랜잭션에서 처리하고 외부 임베딩은 잠금 밖에서 호출합니다. 수정 전 청크·삭제 자료·다른 팀 문서는 검색에서 제외하며, 생성 후에도 모든 전달 자료의 현재 버전·권한을 재검사합니다.
+- 서버 전체 인덱싱 워커1개·질문 동시2건입니다. 초기 단일 서버에서 사용자별 동시1건·최근60초5건을 적용하며, 다중 인스턴스 전환 전 제한 저장소를 공유해야 합니다.
+
+기본 `RAG_ENABLED=false`에서는 유료 질문·인덱싱을 실행하지 않습니다. `OPENAI_API_KEY`에 Embeddings와 Chat Completions 쓰기 권한을 부여하고 `RAG_ENABLED=true`로 시작하면 기존 지원 자료와 신규 자료의 검색 준비를 진행합니다. 인덱싱 실패는 기존 원본 저장·조회에 영향을 주지 않습니다. 운영 배포와 활성화는 별도 작업입니다.
+
+**V35 마이그레이션 전 준비:** PostgreSQL 서버에 해당 버전용 pgvector를 설치하고, 데이터베이스 관리 권한으로 아래 확장을 `public` 스키마에 준비합니다. 일반 애플리케이션 계정이 확장을 설치할 수 있다고 가정하지 않습니다. 비활성 설정도 DB 마이그레이션을 생략하지 않습니다.
+
+```sql
+CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
+```
+
+검증은 PostgreSQL14.18·pgvector0.8.7에서 수행했습니다. 스키마는 Flyway가 관리하며 Spring AI 자동 스키마 생성은 사용하지 않습니다. Spring AI의 본문 포함 경고·상세 로그는 제한하고 자체 로그에는 단계·건수·실패 유형·사용량만 기록합니다.
+
+일반 테스트는 외부 모델을 호출하지 않습니다. 별도 소규모 연결 검증은 `./gradlew verifySpringAi`, 명시적 유료 실호출은 `./gradlew verifySpringAiLive`이며 [검증 도구 안내](verification/spring-ai/README.md)를 따릅니다. 이 도구의 과거 연결 확인과 실제 서비스 API 계약 테스트를 구분합니다.
 
 ## 팀 홈 본인 작업 현황
 
