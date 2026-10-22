@@ -8,22 +8,22 @@ import com.fairplay.space.entity.SpaceMembership;
 import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.space.service.SpaceService;
 import com.fairplay.support.PostgresIntegrationTest;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.everyItem;
@@ -41,7 +41,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class TeamDeletionIntegrationTest extends PostgresIntegrationTest {
     @Autowired MockMvc mvc;
-    @Autowired ObjectMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired AuthService auth;
     @Autowired SpaceService spaces;
@@ -56,7 +56,7 @@ class TeamDeletionIntegrationTest extends PostgresIntegrationTest {
         long teamId = createTeam(leader, space.getId());
         approve(leader, member, teamId);
 
-        JsonNode created = mapper.readTree(mvc.perform(post("/api/teams/{teamId}/deletion-requests", teamId)
+        JsonNode created = jsonMapper.readTree(mvc.perform(post("/api/teams/{teamId}/deletion-requests", teamId)
                         .with(authenticated(leader)).with(csrf()))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("PENDING"))
@@ -78,7 +78,7 @@ class TeamDeletionIntegrationTest extends PostgresIntegrationTest {
                         .content("{\"agree\":true}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("PENDING"));
 
-        JsonNode ready = mapper.readTree(mvc.perform(put("/api/team-deletion-requests/{requestId}/consent", requestId)
+        JsonNode ready = jsonMapper.readTree(mvc.perform(put("/api/team-deletion-requests/{requestId}/consent", requestId)
                         .with(authenticated(leader)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"agree\":true}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("READY"))
@@ -135,14 +135,14 @@ class TeamDeletionIntegrationTest extends PostgresIntegrationTest {
         String body = mvc.perform(post("/api/spaces/{spaceId}/teams", spaceId).with(authenticated(leader)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"삭제 팀\"}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
-        return mapper.readTree(body).get("id").asLong();
+        return jsonMapper.readTree(body).get("id").asLong();
     }
 
     private void approve(UUID leader, UUID applicant, long teamId) throws Exception {
         String body = mvc.perform(post("/api/teams/{teamId}/applications", teamId).with(authenticated(applicant)).with(csrf()))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/api/team-applications/{applicationId}",
-                        mapper.readTree(body).get("id").asLong()).with(authenticated(leader)).with(csrf())
+                        jsonMapper.readTree(body).get("id").asLong()).with(authenticated(leader)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"APPROVED\"}"))
                 .andExpect(status().isOk());
     }

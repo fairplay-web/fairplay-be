@@ -4,8 +4,8 @@ import com.fairplay.ai.client.OpenAiReviewClient;
 import com.fairplay.ai.client.ReviewFailure;
 import com.fairplay.ai.client.ReviewInput;
 import com.fairplay.ai.config.AiReviewProperties;
-import com.fairplay.ai.dto.AiReviewResponse;
 import com.fairplay.ai.dto.AiReviewResponse.*;
+import com.fairplay.ai.dto.AiReviewResponse;
 import com.fairplay.ai.service.AiReviewService;
 import com.fairplay.ai.service.AiReviewWorker;
 import com.fairplay.auth.oauth.GoogleIdentity;
@@ -36,8 +36,6 @@ import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamDeletionService;
 import com.fairplay.team.service.TeamService;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.URI;
@@ -62,11 +60,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -76,6 +74,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -107,7 +107,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamMembershipRepository teamMembers;
     @Autowired EvaluationRoundService rounds;
     @Autowired EvaluationRoundClosingWorker closingRounds;
-    @Autowired ObjectMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager transactions;
@@ -147,11 +147,11 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         var cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
         HttpClient browser = HttpClient.newBuilder().cookieHandler(cookies).build();
         var csrfResponse = browser.send(HttpRequest.newBuilder(uri("/api/auth/csrf")).GET().build(), HttpResponse.BodyHandlers.ofString());
-        String token = mapper.readTree(csrfResponse.body()).get("token").asText();
+        String token = jsonMapper.readTree(csrfResponse.body()).get("token").asText();
         var login = browser.send(HttpRequest.newBuilder(uri("/api/auth/google")).header("X-CSRF-TOKEN", token)
                 .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString("{\"code\":\"member-code\"}")).build(), HttpResponse.BodyHandlers.ofString());
         assertThat(login.statusCode()).isEqualTo(200);
-        token = mapper.readTree(browser.send(HttpRequest.newBuilder(uri("/api/auth/csrf")).GET().build(), HttpResponse.BodyHandlers.ofString()).body()).get("token").asText();
+        token = jsonMapper.readTree(browser.send(HttpRequest.newBuilder(uri("/api/auth/csrf")).GET().build(), HttpResponse.BodyHandlers.ofString()).body()).get("token").asText();
         String path = path(task.id());
         assertThat(browser.send(HttpRequest.newBuilder(uri(path)).POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(403);
         var accepted = browser.send(HttpRequest.newBuilder(uri(path + "?taskId=99999999&model=ignored"))
@@ -159,7 +159,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
                 .POST(HttpRequest.BodyPublishers.ofString("{\"taskId\":99999999,\"title\":\"무시할 제목\",\"deliverableIds\":[99999999]}"))
                 .build(), HttpResponse.BodyHandlers.ofString());
         assertThat(accepted.statusCode()).isEqualTo(202);
-        JsonNode response = mapper.readTree(accepted.body());
+        JsonNode response = jsonMapper.readTree(accepted.body());
         assertThat(response.properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder("id", "taskId", "status", "isCurrent",
                 "summary", "strengths", "improvements", "limitations", "failureCode", "failureDeliverableId", "createdAt", "updatedAt");
         assertThat(response.get("status").asText()).isEqualTo("PENDING");
@@ -170,7 +170,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
                 .header("Content-Type", "application/json").method("GET", HttpRequest.BodyPublishers.ofString("ignored payload"))
                 .build(), HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
         worker.processOne();
-        var finished = mapper.readTree(browser.send(HttpRequest.newBuilder(uri(path)).GET().build(), HttpResponse.BodyHandlers.ofString()).body());
+        var finished = jsonMapper.readTree(browser.send(HttpRequest.newBuilder(uri(path)).GET().build(), HttpResponse.BodyHandlers.ofString()).body());
         assertThat(finished.get("status").asText()).isEqualTo("COMPLETED");
         assertThat(finished.get("failureDeliverableId").isNull()).isTrue();
         assertThat(cookies.getCookieStore().getCookies()).anyMatch(cookie -> cookie.getName().equals("FAIRPLAY_SESSION"));
@@ -206,13 +206,13 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         assertThat(reviews.request(member, task.id()).created()).isFalse();
         worker.processOne();
         assertThat(reviews.request(member, task.id()).response().id()).isEqualTo(submitted.response().id());
-        var same = mapper.readValue("{\"expectedVersion\":0,\"title\":\"메타데이터 변경\"}", UpdateDeliverableRequest.class);
+        var same = jsonMapper.readValue("{\"expectedVersion\":0,\"title\":\"메타데이터 변경\"}", UpdateDeliverableRequest.class);
         deliverables.update(member, material.id(), same, null);
         tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, 5,
                 at("2026-10-08T09:00:00"), null, null, null));
         tasks.updateContribution(member, task.id(), contribution(current(task.id()).version()));
         assertThat(reviews.get(member, task.id()).isCurrent()).isTrue();
-        deliverables.update(member, material.id(), mapper.readValue("{\"expectedVersion\":1,\"text\":\"원문\"}", UpdateDeliverableRequest.class), null);
+        deliverables.update(member, material.id(), jsonMapper.readValue("{\"expectedVersion\":1,\"text\":\"원문\"}", UpdateDeliverableRequest.class), null);
         assertThat(reviews.get(member, task.id()).isCurrent()).isTrue();
         tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), "변경 제목", null, null, null, null, null, null));
         assertThat(reviews.get(member, task.id()).isCurrent()).isFalse();
@@ -251,7 +251,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         try {
             var running = executor.submit(worker::processOne);
             assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
-            deliverables.update(member, material.id(), mapper.readValue("{\"expectedVersion\":0,\"text\":\"보완 원문\"}", UpdateDeliverableRequest.class), null);
+            deliverables.update(member, material.id(), jsonMapper.readValue("{\"expectedVersion\":0,\"text\":\"보완 원문\"}", UpdateDeliverableRequest.class), null);
             assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_IN_PROGRESS");
             release.countDown(); running.get(10, TimeUnit.SECONDS);
             var result = reviews.get(member, task.id());
@@ -552,14 +552,14 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         var request = new UpdateTaskContributionRequest(); request.setExpectedVersion(version); request.setContributionDescription("실제 작업 수행 결과를 정리했습니다"); return request;
     }
     private UpdateDeliverableRequest update(String json) {
-        try { return mapper.readValue(json, UpdateDeliverableRequest.class); }
+        try { return jsonMapper.readValue(json, UpdateDeliverableRequest.class); }
         catch (Exception failure) { throw new IllegalStateException(failure); }
     }
     private MockMultipartFile file(String text) { return new MockMultipartFile("file", "work.txt", "text/plain", text.getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
     private String completed(ReviewInput input) throws Exception {
         var source = input.sources().get(0);
         var reference = new Reference(source.id(), source.text(), source.text() == null ? "파일 내용 확인" : null, null);
-        return mapper.writeValueAsString(new com.fairplay.ai.service.ReviewResultValidator.ModelResult(Status.COMPLETED,
+        return jsonMapper.writeValueAsString(new com.fairplay.ai.service.ReviewResultValidator.ModelResult(Status.COMPLETED,
                 "자료의 내용을 확인했습니다.", List.of(new Strength("요구에 맞는 내용을 작성했습니다.", List.of(reference))), List.of(), List.of(), null, null));
     }
     private RequestPostProcessor as(UUID id) { return authentication(new UsernamePasswordAuthenticationToken(id.toString(), "", List.of(new SimpleGrantedAuthority("ROLE_USER")))); }

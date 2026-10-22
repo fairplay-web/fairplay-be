@@ -22,9 +22,6 @@ import com.fairplay.teamhome.dto.UpdateCalendarEventRequest;
 import com.fairplay.teamhome.dto.UpdateHomePreferencesRequest;
 import com.fairplay.teamhome.service.CalendarEventService;
 import com.fairplay.teamhome.service.HomePreferencesService;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -36,8 +33,8 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Future;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -45,14 +42,17 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
@@ -66,7 +66,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class TeamHomeIntegrationTest extends PostgresIntegrationTest {
     private static final Instant NOW = Instant.parse("2026-10-21T03:00:00Z");
     @Autowired MockMvc mvc;
-    @Autowired ObjectMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired AuthService auth;
     @Autowired SpaceService spaces;
     @Autowired SpaceMembershipRepository spaceMembers;
@@ -106,15 +106,15 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("팀원 모두가 타인의 일정을 수정·삭제하며 한국 시간과 원본 작성자를 유지한다")
     void sharesEditingAndDeletionBetweenOrdinaryMembers() throws Exception {
         var request = event("single", "2026-10-21T10:00:00", "2026-10-21T11:00:00");
-        JsonNode created = mapper.readTree(mvc.perform(post("/api/teams/{id}/calendar-events", teamId)
+        JsonNode created = jsonMapper.readTree(mvc.perform(post("/api/teams/{id}/calendar-events", teamId)
                         .with(as(member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content(mapper.writeValueAsString(request)))
+                        .content(jsonMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.title").value("공유 일정"))
                 .andExpect(jsonPath("$.startAt").value("2026-10-21T10:00:00"))
                 .andExpect(jsonPath("$.version").value(0)).andReturn().getResponse().getContentAsString());
         long eventId = created.path("id").asLong();
         mvc.perform(patch("/api/calendar-events/{id}", eventId).with(as(colleague)).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(update(0, request))))
+                        .contentType(MediaType.APPLICATION_JSON).content(jsonMapper.writeValueAsString(update(0, request))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(1))
                 .andExpect(jsonPath("$.authorId").value(member.toString()));
         mvc.perform(delete("/api/calendar-events/{id}", eventId).param("expectedVersion", "1")
@@ -230,10 +230,10 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
             "{\"schedule\":{\"mode\":\"single\",\"weekdays\":[1]}}"
     }) @DisplayName("잘못된 일정 필드와 모드별 조합은400이고 기존 일정은 보존한다")
     void rejectsInvalidCalendarPayloads(String change) throws Exception {
-        JsonNode payload = mapper.valueToTree(event("single", "2026-10-21T10:00:00", "2026-10-21T11:00:00"));
-        ((ObjectNode) payload).setAll((ObjectNode) mapper.readTree(change));
+        JsonNode payload = jsonMapper.valueToTree(event("single", "2026-10-21T10:00:00", "2026-10-21T11:00:00"));
+        ((ObjectNode) payload).setAll((ObjectNode) jsonMapper.readTree(change));
         mvc.perform(post("/api/teams/{id}/calendar-events", teamId).with(as(member)).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(payload)))
+                        .contentType(MediaType.APPLICATION_JSON).content(jsonMapper.writeValueAsString(payload)))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         assertThat(list("2026-10-21", "2026-10-21")).isEmpty();
     }
@@ -310,10 +310,10 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
         var created = events.create(member, teamId, request);
         deletions.createDeletionRequest(leader, teamId);
         mvc.perform(post("/api/teams/{id}/calendar-events", teamId).with(as(colleague)).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(request)))
+                        .contentType(MediaType.APPLICATION_JSON).content(jsonMapper.writeValueAsString(request)))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TEAM_DELETION_IN_PROGRESS"));
         mvc.perform(patch("/api/calendar-events/{id}", created.id()).with(as(colleague)).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(update(0, request))))
+                        .contentType(MediaType.APPLICATION_JSON).content(jsonMapper.writeValueAsString(update(0, request))))
                 .andExpect(status().isConflict());
         mvc.perform(delete("/api/calendar-events/{id}", created.id()).with(as(colleague)).with(csrf())
                         .param("expectedVersion", "0")).andExpect(status().isConflict());
@@ -383,19 +383,19 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
                 Map.of("schedule", Map.of("mode", "multiple", "dates", List.of("2026-10-21", "2026-10-21"))),
                 Map.of("schedule", Map.of("mode", "repeat", "frequency", "weekly", "weekdays", List.of())),
                 Map.of("endAt", "2026-10-22T11:00:01"))) {
-            var payload = mapper.valueToTree(base);
+            var payload = jsonMapper.valueToTree(base);
             ((ObjectNode) payload).setAll(
-                    (ObjectNode) mapper.valueToTree(change));
+                    (ObjectNode) jsonMapper.valueToTree(change));
             mvc.perform(post("/api/teams/{id}/calendar-events", teamId).with(as(member)).with(csrf())
-                            .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(payload)))
+                            .contentType(MediaType.APPLICATION_JSON).content(jsonMapper.writeValueAsString(payload)))
                     .andExpect(status().isBadRequest());
         }
-        patchPreferences(member, mapper.writeValueAsString(Map.of("memo", "가".repeat(3001))))
+        patchPreferences(member, jsonMapper.writeValueAsString(Map.of("memo", "가".repeat(3001))))
                 .andExpect(status().isBadRequest());
-        var withoutNotes = (ObjectNode) mapper.valueToTree(base);
+        var withoutNotes = (ObjectNode) jsonMapper.valueToTree(base);
         withoutNotes.remove("notes");
         mvc.perform(post("/api/teams/{id}/calendar-events", teamId).with(as(member)).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(withoutNotes)))
+                        .contentType(MediaType.APPLICATION_JSON).content(jsonMapper.writeValueAsString(withoutNotes)))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.notes").value(""));
         mvc.perform(delete("/api/calendar-events/{id}", 1).with(as(member)).with(csrf()))
                 .andExpect(status().isBadRequest());
@@ -443,7 +443,7 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
         var body = request("2026-10-21T00:00:00", "2026-10-22T00:00:00", true,
                 new CalendarSchedule("single", null, null, null, null));
         mvc.perform(post("/api/teams/{id}/calendar-events", teamId).with(as(member)).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(body)))
+                        .contentType(MediaType.APPLICATION_JSON).content(jsonMapper.writeValueAsString(body)))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.startAt").value("2026-10-21T00:00:00"))
                 .andExpect(jsonPath("$.endAt").value("2026-10-22T00:00:00"));
         assertThat(list("2026-10-21", "2026-10-21")).hasSize(1);

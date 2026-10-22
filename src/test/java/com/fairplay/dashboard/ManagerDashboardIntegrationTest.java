@@ -7,6 +7,9 @@ import com.fairplay.dashboard.dto.ManagerDashboardResponse;
 import com.fairplay.dashboard.dto.ManagerMemberOverview;
 import com.fairplay.dashboard.dto.ManagerTeamOverview;
 import com.fairplay.dashboard.service.ManagerDashboardService;
+import com.fairplay.deliverable.dto.CreateDeliverableRequest;
+import com.fairplay.deliverable.entity.DeliverableCategory;
+import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.evaluation.dto.PeerScores;
 import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
 import com.fairplay.evaluation.dto.request.SavePeerResponseRequest;
@@ -15,11 +18,6 @@ import com.fairplay.evaluation.service.EvaluationRoundService;
 import com.fairplay.report.entity.ContributionReport;
 import com.fairplay.report.entity.ReportSnapshot;
 import com.fairplay.report.repository.ContributionReportRepository;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fairplay.deliverable.dto.CreateDeliverableRequest;
-import com.fairplay.deliverable.entity.DeliverableCategory;
-import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
 import com.fairplay.space.repository.SpaceMembershipRepository;
@@ -50,16 +48,18 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -96,7 +96,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     @Autowired PlatformTransactionManager transactions;
     @Autowired EvaluationRoundService rounds;
     @Autowired MockMvc mvc;
-    @Autowired ObjectMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired ContributionReportRepository reports;
 
     private record Fixture(UUID manager, UUID leader, UUID member, UUID colleague, Long spaceId, Long teamId) {}
@@ -225,7 +225,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
             assertThat(selected.get("teams").get(0).get("reportId")).isEqualTo(row.get("reportId"));
             assertThat(selected.get("teams").get(0).get("reportStatus")).isEqualTo(row.get("reportStatus"));
             assertThat(selected.get("teams").get(0).get("members").isArray()).isTrue();
-            assertThat(row.get("reportId")).isNotEqualTo(mapper.valueToTree(otherReport.getId()));
+            assertThat(row.get("reportId")).isNotEqualTo(jsonMapper.valueToTree(otherReport.getId()));
         }
         mvc.perform(get("/api/spaces/{id}/manager-dashboard", fixture.spaceId()).param("teamId", otherSpace.teamId().toString())
                         .with(authenticated(fixture.manager()))).andExpect(status().isForbidden());
@@ -684,7 +684,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     private JsonNode httpDashboard(UUID userId, Long spaceId, Long teamId) throws Exception {
         var request = get("/api/spaces/{id}/manager-dashboard", spaceId).with(authenticated(userId));
         if (teamId != null) request.param("teamId", teamId.toString());
-        return mapper.readTree(mvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        return jsonMapper.readTree(mvc.perform(request).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
     }
 
     private long storedRound(Fixture fixture, EvaluationRoundType type, String roundStatus,
@@ -696,7 +696,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     private void savePeerResponse(UUID userId, long roundId, UUID targetId, SavePeerResponseRequest request) throws Exception {
         mvc.perform(put("/api/evaluation-rounds/{roundId}/responses/{targetId}", roundId, targetId)
                         .with(authenticated(userId)).with(csrf()).contentType("application/json")
-                        .content(mapper.writeValueAsString(request)))
+                        .content(jsonMapper.writeValueAsString(request)))
                 .andExpect(status().isOk());
     }
 

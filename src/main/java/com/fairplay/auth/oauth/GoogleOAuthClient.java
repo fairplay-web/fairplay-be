@@ -1,7 +1,5 @@
 package com.fairplay.auth.oauth;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fairplay.auth.config.GoogleOAuthProperties;
 import com.fairplay.auth.exception.AuthException;
 import java.io.IOException;
@@ -18,21 +16,24 @@ import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 @Component
 public class GoogleOAuthClient {
     private final RestClient restClient;
     private final JwtDecoder idTokenDecoder;
     private final GoogleOAuthProperties properties;
-    private final ObjectMapper objectMapper;
+    private final JsonMapper jsonMapper;
 
     public GoogleOAuthClient(@Qualifier("googleRestClient") RestClient restClient,
             @Qualifier("googleIdTokenDecoder") JwtDecoder idTokenDecoder,
-            GoogleOAuthProperties properties, ObjectMapper objectMapper) {
+            GoogleOAuthProperties properties, JsonMapper jsonMapper) {
         this.restClient = restClient;
         this.idTokenDecoder = idTokenDecoder;
         this.properties = properties;
-        this.objectMapper = objectMapper;
+        this.jsonMapper = jsonMapper;
     }
 
     public GoogleIdentity authenticate(String code) {
@@ -72,8 +73,8 @@ public class GoogleOAuthClient {
         if (errorResponse.getStatusCode().value() == 400) {
             JsonNode errorBody;
             try {
-                errorBody = objectMapper.readTree(errorResponse.getBody());
-            } catch (IOException malformedResponse) {
+                errorBody = jsonMapper.readTree(errorResponse.getBody());
+            } catch (IOException | JacksonException malformedResponse) {
                 throw AuthException.googleUpstreamError();
             }
             if (errorBody != null && "invalid_grant".equals(errorBody.path("error").asText())) {

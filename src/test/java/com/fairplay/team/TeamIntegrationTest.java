@@ -9,22 +9,22 @@ import com.fairplay.space.entity.SpaceMembership;
 import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.space.service.SpaceService;
 import com.fairplay.support.PostgresIntegrationTest;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
@@ -40,7 +40,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class TeamIntegrationTest extends PostgresIntegrationTest {
 
     @Autowired MockMvc mvc;
-    @Autowired ObjectMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired UserRepository users;
     @Autowired AuthService auth;
@@ -103,14 +103,14 @@ class TeamIntegrationTest extends PostgresIntegrationTest {
                         .with(authenticated(leaderId)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"공정한 팀\"}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
-        return mapper.readTree(response).get("id").asLong();
+        return jsonMapper.readTree(response).get("id").asLong();
     }
 
     private long apply(UUID applicantId, long teamId) throws Exception {
         String response = mvc.perform(post("/api/teams/{teamId}/applications", teamId)
                         .with(authenticated(applicantId)).with(csrf()))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
-        JsonNode body = mapper.readTree(response);
+        JsonNode body = jsonMapper.readTree(response);
         return body.get("id").asLong();
     }
 

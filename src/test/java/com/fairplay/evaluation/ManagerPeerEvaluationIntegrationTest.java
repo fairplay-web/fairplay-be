@@ -1,7 +1,5 @@
 package com.fairplay.evaluation;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.evaluation.dto.PeerScores;
@@ -36,9 +34,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -46,6 +44,8 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
@@ -67,7 +67,7 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Autowired MockMvc mvc;
-    @Autowired ObjectMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired MutableClock clock;
     @Autowired AuthService auth;
@@ -118,7 +118,7 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
             assertFields(row.get("scores"), "taskExecution", "responsibility", "collaboration", "communication");
         }
         JsonNode first = target(result, firstTarget), second = target(result, secondTarget);
-        assertThat(first.get("scores")).isEqualTo(mapper.valueToTree(scores));
+        assertThat(first.get("scores")).isEqualTo(jsonMapper.valueToTree(scores));
         assertThat(first.get("reason").asText()).isEqualTo(SUBMITTED_REASON);
         assertThat(second.get("reason").isNull()).isTrue();
         assertThat(result.toString()).doesNotContain(DRAFT_REASON, fixture.otherMembers().get(0).toString());
@@ -346,7 +346,7 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
     }
 
     private JsonNode response(UUID actor, Long roundId, Long teamId) throws Exception {
-        return mapper.readTree(mvc.perform(get(path(roundId, teamId)).with(as(actor))).andExpect(status().isOk())
+        return jsonMapper.readTree(mvc.perform(get(path(roundId, teamId)).with(as(actor))).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString());
     }
 

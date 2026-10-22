@@ -4,8 +4,8 @@ import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
-import com.fairplay.deliverable.dto.UploadDeliverableRequest;
 import com.fairplay.deliverable.dto.UpdateDeliverableRequest;
+import com.fairplay.deliverable.dto.UploadDeliverableRequest;
 import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.entity.DeliverableType;
 import com.fairplay.deliverable.service.DeliverableService;
@@ -23,13 +23,12 @@ import com.fairplay.task.dto.request.UpdateTaskRequest;
 import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.service.TaskService;
 import com.fairplay.team.dto.response.TeamDeletionRequestResponse;
-import com.fairplay.team.entity.TeamDeletionRequestStatus;
 import com.fairplay.team.entity.TeamDeletionConsentDecision;
+import com.fairplay.team.entity.TeamDeletionRequestStatus;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.service.TeamDeletionService;
 import com.fairplay.team.service.TeamLeaveService;
 import com.fairplay.team.service.TeamService;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
@@ -43,8 +42,8 @@ import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
@@ -56,6 +55,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -84,7 +84,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     @Autowired FileCleanupService cleanup;
     @Autowired LocalFileStore files;
     @Autowired PlatformTransactionManager transactions;
-    @Autowired ObjectMapper mapper;
+    @Autowired JsonMapper jsonMapper;
 
     @Test
     void unansweredVotesFreezeWorkAndWithdrawalCancelsWithoutReusingVotes() throws Exception {
@@ -262,7 +262,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSUFFICIENT_TEAM_MEMBERS"));
         mvc.perform(multipart("/api/teams/{teamId}/deliverables/files", f.team)
                         .file(new MockMultipartFile("file", "new.txt", "text/plain", "새 파일".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
-                        .file(new MockMultipartFile("metadata", "", "application/json", mapper.writeValueAsBytes(new UploadDeliverableRequest(task, "새 파일", null, DeliverableCategory.OTHER))))
+                        .file(new MockMultipartFile("metadata", "", "application/json", jsonMapper.writeValueAsBytes(new UploadDeliverableRequest(task, "새 파일", null, DeliverableCategory.OTHER))))
                         .with(as(f.member)).with(csrf().asHeader()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSUFFICIENT_TEAM_MEMBERS"));
         for (long id : List.of(linkedText.id(), linkedFile.id())) {
@@ -413,7 +413,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         mvc.perform(get("/api/teams/{id}/deletion-request", f.team).with(as(f.member)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.workFrozen").value(true))
                 .andExpect(jsonPath("$.members[0].decision").value("UNANSWERED"));
-        var update = mapper.readValue("{\"expectedVersion\":0,\"title\":\"수정\"}", UpdateDeliverableRequest.class);
+        var update = jsonMapper.readValue("{\"expectedVersion\":0,\"title\":\"수정\"}", UpdateDeliverableRequest.class);
         List<Runnable> writes = List.of(
                 () -> createTask(f),
                 () -> tasks.updateTask(f.member, task, new UpdateTaskRequest(3L, "수정", null, null, null, null, null, null)),

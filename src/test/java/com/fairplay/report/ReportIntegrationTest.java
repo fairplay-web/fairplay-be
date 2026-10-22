@@ -1,7 +1,5 @@
 package com.fairplay.report;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
@@ -52,9 +50,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -65,6 +63,8 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -89,7 +89,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Autowired MockMvc mvc;
-    @Autowired ObjectMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired MutableClock clock;
     @Autowired AuthService auth;
@@ -344,7 +344,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
         assertDecimal(member(report, fixture.members().get(0)).get("contributionPercent"), "45.0");
         assertDecimal(member(report, fixture.members().get(1)).get("contributionPercent"), "45.0");
         assertDecimal(member(report, fixture.members().get(2)).get("contributionPercent"), "10.0");
-        JsonNode snapshot = mapper.readTree(jdbc.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId()));
+        JsonNode snapshot = jsonMapper.readTree(jdbc.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId()));
         assertThat(snapshot.get("tasks")).hasSize(2);
     }
 
@@ -612,7 +612,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value(code));
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM contribution_reports", Integer.class)).isZero();
     }
-    private JsonNode json(MvcResult result) throws Exception { return mapper.readTree(result.getResponse().getContentAsByteArray()); }
+    private JsonNode json(MvcResult result) throws Exception { return jsonMapper.readTree(result.getResponse().getContentAsByteArray()); }
     private JsonNode member(JsonNode report, UUID userId) {
         for (JsonNode row : report.get("members")) if (row.get("userId").asText().equals(userId.toString())) return row;
         throw new AssertionError("리포트에 고정 구성원이 없습니다.");

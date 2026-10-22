@@ -22,8 +22,6 @@ import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamDeletionService;
 import com.fairplay.team.service.TeamService;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.ByteArrayInputStream;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
@@ -53,9 +51,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -64,6 +62,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
@@ -83,7 +83,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
     private static final Instant START = Instant.parse("2026-10-20T03:00:00Z");
 
     @Autowired MockMvc mvc;
-    @Autowired ObjectMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired AuthService auth;
     @Autowired SpaceService spaces;
     @Autowired SpaceMembershipRepository spaceMembers;
@@ -227,7 +227,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
 
         mvc.perform(delete(path() + "?userId=" + member + "&applicationId=" + otherApplication + "&expectedVersion=invalid")
                         .with(as(applicant)).with(csrf().asHeader()).contentType(MediaType.APPLICATION_JSON)
-                        .content(mapper.writeValueAsString(Map.of("userId", otherApplicant, "applicationId", otherApplication))))
+                        .content(jsonMapper.writeValueAsString(Map.of("userId", otherApplicant, "applicationId", otherApplication))))
                 .andExpect(status().isNoContent()).andExpect(content().string(""));
 
         assertThat(teamMembers.findById(applicationId)).isEmpty();
@@ -471,12 +471,12 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         when(google.authenticate("cancel-login")).thenReturn(new GoogleIdentity(identity, identity + "@example.com", "HTTP 신청자"));
         HttpClient client = HttpClient.newBuilder().cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL))
                 .connectTimeout(Duration.ofSeconds(5)).build();
-        String token = mapper.readTree(http(client, "GET", "/api/auth/csrf", null, null, 200).body()).get("token").asText();
-        JsonNode login = mapper.readTree(http(client, "POST", "/api/auth/google", "{\"code\":\"cancel-login\"}", token, 200).body());
-        token = mapper.readTree(http(client, "GET", "/api/auth/csrf", null, null, 200).body()).get("token").asText();
+        String token = jsonMapper.readTree(http(client, "GET", "/api/auth/csrf", null, null, 200).body()).get("token").asText();
+        JsonNode login = jsonMapper.readTree(http(client, "POST", "/api/auth/google", "{\"code\":\"cancel-login\"}", token, 200).body());
+        token = jsonMapper.readTree(http(client, "GET", "/api/auth/csrf", null, null, 200).body()).get("token").asText();
         UUID httpUser = UUID.fromString(login.get("id").asText());
         spaceMembers.save(new SpaceMembership(spaceId, httpUser, SpaceMemberRole.USER));
-        JsonNode application = mapper.readTree(http(client, "POST", "/api/teams/" + teamId + "/applications", null, token, 201).body());
+        JsonNode application = jsonMapper.readTree(http(client, "POST", "/api/teams/" + teamId + "/applications", null, token, 201).body());
         http(client, "DELETE", path(), null, null, 403);
 
         HttpRequest chunked = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path()))
@@ -487,10 +487,10 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         assertThat(cancelled.statusCode()).isEqualTo(204);
         assertThat(cancelled.body()).isEmpty();
         http(client, "DELETE", path(), null, token, 404);
-        JsonNode detail = mapper.readTree(http(client, "GET", "/api/teams/" + teamId, null, null, 200).body());
+        JsonNode detail = jsonMapper.readTree(http(client, "GET", "/api/teams/" + teamId, null, null, 200).body());
         assertThat(detail.get("myMembershipStatus").isNull()).isTrue();
         assertThat(detail.get("canApply").asBoolean()).isTrue();
-        JsonNode reapplied = mapper.readTree(http(client, "POST", "/api/teams/" + teamId + "/applications", null, token, 201).body());
+        JsonNode reapplied = jsonMapper.readTree(http(client, "POST", "/api/teams/" + teamId + "/applications", null, token, 201).body());
         assertThat(reapplied.get("id")).isNotEqualTo(application.get("id"));
         assertThat(reapplied.get("status").asText()).isEqualTo("PENDING");
         assertThat(reapplied.get("decidedAt").isNull()).isTrue();
@@ -564,7 +564,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
     private JsonNode dashboard() throws Exception {
         String json = mvc.perform(get("/api/spaces/{id}/manager-dashboard", spaceId).with(as(manager)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-        return mapper.readTree(json);
+        return jsonMapper.readTree(json);
     }
 
     private void cancel(UUID userId) throws Exception {

@@ -12,8 +12,6 @@ import com.fairplay.auth.oauth.GoogleOAuthClient;
 import com.fairplay.deliverable.storage.FileCleanupService;
 import com.fairplay.evaluation.service.EvaluationRoundClosingWorker;
 import com.fairplay.support.PostgresIntegrationTest;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.CookieManager;
@@ -29,8 +27,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -47,6 +45,8 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -68,7 +68,7 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
     }
 
     @LocalServerPort int port;
-    @Autowired ObjectMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired AiReviewWorker reviewWorker;
     @Autowired EvaluationRoundClosingWorker closingWorker;
     @Autowired FileCleanupService fileCleanup;
@@ -87,7 +87,7 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         when(reviewClient.review(any(), any())).thenAnswer(invocation -> {
             ReviewInput input = invocation.getArgument(0);
             ReviewInput.Source source = input.sources().stream().filter(item -> item.text() != null).findFirst().orElseThrow();
-            return mapper.writeValueAsString(new ModelResult(Status.COMPLETED,
+            return jsonMapper.writeValueAsString(new ModelResult(Status.COMPLETED,
                     "설문 집계와 개선안의 연결을 확인했습니다.",
                     List.of(new Strength("문항별 집계가 제시되어 있습니다.",
                             List.of(new Reference(source.id(), source.text(), null, null)))),
@@ -431,19 +431,19 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
             HttpRequest.Builder request = request(path);
             if (body != null) request.header("Content-Type", "application/json");
             HttpRequest.BodyPublisher publisher = body == null ? HttpRequest.BodyPublishers.noBody()
-                    : HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(body));
+                    : HttpRequest.BodyPublishers.ofString(jsonMapper.writeValueAsString(body));
             HttpResponse<String> response = send(request.method(method, publisher).build(), status);
-            return response.body().isEmpty() ? mapper.nullNode() : mapper.readTree(response.body());
+            return response.body().isEmpty() ? jsonMapper.nullNode() : jsonMapper.readTree(response.body());
         }
         private JsonNode multipart(String method, String path, Object metadata, String text, int status) throws Exception {
             String boundary = "fairplay-" + UUID.randomUUID();
             String body = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"metadata\"\r\nContent-Type: application/json\r\n\r\n"
-                    + mapper.writeValueAsString(metadata) + "\r\n--" + boundary
+                    + jsonMapper.writeValueAsString(metadata) + "\r\n--" + boundary
                     + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"survey.txt\"\r\nContent-Type: text/plain\r\n\r\n"
                     + text + "\r\n--" + boundary + "--\r\n";
             HttpResponse<String> response = send(request(path).header("Content-Type", "multipart/form-data; boundary=" + boundary)
                     .method(method, HttpRequest.BodyPublishers.ofByteArray(body.getBytes(StandardCharsets.UTF_8))).build(), status);
-            return mapper.readTree(response.body());
+            return jsonMapper.readTree(response.body());
         }
         private String download(String path) throws Exception {
             HttpResponse<String> response = send(request(path).GET().build(), 200);

@@ -19,15 +19,14 @@ import com.fairplay.task.dto.request.UpdateTaskRequest;
 import com.fairplay.task.dto.response.CompletionBlockReason;
 import com.fairplay.task.dto.response.TaskResponse;
 import com.fairplay.task.entity.TaskStatus;
-import com.fairplay.task.service.TaskService;
 import com.fairplay.task.repository.TaskRepository;
+import com.fairplay.task.service.TaskService;
 import com.fairplay.team.dto.response.TeamDetailResponse;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.repository.TeamRepository;
 import com.fairplay.team.service.TeamService;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -42,10 +41,10 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -54,9 +53,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
-
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.awaitility.Awaitility.await;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -76,7 +75,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class TaskContractIntegrationTest extends PostgresIntegrationTest {
     private static final Instant NOW = Instant.parse("2026-10-03T12:00:00Z");
     @Autowired MockMvc mvc;
-    @Autowired ObjectMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired AuthService auth;
     @Autowired SpaceService spaces;
@@ -104,7 +103,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         var response = createScheduled(fixture, "\"startAt\":\"2026-10-10T18:00:00\",", "2026-10-12T09:00:00")
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.startAt").value("2026-10-10T18:00:00"))
                 .andReturn().getResponse().getContentAsString();
-        long taskId = mapper.readTree(response).get("id").asLong();
+        long taskId = jsonMapper.readTree(response).get("id").asLong();
         mvc.perform(get("/api/teams/" + fixture.team().id() + "/tasks").with(as(fixture.member())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].startAt").value("2026-10-10T18:00:00"));
         mvc.perform(get("/api/tasks/" + taskId).with(as(fixture.member())))
@@ -180,7 +179,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     void preservesPlannedStartWhenOtherFieldsChange() throws Exception {
         Fixture fixture = fixture();
         TaskResponse task = create(fixture, fixture.member());
-        String plannedStart = mapper.writeValueAsString(task.startAt()).replace("\"", "");
+        String plannedStart = jsonMapper.writeValueAsString(task.startAt()).replace("\"", "");
         change(fixture.member(), task.id(), "{\"expectedVersion\":0,\"title\":\"일정 유지\"}")
                 .andExpect(status().isOk()).andExpect(jsonPath("$.startAt").value(plannedStart));
         assertThat(tasks.getTask(fixture.member(), task.id()).task().startAt().toInstant(ZoneOffset.ofHours(9)))

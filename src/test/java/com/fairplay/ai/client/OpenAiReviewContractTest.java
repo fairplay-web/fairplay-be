@@ -3,8 +3,6 @@ package com.fairplay.ai.client;
 import com.fairplay.ai.config.AiReviewProperties;
 import com.fairplay.ai.dto.AiReviewResponse.FailureCode;
 import com.fairplay.deliverable.entity.DeliverableType;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -22,11 +20,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.*;
 
 class OpenAiReviewContractTest {
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final JsonMapper jsonMapper = JsonMapper.builder().build();
     private HttpServer server;
     private java.util.concurrent.ExecutorService serverExecutor;
     private OpenAiReviewClient client;
@@ -44,7 +44,7 @@ class OpenAiReviewContractTest {
         server.setExecutor(serverExecutor);
         server.createContext("/v1/responses", exchange -> {
             requests.incrementAndGet();
-            received.set(mapper.readTree(exchange.getRequestBody()));
+            received.set(jsonMapper.readTree(exchange.getRequestBody()));
             try {
                 if (delayMillis > 0) Thread.sleep(delayMillis);
                 byte[] body = response.get().getBytes(StandardCharsets.UTF_8);
@@ -55,7 +55,7 @@ class OpenAiReviewContractTest {
         });
         server.start();
         var settings = new AiReviewProperties(); settings.setOpenaiApiKey("test-key");
-        client = new OpenAiReviewClient(settings, mapper, HttpClient.newHttpClient(), URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/v1/responses"));
+        client = new OpenAiReviewClient(settings, jsonMapper, HttpClient.newHttpClient(), URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/v1/responses"));
     }
 
     @AfterEach void stopServer() { server.stop(0); serverExecutor.shutdownNow(); }
@@ -68,13 +68,13 @@ class OpenAiReviewContractTest {
         for (int index = 0; index < formats.size(); index++) sources.add(new ReviewInput.Source((long) index + 2, DeliverableType.FILE, null,
                 "deliverable-" + (index + 2) + "." + formats.get(index), "application/octet-stream", new byte[]{1, 2, (byte) index}));
         String output = client.review(new ReviewInput("제목", "설명", sources), Duration.ofSeconds(5));
-        assertThat(mapper.readTree(output).get("status").asText()).isEqualTo("COMPLETED");
+        assertThat(jsonMapper.readTree(output).get("status").asText()).isEqualTo("COMPLETED");
         JsonNode request = received.get();
         assertThat(request.get("model").asText()).isEqualTo("gpt-6-luna");
         assertThat(request.get("store").asBoolean()).isFalse();
         assertThat(request.at("/text/format/type").asText()).isEqualTo("json_schema");
         assertThat(request.at("/text/format/strict").asBoolean()).isTrue();
-        assertThat(mapper.readTree(request.at("/input/0/content/0/text").asText()).get("task").properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder("title", "description");
+        assertThat(jsonMapper.readTree(request.at("/input/0/content/0/text").asText()).get("task").properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder("title", "description");
         List<JsonNode> files = new ArrayList<>();
         for (JsonNode content : request.at("/input/0/content")) if (content.path("type").asText().equals("input_file")) files.add(content);
         assertThat(files).hasSize(formats.size());
@@ -98,9 +98,9 @@ class OpenAiReviewContractTest {
     @Test @DisplayName("미완료·거절·다중 출력은 유효한 검토 결과로 반환하지 않는다")
     void rejectsIncompleteAndRefusedOutput() throws Exception {
         for (String body : List.of("{\"status\":\"incomplete\",\"output\":[]}",
-                mapper.writeValueAsString(Map.of("status", "completed", "output", List.of(Map.of("type", "message", "role", "assistant",
+                jsonMapper.writeValueAsString(Map.of("status", "completed", "output", List.of(Map.of("type", "message", "role", "assistant",
                         "content", List.of(Map.of("type", "refusal", "refusal", "거절")))))),
-                mapper.writeValueAsString(Map.of("status", "completed", "output", List.of(Map.of("type", "message", "role", "assistant",
+                jsonMapper.writeValueAsString(Map.of("status", "completed", "output", List.of(Map.of("type", "message", "role", "assistant",
                         "content", List.of(Map.of("type", "output_text", "text", "{}"), Map.of("type", "output_text", "text", "{}")))))))) {
             response.set(body);
             assertThatThrownBy(() -> client.review(input(), Duration.ofSeconds(5))).isInstanceOf(ReviewFailure.class)
@@ -117,6 +117,6 @@ class OpenAiReviewContractTest {
 
     private ReviewInput input() { return new ReviewInput("제목", "설명", List.of(new ReviewInput.Source(1L, DeliverableType.TEXT, "원문", null, null, null))); }
     private String envelope(String output) throws Exception {
-        return mapper.writeValueAsString(Map.of("status", "completed", "output", List.of(Map.of("type", "message", "role", "assistant", "content", List.of(Map.of("type", "output_text", "text", output))))));
+        return jsonMapper.writeValueAsString(Map.of("status", "completed", "output", List.of(Map.of("type", "message", "role", "assistant", "content", List.of(Map.of("type", "output_text", "text", output))))));
     }
 }

@@ -4,8 +4,9 @@ Fairplay 서비스의 Spring Boot 백엔드 프로젝트입니다.
 
 ## 기술 구성
 
-- Java 17
-- Spring Boot 3.5.16
+- Java 21
+- Spring Boot 4.1.2
+- Jackson 3 (Spring Boot 의존성 관리)
 - Gradle
 - Spring Web
 - Bean Validation
@@ -16,6 +17,7 @@ Fairplay 서비스의 Spring Boot 백엔드 프로젝트입니다.
 ## 실행 방법
 
 PostgreSQL에 애플리케이션 전용 DB와 사용자를 생성한 후 `.env.example`을 참고해 환경변수를 설정합니다.
+로컬 JDK와 IDE의 Gradle JVM, 운영 서버의 실행 JDK는 Java 21로 맞춥니다. Gradle toolchain도 Java 21을 사용합니다.
 애플리케이션은 실행 디렉터리의 `.env`를 properties 형식으로 읽습니다.
 IDE의 작업 디렉터리를 `fairplay-be`로 설정하고, `.env`에는 따옴표나 `export` 없이 `KEY=value` 형식으로 입력하세요.
 IDE 또는 운영체제의 환경 변수가 있으면 `.env`보다 우선합니다. 설정 변경 후에는 백엔드를 재시작하세요.
@@ -29,7 +31,7 @@ IDE 또는 운영체제의 환경 변수가 있으면 `.env`보다 우선합니�
 
 ## 테스트
 
-Java 17과 별도 로컬 PostgreSQL 테스트 DB가 필요합니다. 테스트는 Docker를 사용하지 않습니다.
+Java 21과 별도 로컬 PostgreSQL 테스트 DB가 필요합니다.
 Google 서버 호출은 대체하며 실제 Google 계정이나 클라이언트 비밀키는 필요하지 않습니다.
 
 ```bash

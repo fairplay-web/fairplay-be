@@ -1,25 +1,25 @@
 package com.fairplay.auth;
 
 import com.fairplay.support.PostgresIntegrationTest;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
 class SessionSecurityTest extends PostgresIntegrationTest {
     @Autowired MockMvc mvc;
-    @Autowired ObjectMapper mapper;
+    @Autowired JsonMapper jsonMapper;
 
     @Test
     void anonymousMeReturnsJsonWithoutRedirect() throws Exception {
@@ -38,7 +38,7 @@ class SessionSecurityTest extends PostgresIntegrationTest {
         assertThat(cookie.isHttpOnly()).isTrue();
         assertThat(cookie.getPath()).isEqualTo("/");
         assertThat(cookie.getAttribute("SameSite")).isEqualToIgnoringCase("Lax");
-        JsonNode csrf = mapper.readTree(result.getResponse().getContentAsString());
+        JsonNode csrf = jsonMapper.readTree(result.getResponse().getContentAsString());
         mvc.perform(post("/api/auth/logout").cookie(cookie)
                         .header(csrf.get("headerName").asText(), csrf.get("token").asText()))
                 .andExpect(status().isNoContent())

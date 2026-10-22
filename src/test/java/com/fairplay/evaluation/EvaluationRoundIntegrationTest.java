@@ -3,8 +3,6 @@ package com.fairplay.evaluation;
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.common.api.ApiException;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
 import com.fairplay.deliverable.dto.DeliverableResponse;
 import com.fairplay.deliverable.dto.UpdateDeliverableRequest;
@@ -51,13 +49,13 @@ import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.StreamSupport;
-import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -65,6 +63,8 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
@@ -95,7 +95,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceMembershipRepository memberships;
     @Autowired TaskService tasks;
     @Autowired MutableClock testClock;
-    @Autowired ObjectMapper objectMapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired MockMvc mvc;
 
@@ -173,7 +173,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
                 String json = mvc.perform(get("/api/spaces/{id}/evaluation-rounds", fixture.space().getId())
                                 .with(authenticated(fixture.leader())))
                         .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
-                var response = objectMapper.readTree(json);
+                var response = jsonMapper.readTree(json);
                 var round = StreamSupport.stream(response.spliterator(), false)
                         .filter(item -> item.get("id").asLong() == opened.id()).findFirst().orElseThrow();
                 assertThat(round.properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder(
@@ -458,9 +458,9 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
 
     private UpdateDeliverableRequest deliverableUpdate(Long version) {
         try {
-            return objectMapper.readValue("{\"expectedVersion\":" + version
+            return jsonMapper.readValue("{\"expectedVersion\":" + version
                     + ",\"description\":\"수정한 산출물 설명입니다.\"}", UpdateDeliverableRequest.class);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException(exception);
         }
     }

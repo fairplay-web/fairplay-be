@@ -10,8 +10,6 @@ import com.fairplay.common.api.ApiException;
 import com.fairplay.task.entity.Task;
 import com.fairplay.task.repository.TaskRepository;
 import com.fairplay.team.service.TeamLifecycleGuard;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -20,6 +18,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 
 @Service
 @RequiredArgsConstructor
@@ -30,7 +30,7 @@ public class AiReviewExecutionService {
     private final AiReviewPolicy reviewPolicy;
     private final AiReviewProperties properties;
     private final Clock clock;
-    private final ObjectMapper objectMapper;
+    private final JsonMapper jsonMapper;
 
     public record Execution(Long reviewId, Long taskId) {}
     private record LockedReview(Task task, TaskAiReview review) {}
@@ -86,8 +86,8 @@ public class AiReviewExecutionService {
         if (locked == null || expire(locked.review(), now())) return;
         if (result.status() == Status.FAILED) locked.review().fail(result.failureCode(), result.failureDeliverableId(), now());
         else {
-            try { locked.review().complete(objectMapper.writeValueAsString(result.feedback()), now()); }
-            catch (JsonProcessingException failure) { throw new IllegalStateException("AI 검토 결과를 저장하지 못했습니다.", failure); }
+            try { locked.review().complete(jsonMapper.writeValueAsString(result.feedback()), now()); }
+            catch (JacksonException failure) { throw new IllegalStateException("AI 검토 결과를 저장하지 못했습니다.", failure); }
         }
     }
 

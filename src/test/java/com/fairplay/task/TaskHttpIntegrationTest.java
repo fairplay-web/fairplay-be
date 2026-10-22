@@ -3,19 +3,17 @@ package com.fairplay.task;
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.oauth.GoogleOAuthClient;
 import com.fairplay.support.PostgresIntegrationTest;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.util.Map.Entry;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Map.Entry;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,6 +23,8 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
@@ -40,7 +40,7 @@ class TaskHttpIntegrationTest extends PostgresIntegrationTest {
     }
 
     @LocalServerPort int port;
-    @Autowired ObjectMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @MockitoBean GoogleOAuthClient google;
 
     @Test
@@ -148,7 +148,7 @@ class TaskHttpIntegrationTest extends PostgresIntegrationTest {
             request.method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
             HttpResponse<String> response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
             assertThat(response.statusCode()).as(method + " " + path).isEqualTo(expectedStatus);
-            return response.body().isBlank() ? null : mapper.readTree(response.body());
+            return response.body().isBlank() ? null : jsonMapper.readTree(response.body());
         }
     }
 }

@@ -30,7 +30,6 @@ import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.repository.TeamRepository;
 import com.fairplay.team.service.TeamService;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
@@ -51,10 +50,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
@@ -68,6 +67,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -82,7 +82,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     private static final Path ROOT = temporaryDirectory();
     @DynamicPropertySource static void storage(DynamicPropertyRegistry r) { r.add("app.deliverables.storage-root", () -> ROOT.toString()); }
     @Autowired MockMvc mvc;
-    @Autowired ObjectMapper mapper;
+    @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbc;
     @Autowired AuthService auth;
     @Autowired SpaceService spaces;
@@ -135,7 +135,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         var deliverable = create(f.member, null, "텍스트", "내용");
         var response = mvc.perform(get("/api/teams/"+f.team+"/deliverables").with(as(f.member)))
                 .andExpect(jsonPath("$[0].text").value("내용")).andReturn();
-        var responseBody = mapper.readTree(response.getResponse().getContentAsString()).get(0);
+        var responseBody = jsonMapper.readTree(response.getResponse().getContentAsString()).get(0);
         assertThat(responseBody.properties()).extracting(entry -> entry.getKey()).containsExactlyInAnyOrder(
                 "id", "teamId", "taskId", "authorId", "title", "description", "category", "type", "text",
                 "version", "createdAt", "updatedAt", "file");
@@ -250,10 +250,10 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("평문 파일 업로드·인증 다운로드는 원본만 반환하고 저장 키를 노출하지 않는다")
     void uploadAndDownload() throws Exception {
         var uploadResponse = mvc.perform(multipart("/api/teams/"+f.team+"/deliverables/files").file(text("문서.md", "# 기획"))
-                .file(new MockMultipartFile("metadata", "", "application/json", mapper.writeValueAsBytes(new UploadDeliverableRequest(null, "기획", null, DeliverableCategory.PLANNING)))).with(as(f.member)).with(csrf().asHeader()))
+                .file(new MockMultipartFile("metadata", "", "application/json", jsonMapper.writeValueAsBytes(new UploadDeliverableRequest(null, "기획", null, DeliverableCategory.PLANNING)))).with(as(f.member)).with(csrf().asHeader()))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.type").value("FILE"))
                 .andExpect(jsonPath("$.file.contentType").value("text/markdown")).andReturn();
-        var uploadBody = mapper.readTree(uploadResponse.getResponse().getContentAsString());
+        var uploadBody = jsonMapper.readTree(uploadResponse.getResponse().getContentAsString());
         assertThat(uploadBody.properties()).extracting(entry -> entry.getKey()).containsExactlyInAnyOrder(
                 "id", "teamId", "taskId", "authorId", "title", "description", "category", "type", "text",
                 "version", "createdAt", "updatedAt", "file");
@@ -430,7 +430,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         var d = create(f.member, null, "제목", "내용");
         mvc.perform(delete("/api/deliverables/"+d.id()).param("expectedVersion", "0").with(as(f.member)))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("INVALID_CSRF_TOKEN"));
-        mvc.perform(multipart("/api/teams/"+f.team+"/deliverables/files").file(new MockMultipartFile("metadata", "", "application/json", mapper.writeValueAsBytes(new UploadDeliverableRequest(null, "파일", null, DeliverableCategory.OTHER)))).with(as(f.member)).with(csrf().asHeader()))
+        mvc.perform(multipart("/api/teams/"+f.team+"/deliverables/files").file(new MockMultipartFile("metadata", "", "application/json", jsonMapper.writeValueAsBytes(new UploadDeliverableRequest(null, "파일", null, DeliverableCategory.OTHER)))).with(as(f.member)).with(csrf().asHeader()))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
     }
 
@@ -543,7 +543,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     private DeliverableResponse upload(UUID user, Long taskId, MockMultipartFile file) { return service.upload(user, f.team,
             new UploadDeliverableRequest(taskId, "파일", "설명", DeliverableCategory.DEVELOPMENT), file); }
     private MockMultipartFile text(String filename, String content) { return new MockMultipartFile("file", filename, "application/octet-stream", content.getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
-    private UpdateDeliverableRequest patchDto(String json) { try { return mapper.readValue(json, UpdateDeliverableRequest.class); } catch (Exception e) { throw new IllegalStateException(e); } }
+    private UpdateDeliverableRequest patchDto(String json) { try { return jsonMapper.readValue(json, UpdateDeliverableRequest.class); } catch (Exception e) { throw new IllegalStateException(e); } }
     private RequestPostProcessor as(UUID user) { return authentication(UsernamePasswordAuthenticationToken.authenticated(user.toString(), null, List.of(new SimpleGrantedAuthority("ROLE_USER")))); }
     private long jobCount() { return jdbc.queryForObject("SELECT COUNT(*) FROM file_cleanup_jobs", Long.class); }
     private void code(Runnable action, String code) { assertThatThrownBy(action::run).isInstanceOf(ApiException.class).extracting("code").isEqualTo(code); }
