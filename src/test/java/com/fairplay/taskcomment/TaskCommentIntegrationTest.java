@@ -16,7 +16,6 @@ import com.fairplay.task.service.TaskService;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.service.TeamDeletionService;
 import com.fairplay.team.service.TeamService;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -29,13 +28,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
@@ -54,7 +54,7 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
     private static final Instant START = Instant.parse("2026-10-20T03:00:00Z");
 
     @Autowired MockMvc mvc;
-    @Autowired ObjectMapper mapper;
+    @Autowired JsonMapper mapper;
     @Autowired AuthService auth;
     @Autowired SpaceService spaces;
     @Autowired SpaceMembershipRepository spaceMembers;

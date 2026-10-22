@@ -1,6 +1,5 @@
 package com.fairplay.report.controller;
 
-import com.fasterxml.jackson.databind.node.NullNode;
 import com.fairplay.auth.security.CurrentUser;
 import com.fairplay.report.dto.ReportResponse;
 import com.fairplay.report.service.ReportService;
@@ -14,6 +13,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.node.NullNode;
 
 @RestController
 @RequestMapping("/api")

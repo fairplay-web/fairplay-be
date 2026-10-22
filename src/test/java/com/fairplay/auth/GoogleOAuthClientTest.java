@@ -1,6 +1,5 @@
 package com.fairplay.auth;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fairplay.auth.config.GoogleOAuthProperties;
 import com.fairplay.auth.exception.AuthException;
 import com.fairplay.auth.oauth.GoogleClaimsValidator;
@@ -31,6 +30,7 @@ import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
@@ -38,7 +38,7 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 class GoogleOAuthClientTest {
     private static final KeyPair KEY = generateKey();
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final JsonMapper mapper = JsonMapper.builder().build();
     private MockRestServiceServer server;
     private GoogleOAuthClient client;
 

@@ -2,12 +2,10 @@ package com.fairplay.deliverable;
 
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.oauth.GoogleOAuthClient;
-import com.fairplay.deliverable.storage.FileCleanupService;
-import com.fairplay.support.PostgresIntegrationTest;
 import com.fairplay.deliverable.dto.UploadDeliverableRequest;
 import com.fairplay.deliverable.entity.DeliverableCategory;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fairplay.deliverable.storage.FileCleanupService;
+import com.fairplay.support.PostgresIntegrationTest;
 import java.io.ByteArrayOutputStream;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
@@ -39,6 +37,8 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
@@ -51,7 +51,7 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
         @Bean @Primary Clock testClock() { return Clock.fixed(Instant.parse("2026-10-03T12:00:00Z"), ZoneOffset.ofHours(9)); }
     }
     @LocalServerPort int port;
-    @Autowired ObjectMapper mapper;
+    @Autowired JsonMapper mapper;
     @Autowired FileCleanupService cleanup;
     @MockitoBean GoogleOAuthClient google;
 

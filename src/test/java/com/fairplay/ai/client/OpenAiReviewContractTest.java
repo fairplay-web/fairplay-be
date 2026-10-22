@@ -3,8 +3,6 @@ package com.fairplay.ai.client;
 import com.fairplay.ai.config.AiReviewProperties;
 import com.fairplay.ai.dto.AiReviewResponse.FailureCode;
 import com.fairplay.deliverable.entity.DeliverableType;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -22,11 +20,13 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.*;
 
 class OpenAiReviewContractTest {
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final JsonMapper mapper = JsonMapper.builder().build();
     private HttpServer server;
     private java.util.concurrent.ExecutorService serverExecutor;
     private OpenAiReviewClient client;

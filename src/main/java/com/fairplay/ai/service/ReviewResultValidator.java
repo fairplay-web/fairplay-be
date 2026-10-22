@@ -9,21 +9,21 @@ import com.fairplay.ai.dto.AiReviewResponse.Reference;
 import com.fairplay.ai.dto.AiReviewResponse.Status;
 import com.fairplay.ai.dto.AiReviewResponse.Strength;
 import com.fairplay.deliverable.entity.DeliverableType;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Component;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
 
 @Component
 public class ReviewResultValidator {
-    private final ObjectMapper objectMapper;
-    public ReviewResultValidator(ObjectMapper objectMapper) {
-        this.objectMapper = objectMapper.copy().enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
-                .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT);
+    private final JsonMapper objectMapper;
+    public ReviewResultValidator(JsonMapper objectMapper) {
+        this.objectMapper = objectMapper.rebuild().enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT).build();
     }
     public record ModelResult(Status status, String summary, List<Strength> strengths, List<Improvement> improvements,
                               List<String> limitations, FailureCode failureCode, Long failureDeliverableId) {}
@@ -32,7 +32,7 @@ public class ReviewResultValidator {
     public ValidatedResult validate(String output, ReviewInput input) {
         ModelResult result;
         try { result = objectMapper.readValue(output, ModelResult.class); }
-        catch (JsonProcessingException | IllegalArgumentException invalid) { throw invalidResponse(); }
+        catch (JacksonException | IllegalArgumentException invalid) { throw invalidResponse(); }
         if (result == null || result.strengths() == null || result.improvements() == null || result.limitations() == null) {
             throw invalidResponse();
         }

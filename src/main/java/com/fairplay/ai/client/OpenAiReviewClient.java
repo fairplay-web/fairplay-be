@@ -3,10 +3,6 @@ package com.fairplay.ai.client;
 import com.fairplay.ai.config.AiReviewProperties;
 import com.fairplay.ai.dto.AiReviewResponse.FailureCode;
 import com.fairplay.deliverable.entity.DeliverableType;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.DeserializationFeature;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -23,26 +19,30 @@ import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import org.springframework.core.io.ClassPathResource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.stereotype.Component;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 @Component
 public class OpenAiReviewClient {
     private final AiReviewProperties properties;
-    private final ObjectMapper objectMapper;
+    private final JsonMapper objectMapper;
     private final HttpClient httpClient;
     private final URI endpoint;
     private final String instructions;
     private final JsonNode schema;
 
     @Autowired
-    public OpenAiReviewClient(AiReviewProperties properties, ObjectMapper objectMapper) {
+    public OpenAiReviewClient(AiReviewProperties properties, JsonMapper objectMapper) {
         this(properties, objectMapper, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build(),
                 URI.create("https://api.openai.com/v1/responses"));
     }
 
-    public OpenAiReviewClient(AiReviewProperties properties, ObjectMapper objectMapper, HttpClient httpClient, URI endpoint) {
+    public OpenAiReviewClient(AiReviewProperties properties, JsonMapper objectMapper, HttpClient httpClient, URI endpoint) {
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.httpClient = httpClient;
@@ -60,7 +60,7 @@ public class OpenAiReviewClient {
             request = HttpRequest.newBuilder(endpoint).timeout(timeout)
                     .header("Authorization", "Bearer " + properties.getOpenaiApiKey()).header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(objectMapper.writeValueAsString(requestBody(input)), StandardCharsets.UTF_8)).build();
-        } catch (JsonProcessingException failure) { throw new ReviewFailure(FailureCode.INVALID_REVIEW_RESPONSE, null, failure); }
+        } catch (JacksonException failure) { throw new ReviewFailure(FailureCode.INVALID_REVIEW_RESPONSE, null, failure); }
         var responseFuture = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         try {
             HttpResponse<String> response = responseFuture.get(Math.max(1, timeout.toMillis()), TimeUnit.MILLISECONDS);
@@ -103,7 +103,7 @@ public class OpenAiReviewClient {
 
     private String json(Object value) {
         try { return objectMapper.writeValueAsString(value); }
-        catch (JsonProcessingException failure) { throw new ReviewFailure(FailureCode.INVALID_REVIEW_RESPONSE, null, failure); }
+        catch (JacksonException failure) { throw new ReviewFailure(FailureCode.INVALID_REVIEW_RESPONSE, null, failure); }
     }
 
     private String readOutput(String body) {
@@ -121,7 +121,7 @@ public class OpenAiReviewClient {
             }
             if (output == null || output.isBlank()) throw invalidResponse();
             return output;
-        } catch (JsonProcessingException failure) { throw new ReviewFailure(FailureCode.INVALID_REVIEW_RESPONSE, null, failure); }
+        } catch (JacksonException failure) { throw new ReviewFailure(FailureCode.INVALID_REVIEW_RESPONSE, null, failure); }
     }
     private ReviewFailure invalidResponse() { return new ReviewFailure(FailureCode.INVALID_REVIEW_RESPONSE); }
 }

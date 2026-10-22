@@ -3,18 +3,18 @@ package com.fairplay.ai;
 import com.fairplay.ai.client.ReviewFailure;
 import com.fairplay.ai.client.ReviewInput;
 import com.fairplay.ai.dto.AiReviewResponse.*;
-import com.fairplay.ai.service.ReviewResultValidator;
 import com.fairplay.ai.service.ReviewResultValidator.ModelResult;
+import com.fairplay.ai.service.ReviewResultValidator;
 import com.fairplay.deliverable.entity.DeliverableType;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.*;
 
 class ReviewResultValidatorTest {
-    private final ObjectMapper mapper = new ObjectMapper();
+    private final JsonMapper mapper = JsonMapper.builder().build();
     private final ReviewResultValidator validator = new ReviewResultValidator(mapper);
     private final ReviewInput textInput = new ReviewInput("설문", "결과 작성", List.of(
             new ReviewInput.Source(1L, DeliverableType.TEXT, "첫 문장\r\n응답 20명 중 6명입니다.\n개선안은 검색 필터입니다.", null, null, null)));

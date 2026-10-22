@@ -1,12 +1,12 @@
 package com.fairplay.common.config;
 
-import com.fasterxml.jackson.databind.module.SimpleModule;
 import com.fairplay.common.json.KstLocalDateTimeDeserializer;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import tools.jackson.databind.module.SimpleModule;
 
 @Configuration
 public class ApiTimeConfig {

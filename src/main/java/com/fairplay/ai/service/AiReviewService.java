@@ -1,9 +1,9 @@
 package com.fairplay.ai.service;
 
 import com.fairplay.ai.config.AiReviewProperties;
-import com.fairplay.ai.dto.AiReviewResponse;
 import com.fairplay.ai.dto.AiReviewResponse.Feedback;
 import com.fairplay.ai.dto.AiReviewResponse.Status;
+import com.fairplay.ai.dto.AiReviewResponse;
 import com.fairplay.ai.entity.TaskAiReview;
 import com.fairplay.ai.exception.AiReviewException;
 import com.fairplay.ai.repository.TaskAiReviewRepository;
@@ -11,8 +11,6 @@ import com.fairplay.task.entity.Task;
 import com.fairplay.task.exception.TaskException;
 import com.fairplay.task.repository.TaskRepository;
 import com.fairplay.team.service.TeamLifecycleGuard;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -20,6 +18,8 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
 
 @Service
 @RequiredArgsConstructor
@@ -32,7 +32,7 @@ public class AiReviewService {
     private final ReviewInputService inputService;
     private final AiReviewProperties properties;
     private final Clock clock;
-    private final ObjectMapper objectMapper;
+    private final JsonMapper objectMapper;
 
     public record Submission(AiReviewResponse response, boolean created) {}
 
@@ -86,6 +86,6 @@ public class AiReviewService {
 
     private Feedback readFeedback(TaskAiReview review) {
         try { return objectMapper.readValue(review.getResultJson(), Feedback.class); }
-        catch (JsonProcessingException failure) { throw new IllegalStateException("저장된 AI 검토 결과 형식을 확인해주세요.", failure); }
+        catch (JacksonException failure) { throw new IllegalStateException("저장된 AI 검토 결과 형식을 확인해주세요.", failure); }
     }
 }

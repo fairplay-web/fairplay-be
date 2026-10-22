@@ -12,8 +12,6 @@ import com.fairplay.auth.oauth.GoogleOAuthClient;
 import com.fairplay.deliverable.storage.FileCleanupService;
 import com.fairplay.evaluation.service.EvaluationRoundClosingWorker;
 import com.fairplay.support.PostgresIntegrationTest;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.net.CookieManager;
@@ -29,8 +27,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -47,6 +45,8 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -68,7 +68,7 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
     }
 
     @LocalServerPort int port;
-    @Autowired ObjectMapper mapper;
+    @Autowired JsonMapper mapper;
     @Autowired AiReviewWorker reviewWorker;
     @Autowired EvaluationRoundClosingWorker closingWorker;
     @Autowired FileCleanupService fileCleanup;
