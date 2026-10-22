@@ -59,4 +59,6 @@ PgVectorStore의 metadata 필터는 같은 팀만 제한하지만 원본 산출�
 
 이 도구는 인증 세션·CSRF·가입/탈퇴 경합·현재 서비스의 실제 산출물 생명주기·워커 재시작·부하·일반 질문 품질을 검증하지 않습니다. 합성 자료에 대한 기술 연결 결과이며 서비스 API 계약 테스트는 API 구현 때 작성합니다. Spring AI/OpenAI SDK의 내부 직렬화에는 Jackson 2 의존성이 포함되지만, 애플리케이션의 JsonMapper 계약은 Jackson 3을 유지합니다.
 
+Spring AI의 빈 choices 응답 경고에는 원래 prompt가 포함됩니다. 도구의 전용 로그 설정에서 Spring AI·SDK 로그를 ERROR로 제한합니다. 실제 서비스 연동에서도 본문을 포함할 수 있는 라이브러리 로그를 제한하고 계약에 필요한 처리 시간·개수·사용량만 별도로 기록해야 합니다.
+
 공식 문서: [Spring AI 시작하기](https://docs.spring.io/spring-ai/reference/getting-started.html), [OpenAI Chat](https://docs.spring.io/spring-ai/reference/api/chat/openai-chat.html), [pgvector](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html).

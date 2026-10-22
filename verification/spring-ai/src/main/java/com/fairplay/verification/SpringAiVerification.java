@@ -108,10 +108,10 @@ public final class SpringAiVerification {
                     .vectorTableName("chunks").dimensions(DIMENSIONS).initializeSchema(false).build();
             // metadata 필터는 작동하지만 원본 JOIN이 없어서 오래된 4번은 이 경로에서 제외되지 않는다.
             stage = "pgvector-metadata-search";
+            embeddingRequests++;
             List<Document> metadataResults = store.similaritySearch(SearchRequest.builder()
                     .query("전체 행사 예산은 얼마인가요?").topK(10).similarityThresholdAll()
                     .filterExpression("teamId == 1").build());
-            embeddingRequests++;
             require(metadataResults.stream().noneMatch(document -> ((Number) document.getMetadata().get("teamId")).intValue() == 2),
                     "PgVectorStore 팀 필터 실패");
             require(metadataResults.stream().anyMatch(document -> ((Number) document.getMetadata().get("deliverableId")).intValue() == 4),
@@ -206,6 +206,7 @@ public final class SpringAiVerification {
                 "question", question, "sources", sources))).call().chatResponse();
         require(response != null && response.getResults().size() == 1
                 && "stop".equalsIgnoreCase(response.getResult().getMetadata().getFinishReason())
+                && response.getResult().getOutput().getMetadata().getOrDefault("refusal", "").toString().isBlank()
                 && !response.getResult().getOutput().getText().isBlank(), "미완료·빈 모델 응답");
         inputTokens += response.getMetadata().getUsage().getPromptTokens();
         outputTokens += response.getMetadata().getUsage().getCompletionTokens();
