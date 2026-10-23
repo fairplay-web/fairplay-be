@@ -382,10 +382,34 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
                 .when(client)
                 .embed(anyList(), any());
         while (worker.processOne()) {}
-        doReturn(
-                        "{\"answerable\":true,\"answer\":\"전체 예산은 30만"
-                            + " 원입니다.\",\"references\":[{\"sourceId\":\"S2\",\"quote\":\"전체 예산은 30만"
-                            + " 원입니다.\"}],\"limitations\":[]}")
+        doAnswer(
+                        call -> {
+                            var sources =
+                                    jsonMapper
+                                            .readTree((String) call.getArgument(0))
+                                            .path("sources");
+                            for (var entry : sources.properties())
+                                if (entry.getValue()
+                                        .path("content")
+                                        .asString()
+                                        .contains("전체 예산은 30만 원입니다."))
+                                    return jsonMapper.writeValueAsString(
+                                            Map.of(
+                                                    "answerable",
+                                                    true,
+                                                    "answer",
+                                                    "전체 예산은 30만 원입니다.",
+                                                    "references",
+                                                    List.of(
+                                                            Map.of(
+                                                                    "sourceId",
+                                                                    entry.getKey(),
+                                                                    "quote",
+                                                                    "전체 예산은 30만 원입니다.")),
+                                                    "limitations",
+                                                    List.of()));
+                            throw new AssertionError("등록한 원문 구절이 전달되지 않음");
+                        })
                 .when(client)
                 .answer(anyString(), any());
         var answer =
