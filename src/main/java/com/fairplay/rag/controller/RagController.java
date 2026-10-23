@@ -1,11 +1,12 @@
 package com.fairplay.rag.controller;
 
 import com.fairplay.auth.security.CurrentUser;
-import com.fairplay.common.api.ApiException;
 import com.fairplay.rag.dto.RagIndexStatusResponse;
+import com.fairplay.rag.dto.RagQuestionRequest;
 import com.fairplay.rag.dto.RagQuestionResponse;
 import com.fairplay.rag.service.RagQuestionService;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
@@ -21,8 +22,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import tools.jackson.databind.JsonNode;
-
 import java.security.Principal;
 
 @RestController
@@ -33,12 +32,10 @@ public class RagController {
 
     @PostMapping(value = "/questions", consumes = "application/json")
     public RagQuestionResponse ask(
-            Principal principal, @Positive @PathVariable long teamId, @RequestBody JsonNode body) {
-        if (!body.isObject() || !body.path("question").isString())
-            throw ApiException.invalidRequest();
-        String question = body.get("question").asText().strip();
-        if (question.isBlank() || question.length() > 1000) throw ApiException.invalidRequest();
-        return service.answer(CurrentUser.id(principal), teamId, question);
+            Principal principal,
+            @Positive @PathVariable long teamId,
+            @Valid @RequestBody RagQuestionRequest request) {
+        return service.answer(CurrentUser.id(principal), teamId, request.getQuestion());
     }
 
     @GetMapping("/index-status")

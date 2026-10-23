@@ -151,6 +151,10 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                         "null",
                         "[]",
                         "{\"question\":2}",
+                        "{\"question\":2.5}",
+                        "{\"question\":true}",
+                        "{\"question\":{}}",
+                        "{\"question\":[]}",
                         "{\"question\":null}",
                         "{\"question\":\" \"}",
                         jsonMapper.writeValueAsString(Map.of("question", "가".repeat(1001))))) {
@@ -163,6 +167,18 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
+        mvc.perform(
+                        post(questionPath())
+                                .with(as(leader))
+                                .with(csrf())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        jsonMapper.writeValueAsString(
+                                                Map.of(
+                                                        "question",
+                                                        "  " + "가".repeat(1000) + "  "))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reason").value("NO_READY_SOURCES"));
         mvc.perform(get(statusPath()).with(as(leader)).param("page", "-1"))
                 .andExpect(status().isBadRequest());
         mvc.perform(get("/api/teams/999999999/rag/index-status").with(as(leader)))
