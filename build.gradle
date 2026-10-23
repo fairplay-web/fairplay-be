@@ -31,6 +31,10 @@ configurations {
 }
 
 dependencies {
+    implementation platform('org.springframework.ai:spring-ai-bom:2.0.1')
+    implementation 'org.springframework.ai:spring-ai-openai'
+    implementation 'org.springframework.ai:spring-ai-client-chat'
+    implementation 'com.pgvector:pgvector:0.1.6'
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     implementation 'org.springframework.boot:spring-boot-starter-restclient'
     implementation 'org.springframework.boot:spring-boot-starter-validation'
@@ -53,9 +57,6 @@ dependencies {
     testAnnotationProcessor 'org.projectlombok:lombok'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 
-    ragVerificationImplementation platform('org.springframework.ai:spring-ai-bom:2.0.1')
-    ragVerificationImplementation 'org.springframework.ai:spring-ai-openai'
-    ragVerificationImplementation 'org.springframework.ai:spring-ai-client-chat'
     ragVerificationImplementation 'org.springframework.ai:spring-ai-pgvector-store'
 }
 

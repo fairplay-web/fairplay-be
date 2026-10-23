@@ -19,6 +19,7 @@ import com.fairplay.deliverable.storage.FilePreparationService;
 import com.fairplay.deliverable.storage.LocalFileStore;
 import com.fairplay.deliverable.storage.PreparedFile;
 import com.fairplay.evaluation.service.EvaluationWorkGuard;
+import com.fairplay.rag.service.RagIndexService;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.task.entity.Task;
@@ -63,13 +64,14 @@ public class DeliverableService {
     private final TeamLifecycleGuard lifecycleGuard;
     private final TaskAiReviewRepository aiReviewRepository;
     private final EvaluationWorkGuard evaluationWorkGuard;
+    private final RagIndexService ragIndexService;
 
     public DeliverableService(DeliverableRepository deliverableRepository, TaskRepository taskRepository, TeamRepository teamRepository,
             TaskAssignmentRepository taskAssignmentRepository, MembershipAccess membershipAccess, SpaceMembershipRepository spaceMembershipRepository,
             FilePreparationService filePreparationService, FileCleanupService fileCleanupService, LocalFileStore localFileStore, Clock clock,
             PlatformTransactionManager transactionManager, TeamMembershipRepository teamMembershipRepository,
             TeamLifecycleGuard lifecycleGuard, TaskAiReviewRepository aiReviewRepository,
-            EvaluationWorkGuard evaluationWorkGuard) {
+            EvaluationWorkGuard evaluationWorkGuard, RagIndexService ragIndexService) {
         this.deliverableRepository = deliverableRepository;
         this.taskRepository = taskRepository;
         this.teamRepository = teamRepository;
@@ -85,6 +87,7 @@ public class DeliverableService {
         this.lifecycleGuard = lifecycleGuard;
         this.aiReviewRepository = aiReviewRepository;
         this.evaluationWorkGuard = evaluationWorkGuard;
+        this.ragIndexService = ragIndexService;
     }
 
     @Transactional(readOnly = true)
@@ -116,6 +119,7 @@ public class DeliverableService {
             lifecycleGuard.requireWorkUnlocked(teamId);
             Deliverable deliverable = deliverableRepository.saveAndFlush(new Deliverable(teamId, request.taskId(), currentUserId, request.title(),
                     request.description(), request.category(), DeliverableType.TEXT, request.text(), null, now()));
+            ragIndexService.scheduleCurrentVersion(deliverable);
             updateLinkedTaskAfterDeliverableChange(task, true);
             invalidateCurrentReview(task);
             return DeliverableResponse.from(deliverable);
@@ -140,6 +144,7 @@ public class DeliverableService {
                 fileCleanupService.claimPreparedFileForDeliverable(preparedFile.fileKey());
                 Deliverable deliverable = deliverableRepository.saveAndFlush(new Deliverable(teamId, request.taskId(), currentUserId,
                         request.title(), request.description(), request.category(), DeliverableType.FILE, null, preparedFile, now()));
+                ragIndexService.scheduleCurrentVersion(deliverable);
                 updateLinkedTaskAfterDeliverableChange(task, true);
                 invalidateCurrentReview(task);
                 return DeliverableResponse.from(deliverable);
@@ -197,6 +202,7 @@ public class DeliverableService {
         boolean hasActualChanges = deliverable.revise(proposedValues.title(), proposedValues.description(),
                 proposedValues.category(), proposedValues.text(), replacementFile, now());
         deliverableRepository.flush();
+        ragIndexService.scheduleCurrentVersion(deliverable);
         updateLinkedTaskAfterDeliverableChange(task, hasActualChanges);
         if (hasReviewInputChanges) invalidateCurrentReview(task);
         return DeliverableResponse.from(deliverable);

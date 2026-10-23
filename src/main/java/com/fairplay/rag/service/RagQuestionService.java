@@ -1,0 +1,150 @@
+package com.fairplay.rag.service;
+
+import static com.fairplay.rag.service.RagRequestLimiter.QUESTION_TIMEOUT;
+
+import com.fairplay.rag.client.OpenAiRagClient;
+import com.fairplay.rag.client.RagProviderFailure;
+import com.fairplay.rag.config.RagProperties;
+import com.fairplay.rag.dto.RagIndexStatusResponse;
+import com.fairplay.rag.dto.RagQuestionResponse;
+import com.fairplay.rag.exception.RagException;
+import com.fairplay.rag.repository.RagChunkRepository;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.core.task.TaskRejectedException;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+@Service
+public class RagQuestionService {
+    private static final Logger log = LoggerFactory.getLogger(RagQuestionService.class);
+    private final RagAccess access;
+    private final RagProperties properties;
+    private final RagChunkRepository chunks;
+    private final RagRequestLimiter limiter;
+    private final OpenAiRagClient client;
+    private final RagPrompt prompt;
+    private final RagAnswerValidator validator;
+    private final ThreadPoolTaskExecutor executor;
+
+    public RagQuestionService(
+            RagAccess access,
+            RagProperties properties,
+            RagChunkRepository chunks,
+            RagRequestLimiter limiter,
+            OpenAiRagClient client,
+            RagPrompt prompt,
+            RagAnswerValidator validator,
+            @Qualifier("ragQuestionExecutor") ThreadPoolTaskExecutor executor) {
+        this.access = access;
+        this.properties = properties;
+        this.chunks = chunks;
+        this.limiter = limiter;
+        this.client = client;
+        this.prompt = prompt;
+        this.validator = validator;
+        this.executor = executor;
+    }
+
+    public RagQuestionResponse answer(UUID userId, long teamId, String question) {
+        long deadline = System.nanoTime() + QUESTION_TIMEOUT.toNanos();
+        access.requireApprovedTeamMember(userId, teamId);
+        if (!properties.isAvailable()) throw RagException.unavailable();
+        if (chunks.countReadyByTeamId(teamId) == 0) {
+            access.requireApprovedTeamMember(userId, teamId);
+            remainingTimeout(deadline, QUESTION_TIMEOUT);
+            return RagQuestionResponse.unavailable(teamId, "NO_READY_SOURCES");
+        }
+        try (var lease = limiter.acquire(userId)) {
+            Future<RagQuestionResponse> response;
+            try {
+                response =
+                        executor.submit(() -> execute(userId, teamId, question, deadline, lease));
+            } catch (TaskRejectedException busy) {
+                throw RagException.busy();
+            }
+            try {
+                return response.get(
+                        remainingTimeout(deadline, QUESTION_TIMEOUT).toNanos(),
+                        TimeUnit.NANOSECONDS);
+            } catch (TimeoutException timeout) {
+                response.cancel(true);
+                throw RagException.timeout();
+            } catch (InterruptedException interrupted) {
+                response.cancel(true);
+                Thread.currentThread().interrupt();
+                throw RagException.timeout();
+            } catch (ExecutionException failure) {
+                if (failure.getCause() instanceof RuntimeException cause) throw cause;
+                throw RagException.unavailable();
+            } finally {
+                if (!response.isDone()) response.cancel(true);
+            }
+        }
+    }
+
+    private RagQuestionResponse execute(
+            UUID userId,
+            long teamId,
+            String question,
+            long deadline,
+            RagRequestLimiter.Lease lease) {
+        try {
+            access.requireApprovedTeamMember(userId, teamId);
+            lease.markExternalCallStarted();
+            float[] questionEmbedding =
+                    client.embed(
+                                    List.of(question),
+                                    remainingTimeout(deadline, OpenAiRagClient.EMBEDDING_TIMEOUT))
+                            .getFirst();
+            var sources = chunks.searchCurrentSources(teamId, userId, questionEmbedding);
+            log.info("RAG search teamId={} resultCount={}", teamId, sources.size());
+            if (sources.isEmpty()) {
+                access.requireApprovedTeamMember(userId, teamId);
+                remainingTimeout(deadline, QUESTION_TIMEOUT);
+                return RagQuestionResponse.unavailable(teamId, "NO_RELEVANT_SOURCES");
+            }
+            var input = prompt.prepare(question, sources);
+            access.recheck(userId, teamId, input.sourcesById().values());
+            String rawAnswer =
+                    client.answer(
+                            input.body(),
+                            remainingTimeout(deadline, OpenAiRagClient.GENERATION_TIMEOUT));
+            var answer = validator.validate(teamId, rawAnswer, input.sourcesById());
+            access.recheck(userId, teamId, input.sourcesById().values());
+            remainingTimeout(deadline, QUESTION_TIMEOUT);
+            return answer;
+        } catch (RagProviderFailure failure) {
+            log.warn("RAG question provider failure teamId={} kind={}", teamId, failure.getKind());
+            throw switch (failure.getKind()) {
+                case TIMEOUT -> RagException.timeout();
+                case INVALID_RESPONSE -> RagException.invalidResponse();
+                case UNAVAILABLE -> RagException.unavailable();
+            };
+        }
+    }
+
+    private Duration remainingTimeout(long deadline, Duration maximumTimeout) {
+        long remainingNanos = deadline - System.nanoTime();
+        if (remainingNanos <= 0) throw RagException.timeout();
+        return Duration.ofNanos(Math.min(remainingNanos, maximumTimeout.toNanos()));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public RagIndexStatusResponse status(UUID userId, long teamId, int page, int size) {
+        access.requireApprovedTeamMember(userId, teamId);
+        return chunks.summarizeIndexStatus(teamId, properties.isAvailable(), page, size);
+    }
+}

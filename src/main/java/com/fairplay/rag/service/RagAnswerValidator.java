@@ -1,0 +1,149 @@
+package com.fairplay.rag.service;
+
+import com.fairplay.deliverable.entity.DeliverableType;
+import com.fairplay.rag.dto.RagQuestionResponse;
+import com.fairplay.rag.dto.RagQuestionResponse.Reference;
+import com.fairplay.rag.dto.RagSource;
+import com.fairplay.rag.exception.RagException;
+
+import org.springframework.stereotype.Component;
+
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.MapperFeature;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+
+@Component
+public class RagAnswerValidator {
+    private static final int MAX_ANSWER_CHARACTERS = 4000;
+    private static final int MAX_REFERENCES = 5;
+    private static final int MAX_LIMITATIONS = 5;
+    private static final int MAX_LIMITATION_CHARACTERS = 500;
+    private static final int MAX_QUOTE_CHARACTERS = 300;
+    private final JsonMapper jsonMapper;
+
+    public RagAnswerValidator(JsonMapper jsonMapper) {
+        this.jsonMapper =
+                jsonMapper
+                        .rebuild()
+                        .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                        .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                        .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
+                        .build();
+    }
+
+    public RagQuestionResponse validate(
+            long teamId, String json, Map<String, RagSource> sourcesById) {
+        ModelAnswer answer = parseAnswer(json);
+        validateAnswerRules(answer);
+        if (!answer.answerable()) return RagQuestionResponse.unavailable(teamId, "NO_EVIDENCE");
+        List<Reference> references = validateReferences(teamId, answer.references(), sourcesById);
+        return new RagQuestionResponse(
+                teamId, true, null, answer.answer(), references, List.copyOf(answer.limitations()));
+    }
+
+    private ModelAnswer parseAnswer(String json) {
+        try {
+            JsonNode tree = jsonMapper.readTree(json);
+            validateJsonTypes(tree);
+            return jsonMapper.treeToValue(tree, ModelAnswer.class);
+        } catch (JacksonException failure) {
+            throw RagException.invalidResponse(failure);
+        }
+    }
+
+    private void validateJsonTypes(JsonNode tree) {
+        require(
+                tree != null
+                        && tree.isObject()
+                        && tree.path("answerable").isBoolean()
+                        && tree.path("answer").isString()
+                        && tree.path("references").isArray()
+                        && tree.path("limitations").isArray());
+        for (JsonNode reference : tree.path("references"))
+            require(
+                    reference.isObject()
+                            && reference.path("sourceId").isString()
+                            && reference.path("quote").isString());
+        for (JsonNode limitation : tree.path("limitations")) require(limitation.isString());
+    }
+
+    private void validateAnswerRules(ModelAnswer answer) {
+        require(
+                answer != null
+                        && answer.answerable() != null
+                        && validText(answer.answer(), MAX_ANSWER_CHARACTERS)
+                        && answer.references() != null
+                        && answer.references().size() <= MAX_REFERENCES
+                        && answer.limitations() != null
+                        && answer.limitations().size() <= MAX_LIMITATIONS);
+        require(
+                answer.limitations().stream()
+                        .allMatch(value -> validText(value, MAX_LIMITATION_CHARACTERS)));
+        if (answer.answerable()) {
+            require(!answer.references().isEmpty());
+        } else {
+            require(
+                    answer.references().isEmpty()
+                            && answer.answer().equals(RagQuestionResponse.NO_EVIDENCE)
+                            && answer.limitations().isEmpty());
+        }
+    }
+
+    private List<Reference> validateReferences(
+            long teamId, List<ModelReference> modelReferences, Map<String, RagSource> sourcesById) {
+        var references = new ArrayList<Reference>();
+        var seen = new HashSet<ModelReference>();
+        for (ModelReference reference : modelReferences) {
+            require(
+                    reference != null
+                            && reference.sourceId() != null
+                            && validText(reference.quote(), MAX_QUOTE_CHARACTERS)
+                            && seen.add(reference));
+            RagSource source = sourcesById.get(reference.sourceId());
+            require(source != null && source.content().contains(reference.quote()));
+            references.add(toReference(teamId, reference, source));
+        }
+        return List.copyOf(references);
+    }
+
+    private Reference toReference(long teamId, ModelReference reference, RagSource source) {
+        String sourceUrl =
+                source.type() == DeliverableType.FILE
+                        ? "/api/deliverables/" + source.deliverableId() + "/file"
+                        : "/api/teams/" + teamId + "/deliverables";
+        return new Reference(
+                reference.sourceId(),
+                source.deliverableId(),
+                source.deliverableVersion(),
+                source.title(),
+                source.type(),
+                sourceUrl,
+                source.headingPath(),
+                source.startLine(),
+                source.endLine(),
+                reference.quote());
+    }
+
+    private boolean validText(String value, int maxCharacters) {
+        return value != null && !value.isBlank() && value.length() <= maxCharacters;
+    }
+
+    private void require(boolean condition) {
+        if (!condition) throw RagException.invalidResponse();
+    }
+
+    public record ModelReference(String sourceId, String quote) {}
+
+    public record ModelAnswer(
+            Boolean answerable,
+            String answer,
+            List<ModelReference> references,
+            List<String> limitations) {}
+}
