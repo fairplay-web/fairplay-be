@@ -45,7 +45,17 @@ public class RagDocumentReader {
         boolean markdown =
                 source.getType() == DeliverableType.FILE
                         && source.getOriginalFilename().toLowerCase(Locale.ROOT).endsWith(".md");
-        return split(text, markdown);
+        List<Chunk> chunks = split(text, markdown || source.getType() == DeliverableType.TEXT);
+        if (markdown) return chunks;
+        return chunks.stream()
+                .map(
+                        chunk ->
+                                new Chunk(
+                                        chunk.content(),
+                                        List.of(),
+                                        chunk.startLine(),
+                                        chunk.endLine()))
+                .toList();
     }
 
     public String readNormalizedText(Deliverable source) {
@@ -95,24 +105,45 @@ public class RagDocumentReader {
         return codePoint == 127 || (codePoint < 32 && codePoint != '\n' && codePoint != '\t');
     }
 
-    private List<Chunk> split(String text, boolean markdown) {
+    private List<Chunk> split(String text, boolean recognizeMarkdownStructure) {
         String[] lines = text.split("\n", -1);
-        var accumulator = new ChunkAccumulator();
+        var accumulator = new ChunkAccumulator(text, lines);
         String activeFence = null;
+        int blockStart = -1;
         for (int lineIndex = 0; lineIndex < lines.length; lineIndex++) {
             String line = lines[lineIndex];
-            if (markdown && activeFence == null) {
+            if (recognizeMarkdownStructure && activeFence == null) {
                 Heading heading = parseHeading(lines, lineIndex);
-                if (heading != null) accumulator.startHeading(heading, lineIndex);
+                if (heading != null) {
+                    accumulator.appendBlock(blockStart, lineIndex - 1, false);
+                    blockStart = -1;
+                    accumulator.startHeading(heading, lineIndex);
+                    lineIndex += heading.lineCount() - 1;
+                    continue;
+                }
             }
-            accumulator.appendLine(line, lineIndex + 1);
             Matcher fenceLine = CODE_FENCE.matcher(line);
-            if (markdown && fenceLine.matches())
-                activeFence = updateCodeFence(activeFence, fenceLine);
+            if (recognizeMarkdownStructure && fenceLine.matches()) {
+                String nextFence = updateCodeFence(activeFence, fenceLine);
+                if (activeFence == null) {
+                    accumulator.appendBlock(blockStart, lineIndex - 1, false);
+                    blockStart = lineIndex;
+                } else if (nextFence == null) {
+                    accumulator.appendBlock(blockStart, lineIndex, false);
+                    blockStart = -1;
+                }
+                activeFence = nextFence;
+                continue;
+            }
+            if (line.isBlank() && activeFence == null) {
+                accumulator.appendBlock(blockStart, lineIndex - 1, false);
+                blockStart = -1;
+            } else if (blockStart == -1) {
+                blockStart = lineIndex;
+            }
         }
-        accumulator.flush(lines.length);
-        if (accumulator.chunks.size() > MAX_DOCUMENT_CHUNKS)
-            throw new DocumentFailure(FailureCode.DOCUMENT_LIMIT_EXCEEDED);
+        accumulator.appendBlock(blockStart, lines.length - 1, false);
+        accumulator.flush();
         return List.copyOf(accumulator.chunks);
     }
 
@@ -120,13 +151,13 @@ public class RagDocumentReader {
         String line = lines[lineIndex];
         Matcher atxHeading = ATX_HEADING.matcher(line);
         if (atxHeading.matches())
-            return new Heading(atxHeading.group(1).length(), atxHeading.group(2));
+            return new Heading(atxHeading.group(1).length(), atxHeading.group(2), 1);
         if (!line.isBlank()
                 && !line.startsWith("    ")
                 && lineIndex + 1 < lines.length
                 && SETEXT_UNDERLINE.matcher(lines[lineIndex + 1]).matches()) {
             int level = lines[lineIndex + 1].strip().startsWith("=") ? 1 : 2;
-            return new Heading(level, line.strip());
+            return new Heading(level, line.strip(), 2);
         }
         return null;
     }
@@ -141,51 +172,101 @@ public class RagDocumentReader {
         return closesFence ? null : activeFence;
     }
 
-    private record Heading(int level, String title) {}
+    private record Heading(int level, String title, int lineCount) {}
 
     private static class ChunkAccumulator {
+        private final String text;
+        private final String[] lines;
+        private final int[] lineOffsets;
         private final List<Chunk> chunks = new ArrayList<>();
         private final List<String> headingPath = new ArrayList<>();
-        private final StringBuilder content = new StringBuilder();
-        private int startLine = 1;
+        private List<String> chunkHeadingPath = List.of();
+        private int startOffset = -1;
+        private int endOffset;
+        private int startLine;
+        private int endLine;
+        private boolean hasBody;
 
-        private void startHeading(Heading heading, int previousLineNumber) {
-            flush(previousLineNumber);
+        private ChunkAccumulator(String text, String[] lines) {
+            this.text = text;
+            this.lines = lines;
+            lineOffsets = new int[lines.length];
+            for (int index = 1; index < lines.length; index++)
+                lineOffsets[index] = lineOffsets[index - 1] + lines[index - 1].length() + 1;
+        }
+
+        private void startHeading(Heading heading, int lineIndex) {
+            // 상위 절의 도입부는 첫 하위 절에 연결하고, 본문이 있는 형제 절은 구분한다.
+            if (hasBody && heading.level() <= headingPath.size()) flush();
             while (headingPath.size() >= heading.level()) headingPath.removeLast();
-            // 생략된 제목 수준은 경로를 구성할 때만 유지하고 출처에서는 제외한다.
             while (headingPath.size() < heading.level() - 1) headingPath.add("");
             headingPath.add(heading.title());
+            appendBlock(lineIndex, lineIndex + heading.lineCount() - 1, true);
         }
 
-        private void appendLine(String line, int lineNumber) {
-            if (line.isBlank()) {
-                flush(lineNumber - 1);
+        private void appendBlock(int firstLine, int lastLine, boolean isHeading) {
+            if (firstLine < 0 || firstLine > lastLine) return;
+            while (firstLine <= lastLine && lines[firstLine].isBlank()) firstLine++;
+            while (lastLine >= firstLine && lines[lastLine].isBlank()) lastLine--;
+            if (firstLine > lastLine) return;
+            int blockStart = lineOffsets[firstLine];
+            int blockEnd = lineOffsets[lastLine] + lines[lastLine].length();
+            if (blockEnd - blockStart <= MAX_CHUNK_CHARACTERS) {
+                appendRange(blockStart, blockEnd, firstLine + 1, lastLine + 1, isHeading);
                 return;
             }
-            int offset = 0;
-            while (offset < line.length()) {
-                if (!content.isEmpty()
-                        && content.length() + 1 + line.length() - offset > MAX_CHUNK_CHARACTERS)
-                    flush(lineNumber - 1);
-                if (content.isEmpty()) startLine = lineNumber;
-                else content.append('\n');
-                int end = Math.min(line.length(), offset + MAX_CHUNK_CHARACTERS - content.length());
-                if (end < line.length() && Character.isHighSurrogate(line.charAt(end - 1))) end--;
-                content.append(line, offset, end);
-                offset = end;
-                if (offset < line.length()) flush(lineNumber);
+            for (int lineIndex = firstLine; lineIndex <= lastLine; lineIndex++) {
+                int offset = lineOffsets[lineIndex];
+                int lineEnd = offset + lines[lineIndex].length();
+                while (offset < lineEnd) {
+                    int end = Math.min(lineEnd, offset + MAX_CHUNK_CHARACTERS);
+                    if (end < lineEnd && Character.isHighSurrogate(text.charAt(end - 1))) end--;
+                    appendRange(offset, end, lineIndex + 1, lineIndex + 1, isHeading);
+                    offset = end;
+                }
             }
         }
 
-        private void flush(int endLine) {
-            if (content.isEmpty()) return;
+        private void appendRange(
+                int rangeStart,
+                int rangeEnd,
+                int firstLineNumber,
+                int lastLineNumber,
+                boolean isHeading) {
+            if (startOffset >= 0 && rangeEnd - startOffset > MAX_CHUNK_CHARACTERS) flush();
+            List<String> currentPath =
+                    headingPath.stream().filter(title -> !title.isBlank()).toList();
+            if (startOffset < 0) {
+                startOffset = rangeStart;
+                startLine = firstLineNumber;
+                chunkHeadingPath = currentPath;
+            } else if (!hasBody) {
+                chunkHeadingPath = currentPath;
+            } else {
+                int common = 0;
+                while (common < chunkHeadingPath.size()
+                        && common < currentPath.size()
+                        && chunkHeadingPath.get(common).equals(currentPath.get(common))) common++;
+                chunkHeadingPath = List.copyOf(chunkHeadingPath.subList(0, common));
+            }
+            endOffset = rangeEnd;
+            endLine = lastLineNumber;
+            if (!isHeading) hasBody = true;
+        }
+
+        private void flush() {
+            if (startOffset < 0) return;
+            if (chunks.size() >= MAX_DOCUMENT_CHUNKS)
+                throw new DocumentFailure(FailureCode.DOCUMENT_LIMIT_EXCEEDED);
+            // 원문의 연속 구간을 사용해 문단 사이 빈 줄과 인용 위치를 보존한다.
             chunks.add(
                     new Chunk(
-                            content.toString(),
-                            headingPath.stream().filter(heading -> !heading.isBlank()).toList(),
+                            text.substring(startOffset, endOffset),
+                            chunkHeadingPath,
                             startLine,
-                            Math.max(startLine, endLine)));
-            content.setLength(0);
+                            endLine));
+            startOffset = -1;
+            hasBody = false;
         }
     }
 

@@ -125,7 +125,8 @@ public class RagIndexWorker {
                 indexes.fail(execution, FailureCode.INDEX_TIMEOUT, false, Duration.ZERO);
                 return;
             }
-            List<String> batch = nextEmbeddingBatch(chunks, nextChunkIndex);
+            List<String> batch =
+                    nextEmbeddingBatch(execution.source().getTitle(), chunks, nextChunkIndex);
             Duration timeout =
                     Duration.ofMillis(
                             Math.min(
@@ -140,13 +141,13 @@ public class RagIndexWorker {
         indexes.publishCurrentVersion(execution, chunks, embeddings);
     }
 
-    private List<String> nextEmbeddingBatch(List<Chunk> chunks, int startIndex) {
+    private List<String> nextEmbeddingBatch(String title, List<Chunk> chunks, int startIndex) {
         var batch = new ArrayList<String>();
         int batchBytes = 0;
         for (int chunkIndex = startIndex;
                 chunkIndex < chunks.size() && batch.size() < MAX_BATCH_CHUNKS;
                 chunkIndex++) {
-            String text = chunks.get(chunkIndex).content();
+            String text = RagEmbeddingText.format(title, chunks.get(chunkIndex));
             int chunkBytes = text.getBytes(StandardCharsets.UTF_8).length;
             if (batchBytes + chunkBytes > MAX_BATCH_BYTES) break;
             batch.add(text);
