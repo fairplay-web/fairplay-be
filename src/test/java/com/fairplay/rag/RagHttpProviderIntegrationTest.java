@@ -46,6 +46,7 @@ class RagHttpProviderIntegrationTest extends PostgresIntegrationTest {
     static final HttpServer PROVIDER;
     static final ExecutorService HTTP = Executors.newCachedThreadPool();
     static final String CONTENT = "전체 행사 예산은 30만 원입니다.";
+    static final List<String> embeddingInputs = Collections.synchronizedList(new ArrayList<>());
 
     static {
         try {
@@ -59,6 +60,7 @@ class RagHttpProviderIntegrationTest extends PostgresIntegrationTest {
                         if (exchange.getRequestURI().getPath().endsWith("embeddings")) {
                             List<Map<String, Object>> data = new ArrayList<>();
                             for (int index = 0; index < request.path("input").size(); index++) {
+                                embeddingInputs.add(request.path("input").get(index).asString());
                                 var vector = new ArrayList<Float>(Collections.nCopies(512, 0f));
                                 vector.set(0, 1f);
                                 data.add(
@@ -191,8 +193,10 @@ class RagHttpProviderIntegrationTest extends PostgresIntegrationTest {
                         leader,
                         teamId,
                         new CreateDeliverableRequest(
-                                null, "예산", null, DeliverableCategory.OTHER, CONTENT));
+                                null, "행사 예산 정책", null, DeliverableCategory.OTHER, CONTENT));
         assertThat(worker.processOne()).isTrue();
+        assertThat(embeddingInputs)
+                .anySatisfy(input -> assertThat(input).contains("행사 예산 정책", CONTENT));
         var authentication =
                 new UsernamePasswordAuthenticationToken(member.toString(), null, List.of());
         mvc.perform(

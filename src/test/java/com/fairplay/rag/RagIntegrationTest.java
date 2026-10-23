@@ -248,18 +248,30 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                                 ("\uFEFF# 행사\r\n\r\n## 예산\r\n" + TEXT)
                                         .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         ready();
-        doReturn(ANSWER.replace("S1", "S2")).when(client).answer(anyString(), any());
-        mvc.perform(
-                        post(questionPath())
-                                .with(as(leader))
-                                .with(csrf())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("{\"question\":\"예산?\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.references[0].deliverableId").value(file.id()))
-                .andExpect(jsonPath("$.references[0].headingPath[1]").value("예산"))
-                .andExpect(jsonPath("$.references[0].startLine").value(3))
-                .andExpect(jsonPath("$.references[0].endLine").value(4));
+        answerUsingQuote(TEXT, ANSWER);
+        String response =
+                mvc.perform(
+                                post(questionPath())
+                                        .with(as(leader))
+                                        .with(csrf())
+                                        .contentType(MediaType.APPLICATION_JSON)
+                                        .content("{\"question\":\"예산?\"}"))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.references[0].deliverableId").value(file.id()))
+                        .andExpect(jsonPath("$.references[0].headingPath[1]").value("예산"))
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString();
+        var reference = jsonMapper.readTree(response).path("references").get(0);
+        String[] lines = ("# 행사\n\n## 예산\n" + TEXT).split("\n", -1);
+        assertThat(
+                        String.join(
+                                "\n",
+                                Arrays.copyOfRange(
+                                        lines,
+                                        reference.path("startLine").asInt() - 1,
+                                        reference.path("endLine").asInt())))
+                .contains(reference.path("quote").asString());
     }
 
     @Test
@@ -660,12 +672,171 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.references[0].headingPath.length()").value(2));
     }
 
+    @Test
+    @DisplayName("같은 절의 인접 문단과 코드 안의 빈 줄을 원문 그대로 인용할 수 있다")
+    void contiguousParagraphAndCodeQuotes() throws Exception {
+        String quote = "CREATE TABLE notes (\n\n  title VARCHAR(100)\n);";
+        String normalized =
+                "# 기록 정책\n\n문서 기준: v1\n\n## 저장 구조\n\n```sql\n"
+                        + quote
+                        + "\n```\n\n설명은 유지합니다.\n\n## 다른 절\n\n별개 내용입니다.";
+        var source =
+                deliverables.upload(
+                        leader,
+                        teamId,
+                        new UploadDeliverableRequest(
+                                null, "기록 정책", null, DeliverableCategory.OTHER),
+                        new MockMultipartFile(
+                                "file",
+                                "policy.md",
+                                "text/markdown",
+                                ("\uFEFF" + normalized.replace("\n", "\r\n"))
+                                        .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        ready();
+        String answer =
+                jsonMapper.writeValueAsString(
+                        Map.of(
+                                "answerable",
+                                true,
+                                "answer",
+                                "제목은 100자입니다.",
+                                "references",
+                                List.of(Map.of("sourceId", "S1", "quote", quote)),
+                                "limitations",
+                                List.of()));
+        answerUsingQuote(quote, answer);
+        String body =
+                ask(member)
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString();
+        var reference = jsonMapper.readTree(body).path("references").get(0);
+        String[] lines = normalized.split("\n", -1);
+        assertThat(
+                        String.join(
+                                "\n",
+                                Arrays.copyOfRange(
+                                        lines,
+                                        reference.path("startLine").asInt() - 1,
+                                        reference.path("endLine").asInt())))
+                .contains(quote);
+    }
+
+    @Test
+    @DisplayName("크기 경계의 한글과 이모지를 손상시키지 않고 원문 구절을 제공한다")
+    void longUnicodeSourceRemainsIntact() throws Exception {
+        String content = "🙂".repeat(499) + "예산\n\n가" + "🙂".repeat(500) + "\n30만 원입니다.";
+        text(content);
+        ready();
+        doAnswer(
+                        call -> {
+                            var sources =
+                                    jsonMapper
+                                            .readTree((String) call.getArgument(0))
+                                            .path("sources");
+                            var delivered = new ArrayList<String>();
+                            for (var entry : sources.properties()) {
+                                String chunk = entry.getValue().path("content").asString();
+                                assertThat(chunk.length()).isLessThanOrEqualTo(1000);
+                                assertThat(content).contains(chunk);
+                                assertThat(
+                                                Character.isHighSurrogate(
+                                                        chunk.charAt(chunk.length() - 1)))
+                                        .isFalse();
+                                assertThat(Character.isLowSurrogate(chunk.charAt(0))).isFalse();
+                                delivered.add(chunk);
+                            }
+                            assertThat(String.join("", delivered).replace("\n", ""))
+                                    .isEqualTo(content.replace("\n", ""));
+                            for (var entry : sources.properties())
+                                if (entry.getValue()
+                                        .path("content")
+                                        .asString()
+                                        .contains("30만 원입니다."))
+                                    return jsonMapper.writeValueAsString(
+                                            Map.of(
+                                                    "answerable",
+                                                    true,
+                                                    "answer",
+                                                    "30만 원입니다.",
+                                                    "references",
+                                                    List.of(
+                                                            Map.of(
+                                                                    "sourceId",
+                                                                    entry.getKey(),
+                                                                    "quote",
+                                                                    "30만 원입니다.")),
+                                                    "limitations",
+                                                    List.of()));
+                            throw new AssertionError("등록한 원문 구절 없음");
+                        })
+                .when(client)
+                .answer(anyString(), any());
+        ask(member).andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("제목 문법이 있는 TEXT도 원문을 인용하며 제목 경로는 빈 배열 계약을 유지한다")
+    void structuredTextKeepsPlainReferencePath() throws Exception {
+        var source = text("# 정책\n\n문서 기준: v1\n\n## 예산\n\n" + TEXT + "\n\n## 취소\n\n취소는 하루 전입니다.");
+        ready();
+        answerUsingQuote(TEXT, ANSWER);
+        ask(member)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
+                .andExpect(jsonPath("$.references[0].headingPath").isEmpty())
+                .andExpect(jsonPath("$.references[0].quote").value(TEXT));
+    }
+
+    @Test
+    @DisplayName("문서의 청크 상한을 넘으면 일부만 검색 가능하게 게시하지 않는다")
+    void oversizedChunkCountIsNotPartiallyPublished() throws Exception {
+        StringBuilder content = new StringBuilder();
+        for (int index = 1; index <= 201; index++)
+            content.append("## 절 ").append(index).append("\n\n각 절의 독립 정책입니다.\n\n");
+        deliverables.upload(
+                leader,
+                teamId,
+                new UploadDeliverableRequest(null, "많은 절", null, DeliverableCategory.OTHER),
+                new MockMultipartFile(
+                        "file",
+                        "sections.md",
+                        "text/markdown",
+                        content.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        ready();
+        mvc.perform(get(statusPath()).with(as(leader)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].status").value("FAILED"))
+                .andExpect(jsonPath("$.items[0].failureCode").value("DOCUMENT_LIMIT_EXCEEDED"));
+        ask(member)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reason").value("NO_READY_SOURCES"));
+    }
+
     private DeliverableResponse text(String content) {
         return deliverables.create(
                 leader,
                 teamId,
                 new CreateDeliverableRequest(
                         null, "팀 자료", null, DeliverableCategory.OTHER, content));
+    }
+
+    private void answerUsingQuote(String quote, String answer) {
+        doAnswer(
+                        call -> {
+                            var sources =
+                                    jsonMapper
+                                            .readTree((String) call.getArgument(0))
+                                            .path("sources");
+                            for (var entry : sources.properties())
+                                if (entry.getValue().path("content").asString().contains(quote))
+                                    return answer.replace("S1", entry.getKey());
+                            throw new AssertionError("등록한 원문 구절이 전달되지 않음");
+                        })
+                .when(client)
+                .answer(anyString(), any());
     }
 
     private void ready() {
