@@ -13,9 +13,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 @Component
 public class RagPrompt {
+    private static final int MAX_CONTEXT_BYTES = 32 * 1024;
+    private static final int MAX_SOURCE_CHARACTERS = 5000;
     private final JsonMapper jsonMapper;
     private final String instructions;
     private final String schema;
@@ -46,18 +49,16 @@ public class RagPrompt {
             for (int index = 0; index < selected.size(); index++)
                 sources.put("S" + (index + 1), selected.get(index));
             String body =
-                    jsonMapper.writeValueAsString(
-                            java.util.Map.of("question", question, "sources", sources));
-            int size =
+                    jsonMapper.writeValueAsString(Map.of("question", question, "sources", sources));
+            int contextBytes =
                     jsonMapper.writeValueAsBytes(
                                     List.of(
-                                            java.util.Map.of(
-                                                    "role", "system", "content", instructions),
-                                            java.util.Map.of("role", "user", "content", body)))
+                                            Map.of("role", "system", "content", instructions),
+                                            Map.of("role", "user", "content", body)))
                             .length;
-            if (size <= 32768
+            if (contextBytes <= MAX_CONTEXT_BYTES
                     && selected.stream().mapToInt(source -> source.content().length()).sum()
-                            <= 5000) return new Input(body, List.copyOf(selected));
+                            <= MAX_SOURCE_CHARACTERS) return new Input(body, List.copyOf(selected));
             selected.removeLast();
         }
         throw RagException.of("RAG_CONTEXT_TOO_LARGE");

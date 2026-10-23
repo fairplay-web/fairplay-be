@@ -19,6 +19,11 @@ import java.util.List;
 
 @Component
 public class RagAnswerValidator {
+    private static final int MAX_ANSWER_CHARACTERS = 4000;
+    private static final int MAX_REFERENCES = 5;
+    private static final int MAX_LIMITATIONS = 5;
+    private static final int MAX_LIMITATION_CHARACTERS = 500;
+    private static final int MAX_QUOTE_CHARACTERS = 300;
     private final JsonMapper jsonMapper;
 
     public RagAnswerValidator(JsonMapper jsonMapper) {
@@ -55,13 +60,15 @@ public class RagAnswerValidator {
         require(
                 answer != null
                         && answer.answerable() != null
-                        && validText(answer.answer(), 4000)
+                        && validText(answer.answer(), MAX_ANSWER_CHARACTERS)
                         && answer.references() != null
-                        && answer.references().size() <= 5
+                        && answer.references().size() <= MAX_REFERENCES
                         && answer.limitations() != null
-                        && answer.limitations().size() <= 5);
+                        && answer.limitations().size() <= MAX_LIMITATIONS);
         require(answer.answerable() != answer.references().isEmpty());
-        require(answer.limitations().stream().allMatch(value -> validText(value, 500)));
+        require(
+                answer.limitations().stream()
+                        .allMatch(value -> validText(value, MAX_LIMITATION_CHARACTERS)));
         if (!answer.answerable()) {
             require(
                     answer.answer().equals(RagQuestionResponse.NO_EVIDENCE)
@@ -74,7 +81,7 @@ public class RagAnswerValidator {
             require(
                     reference != null
                             && reference.sourceId() != null
-                            && validText(reference.quote(), 300)
+                            && validText(reference.quote(), MAX_QUOTE_CHARACTERS)
                             && seen.add(reference));
             int sourceIndex = -1;
             for (int index = 0; index < sources.size(); index++)
@@ -108,8 +115,8 @@ public class RagAnswerValidator {
                 List.copyOf(answer.limitations()));
     }
 
-    private boolean validText(String value, int max) {
-        return value != null && !value.isBlank() && value.length() <= max;
+    private boolean validText(String value, int maxCharacters) {
+        return value != null && !value.isBlank() && value.length() <= maxCharacters;
     }
 
     private void require(boolean condition) {

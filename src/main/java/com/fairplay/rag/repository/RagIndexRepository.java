@@ -14,8 +14,8 @@ import java.util.Optional;
 
 public interface RagIndexRepository extends JpaRepository<RagDocumentIndex, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select i from RagDocumentIndex i where i.deliverableId=:id")
-    Optional<RagDocumentIndex> findByDeliverableIdForUpdate(Long id);
+    @Query("select i from RagDocumentIndex i where i.deliverableId=:deliverableId")
+    Optional<RagDocumentIndex> findByDeliverableIdForUpdate(Long deliverableId);
 
     @Query(
             value =

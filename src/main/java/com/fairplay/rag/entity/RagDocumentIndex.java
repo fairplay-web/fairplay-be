@@ -17,6 +17,11 @@ import java.util.UUID;
 @Entity
 @Table(name = "rag_document_indexes")
 public class RagDocumentIndex {
+    public static final Duration EXECUTION_TIMEOUT = Duration.ofSeconds(120);
+    private static final int MAX_ATTEMPTS = 3;
+    private static final Duration FIRST_RETRY_DELAY = Duration.ofSeconds(10);
+    private static final Duration SECOND_RETRY_DELAY = Duration.ofSeconds(60);
+
     public enum Status {
         PREPARING,
         READY,
@@ -62,13 +67,14 @@ public class RagDocumentIndex {
 
     protected RagDocumentIndex() {}
 
-    public RagDocumentIndex(Long id, long version, boolean supported, LocalDateTime now) {
-        deliverableId = id;
-        schedule(version, supported, now);
+    public RagDocumentIndex(
+            Long deliverableId, long sourceVersion, boolean supported, LocalDateTime now) {
+        this.deliverableId = deliverableId;
+        schedule(sourceVersion, supported, now);
     }
 
-    public void schedule(long version, boolean supported, LocalDateTime now) {
-        sourceVersion = version;
+    public void schedule(long sourceVersion, boolean supported, LocalDateTime now) {
+        this.sourceVersion = sourceVersion;
         status = supported ? Status.PREPARING : Status.UNSUPPORTED;
         failureCode = null;
         executionId = null;
@@ -86,10 +92,10 @@ public class RagDocumentIndex {
         return executionId;
     }
 
-    public boolean matches(UUID execution, long version) {
+    public boolean matches(UUID expectedExecutionId, long expectedSourceVersion) {
         return status == Status.PREPARING
-                && execution.equals(executionId)
-                && sourceVersion == version;
+                && expectedExecutionId.equals(executionId)
+                && sourceVersion == expectedSourceVersion;
     }
 
     public void complete(LocalDateTime now) {
@@ -103,8 +109,8 @@ public class RagDocumentIndex {
         executionId = null;
         startedAt = null;
         updatedAt = now;
-        if (retryable && attempts < 3) {
-            Duration delay = Duration.ofSeconds(attempts == 1 ? 10 : 60);
+        if (retryable && attempts < MAX_ATTEMPTS) {
+            Duration delay = attempts == 1 ? FIRST_RETRY_DELAY : SECOND_RETRY_DELAY;
             nextAttemptAt = now.plus(retryAfter.compareTo(delay) > 0 ? retryAfter : delay);
         } else {
             status = Status.FAILED;

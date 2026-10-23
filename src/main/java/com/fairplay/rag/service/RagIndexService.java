@@ -1,5 +1,7 @@
 package com.fairplay.rag.service;
 
+import static com.fairplay.rag.entity.RagDocumentIndex.EXECUTION_TIMEOUT;
+
 import com.fairplay.deliverable.entity.Deliverable;
 import com.fairplay.deliverable.repository.DeliverableRepository;
 import com.fairplay.rag.entity.RagDocumentIndex;
@@ -47,40 +49,41 @@ public class RagIndexService {
 
     @Transactional
     public Execution claim() {
-        for (long id : indexes.findNextPendingIds(now())) {
-            var index = indexes.findByDeliverableIdForUpdate(id).orElse(null);
+        for (long deliverableId : indexes.findNextPendingIds(now())) {
+            var index = indexes.findByDeliverableIdForUpdate(deliverableId).orElse(null);
             if (index == null
                     || index.getStatus() != Status.PREPARING
                     || index.getExecutionId() != null
                     || index.getNextAttemptAt().isAfter(now())) continue;
-            Deliverable source = deliverables.findById(id).orElse(null);
+            Deliverable source = deliverables.findById(deliverableId).orElse(null);
             if (source == null) return null;
             if (index.getSourceVersion() != source.getVersion()) {
                 index.schedule(source.getVersion(), RagDocumentReader.supports(source), now());
                 return null;
             }
-            UUID execution = index.claim(now());
-            return new Execution(id, source.getVersion(), execution, index.getStartedAt(), source);
+            UUID executionId = index.claim(now());
+            return new Execution(
+                    deliverableId, source.getVersion(), executionId, index.getStartedAt(), source);
         }
         return null;
     }
 
     @Transactional
     public void publishCurrentVersion(
-            Execution execution, List<Chunk> prepared, List<float[]> vectors) {
+            Execution execution, List<Chunk> currentChunks, List<float[]> embeddings) {
         // 원본 쓰기와 같은 순서로 잠근다. 모델 호출 중에는 이 잠금을 유지하지 않는다.
         var source = deliverables.findByIdForUpdate(execution.deliverableId()).orElse(null);
         if (source == null || source.getVersion() != execution.sourceVersion()) return;
         var index = indexes.findByDeliverableIdForUpdate(execution.deliverableId()).orElse(null);
         if (index == null || !index.matches(execution.executionId(), execution.sourceVersion()))
             return;
-        if (!index.getStartedAt().plusSeconds(120).isAfter(now())) {
+        if (!index.getStartedAt().plus(EXECUTION_TIMEOUT).isAfter(now())) {
             index.fail(FailureCode.INDEX_TIMEOUT, false, Duration.ZERO, now());
             return;
         }
         chunks.deleteByDeliverableId(execution.deliverableId());
         chunks.saveVersionChunks(
-                execution.deliverableId(), execution.sourceVersion(), prepared, vectors);
+                execution.deliverableId(), execution.sourceVersion(), currentChunks, embeddings);
         index.complete(now());
     }
 
@@ -90,7 +93,7 @@ public class RagIndexService {
         var index = indexes.findByDeliverableIdForUpdate(execution.deliverableId()).orElse(null);
         if (index == null || !index.matches(execution.executionId(), execution.sourceVersion()))
             return;
-        if (!index.getStartedAt().plusSeconds(120).isAfter(now())) {
+        if (!index.getStartedAt().plus(EXECUTION_TIMEOUT).isAfter(now())) {
             failure = FailureCode.INDEX_TIMEOUT;
             retryable = false;
         }
@@ -99,8 +102,8 @@ public class RagIndexService {
 
     @Transactional
     public void recoverInterrupted() {
-        for (long id : indexes.interruptedIds()) {
-            var index = indexes.findByDeliverableIdForUpdate(id).orElse(null);
+        for (long deliverableId : indexes.interruptedIds()) {
+            var index = indexes.findByDeliverableIdForUpdate(deliverableId).orElse(null);
             if (index != null && index.getExecutionId() != null)
                 index.fail(FailureCode.INDEX_INTERRUPTED, false, Duration.ZERO, now());
         }
@@ -108,11 +111,11 @@ public class RagIndexService {
 
     @Transactional
     public void expire() {
-        for (long id : indexes.expiredIds(now().minusSeconds(120))) {
-            var index = indexes.findByDeliverableIdForUpdate(id).orElse(null);
+        for (long deliverableId : indexes.expiredIds(now().minus(EXECUTION_TIMEOUT))) {
+            var index = indexes.findByDeliverableIdForUpdate(deliverableId).orElse(null);
             if (index != null
                     && index.getExecutionId() != null
-                    && !index.getStartedAt().plusSeconds(120).isAfter(now()))
+                    && !index.getStartedAt().plus(EXECUTION_TIMEOUT).isAfter(now()))
                 index.fail(FailureCode.INDEX_TIMEOUT, false, Duration.ZERO, now());
         }
     }

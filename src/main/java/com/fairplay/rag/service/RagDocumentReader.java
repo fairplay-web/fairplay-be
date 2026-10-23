@@ -18,127 +18,170 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 @Component
 @RequiredArgsConstructor
 public class RagDocumentReader {
-    public static final int MAX_BYTES = 1048576;
-    private static final Pattern HEADING =
+    private static final int MAX_DOCUMENT_BYTES = 1024 * 1024;
+    private static final int MAX_DOCUMENT_CHARACTERS = 100_000;
+    private static final int MAX_DOCUMENT_CHUNKS = 200;
+    private static final int MAX_CHUNK_CHARACTERS = 1000;
+    private static final Pattern ATX_HEADING =
             Pattern.compile("^ {0,3}(#{1,6})\\s+(.+?)(?:\\s+#+)?\\s*$");
+    private static final Pattern SETEXT_UNDERLINE = Pattern.compile(" {0,3}(=+|-+)\\s*");
+    private static final Pattern CODE_FENCE = Pattern.compile("^ {0,3}(`{3,}|~{3,})(.*)$");
     private final LocalFileStore files;
 
     public static boolean supports(Deliverable source) {
         if (source.getType() == DeliverableType.TEXT) return true;
-        String name = source.getOriginalFilename().toLowerCase(Locale.ROOT);
-        return name.endsWith(".txt") || name.endsWith(".md");
+        String filename = source.getOriginalFilename().toLowerCase(Locale.ROOT);
+        return filename.endsWith(".txt") || filename.endsWith(".md");
     }
 
     public List<Chunk> read(Deliverable source) {
-        String text = source.getText();
-        if (source.getType() == DeliverableType.FILE) {
-            try (var input = files.open(source.getFileKey())) {
-                byte[] bytes = input.readNBytes(MAX_BYTES + 1);
-                if (bytes.length > MAX_BYTES)
-                    throw new DocumentFailure(FailureCode.DOCUMENT_LIMIT_EXCEEDED);
-                text =
-                        StandardCharsets.UTF_8
-                                .newDecoder()
-                                .onMalformedInput(CodingErrorAction.REPORT)
-                                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                                .decode(ByteBuffer.wrap(bytes))
-                                .toString();
-            } catch (CharacterCodingException failure) {
-                throw new DocumentFailure(FailureCode.INVALID_TEXT, failure);
-            } catch (IOException | ApiException failure) {
-                throw new DocumentFailure(FailureCode.INVALID_TEXT, failure);
-            }
-        }
-        if (text == null) throw new DocumentFailure(FailureCode.INVALID_TEXT);
-        if (text.startsWith("\uFEFF")) text = text.substring(1);
-        text = text.replace("\r\n", "\n").replace('\r', '\n');
-        if (text.length() > 100000 || text.getBytes(StandardCharsets.UTF_8).length > MAX_BYTES)
-            throw new DocumentFailure(FailureCode.DOCUMENT_LIMIT_EXCEEDED);
-        if (text.isBlank()) throw new DocumentFailure(FailureCode.EMPTY_TEXT);
-        if (text.codePoints()
-                .anyMatch(code -> code == 127 || (code < 32 && code != '\n' && code != '\t')))
-            throw new DocumentFailure(FailureCode.INVALID_TEXT);
+        String text =
+                source.getType() == DeliverableType.FILE
+                        ? readUtf8File(source.getFileKey())
+                        : source.getText();
+        text = normalizeText(text);
+        validateText(text);
         boolean markdown =
                 source.getType() == DeliverableType.FILE
                         && source.getOriginalFilename().toLowerCase(Locale.ROOT).endsWith(".md");
         return split(text, markdown);
     }
 
+    private String readUtf8File(String fileKey) {
+        try (var input = files.open(fileKey)) {
+            byte[] bytes = input.readNBytes(MAX_DOCUMENT_BYTES + 1);
+            if (bytes.length > MAX_DOCUMENT_BYTES)
+                throw new DocumentFailure(FailureCode.DOCUMENT_LIMIT_EXCEEDED);
+            return StandardCharsets.UTF_8
+                    .newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString();
+        } catch (CharacterCodingException failure) {
+            throw new DocumentFailure(FailureCode.INVALID_TEXT, failure);
+        } catch (IOException | ApiException failure) {
+            throw new DocumentFailure(FailureCode.INVALID_TEXT, failure);
+        }
+    }
+
+    private String normalizeText(String text) {
+        if (text == null) throw new DocumentFailure(FailureCode.INVALID_TEXT);
+        if (text.startsWith("\uFEFF")) text = text.substring(1);
+        return text.replace("\r\n", "\n").replace('\r', '\n');
+    }
+
+    private void validateText(String text) {
+        if (text.length() > MAX_DOCUMENT_CHARACTERS
+                || text.getBytes(StandardCharsets.UTF_8).length > MAX_DOCUMENT_BYTES)
+            throw new DocumentFailure(FailureCode.DOCUMENT_LIMIT_EXCEEDED);
+        if (text.isBlank()) throw new DocumentFailure(FailureCode.EMPTY_TEXT);
+        if (text.codePoints().anyMatch(RagDocumentReader::isInvalidControlCharacter))
+            throw new DocumentFailure(FailureCode.INVALID_TEXT);
+    }
+
+    private static boolean isInvalidControlCharacter(int codePoint) {
+        return codePoint == 127 || (codePoint < 32 && codePoint != '\n' && codePoint != '\t');
+    }
+
     private List<Chunk> split(String text, boolean markdown) {
-        var chunks = new ArrayList<Chunk>();
-        var headings = new ArrayList<String>();
         String[] lines = text.split("\n", -1);
-        StringBuilder content = new StringBuilder();
-        int startLine = 1;
-        String fence = null;
-        for (int index = 0; index < lines.length; index++) {
-            String line = lines[index];
-            var fenceLine = Pattern.compile("^ {0,3}(`{3,}|~{3,})(.*)$").matcher(line);
-            boolean isFence = markdown && fenceLine.matches();
-            var heading = HEADING.matcher(line);
-            boolean atx = markdown && fence == null && heading.matches();
-            boolean setext =
-                    markdown
-                            && fence == null
-                            && !line.isBlank()
-                            && !line.startsWith("    ")
-                            && index + 1 < lines.length
-                            && lines[index + 1].matches(" {0,3}(=+|-+)\\s*");
-            if (atx || setext) {
-                flush(chunks, content, headings, startLine, index);
-                int depth =
-                        atx
-                                ? heading.group(1).length()
-                                : (lines[index + 1].strip().startsWith("=") ? 1 : 2);
-                while (headings.size() >= depth) headings.removeLast();
-                // 생략된 제목 수준은 빈 문자열 대신 실제 존재하는 경로만 제공한다.
-                while (headings.size() < depth - 1) headings.add("");
-                headings.add(atx ? heading.group(2) : line.strip());
+        var accumulator = new ChunkAccumulator();
+        String activeFence = null;
+        for (int lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+            String line = lines[lineIndex];
+            if (markdown && activeFence == null) {
+                Heading heading = parseHeading(lines, lineIndex);
+                if (heading != null) accumulator.startHeading(heading, lineIndex);
             }
+            accumulator.appendLine(line, lineIndex + 1);
+            Matcher fenceLine = CODE_FENCE.matcher(line);
+            if (markdown && fenceLine.matches())
+                activeFence = updateCodeFence(activeFence, fenceLine);
+        }
+        accumulator.flush(lines.length);
+        if (accumulator.chunks.size() > MAX_DOCUMENT_CHUNKS)
+            throw new DocumentFailure(FailureCode.DOCUMENT_LIMIT_EXCEEDED);
+        return List.copyOf(accumulator.chunks);
+    }
+
+    private Heading parseHeading(String[] lines, int lineIndex) {
+        String line = lines[lineIndex];
+        Matcher atxHeading = ATX_HEADING.matcher(line);
+        if (atxHeading.matches())
+            return new Heading(atxHeading.group(1).length(), atxHeading.group(2));
+        if (!line.isBlank()
+                && !line.startsWith("    ")
+                && lineIndex + 1 < lines.length
+                && SETEXT_UNDERLINE.matcher(lines[lineIndex + 1]).matches()) {
+            int level = lines[lineIndex + 1].strip().startsWith("=") ? 1 : 2;
+            return new Heading(level, line.strip());
+        }
+        return null;
+    }
+
+    private String updateCodeFence(String activeFence, Matcher fenceLine) {
+        String marker = fenceLine.group(1);
+        if (activeFence == null) return marker;
+        boolean closesFence =
+                activeFence.charAt(0) == marker.charAt(0)
+                        && marker.length() >= activeFence.length()
+                        && fenceLine.group(2).isBlank();
+        return closesFence ? null : activeFence;
+    }
+
+    private record Heading(int level, String title) {}
+
+    private static class ChunkAccumulator {
+        private final List<Chunk> chunks = new ArrayList<>();
+        private final List<String> headingPath = new ArrayList<>();
+        private final StringBuilder content = new StringBuilder();
+        private int startLine = 1;
+
+        private void startHeading(Heading heading, int previousLineNumber) {
+            flush(previousLineNumber);
+            while (headingPath.size() >= heading.level()) headingPath.removeLast();
+            // 생략된 제목 수준은 경로를 구성할 때만 유지하고 출처에서는 제외한다.
+            while (headingPath.size() < heading.level() - 1) headingPath.add("");
+            headingPath.add(heading.title());
+        }
+
+        private void appendLine(String line, int lineNumber) {
             if (line.isBlank()) {
-                flush(chunks, content, headings, startLine, index);
-                continue;
+                flush(lineNumber - 1);
+                return;
             }
             int offset = 0;
             while (offset < line.length()) {
-                if (!content.isEmpty() && content.length() + 1 + line.length() - offset > 1000)
-                    flush(chunks, content, headings, startLine, index);
-                if (content.isEmpty()) startLine = index + 1;
+                if (!content.isEmpty()
+                        && content.length() + 1 + line.length() - offset > MAX_CHUNK_CHARACTERS)
+                    flush(lineNumber - 1);
+                if (content.isEmpty()) startLine = lineNumber;
                 else content.append('\n');
-                int end = Math.min(line.length(), offset + 1000 - content.length());
+                int end = Math.min(line.length(), offset + MAX_CHUNK_CHARACTERS - content.length());
                 if (end < line.length() && Character.isHighSurrogate(line.charAt(end - 1))) end--;
                 content.append(line, offset, end);
                 offset = end;
-                if (offset < line.length()) flush(chunks, content, headings, startLine, index + 1);
-            }
-            if (isFence) {
-                String marker = fenceLine.group(1);
-                if (fence == null) fence = marker;
-                else if (fence.charAt(0) == marker.charAt(0)
-                        && marker.length() >= fence.length()
-                        && fenceLine.group(2).isBlank()) fence = null;
+                if (offset < line.length()) flush(lineNumber);
             }
         }
-        flush(chunks, content, headings, startLine, lines.length);
-        if (chunks.size() > 200) throw new DocumentFailure(FailureCode.DOCUMENT_LIMIT_EXCEEDED);
-        return List.copyOf(chunks);
-    }
 
-    private void flush(
-            List<Chunk> chunks, StringBuilder content, List<String> headings, int start, int end) {
-        if (content.isEmpty()) return;
-        chunks.add(
-                new Chunk(
-                        content.toString(),
-                        headings.stream().filter(value -> !value.isBlank()).toList(),
-                        start,
-                        Math.max(start, end)));
-        content.setLength(0);
+        private void flush(int endLine) {
+            if (content.isEmpty()) return;
+            chunks.add(
+                    new Chunk(
+                            content.toString(),
+                            headingPath.stream().filter(heading -> !heading.isBlank()).toList(),
+                            startLine,
+                            Math.max(startLine, endLine)));
+            content.setLength(0);
+        }
     }
 
     public record Chunk(String content, List<String> headingPath, int startLine, int endLine) {}

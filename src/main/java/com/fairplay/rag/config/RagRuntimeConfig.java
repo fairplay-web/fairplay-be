@@ -1,5 +1,7 @@
 package com.fairplay.rag.config;
 
+import static com.fairplay.rag.service.RagRequestLimiter.MAX_CONCURRENT_QUESTIONS;
+
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -19,20 +21,20 @@ public class RagRuntimeConfig {
 
     @Bean
     ThreadPoolTaskExecutor ragIndexExecutor() {
-        return executor(1, "rag-index-");
+        return createExecutor(1, "rag-index-");
     }
 
     @Bean
     ThreadPoolTaskExecutor ragQuestionExecutor() {
-        return executor(2, "rag-question-");
+        return createExecutor(MAX_CONCURRENT_QUESTIONS, "rag-question-");
     }
 
-    private ThreadPoolTaskExecutor executor(int size, String prefix) {
+    private ThreadPoolTaskExecutor createExecutor(int concurrency, String threadNamePrefix) {
         var executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(size);
-        executor.setMaxPoolSize(size);
+        executor.setCorePoolSize(concurrency);
+        executor.setMaxPoolSize(concurrency);
         executor.setQueueCapacity(0);
-        executor.setThreadNamePrefix(prefix);
+        executor.setThreadNamePrefix(threadNamePrefix);
         return executor;
     }
 }

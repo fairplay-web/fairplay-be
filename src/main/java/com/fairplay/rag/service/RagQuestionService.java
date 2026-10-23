@@ -1,5 +1,7 @@
 package com.fairplay.rag.service;
 
+import static com.fairplay.rag.service.RagRequestLimiter.QUESTION_TIMEOUT;
+
 import com.fairplay.rag.client.OpenAiRagClient;
 import com.fairplay.rag.client.RagProviderFailure;
 import com.fairplay.rag.config.RagProperties;
@@ -57,12 +59,12 @@ public class RagQuestionService {
     }
 
     public RagQuestionResponse answer(UUID userId, long teamId, String question) {
-        long deadline = System.nanoTime() + Duration.ofSeconds(45).toNanos();
+        long deadline = System.nanoTime() + QUESTION_TIMEOUT.toNanos();
         access.requireApprovedTeamMember(userId, teamId);
         if (!properties.isAvailable()) throw RagException.of("RAG_UNAVAILABLE");
         if (chunks.countReadyByTeamId(teamId) == 0) {
             access.requireApprovedTeamMember(userId, teamId);
-            remaining(deadline, 45);
+            remainingTimeout(deadline, QUESTION_TIMEOUT);
             return RagQuestionResponse.unavailable(teamId, "NO_READY_SOURCES");
         }
         try (var lease = limiter.acquire(userId)) {
@@ -74,7 +76,9 @@ public class RagQuestionService {
                 throw RagException.of("RAG_BUSY");
             }
             try {
-                return response.get(remaining(deadline, 45).toNanos(), TimeUnit.NANOSECONDS);
+                return response.get(
+                        remainingTimeout(deadline, QUESTION_TIMEOUT).toNanos(),
+                        TimeUnit.NANOSECONDS);
             } catch (TimeoutException timeout) {
                 response.cancel(true);
                 throw RagException.of("RAG_TIMEOUT");
@@ -100,20 +104,27 @@ public class RagQuestionService {
         try {
             access.requireApprovedTeamMember(userId, teamId);
             lease.markExternalCallStarted();
-            float[] vector = client.embed(List.of(question), remaining(deadline, 10)).getFirst();
-            var sources = chunks.searchCurrentSources(teamId, userId, vector);
+            float[] questionEmbedding =
+                    client.embed(
+                                    List.of(question),
+                                    remainingTimeout(deadline, OpenAiRagClient.EMBEDDING_TIMEOUT))
+                            .getFirst();
+            var sources = chunks.searchCurrentSources(teamId, userId, questionEmbedding);
             log.info("RAG search teamId={} resultCount={}", teamId, sources.size());
             if (sources.isEmpty()) {
                 access.requireApprovedTeamMember(userId, teamId);
-                remaining(deadline, 45);
+                remainingTimeout(deadline, QUESTION_TIMEOUT);
                 return RagQuestionResponse.unavailable(teamId, "NO_RELEVANT_SOURCES");
             }
             var input = prompt.prepare(question, sources);
             access.recheck(userId, teamId, input.sources());
-            String raw = client.answer(input.body(), remaining(deadline, 30));
-            var answer = validator.validate(teamId, raw, input.sources());
+            String rawAnswer =
+                    client.answer(
+                            input.body(),
+                            remainingTimeout(deadline, OpenAiRagClient.GENERATION_TIMEOUT));
+            var answer = validator.validate(teamId, rawAnswer, input.sources());
             access.recheck(userId, teamId, input.sources());
-            remaining(deadline, 45);
+            remainingTimeout(deadline, QUESTION_TIMEOUT);
             return answer;
         } catch (RagProviderFailure failure) {
             log.warn("RAG question provider failure teamId={} kind={}", teamId, failure.getKind());
@@ -126,10 +137,10 @@ public class RagQuestionService {
         }
     }
 
-    private Duration remaining(long deadline, long maximumSeconds) {
-        long nanos = deadline - System.nanoTime();
-        if (nanos <= 0) throw RagException.of("RAG_TIMEOUT");
-        return Duration.ofNanos(Math.min(nanos, Duration.ofSeconds(maximumSeconds).toNanos()));
+    private Duration remainingTimeout(long deadline, Duration maximumTimeout) {
+        long remainingNanos = deadline - System.nanoTime();
+        if (remainingNanos <= 0) throw RagException.of("RAG_TIMEOUT");
+        return Duration.ofNanos(Math.min(remainingNanos, maximumTimeout.toNanos()));
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)

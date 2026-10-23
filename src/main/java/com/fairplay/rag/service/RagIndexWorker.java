@@ -1,9 +1,13 @@
 package com.fairplay.rag.service;
 
+import static com.fairplay.rag.entity.RagDocumentIndex.EXECUTION_TIMEOUT;
+
 import com.fairplay.rag.client.OpenAiRagClient;
 import com.fairplay.rag.client.RagProviderFailure;
 import com.fairplay.rag.config.RagProperties;
 import com.fairplay.rag.entity.RagDocumentIndex.FailureCode;
+import com.fairplay.rag.service.RagDocumentReader.Chunk;
+import com.fairplay.rag.service.RagIndexService.Execution;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,6 +29,8 @@ import java.util.List;
 @Component
 public class RagIndexWorker {
     private static final Logger log = LoggerFactory.getLogger(RagIndexWorker.class);
+    private static final int MAX_BATCH_CHUNKS = 16;
+    private static final int MAX_BATCH_BYTES = 32 * 1024;
     private final RagIndexService indexes;
     private final RagDocumentReader reader;
     private final OpenAiRagClient client;
@@ -74,39 +80,7 @@ public class RagIndexWorker {
         var execution = indexes.claim();
         if (execution == null) return false;
         try {
-            var prepared = reader.read(execution.source());
-            var vectors = new ArrayList<float[]>();
-            int offset = 0;
-            while (offset < prepared.size()) {
-                if (!indexes.isCurrentExecution(execution)) return true;
-                long millis =
-                        Duration.between(
-                                        LocalDateTime.now(clock),
-                                        execution.startedAt().plusSeconds(120))
-                                .toMillis();
-                if (millis <= 0) {
-                    indexes.fail(execution, FailureCode.INDEX_TIMEOUT, false, Duration.ZERO);
-                    return true;
-                }
-                var batch = new ArrayList<String>();
-                int bytes = 0;
-                while (offset < prepared.size() && batch.size() < 16) {
-                    String text = prepared.get(offset).content();
-                    int size = text.getBytes(StandardCharsets.UTF_8).length;
-                    if (bytes + size > 32768) break;
-                    batch.add(text);
-                    bytes += size;
-                    offset++;
-                }
-                vectors.addAll(
-                        client.embed(
-                                List.copyOf(batch), Duration.ofMillis(Math.min(10000, millis))));
-            }
-            if (Thread.currentThread().isInterrupted()) {
-                indexes.fail(execution, FailureCode.INDEX_INTERRUPTED, false, Duration.ZERO);
-                return true;
-            }
-            indexes.publishCurrentVersion(execution, prepared, vectors);
+            indexCurrentVersion(execution);
         } catch (RagDocumentReader.DocumentFailure failure) {
             log.info(
                     "RAG index failed deliverableId={} code={}",
@@ -134,5 +108,50 @@ public class RagIndexWorker {
             indexes.fail(execution, FailureCode.UPSTREAM_UNAVAILABLE, false, Duration.ZERO);
         }
         return true;
+    }
+
+    private void indexCurrentVersion(Execution execution) {
+        List<Chunk> chunks = reader.read(execution.source());
+        var embeddings = new ArrayList<float[]>();
+        int nextChunkIndex = 0;
+        while (nextChunkIndex < chunks.size()) {
+            if (!indexes.isCurrentExecution(execution)) return;
+            long remainingMillis =
+                    Duration.between(
+                                    LocalDateTime.now(clock),
+                                    execution.startedAt().plus(EXECUTION_TIMEOUT))
+                            .toMillis();
+            if (remainingMillis <= 0) {
+                indexes.fail(execution, FailureCode.INDEX_TIMEOUT, false, Duration.ZERO);
+                return;
+            }
+            List<String> batch = nextEmbeddingBatch(chunks, nextChunkIndex);
+            Duration timeout =
+                    Duration.ofMillis(
+                            Math.min(
+                                    OpenAiRagClient.EMBEDDING_TIMEOUT.toMillis(), remainingMillis));
+            embeddings.addAll(client.embed(batch, timeout));
+            nextChunkIndex += batch.size();
+        }
+        if (Thread.currentThread().isInterrupted()) {
+            indexes.fail(execution, FailureCode.INDEX_INTERRUPTED, false, Duration.ZERO);
+            return;
+        }
+        indexes.publishCurrentVersion(execution, chunks, embeddings);
+    }
+
+    private List<String> nextEmbeddingBatch(List<Chunk> chunks, int startIndex) {
+        var batch = new ArrayList<String>();
+        int batchBytes = 0;
+        for (int chunkIndex = startIndex;
+                chunkIndex < chunks.size() && batch.size() < MAX_BATCH_CHUNKS;
+                chunkIndex++) {
+            String text = chunks.get(chunkIndex).content();
+            int chunkBytes = text.getBytes(StandardCharsets.UTF_8).length;
+            if (batchBytes + chunkBytes > MAX_BATCH_BYTES) break;
+            batch.add(text);
+            batchBytes += chunkBytes;
+        }
+        return List.copyOf(batch);
     }
 }

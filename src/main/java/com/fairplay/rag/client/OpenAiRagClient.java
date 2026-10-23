@@ -13,7 +13,9 @@ import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.model.ChatResponse;
 import org.springframework.ai.embedding.EmbeddingRequest;
+import org.springframework.ai.embedding.EmbeddingResponse;
 import org.springframework.ai.openai.OpenAiChatModel;
 import org.springframework.ai.openai.OpenAiChatOptions;
 import org.springframework.ai.openai.OpenAiEmbeddingModel;
@@ -30,6 +32,7 @@ import java.time.format.DateTimeParseException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 
 @Component
 @RequiredArgsConstructor
@@ -37,6 +40,10 @@ public class OpenAiRagClient {
     private static final Logger log = LoggerFactory.getLogger(OpenAiRagClient.class);
     public static final int DIMENSIONS = 512;
     public static final String EMBEDDING_MODEL = "text-embedding-3-small";
+    public static final Duration EMBEDDING_TIMEOUT = Duration.ofSeconds(10);
+    public static final Duration GENERATION_TIMEOUT = Duration.ofSeconds(30);
+    private static final String CHAT_MODEL = "gpt-6-luna";
+    private static final int MAX_OUTPUT_TOKENS = 1024;
     private final RagProperties properties;
     private final RagPrompt prompt;
     private volatile Models models;
@@ -54,13 +61,13 @@ public class OpenAiRagClient {
                                             .model(EMBEDDING_MODEL)
                                             .dimensions(DIMENSIONS)
                                             .maxRetries(0)
-                                            .timeout(Duration.ofSeconds(10))
+                                            .timeout(EMBEDDING_TIMEOUT)
                                             .build())
                             .build();
             var chat =
                     ChatClient.builder(
                                     OpenAiChatModel.builder()
-                                            .options(chatOptions(Duration.ofSeconds(30)).build())
+                                            .options(chatOptions(GENERATION_TIMEOUT).build())
                                             .build())
                             .defaultSystem(prompt.instructions())
                             .build();
@@ -79,35 +86,43 @@ public class OpenAiRagClient {
                             .timeout(timeout)
                             .build();
             var response = embedding.call(new EmbeddingRequest(texts, options));
-            if (!EMBEDDING_MODEL.equals(response.getMetadata().getModel())
-                    || response.getResults().size() != texts.size())
-                throw RagProviderFailure.invalid();
-            Map<Integer, float[]> vectors = new HashMap<>();
-            for (var result : response.getResults()) {
-                float[] vector = result.getOutput();
-                if (result.getIndex() < 0
-                        || result.getIndex() >= texts.size()
-                        || vectors.containsKey(result.getIndex())
-                        || vector.length != DIMENSIONS) throw RagProviderFailure.invalid();
-                double squared = 0;
-                for (float value : vector) {
-                    if (!Float.isFinite(value)) throw RagProviderFailure.invalid();
-                    squared += (double) value * value;
-                }
-                if (squared == 0) throw RagProviderFailure.invalid();
-                vectors.put(result.getIndex(), vector);
-            }
+            List<float[]> embeddings = validateAndOrderEmbeddings(response, texts.size());
             log.info(
                     "RAG embedding count={} inputTokens={} elapsedMs={}",
                     texts.size(),
                     response.getMetadata().getUsage().getPromptTokens(),
                     (System.nanoTime() - started) / 1000000);
-            return java.util.stream.IntStream.range(0, texts.size())
-                    .mapToObj(vectors::get)
-                    .toList();
+            return embeddings;
         } catch (RuntimeException failure) {
-            throw translate(failure);
+            throw classifyProviderFailure(failure);
         }
+    }
+
+    private List<float[]> validateAndOrderEmbeddings(EmbeddingResponse response, int inputCount) {
+        if (!EMBEDDING_MODEL.equals(response.getMetadata().getModel())
+                || response.getResults().size() != inputCount) throw RagProviderFailure.invalid();
+        Map<Integer, float[]> embeddingsByIndex = new HashMap<>();
+        for (var result : response.getResults()) {
+            int inputIndex = result.getIndex();
+            if (inputIndex < 0
+                    || inputIndex >= inputCount
+                    || embeddingsByIndex.containsKey(inputIndex))
+                throw RagProviderFailure.invalid();
+            float[] embedding = result.getOutput();
+            requireValidEmbedding(embedding);
+            embeddingsByIndex.put(inputIndex, embedding);
+        }
+        return IntStream.range(0, inputCount).mapToObj(embeddingsByIndex::get).toList();
+    }
+
+    private void requireValidEmbedding(float[] embedding) {
+        if (embedding.length != DIMENSIONS) throw RagProviderFailure.invalid();
+        double squaredNorm = 0;
+        for (float value : embedding) {
+            if (!Float.isFinite(value)) throw RagProviderFailure.invalid();
+            squaredNorm += (double) value * value;
+        }
+        if (squaredNorm == 0) throw RagProviderFailure.invalid();
     }
 
     public String answer(String body, Duration timeout) {
@@ -120,36 +135,39 @@ public class OpenAiRagClient {
                             .user(body)
                             .call()
                             .chatResponse();
-            if (response == null
-                    || response.getResults().size() != 1
-                    || !"stop"
-                            .equalsIgnoreCase(response.getResult().getMetadata().getFinishReason())
-                    || !response.getResult()
-                            .getOutput()
-                            .getMetadata()
-                            .getOrDefault("refusal", "")
-                            .toString()
-                            .isBlank()
-                    || response.getResult().getOutput().getText().isBlank())
-                throw RagProviderFailure.invalid();
+            String answer = readCompletedAnswer(response);
             log.info(
                     "RAG generation inputTokens={} outputTokens={} elapsedMs={}",
                     response.getMetadata().getUsage().getPromptTokens(),
                     response.getMetadata().getUsage().getCompletionTokens(),
                     (System.nanoTime() - started) / 1000000);
-            return response.getResult().getOutput().getText();
+            return answer;
         } catch (RuntimeException failure) {
-            throw translate(failure);
+            throw classifyProviderFailure(failure);
         }
+    }
+
+    private String readCompletedAnswer(ChatResponse response) {
+        if (response == null || response.getResults().size() != 1)
+            throw RagProviderFailure.invalid();
+        var result = response.getResult();
+        boolean completed = "stop".equalsIgnoreCase(result.getMetadata().getFinishReason());
+        if (!completed) throw RagProviderFailure.invalid();
+        boolean refused =
+                !result.getOutput().getMetadata().getOrDefault("refusal", "").toString().isBlank();
+        if (refused) throw RagProviderFailure.invalid();
+        String answer = result.getOutput().getText();
+        if (answer.isBlank()) throw RagProviderFailure.invalid();
+        return answer;
     }
 
     private OpenAiChatOptions.Builder chatOptions(Duration timeout) {
         return OpenAiChatOptions.builder()
                 .baseUrl(properties.getBaseUrl())
                 .apiKey(properties.getOpenaiApiKey())
-                .model("gpt-6-luna")
+                .model(CHAT_MODEL)
                 .reasoningEffort("none")
-                .maxCompletionTokens(1024)
+                .maxCompletionTokens(MAX_OUTPUT_TOKENS)
                 .store(false)
                 .maxRetries(0)
                 .timeout(timeout)
@@ -160,27 +178,13 @@ public class OpenAiRagClient {
                                 .build());
     }
 
-    private RagProviderFailure translate(RuntimeException failure) {
+    private RagProviderFailure classifyProviderFailure(RuntimeException failure) {
         if (failure instanceof RagProviderFailure known) return known;
         if (failure instanceof OpenAIServiceException service) {
             int status = service.statusCode();
-            Duration retryAfter = Duration.ZERO;
             String header = service.headers().values("retry-after").stream().findFirst().orElse("");
-            try {
-                retryAfter = Duration.ofSeconds(Math.max(0, Long.parseLong(header)));
-            } catch (NumberFormatException notSeconds) {
-                try {
-                    var retryAt =
-                            ZonedDateTime.parse(header, DateTimeFormatter.RFC_1123_DATE_TIME)
-                                    .toInstant();
-                    retryAfter = Duration.between(Instant.now(), retryAt);
-                    if (retryAfter.isNegative()) retryAfter = Duration.ZERO;
-                } catch (DateTimeParseException invalidDate) {
-                    /* 제공자 지연 안내가 없으면 기본 지연을 사용한다. */
-                }
-            }
             return new RagProviderFailure(
-                    UNAVAILABLE, status == 429 || status >= 500, retryAfter, failure);
+                    UNAVAILABLE, status == 429 || status >= 500, parseRetryAfter(header), failure);
         }
         Throwable cause = failure;
         while (cause != null) {
@@ -192,6 +196,22 @@ public class OpenAiRagClient {
             return new RagProviderFailure(INVALID_RESPONSE, false, Duration.ZERO, failure);
         return new RagProviderFailure(
                 UNAVAILABLE, failure instanceof OpenAIIoException, Duration.ZERO, failure);
+    }
+
+    private Duration parseRetryAfter(String header) {
+        try {
+            return Duration.ofSeconds(Math.max(0, Long.parseLong(header)));
+        } catch (NumberFormatException notSeconds) {
+            try {
+                Instant retryAt =
+                        ZonedDateTime.parse(header, DateTimeFormatter.RFC_1123_DATE_TIME)
+                                .toInstant();
+                Duration delay = Duration.between(Instant.now(), retryAt);
+                return delay.isNegative() ? Duration.ZERO : delay;
+            } catch (DateTimeParseException invalidDate) {
+                return Duration.ZERO;
+            }
+        }
     }
 
     private record Models(OpenAiEmbeddingModel embedding, ChatClient chat) {}

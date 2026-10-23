@@ -14,8 +14,10 @@ import tools.jackson.databind.JsonNode;
 @Getter
 @NoArgsConstructor
 public class RagQuestionRequest {
+    private static final int MAX_QUESTION_CHARACTERS = 1000;
+
     @NotBlank
-    @Size(max = 1000)
+    @Size(max = MAX_QUESTION_CHARACTERS)
     private String question;
 
     @JsonSetter("question")
