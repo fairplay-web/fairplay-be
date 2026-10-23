@@ -41,16 +41,21 @@ public class RagDocumentReader {
     }
 
     public List<Chunk> read(Deliverable source) {
+        String text = readNormalizedText(source);
+        boolean markdown =
+                source.getType() == DeliverableType.FILE
+                        && source.getOriginalFilename().toLowerCase(Locale.ROOT).endsWith(".md");
+        return split(text, markdown);
+    }
+
+    public String readNormalizedText(Deliverable source) {
         String text =
                 source.getType() == DeliverableType.FILE
                         ? readUtf8File(source.getFileKey())
                         : source.getText();
         text = normalizeText(text);
         validateText(text);
-        boolean markdown =
-                source.getType() == DeliverableType.FILE
-                        && source.getOriginalFilename().toLowerCase(Locale.ROOT).endsWith(".md");
-        return split(text, markdown);
+        return text;
     }
 
     private String readUtf8File(String fileKey) {

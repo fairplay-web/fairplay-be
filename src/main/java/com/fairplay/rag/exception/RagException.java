@@ -14,6 +14,30 @@ public class RagException extends ApiException {
                 HttpStatus.CONFLICT, "RAG_SOURCE_CHANGED", "자료가 변경되었습니다. 다시 질문해주세요.");
     }
 
+    public static RagException sourceUnsupported() {
+        return new RagException(
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+                "RAG_SOURCE_UNSUPPORTED",
+                "원문 조회는 TEXT·TXT·MD 자료만 지원합니다.");
+    }
+
+    public static RagException sourceTooLarge() {
+        return new RagException(
+                HttpStatus.CONTENT_TOO_LARGE,
+                "RAG_SOURCE_TOO_LARGE",
+                "원문은 100,000자 및 UTF-8 1 MiB 이하여야 합니다.");
+    }
+
+    public static RagException sourceUnreadable(Throwable cause) {
+        var exception =
+                new RagException(
+                        HttpStatus.UNPROCESSABLE_CONTENT,
+                        "RAG_SOURCE_UNREADABLE",
+                        "자료의 원문 텍스트를 읽을 수 없습니다.");
+        exception.initCause(cause);
+        return exception;
+    }
+
     public static RagException contextTooLarge() {
         return new RagException(
                 HttpStatus.PAYLOAD_TOO_LARGE, "RAG_CONTEXT_TOO_LARGE", "관련 자료가 입력 한도를 넘습니다.");

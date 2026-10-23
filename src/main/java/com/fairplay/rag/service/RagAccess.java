@@ -32,13 +32,20 @@ public class RagAccess {
     public void recheck(UUID userId, long teamId, Collection<RagSource> sources) {
         requireApprovedTeamMember(userId, teamId);
         for (RagSource source : sources) {
-            var original =
-                    deliverables
-                            .findById(source.deliverableId())
-                            .orElseThrow(RagException::sourceChanged);
-            if (original.getTeamId() != teamId
-                    || original.getVersion() != source.deliverableVersion())
-                throw RagException.sourceChanged();
+            requireCurrentSource(teamId, source.deliverableId(), source.deliverableVersion());
         }
+    }
+
+    @Transactional(readOnly = true)
+    public void recheckSource(UUID userId, long teamId, long deliverableId, long expectedVersion) {
+        requireApprovedTeamMember(userId, teamId);
+        requireCurrentSource(teamId, deliverableId, expectedVersion);
+    }
+
+    private void requireCurrentSource(long teamId, long deliverableId, long expectedVersion) {
+        var original =
+                deliverables.findById(deliverableId).orElseThrow(RagException::sourceChanged);
+        if (original.getTeamId() != teamId || original.getVersion() != expectedVersion)
+            throw RagException.sourceChanged();
     }
 }
