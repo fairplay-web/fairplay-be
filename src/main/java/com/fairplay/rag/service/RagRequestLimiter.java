@@ -37,10 +37,10 @@ public class RagRequestLimiter {
                                 history.removeFirst();
                         });
         externalCallStarts.entrySet().removeIf(entry -> entry.getValue().isEmpty());
-        if (activeExecutions.containsKey(userId)) throw RagException.of("RAG_IN_PROGRESS");
+        if (activeExecutions.containsKey(userId)) throw RagException.inProgress();
         if (externalCallStarts.getOrDefault(userId, new ArrayDeque<>()).size()
-                >= MAX_USER_REQUESTS_PER_WINDOW) throw RagException.of("RAG_RATE_LIMITED");
-        if (activeExecutions.size() >= MAX_CONCURRENT_QUESTIONS) throw RagException.of("RAG_BUSY");
+                >= MAX_USER_REQUESTS_PER_WINDOW) throw RagException.rateLimited();
+        if (activeExecutions.size() >= MAX_CONCURRENT_QUESTIONS) throw RagException.busy();
         Lease lease = new Lease(userId, now.plus(QUESTION_TIMEOUT));
         activeExecutions.put(userId, lease);
         return lease;
@@ -59,7 +59,7 @@ public class RagRequestLimiter {
         public void markExternalCallStarted() {
             synchronized (RagRequestLimiter.this) {
                 if (activeExecutions.get(userId) != this || !expiresAt.isAfter(clock.instant()))
-                    throw RagException.of("RAG_TIMEOUT");
+                    throw RagException.timeout();
                 if (!externalCallStarted) {
                     externalCallStarts
                             .computeIfAbsent(userId, key -> new ArrayDeque<>())

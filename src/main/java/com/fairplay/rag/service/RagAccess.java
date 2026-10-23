@@ -12,7 +12,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.List;
+import java.util.Collection;
 import java.util.UUID;
 
 @Service
@@ -29,16 +29,16 @@ public class RagAccess {
     }
 
     @Transactional(readOnly = true)
-    public void recheck(UUID userId, long teamId, List<RagSource> sources) {
+    public void recheck(UUID userId, long teamId, Collection<RagSource> sources) {
         requireApprovedTeamMember(userId, teamId);
         for (RagSource source : sources) {
             var original =
                     deliverables
                             .findById(source.deliverableId())
-                            .orElseThrow(() -> RagException.of("RAG_SOURCE_CHANGED"));
+                            .orElseThrow(RagException::sourceChanged);
             if (original.getTeamId() != teamId
                     || original.getVersion() != source.deliverableVersion())
-                throw RagException.of("RAG_SOURCE_CHANGED");
+                throw RagException.sourceChanged();
         }
     }
 }

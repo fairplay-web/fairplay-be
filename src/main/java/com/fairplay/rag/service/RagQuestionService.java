@@ -61,7 +61,7 @@ public class RagQuestionService {
     public RagQuestionResponse answer(UUID userId, long teamId, String question) {
         long deadline = System.nanoTime() + QUESTION_TIMEOUT.toNanos();
         access.requireApprovedTeamMember(userId, teamId);
-        if (!properties.isAvailable()) throw RagException.of("RAG_UNAVAILABLE");
+        if (!properties.isAvailable()) throw RagException.unavailable();
         if (chunks.countReadyByTeamId(teamId) == 0) {
             access.requireApprovedTeamMember(userId, teamId);
             remainingTimeout(deadline, QUESTION_TIMEOUT);
@@ -73,7 +73,7 @@ public class RagQuestionService {
                 response =
                         executor.submit(() -> execute(userId, teamId, question, deadline, lease));
             } catch (TaskRejectedException busy) {
-                throw RagException.of("RAG_BUSY");
+                throw RagException.busy();
             }
             try {
                 return response.get(
@@ -81,14 +81,14 @@ public class RagQuestionService {
                         TimeUnit.NANOSECONDS);
             } catch (TimeoutException timeout) {
                 response.cancel(true);
-                throw RagException.of("RAG_TIMEOUT");
+                throw RagException.timeout();
             } catch (InterruptedException interrupted) {
                 response.cancel(true);
                 Thread.currentThread().interrupt();
-                throw RagException.of("RAG_TIMEOUT");
+                throw RagException.timeout();
             } catch (ExecutionException failure) {
                 if (failure.getCause() instanceof RuntimeException cause) throw cause;
-                throw RagException.of("RAG_UNAVAILABLE");
+                throw RagException.unavailable();
             } finally {
                 if (!response.isDone()) response.cancel(true);
             }
@@ -117,29 +117,28 @@ public class RagQuestionService {
                 return RagQuestionResponse.unavailable(teamId, "NO_RELEVANT_SOURCES");
             }
             var input = prompt.prepare(question, sources);
-            access.recheck(userId, teamId, input.sources());
+            access.recheck(userId, teamId, input.sourcesById().values());
             String rawAnswer =
                     client.answer(
                             input.body(),
                             remainingTimeout(deadline, OpenAiRagClient.GENERATION_TIMEOUT));
-            var answer = validator.validate(teamId, rawAnswer, input.sources());
-            access.recheck(userId, teamId, input.sources());
+            var answer = validator.validate(teamId, rawAnswer, input.sourcesById());
+            access.recheck(userId, teamId, input.sourcesById().values());
             remainingTimeout(deadline, QUESTION_TIMEOUT);
             return answer;
         } catch (RagProviderFailure failure) {
             log.warn("RAG question provider failure teamId={} kind={}", teamId, failure.getKind());
-            throw RagException.of(
-                    switch (failure.getKind()) {
-                        case TIMEOUT -> "RAG_TIMEOUT";
-                        case INVALID_RESPONSE -> "RAG_INVALID_RESPONSE";
-                        case UNAVAILABLE -> "RAG_UNAVAILABLE";
-                    });
+            throw switch (failure.getKind()) {
+                case TIMEOUT -> RagException.timeout();
+                case INVALID_RESPONSE -> RagException.invalidResponse();
+                case UNAVAILABLE -> RagException.unavailable();
+            };
         }
     }
 
     private Duration remainingTimeout(long deadline, Duration maximumTimeout) {
         long remainingNanos = deadline - System.nanoTime();
-        if (remainingNanos <= 0) throw RagException.of("RAG_TIMEOUT");
+        if (remainingNanos <= 0) throw RagException.timeout();
         return Duration.ofNanos(Math.min(remainingNanos, maximumTimeout.toNanos()));
     }
 

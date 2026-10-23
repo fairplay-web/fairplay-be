@@ -11,6 +11,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -45,11 +46,12 @@ public class RagPrompt {
     public Input prepare(String question, List<RagSource> candidates) {
         var selected = new ArrayList<>(candidates);
         while (!selected.isEmpty()) {
-            var sources = new LinkedHashMap<String, RagSource>();
+            var sourcesById = new LinkedHashMap<String, RagSource>();
             for (int index = 0; index < selected.size(); index++)
-                sources.put("S" + (index + 1), selected.get(index));
+                sourcesById.put("S" + (index + 1), selected.get(index));
             String body =
-                    jsonMapper.writeValueAsString(Map.of("question", question, "sources", sources));
+                    jsonMapper.writeValueAsString(
+                            Map.of("question", question, "sources", sourcesById));
             int contextBytes =
                     jsonMapper.writeValueAsBytes(
                                     List.of(
@@ -58,11 +60,15 @@ public class RagPrompt {
                             .length;
             if (contextBytes <= MAX_CONTEXT_BYTES
                     && selected.stream().mapToInt(source -> source.content().length()).sum()
-                            <= MAX_SOURCE_CHARACTERS) return new Input(body, List.copyOf(selected));
+                            <= MAX_SOURCE_CHARACTERS) return new Input(body, sourcesById);
             selected.removeLast();
         }
-        throw RagException.of("RAG_CONTEXT_TOO_LARGE");
+        throw RagException.contextTooLarge();
     }
 
-    public record Input(String body, List<RagSource> sources) {}
+    public record Input(String body, Map<String, RagSource> sourcesById) {
+        public Input {
+            sourcesById = Collections.unmodifiableMap(new LinkedHashMap<>(sourcesById));
+        }
+    }
 }
