@@ -394,6 +394,7 @@ FINAL `closesAt` 정각부터 AI 검토 POST는 기존 결과 재사용·수동 
 
 - `POST /api/teams/{teamId}/rag/questions`: 세션·CSRF와 `{"question":"전체 예산은 얼마인가요?"}`를 전송합니다. 답변·원문 인용·줄 범위를 동기로 반환합니다. 모델이 답을 확인하지 못하면 답변 불가로 안내하며, 통신 실패와 구분합니다.
 - `GET /api/teams/{teamId}/rag/index-status`: 세션으로 팀 전체 상태 개수와 산출물별 준비 상태를 조회합니다. `page=0`, `size=20`이 기본이며 최대100건입니다. 비활성 상태에서도 조회할 수 있습니다.
+- `GET /api/teams/{teamId}/rag/sources/{deliverableId}?expectedVersion={deliverableVersion}`: [원문 조회 계약](https://app.notion.com/p/40221f76795a816abae9c27d5030d7b6)에 따라 현재 버전의 정규화한 전체 TEXT·TXT·MD 원문을 반환합니다. RAG 비활성화·키 미설정·검색 준비 상태와 독립적이며 모델을 호출하지 않습니다. 사용자 재처리 API는 제공하지 않습니다.
 - TEXT 본문·UTF-8 TXT/MD를 검색 준비합니다. 등록·수정과 예약은 같은 트랜잭션에서 처리하고 외부 임베딩은 잠금 밖에서 호출합니다. 수정 전 청크·삭제 자료·다른 팀 문서는 검색에서 제외하며, 생성 후에도 모든 전달 자료의 현재 버전·권한을 재검사합니다.
 - 서버 전체 인덱싱 워커1개·질문 동시2건입니다. 초기 단일 서버에서 사용자별 동시1건·최근60초5건을 적용하며, 다중 인스턴스 전환 전 제한 저장소를 공유해야 합니다.
 

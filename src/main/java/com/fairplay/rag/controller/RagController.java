@@ -4,7 +4,9 @@ import com.fairplay.auth.security.CurrentUser;
 import com.fairplay.rag.dto.RagIndexStatusResponse;
 import com.fairplay.rag.dto.RagQuestionRequest;
 import com.fairplay.rag.dto.RagQuestionResponse;
+import com.fairplay.rag.dto.RagSourceResponse;
 import com.fairplay.rag.service.RagQuestionService;
+import com.fairplay.rag.service.RagSourceService;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -29,6 +31,16 @@ import java.security.Principal;
 @RequestMapping("/api/teams/{teamId}/rag")
 public class RagController {
     private final RagQuestionService service;
+    private final RagSourceService sources;
+
+    @GetMapping("/sources/{deliverableId}")
+    public RagSourceResponse getSource(
+            Principal principal,
+            @Positive @PathVariable long teamId,
+            @Positive @PathVariable long deliverableId,
+            @PositiveOrZero @RequestParam long expectedVersion) {
+        return sources.getSource(CurrentUser.id(principal), teamId, deliverableId, expectedVersion);
+    }
 
     @PostMapping(value = "/questions", consumes = "application/json")
     public RagQuestionResponse ask(
