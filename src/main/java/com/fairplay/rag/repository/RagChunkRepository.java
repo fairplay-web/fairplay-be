@@ -25,6 +25,7 @@ import java.util.UUID;
 public class RagChunkRepository {
     private static final int MAX_SEARCH_CANDIDATES = 20;
     private static final int MAX_SEARCH_RESULTS = 5;
+    private static final int RRF_RANK_OFFSET = 60;
     private static final double MAX_COSINE_DISTANCE = 0.7;
     private static final String CURRENT_INDEX_STATUS =
             """
@@ -76,22 +77,55 @@ public class RagChunkRepository {
                 teamId);
     }
 
-    public List<RagSource> searchCurrentSources(long teamId, UUID userId, float[] embedding) {
+    public List<RagSource> searchCurrentSources(
+            long teamId, UUID userId, String question, float[] embedding) {
         String queryVector = new PGvector(embedding).toString();
+        String keywordPatterns = jsonMapper.writeValueAsString(RagKeywordQuery.patterns(question));
         List<RagSource> candidates =
                 jdbcTemplate.query(
                         """
-                        SELECT d.id AS deliverable_id,d.version AS source_version,d.title,d.type,
-                               c.content,c.heading_path::text AS heading_path,c.start_line,c.end_line
-                        FROM rag_chunks c
-                        JOIN deliverables d ON d.id=c.deliverable_id AND d.version=c.source_version
-                        JOIN rag_document_indexes i ON i.deliverable_id=d.id
-                            AND i.source_version=d.version AND i.status='READY'
-                        WHERE d.team_id=?
-                          AND EXISTS (SELECT 1 FROM team_memberships m
-                                      WHERE m.team_id=d.team_id AND m.user_id=? AND m.status='APPROVED')
-                          AND c.embedding OPERATOR(public.<=>) ?::public.vector < ?
-                        ORDER BY c.embedding OPERATOR(public.<=>) ?::public.vector,d.id,c.ordinal
+                        WITH search_input AS (
+                            SELECT ?::public.vector AS embedding,?::jsonb AS keyword_patterns
+                        ), eligible AS MATERIALIZED (
+                            SELECT c.id AS chunk_id,d.id AS deliverable_id,d.version AS source_version,
+                                   d.title,d.type,c.content,c.heading_path::text AS heading_path,
+                                   c.start_line,c.end_line,c.ordinal,
+                                   c.embedding OPERATOR(public.<=>) q.embedding AS distance
+                            FROM rag_chunks c
+                            JOIN deliverables d ON d.id=c.deliverable_id AND d.version=c.source_version
+                            JOIN rag_document_indexes i ON i.deliverable_id=d.id
+                                AND i.source_version=d.version AND i.status='READY'
+                            CROSS JOIN search_input q
+                            WHERE d.team_id=?
+                              AND EXISTS (SELECT 1 FROM team_memberships m
+                                          WHERE m.team_id=d.team_id AND m.user_id=? AND m.status='APPROVED')
+                        ), vector_candidates AS (
+                            SELECT chunk_id,row_number() OVER (
+                                ORDER BY distance,deliverable_id,ordinal) AS search_rank
+                            FROM eligible WHERE distance<?
+                            ORDER BY distance,deliverable_id,ordinal LIMIT ?
+                        ), keyword_matches AS (
+                            SELECT e.*,matches.term_count FROM eligible e
+                            CROSS JOIN LATERAL (
+                                SELECT count(*) AS term_count
+                                FROM jsonb_array_elements_text(
+                                    (SELECT keyword_patterns FROM search_input)) AS keyword(pattern)
+                                WHERE e.content ~* keyword.pattern
+                            ) matches
+                            WHERE matches.term_count>0
+                        ), keyword_candidates AS (
+                            SELECT chunk_id,row_number() OVER (
+                                ORDER BY term_count DESC,distance,deliverable_id,ordinal) AS search_rank
+                            FROM keyword_matches
+                            ORDER BY term_count DESC,distance,deliverable_id,ordinal LIMIT ?
+                        ), ranked_candidates AS (
+                            SELECT * FROM vector_candidates UNION ALL SELECT * FROM keyword_candidates
+                        ), fused_scores AS (
+                            SELECT chunk_id,sum(1.0/(?+search_rank)) AS score
+                            FROM ranked_candidates GROUP BY chunk_id
+                        )
+                        SELECT e.* FROM eligible e JOIN fused_scores f ON f.chunk_id=e.chunk_id
+                        ORDER BY f.score DESC,e.distance,e.deliverable_id,e.ordinal
                         LIMIT ?
                         """,
                         (row, rowNumber) ->
@@ -107,12 +141,15 @@ public class RagChunkRepository {
                                                         String[].class)),
                                         row.getInt("start_line"),
                                         row.getInt("end_line")),
+                        queryVector,
+                        keywordPatterns,
                         teamId,
                         userId,
-                        queryVector,
                         MAX_COSINE_DISTANCE,
-                        queryVector,
-                        MAX_SEARCH_CANDIDATES);
+                        MAX_SEARCH_CANDIDATES,
+                        MAX_SEARCH_CANDIDATES,
+                        RRF_RANK_OFFSET,
+                        MAX_SEARCH_CANDIDATES * 2);
         var selectedSourcesByContent = new LinkedHashMap<String, RagSource>();
         for (RagSource candidate : candidates) {
             selectedSourcesByContent.putIfAbsent(candidate.content(), candidate);

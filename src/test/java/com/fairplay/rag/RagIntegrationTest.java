@@ -574,6 +574,147 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
+    @DisplayName("벡터 거리 밖의 식별자 근거를 찾고 다른 식별자의 접두어와 혼동하지 않는다")
+    void identifierFindsEvidenceOutsideVectorThreshold() throws Exception {
+        String definition = "cancellation_reason VARCHAR(300)";
+        var source = text(definition);
+        text("cancellation_reason_extra VARCHAR(999)");
+        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        ready();
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        doAnswer(
+                        call -> {
+                            var sources =
+                                    jsonMapper
+                                            .readTree((String) call.getArgument(0))
+                                            .path("sources");
+                            assertThat(sources.size()).isEqualTo(1);
+                            assertThat(sources.path("S1").path("content").asString())
+                                    .isEqualTo(definition);
+                            return groundedAnswer(definition, "300자입니다.");
+                        })
+                .when(client)
+                .answer(anyString(), any());
+        for (String question :
+                List.of(
+                        "CANCELLATION_REASON 길이는?",
+                        "`cancellation_reason` 길이는?",
+                        "\"cancellation_reason\" 길이는?")) {
+            ask(member, question)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.references.length()").value(1))
+                    .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
+                    .andExpect(jsonPath("$.references[0].quote").value(definition));
+        }
+        ask(member, "cancellation_reason_unknown 길이는?")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reason").value("NO_RELEVANT_SOURCES"));
+    }
+
+    @Test
+    @DisplayName("영문 식별자가 없는 질문은 벡터 검색 결과만 사용한다")
+    void questionWithoutIdentifiersUsesVectorSearch() throws Exception {
+        text("참가 취소 정책은 행사 3일 전까지입니다.");
+        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        ready();
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        for (String question : List.of("참가 취소 정책 기준은?", "\"참가 취소 정책\" 기준은?")) {
+            ask(member, question)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.reason").value("NO_RELEVANT_SOURCES"))
+                    .andExpect(jsonPath("$.references").isEmpty());
+        }
+    }
+
+    @Test
+    @DisplayName("두 검색에서 함께 찾은 근거를 우대하고 같은 청크는 한 번만 전달한다")
+    void combinesRanksForTheSameChunk() throws Exception {
+        String policy = "refund_policy 기간은 행사 3일 전까지입니다.";
+        var shared = text(policy);
+        float[] fartherEmbedding = vector(1);
+        fartherEmbedding[1] = 1;
+        doReturn(List.of(fartherEmbedding)).when(client).embed(anyList(), any());
+        ready();
+        text("다른 행사 안내입니다.");
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        ready();
+        doAnswer(
+                        call -> {
+                            var sources =
+                                    jsonMapper
+                                            .readTree((String) call.getArgument(0))
+                                            .path("sources");
+                            assertThat(sources.size()).isEqualTo(2);
+                            assertThat(sources.path("S1").path("deliverableId").asLong())
+                                    .isEqualTo(shared.id());
+                            return groundedAnswer(policy, "행사 3일 전까지입니다.");
+                        })
+                .when(client)
+                .answer(anyString(), any());
+        ask(member, "refund_policy 기간은?")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(shared.id()));
+    }
+
+    @Test
+    @DisplayName("키워드 후보도 팀 조건을 먼저 적용하고 다른 팀의 같은 키워드를 전달하지 않는다")
+    void keywordSearchKeepsTeamScopeBeforeCandidateLimit() throws Exception {
+        UUID otherLeader = user();
+        spaceMembers.save(new SpaceMembership(spaceId, otherLeader, SpaceMemberRole.USER));
+        long otherTeam = teams.createTeam(otherLeader, spaceId, "다른 자료 팀").id();
+        for (int index = 0; index < 20; index++)
+            deliverables.create(
+                    otherLeader,
+                    otherTeam,
+                    new CreateDeliverableRequest(
+                            null,
+                            "비공개",
+                            null,
+                            DeliverableCategory.OTHER,
+                            "room_code 비공개 " + index));
+        String content = "room_code 는 A101입니다.";
+        var own = text(content);
+        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        ready();
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        doAnswer(
+                        call -> {
+                            String body = call.getArgument(0);
+                            assertThat(body).doesNotContain("비공개");
+                            return groundedAnswer(content, "A101입니다.");
+                        })
+                .when(client)
+                .answer(anyString(), any());
+        ask(member, "room_code 는?")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(own.id()));
+    }
+
+    @Test
+    @DisplayName("키워드로 찾은 원문도 생성 중 변경되면 답변 전체를 폐기한다")
+    void changedKeywordSourceInvalidatesAnswer() throws Exception {
+        String content = "refund_policy 기간은 행사 3일 전까지입니다.";
+        var source = text(content);
+        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        ready();
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        doAnswer(
+                        call -> {
+                            var update =
+                                    jsonMapper.convertValue(
+                                            Map.of("expectedVersion", 0, "text", "기간 변경"),
+                                            UpdateDeliverableRequest.class);
+                            deliverables.update(leader, source.id(), update, null);
+                            return groundedAnswer(content, "행사 3일 전까지입니다.");
+                        })
+                .when(client)
+                .answer(anyString(), any());
+        ask(member, "refund_policy 기간은?")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("RAG_SOURCE_CHANGED"));
+    }
+
+    @Test
     @DisplayName("동일 본문은 한 번만 전달하고 뒤의 서로 다른 근거로 최대 다섯 개를 채운다")
     void duplicateContentDoesNotDisplaceDistinctEvidence() throws Exception {
         var representative = text(TEXT);
@@ -956,12 +1097,30 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     }
 
     private org.springframework.test.web.servlet.ResultActions ask(UUID userId) throws Exception {
+        return ask(userId, "예산?");
+    }
+
+    private org.springframework.test.web.servlet.ResultActions ask(UUID userId, String question)
+            throws Exception {
         return mvc.perform(
                 post(questionPath())
                         .with(as(userId))
                         .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"question\":\"예산?\"}"));
+                        .content(jsonMapper.writeValueAsString(Map.of("question", question))));
+    }
+
+    private String groundedAnswer(String quote, String answer) {
+        return jsonMapper.writeValueAsString(
+                Map.of(
+                        "answerable",
+                        true,
+                        "answer",
+                        answer,
+                        "references",
+                        List.of(Map.of("sourceId", "S1", "quote", quote)),
+                        "limitations",
+                        List.of()));
     }
 
     private String questionPath() {
