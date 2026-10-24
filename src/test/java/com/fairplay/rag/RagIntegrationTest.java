@@ -574,6 +574,108 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
+    @DisplayName("동일 본문은 한 번만 전달하고 뒤의 서로 다른 근거로 최대 다섯 개를 채운다")
+    void duplicateContentDoesNotDisplaceDistinctEvidence() throws Exception {
+        var representative = text(TEXT);
+        for (int index = 0; index < 4; index++) text(TEXT);
+        List<String> distinctContents =
+                List.of("홍보비는 5만 원입니다.", "장소는 학생회관입니다.", "행사는 금요일입니다.", "신청은 무료입니다.");
+        distinctContents.forEach(this::text);
+        ready();
+        doAnswer(
+                        call -> {
+                            var sources =
+                                    jsonMapper
+                                            .readTree((String) call.getArgument(0))
+                                            .path("sources");
+                            assertThat(sources.size()).isEqualTo(5);
+                            var contents = new ArrayList<String>();
+                            for (var entry : sources.properties())
+                                contents.add(entry.getValue().path("content").asString());
+                            assertThat(contents)
+                                    .containsExactly(
+                                            TEXT,
+                                            distinctContents.get(0),
+                                            distinctContents.get(1),
+                                            distinctContents.get(2),
+                                            distinctContents.get(3));
+                            return ANSWER;
+                        })
+                .when(client)
+                .answer(anyString(), any());
+        ask(member)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(representative.id()))
+                .andExpect(jsonPath("$.references[0].deliverableVersion").value(0))
+                .andExpect(jsonPath("$.references[0].quote").value(TEXT));
+        mvc.perform(get(statusPath()).with(as(member)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.readyCount").value(9))
+                .andExpect(jsonPath("$.totalElements").value(9));
+    }
+
+    @Test
+    @DisplayName("수치·부정·공백이 다른 본문은 합치지 않고 서로 다른 근거로 전달한다")
+    void differentFactsAndWhitespaceRemainDistinct() throws Exception {
+        List<String> contents =
+                List.of(
+                        "행사 3일 전까지 전액 환불합니다.",
+                        "행사 2일 전까지 전액 환불합니다.",
+                        "행사 3일 전까지 전액 환불하지 않습니다.",
+                        "행사  3일 전까지 전액 환불합니다.");
+        contents.forEach(this::text);
+        text(contents.getFirst());
+        ready();
+        doAnswer(
+                        call -> {
+                            var sources =
+                                    jsonMapper
+                                            .readTree((String) call.getArgument(0))
+                                            .path("sources");
+                            var deliveredContents = new ArrayList<String>();
+                            for (var entry : sources.properties())
+                                deliveredContents.add(entry.getValue().path("content").asString());
+                            assertThat(deliveredContents).containsExactlyElementsOf(contents);
+                            return UNKNOWN;
+                        })
+                .when(client)
+                .answer(anyString(), any());
+        ask(member).andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("동일 본문의 대표는 가장 가까운 출처이며 고유 근거가 적으면 실제 개수만 전달한다")
+    void closestDuplicateRetainsItsOwnSource() throws Exception {
+        text(TEXT);
+        float[] fartherEmbedding = vector(1);
+        fartherEmbedding[1] = 1;
+        doReturn(List.of(fartherEmbedding)).when(client).embed(anyList(), any());
+        ready();
+        var closer = text(TEXT);
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        ready();
+        doAnswer(
+                        call -> {
+                            var sources =
+                                    jsonMapper
+                                            .readTree((String) call.getArgument(0))
+                                            .path("sources");
+                            assertThat(sources.size()).isEqualTo(1);
+                            assertThat(sources.path("S1").path("deliverableId").asLong())
+                                    .isEqualTo(closer.id());
+                            return ANSWER;
+                        })
+                .when(client)
+                .answer(anyString(), any());
+        ask(leader)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(closer.id()))
+                .andExpect(jsonPath("$.references[0].deliverableVersion").value(0))
+                .andExpect(jsonPath("$.references[0].startLine").value(1))
+                .andExpect(jsonPath("$.references[0].endLine").value(1));
+    }
+
+    @Test
     @DisplayName("검색 준비 후 한 명만 남아도 팀원은 자료를 질문할 수 있다")
     void singleRemainingMemberCanRead() throws Exception {
         text(TEXT);
