@@ -595,37 +595,34 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                         })
                 .when(client)
                 .answer(anyString(), any());
-        ask(member, "CANCELLATION_REASON 길이는?")
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.references.length()").value(1))
-                .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
-                .andExpect(jsonPath("$.references[0].quote").value(definition));
+        for (String question :
+                List.of(
+                        "CANCELLATION_REASON 길이는?",
+                        "`cancellation_reason` 길이는?",
+                        "\"cancellation_reason\" 길이는?")) {
+            ask(member, question)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.references.length()").value(1))
+                    .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
+                    .andExpect(jsonPath("$.references[0].quote").value(definition));
+        }
         ask(member, "cancellation_reason_unknown 길이는?")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reason").value("NO_RELEVANT_SOURCES"));
     }
 
     @Test
-    @DisplayName("따옴표 안의 한글 구문과 특수문자는 문자 그대로 검색한다")
-    void quotedPhraseIsLiteral() throws Exception {
-        String content = "예약[취소] 100%_환불 정책은 행사 3일 전까지입니다.";
-        var source = text(content);
-        text("예약취소 100ZZ환불 정책은 행사 하루 전까지입니다.");
+    @DisplayName("영문 식별자가 없는 질문은 벡터 검색 결과만 사용한다")
+    void questionWithoutIdentifiersUsesVectorSearch() throws Exception {
+        text("참가 취소 정책은 행사 3일 전까지입니다.");
         doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
         ready();
         doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
-        answerUsingQuote(content, groundedAnswer(content, "행사 3일 전까지입니다."));
-        for (String phrase :
-                List.of(
-                        "\"예약[취소] 100%_환불\"",
-                        "'예약[취소] 100%_환불'",
-                        "`예약[취소] 100%_환불`",
-                        "“예약[취소] 100%_환불”",
-                        "‘예약[취소] 100%_환불’")) {
-            ask(member, phrase + " 기준은?")
+        for (String question : List.of("참가 취소 정책 기준은?", "\"참가 취소 정책\" 기준은?")) {
+            ask(member, question)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
-                    .andExpect(jsonPath("$.references[0].quote").value(content));
+                    .andExpect(jsonPath("$.reason").value("NO_RELEVANT_SOURCES"))
+                    .andExpect(jsonPath("$.references").isEmpty());
         }
     }
 
