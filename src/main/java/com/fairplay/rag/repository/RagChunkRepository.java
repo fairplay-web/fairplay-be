@@ -4,10 +4,12 @@ import com.fairplay.deliverable.entity.DeliverableType;
 import com.fairplay.rag.dto.RagIndexStatusResponse;
 import com.fairplay.rag.dto.RagIndexStatusResponse.Item;
 import com.fairplay.rag.dto.RagContentGroup;
+import com.fairplay.rag.dto.RagKeywordTokens;
 import com.fairplay.rag.dto.RagSource;
 import com.fairplay.rag.entity.RagDocumentIndex.FailureCode;
 import com.fairplay.rag.entity.RagDocumentIndex.Status;
 import com.fairplay.rag.service.RagDocumentReader.Chunk;
+import com.fairplay.rag.service.RagKoreanKeywords;
 import com.pgvector.PGvector;
 
 import lombok.RequiredArgsConstructor;
@@ -43,20 +45,25 @@ public class RagChunkRepository {
             """;
     private final JdbcTemplate jdbcTemplate;
     private final JsonMapper jsonMapper;
+    private final RagKoreanKeywords koreanKeywords;
 
     public void deleteByDeliverableId(long deliverableId) {
         jdbcTemplate.update("DELETE FROM rag_chunks WHERE deliverable_id=?", deliverableId);
     }
 
     public void saveVersionChunks(
-            long deliverableId, long sourceVersion, List<Chunk> chunks, List<float[]> embeddings) {
+            long deliverableId, long sourceVersion, List<Chunk> chunks, List<float[]> embeddings,
+            List<RagKeywordTokens> keywordTokens) {
         for (int chunkIndex = 0; chunkIndex < chunks.size(); chunkIndex++) {
             Chunk chunk = chunks.get(chunkIndex);
             jdbcTemplate.update(
                     """
                     INSERT INTO rag_chunks
-                        (deliverable_id,source_version,ordinal,content,heading_path,start_line,end_line,embedding)
-                    VALUES(?,?,?,?,?::jsonb,?,?,?::public.vector)
+                        (deliverable_id,source_version,ordinal,content,heading_path,start_line,end_line,embedding,
+                         korean_body_tokens,korean_context_tokens,keyword_rule_version)
+                    VALUES(?,?,?,?,?::jsonb,?,?,?::public.vector,
+                           ARRAY(SELECT jsonb_array_elements_text(?::jsonb)),
+                           ARRAY(SELECT jsonb_array_elements_text(?::jsonb)),?)
                     """,
                     deliverableId,
                     sourceVersion,
@@ -65,9 +72,46 @@ public class RagChunkRepository {
                     jsonMapper.writeValueAsString(chunk.headingPath()),
                     chunk.startLine(),
                     chunk.endLine(),
-                    new PGvector(embeddings.get(chunkIndex)).toString());
+                    new PGvector(embeddings.get(chunkIndex)).toString(),
+                    jsonMapper.writeValueAsString(keywordTokens.get(chunkIndex).body()),
+                    jsonMapper.writeValueAsString(keywordTokens.get(chunkIndex).context()),
+                    RagKoreanKeywords.RULE_VERSION);
         }
     }
+
+    public List<KeywordRebuildSource> findKeywordRebuildSources(int limit) {
+        return jdbcTemplate.query("""
+                SELECT c.id,c.deliverable_id,c.source_version,c.content,c.heading_path::text,d.title
+                FROM rag_chunks c
+                JOIN deliverables d ON d.id=c.deliverable_id AND d.version=c.source_version
+                JOIN rag_document_indexes i ON i.deliverable_id=d.id
+                    AND i.source_version=d.version AND i.status='READY'
+                WHERE c.keyword_rule_version<? ORDER BY c.id LIMIT ?
+                """, (row, rowNumber) -> new KeywordRebuildSource(
+                        row.getLong("id"), row.getLong("deliverable_id"), row.getLong("source_version"),
+                        row.getString("title"), row.getString("content"),
+                        List.of(jsonMapper.readValue(row.getString("heading_path"), String[].class))),
+                RagKoreanKeywords.RULE_VERSION, limit);
+    }
+
+    public int updateKeywordTokens(KeywordRebuildSource source, RagKeywordTokens tokens) {
+        return jdbcTemplate.update("""
+                UPDATE rag_chunks c SET
+                    korean_body_tokens=ARRAY(SELECT jsonb_array_elements_text(?::jsonb)),
+                    korean_context_tokens=ARRAY(SELECT jsonb_array_elements_text(?::jsonb)),
+                    keyword_rule_version=?
+                WHERE c.id=? AND c.deliverable_id=? AND c.source_version=? AND c.keyword_rule_version<?
+                  AND EXISTS (SELECT 1 FROM deliverables d JOIN rag_document_indexes i
+                              ON i.deliverable_id=d.id AND i.source_version=d.version AND i.status='READY'
+                              WHERE d.id=c.deliverable_id AND d.version=c.source_version)
+                """, jsonMapper.writeValueAsString(tokens.body()), jsonMapper.writeValueAsString(tokens.context()),
+                RagKoreanKeywords.RULE_VERSION, source.chunkId(), source.deliverableId(), source.sourceVersion(),
+                RagKoreanKeywords.RULE_VERSION);
+    }
+
+    public record KeywordRebuildSource(
+            long chunkId, long deliverableId, long sourceVersion, String title,
+            String content, List<String> headingPath) {}
 
     public long countReadyByTeamId(long teamId) {
         return jdbcTemplate.queryForObject(
@@ -84,15 +128,19 @@ public class RagChunkRepository {
             long teamId, UUID userId, String question, float[] embedding) {
         String queryVector = new PGvector(embedding).toString();
         String keywordPatterns = jsonMapper.writeValueAsString(RagKeywordQuery.patterns(question));
+        String koreanTerms = jsonMapper.writeValueAsString(koreanKeywords.queryTerms(question));
         List<SourceMatch> matches =
                 jdbcTemplate.query(
                         """
                         WITH search_input AS (
-                            SELECT ?::public.vector AS embedding,?::jsonb AS keyword_patterns
+                            SELECT ?::public.vector AS embedding,?::jsonb AS keyword_patterns,
+                                   ?::jsonb AS korean_terms,?::integer AS keyword_rule_version
                         ), eligible AS MATERIALIZED (
                             SELECT c.id AS chunk_id,d.id AS deliverable_id,d.version AS source_version,
                                    d.title,d.type,c.content,c.heading_path::text AS heading_path,
                                    c.start_line,c.end_line,c.ordinal,
+                                   c.korean_body_tokens || c.korean_context_tokens AS korean_tokens,
+                                   c.keyword_rule_version,
                                    c.embedding OPERATOR(public.<=>) q.embedding AS distance
                             FROM rag_chunks c
                             JOIN deliverables d ON d.id=c.deliverable_id AND d.version=c.source_version
@@ -102,11 +150,23 @@ public class RagChunkRepository {
                             WHERE d.team_id=?
                               AND EXISTS (SELECT 1 FROM team_memberships m
                                           WHERE m.team_id=d.team_id AND m.user_id=? AND m.status='APPROVED')
+                        ), source_matches AS MATERIALIZED (
+                            SELECT e.*,matches.korean_term_count FROM eligible e
+                            CROSS JOIN LATERAL (
+                                SELECT count(*) AS korean_term_count
+                                FROM jsonb_array_elements((SELECT korean_terms FROM search_input)) AS keyword(term)
+                                WHERE e.keyword_rule_version=(SELECT keyword_rule_version FROM search_input)
+                                  AND ((keyword.term->>'text')=ANY(e.korean_tokens)
+                                       OR (jsonb_array_length(keyword.term->'components')>0
+                                           AND e.korean_tokens @> ARRAY(SELECT jsonb_array_elements_text(
+                                               keyword.term->'components'))))
+                            ) matches
                         ), body_groups AS (
                             SELECT e.content COLLATE "C" AS content,min(e.distance) AS distance,
                                    min(e.deliverable_id) AS first_deliverable_id,
-                                   min(e.chunk_id) AS first_chunk_id,count(*) AS source_count
-                            FROM eligible e
+                                   min(e.chunk_id) AS first_chunk_id,count(*) AS source_count,
+                                   max(e.korean_term_count) AS korean_term_count
+                            FROM source_matches e
                             GROUP BY e.content COLLATE "C"
                         ), vector_candidates AS (
                             SELECT content,row_number() OVER (
@@ -114,7 +174,7 @@ public class RagChunkRepository {
                             FROM body_groups WHERE distance<?
                             ORDER BY distance,first_deliverable_id,first_chunk_id LIMIT ?
                         ), group_matches AS (
-                            SELECT g.*,matches.term_count FROM body_groups g
+                            SELECT g.*,matches.term_count+g.korean_term_count AS term_count FROM body_groups g
                             CROSS JOIN LATERAL (
                                 SELECT count(*) AS term_count
                                 FROM jsonb_array_elements_text(
@@ -139,12 +199,13 @@ public class RagChunkRepository {
                         ), document_locations AS (
                             SELECT e.*,g.group_rank,g.source_count,row_number() OVER (
                                 PARTITION BY e.content COLLATE "C",e.deliverable_id
-                                ORDER BY e.distance,e.ordinal) AS document_location_rank
-                            FROM eligible e JOIN selected_groups g ON e.content COLLATE "C"=g.content
+                                ORDER BY e.korean_term_count DESC,e.distance,e.ordinal) AS document_location_rank
+                            FROM source_matches e JOIN selected_groups g ON e.content COLLATE "C"=g.content
                         ), source_locations AS (
                             SELECT e.*,row_number() OVER (
                                 PARTITION BY e.content COLLATE "C"
-                                ORDER BY e.document_location_rank,e.distance,e.deliverable_id,e.ordinal) AS source_rank
+                                ORDER BY e.document_location_rank,e.korean_term_count DESC,
+                                         e.distance,e.deliverable_id,e.ordinal) AS source_rank
                             FROM document_locations e
                         )
                         SELECT * FROM source_locations WHERE source_rank<=?
@@ -167,6 +228,8 @@ public class RagChunkRepository {
                                         row.getLong("source_count")),
                         queryVector,
                         keywordPatterns,
+                        koreanTerms,
+                        RagKoreanKeywords.RULE_VERSION,
                         teamId,
                         userId,
                         MAX_COSINE_DISTANCE,

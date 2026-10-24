@@ -35,6 +35,7 @@ public abstract class PostgresIntegrationTest {
         registry.add("app.deliverables.cleanup-enabled", () -> "false");
         registry.add("app.ai-review.poll-delay", () -> 3600000);
         registry.add("app.rag.poll-delay", () -> 3600000);
+        registry.add("app.rag.keyword-poll-delay", () -> 3600000);
         registry.add("spring.datasource.username", () -> System.getenv()
                 .getOrDefault("FAIRPLAY_TEST_DB_USERNAME", "fairplay_test"));
         registry.add("spring.datasource.password", () -> System.getenv()
