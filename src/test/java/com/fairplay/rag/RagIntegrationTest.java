@@ -18,6 +18,7 @@ import com.fairplay.rag.config.RagProperties;
 import com.fairplay.rag.service.RagIndexService;
 import com.fairplay.rag.service.RagIndexWorker;
 import com.fairplay.rag.service.RagQuestionService;
+import com.fairplay.rag.service.RagPrompt;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
 import com.fairplay.space.repository.SpaceMembershipRepository;
@@ -30,6 +31,8 @@ import com.fairplay.team.service.TeamService;
 
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -43,6 +46,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ObjectNode;
 
 import java.nio.file.Path;
 import java.time.*;
@@ -71,6 +76,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @Autowired RagIndexWorker worker;
     @Autowired RagIndexService indexes;
     @Autowired RagQuestionService rag;
+    @Autowired RagPrompt prompt;
     @Autowired RagProperties properties;
     @Autowired TeamDeletionService deletions;
     @MockitoBean OpenAiRagClient client;
@@ -364,10 +370,10 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("인용하지 않은 전달 자료가 생성 중 바뀌어도 답변 전체를 폐기한다")
+    @DisplayName("인용하지 않은 동일 본문 출처가 생성 중 바뀌어도 답변 전체를 폐기한다")
     void rejectsChangedUncitedSource() throws Exception {
         text(TEXT);
-        var second = text("두 번째 자료");
+        var second = text(TEXT);
         ready();
         when(client.answer(anyString(), any()))
                 .thenAnswer(
@@ -573,17 +579,19 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         UUID otherLeader = user();
         spaceMembers.save(new SpaceMembership(spaceId, otherLeader, SpaceMemberRole.USER));
         long otherTeam = teams.createTeam(otherLeader, spaceId, "다른 팀").id();
-        for (int index = 0; index < 5; index++)
+        for (int index = 0; index < 25; index++)
             deliverables.create(
                     otherLeader,
                     otherTeam,
                     new CreateDeliverableRequest(
-                            null, "비공개 자료", null, DeliverableCategory.OTHER, "다른 팀 비공개 내용"));
+                            null, "다른 팀 비공개 자료", null, DeliverableCategory.OTHER, TEXT));
         var own = text(TEXT);
         ready();
         doAnswer(
                         call -> {
-                            assertThat((String) call.getArgument(0)).doesNotContain("다른 팀 비공개 내용");
+                            String body = call.getArgument(0);
+                            assertThat(body).doesNotContain("다른 팀 비공개 자료");
+                            assertThat(jsonMapper.readTree(body).path("sources").size()).isEqualTo(1);
                             return ANSWER;
                         })
                 .when(client)
@@ -605,9 +613,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         doAnswer(
                         call -> {
                             var sources =
-                                    jsonMapper
-                                            .readTree((String) call.getArgument(0))
-                                            .path("sources");
+                                    modelSources(call.getArgument(0));
                             assertThat(sources.size()).isEqualTo(1);
                             assertThat(sources.path("S1").path("content").asString())
                                     .isEqualTo(definition);
@@ -661,9 +667,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         doAnswer(
                         call -> {
                             var sources =
-                                    jsonMapper
-                                            .readTree((String) call.getArgument(0))
-                                            .path("sources");
+                                    modelSources(call.getArgument(0));
                             assertThat(sources.size()).isEqualTo(2);
                             assertThat(sources.path("S1").path("deliverableId").asLong())
                                     .isEqualTo(shared.id());
@@ -746,14 +750,12 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         doAnswer(
                         call -> {
                             var sources =
-                                    jsonMapper
-                                            .readTree((String) call.getArgument(0))
-                                            .path("sources");
-                            assertThat(sources.size()).isEqualTo(5);
+                                    modelSources(call.getArgument(0));
+                            assertThat(sources.size()).isEqualTo(9);
                             var contents = new ArrayList<String>();
                             for (var entry : sources.properties())
                                 contents.add(entry.getValue().path("content").asString());
-                            assertThat(contents)
+                            assertThat(new LinkedHashSet<>(contents))
                                     .containsExactly(
                                             TEXT,
                                             distinctContents.get(0),
@@ -790,13 +792,11 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         doAnswer(
                         call -> {
                             var sources =
-                                    jsonMapper
-                                            .readTree((String) call.getArgument(0))
-                                            .path("sources");
+                                    modelSources(call.getArgument(0));
                             var deliveredContents = new ArrayList<String>();
                             for (var entry : sources.properties())
                                 deliveredContents.add(entry.getValue().path("content").asString());
-                            assertThat(deliveredContents).containsExactlyElementsOf(contents);
+                            assertThat(new LinkedHashSet<>(deliveredContents)).containsExactlyElementsOf(contents);
                             return UNKNOWN;
                         })
                 .when(client)
@@ -805,8 +805,8 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("동일 본문의 대표는 가장 가까운 출처이며 고유 근거가 적으면 실제 개수만 전달한다")
-    void closestDuplicateRetainsItsOwnSource() throws Exception {
+    @DisplayName("동일 본문은 한 번 전달하고 가까운 출처와 다른 문서의 출처를 모두 보존한다")
+    void duplicateBodyRetainsIndividualSources() throws Exception {
         text(TEXT);
         float[] fartherEmbedding = vector(1);
         fartherEmbedding[1] = 1;
@@ -818,10 +818,8 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         doAnswer(
                         call -> {
                             var sources =
-                                    jsonMapper
-                                            .readTree((String) call.getArgument(0))
-                                            .path("sources");
-                            assertThat(sources.size()).isEqualTo(1);
+                                    modelSources(call.getArgument(0));
+                            assertThat(sources.size()).isEqualTo(2);
                             assertThat(sources.path("S1").path("deliverableId").asLong())
                                     .isEqualTo(closer.id());
                             return ANSWER;
@@ -834,6 +832,154 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.references[0].deliverableVersion").value(0))
                 .andExpect(jsonPath("$.references[0].startLine").value(1))
                 .andExpect(jsonPath("$.references[0].endLine").value(1));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @DisplayName("벡터와 키워드 각각에서 복사본 스물다섯 개가 다른 본문의 후보 자리를 차지하지 않는다")
+    void repeatedBodyDoesNotFillCandidatePool(boolean keywordOnly) throws Exception {
+        String repeated = "refund_policy 예산은 30만 원입니다.";
+        for (int index = 0; index < 25; index++) text(repeated);
+        List<String> distinct = List.of("refund_policy 홍보비는 5만 원입니다.",
+                "refund_policy 장소는 학생회관입니다.", "refund_policy 행사는 금요일입니다.",
+                "refund_policy 신청은 무료입니다.");
+        distinct.forEach(this::text);
+        if (keywordOnly) doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        ready();
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        when(client.answer(anyString(), any())).thenAnswer(call -> {
+            JsonNode input = jsonMapper.readTree((String) call.getArgument(0));
+            var bodies = new ArrayList<String>();
+            for (JsonNode group : input.path("groups")) bodies.add(group.path("content").asString());
+            assertThat(bodies).hasSize(5).contains(repeated).containsAll(distinct);
+            for (JsonNode group : input.path("groups")) {
+                if (group.path("content").asString().equals(repeated))
+                    assertThat(group.path("sourcesTruncated").asBoolean()).isTrue();
+            }
+            return UNKNOWN;
+        });
+        ask(member, keywordOnly ? "refund_policy 규정은?" : "행사 안내는?")
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("동일한 일치도의 복사본을 추가해도 복사본 수만으로 본문 그룹의 순위가 오르지 않는다")
+    void copiesDoNotBoostGroupRank() throws Exception {
+        String keywordWinner = "refund_policy alpha_code 기간은 3일입니다.";
+        float[] farther = vector(1);
+        farther[1] = 1;
+        doReturn(List.of(farther)).when(client).embed(anyList(), any());
+        text(keywordWinner);
+        ready();
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        String vectorWinner = "refund_policy 규정입니다.";
+        text(vectorWinner);
+        ready();
+        when(client.answer(anyString(), any())).thenAnswer(call -> {
+            JsonNode groups = jsonMapper.readTree((String) call.getArgument(0)).path("groups");
+            assertThat(groups.path("G1").path("content").asString()).isEqualTo(vectorWinner);
+            assertThat(groups.path("G2").path("content").asString()).isEqualTo(keywordWinner);
+            return UNKNOWN;
+        });
+        ask(member, "refund_policy alpha_code 규정은?").andExpect(status().isOk());
+        doReturn(List.of(farther)).when(client).embed(anyList(), any());
+        for (int index = 0; index < 25; index++) text(keywordWinner);
+        ready();
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        ask(member, "refund_policy alpha_code 규정은?").andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("같은 본문을 다른 문서에서 인용할 수 있고 문서별 제목·제목 경로·줄 위치를 유지한다")
+    void sharedBodyCanCiteEitherDocument() throws Exception {
+        var first = uploadBudget("프로젝트 A");
+        var second = uploadBudget("프로젝트 B");
+        ready();
+        when(client.answer(anyString(), any())).thenAnswer(call -> {
+            JsonNode input = jsonMapper.readTree((String) call.getArgument(0));
+            var matchingGroups = new ArrayList<String>();
+            for (var entry : input.path("groups").properties()) {
+                if (entry.getValue().path("content").asString().contains(TEXT))
+                    matchingGroups.add(entry.getKey());
+            }
+            assertThat(matchingGroups).hasSize(1);
+            var matchingDocuments = new ArrayList<Long>();
+            String sourceId = null;
+            for (var entry : input.path("sources").properties()) {
+                JsonNode source = entry.getValue();
+                assertThat(source.has("content")).isFalse();
+                if (!source.path("groupId").asString().equals(matchingGroups.getFirst())) continue;
+                matchingDocuments.add(source.path("deliverableId").asLong());
+                if (source.path("deliverableId").asLong() == second.id()) sourceId = entry.getKey();
+            }
+            assertThat(matchingDocuments).containsExactlyInAnyOrder(first.id(), second.id());
+            assertThat(sourceId).isNotNull();
+            return ANSWER.replace("S1", sourceId);
+        });
+        ask(member)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(second.id()))
+                .andExpect(jsonPath("$.references[0].title").value("프로젝트 B"))
+                .andExpect(jsonPath("$.references[0].headingPath[0]").value("프로젝트 B"))
+                .andExpect(jsonPath("$.references[0].headingPath[1]").value("예산"))
+                .andExpect(jsonPath("$.references[0].startLine").value(7))
+                .andExpect(jsonPath("$.references[0].endLine").value(9));
+    }
+
+    @Test
+    @DisplayName("인용하지 않은 동일 본문 출처가 생성 중 삭제되어도 답변을 반환하지 않는다")
+    void deletedDuplicateInvalidatesAnswer() throws Exception {
+        text(TEXT);
+        var duplicate = text(TEXT);
+        ready();
+        when(client.answer(anyString(), any())).thenAnswer(call -> {
+            deliverables.delete(leader, duplicate.id(), 0L);
+            return ANSWER;
+        });
+        ask(member).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("RAG_SOURCE_CHANGED"));
+    }
+
+    @Test
+    @DisplayName("장문과 다수의 출처에도 본문·입력·출처 상한을 지키고 생략한 출처가 있음을 표시한다")
+    void repeatedLongSourcesRespectContextLimits() throws Exception {
+        for (int group = 0; group < 5; group++) {
+            String content = "본문" + group + "가".repeat(997);
+            for (int copy = 0; copy < 8; copy++) {
+                deliverables.create(leader, teamId, new CreateDeliverableRequest(null,
+                        "제".repeat(100), null, DeliverableCategory.OTHER, content));
+            }
+        }
+        ready();
+        when(client.answer(anyString(), any())).thenAnswer(call -> {
+            String body = call.getArgument(0);
+            JsonNode input = jsonMapper.readTree(body);
+            assertThat(input.path("groups").size()).isEqualTo(5);
+            assertThat(input.path("sources").size()).isLessThanOrEqualTo(20);
+            int characters = 0;
+            var counts = new HashMap<String, Integer>();
+            for (var entry : input.path("sources").properties())
+                counts.merge(entry.getValue().path("groupId").asString(), 1, Integer::sum);
+            for (var entry : input.path("groups").properties()) {
+                characters += entry.getValue().path("content").asString().length();
+                assertThat(entry.getValue().path("sourcesTruncated").asBoolean()).isTrue();
+                assertThat(counts.get(entry.getKey())).isBetween(1, 5);
+            }
+            assertThat(characters).isEqualTo(5000);
+            assertThat(jsonMapper.writeValueAsBytes(List.of(
+                    Map.of("role", "system", "content", prompt.instructions()),
+                    Map.of("role", "user", "content", body))).length).isLessThanOrEqualTo(32768);
+            return UNKNOWN;
+        });
+        ask(member).andExpect(status().isOk());
+    }
+
+    private DeliverableResponse uploadBudget(String title) {
+        return deliverables.upload(leader, teamId,
+                new UploadDeliverableRequest(null, title, null, DeliverableCategory.OTHER),
+                new MockMultipartFile("file", "budget.md", "text/markdown",
+                        ("# " + title + "\n\n## 서문\n\n서문 " + title + "\n\n## 예산\n\n" + TEXT)
+                                .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
     }
 
     @Test
@@ -918,9 +1064,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         doAnswer(
                         call -> {
                             var sources =
-                                    jsonMapper
-                                            .readTree((String) call.getArgument(0))
-                                            .path("sources");
+                                    modelSources(call.getArgument(0));
                             for (var entry : sources.properties())
                                 if (entry.getValue().path("content").asText().contains(TEXT))
                                     return ANSWER.replace("S1", entry.getKey());
@@ -996,9 +1140,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         doAnswer(
                         call -> {
                             var sources =
-                                    jsonMapper
-                                            .readTree((String) call.getArgument(0))
-                                            .path("sources");
+                                    modelSources(call.getArgument(0));
                             var delivered = new ArrayList<String>();
                             for (var entry : sources.properties()) {
                                 String chunk = entry.getValue().path("content").asString();
@@ -1086,13 +1228,22 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                         null, "팀 자료", null, DeliverableCategory.OTHER, content));
     }
 
+    private JsonNode modelSources(String body) {
+        JsonNode input = jsonMapper.readTree(body);
+        JsonNode sources = input.path("sources");
+        for (var entry : sources.properties()) {
+            ObjectNode source = (ObjectNode) entry.getValue();
+            source.set("content", input.path("groups")
+                    .path(source.path("groupId").asString()).path("content"));
+        }
+        return sources;
+    }
+
     private void answerUsingQuote(String quote, String answer) {
         doAnswer(
                         call -> {
                             var sources =
-                                    jsonMapper
-                                            .readTree((String) call.getArgument(0))
-                                            .path("sources");
+                                    modelSources(call.getArgument(0));
                             for (var entry : sources.properties())
                                 if (entry.getValue().path("content").asString().contains(quote))
                                     return answer.replace("S1", entry.getKey());
@@ -1103,7 +1254,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     }
 
     private void ready() {
-        for (int count = 0; count < 30 && worker.processOne(); count++) {}
+        for (int count = 0; count < 100 && worker.processOne(); count++) {}
     }
 
     private List<float[]> vectors(List<String> texts) {

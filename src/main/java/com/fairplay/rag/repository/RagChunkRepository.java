@@ -3,6 +3,7 @@ package com.fairplay.rag.repository;
 import com.fairplay.deliverable.entity.DeliverableType;
 import com.fairplay.rag.dto.RagIndexStatusResponse;
 import com.fairplay.rag.dto.RagIndexStatusResponse.Item;
+import com.fairplay.rag.dto.RagContentGroup;
 import com.fairplay.rag.dto.RagSource;
 import com.fairplay.rag.entity.RagDocumentIndex.FailureCode;
 import com.fairplay.rag.entity.RagDocumentIndex.Status;
@@ -16,6 +17,7 @@ import org.springframework.stereotype.Repository;
 
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
@@ -25,6 +27,7 @@ import java.util.UUID;
 public class RagChunkRepository {
     private static final int MAX_SEARCH_CANDIDATES = 20;
     private static final int MAX_SEARCH_RESULTS = 5;
+    private static final int MAX_GROUP_SOURCES = 5;
     private static final int RRF_RANK_OFFSET = 60;
     private static final double MAX_COSINE_DISTANCE = 0.7;
     private static final String CURRENT_INDEX_STATUS =
@@ -77,11 +80,11 @@ public class RagChunkRepository {
                 teamId);
     }
 
-    public List<RagSource> searchCurrentSources(
+    public List<RagContentGroup> searchCurrentSources(
             long teamId, UUID userId, String question, float[] embedding) {
         String queryVector = new PGvector(embedding).toString();
         String keywordPatterns = jsonMapper.writeValueAsString(RagKeywordQuery.patterns(question));
-        List<RagSource> candidates =
+        List<SourceMatch> matches =
                 jdbcTemplate.query(
                         """
                         WITH search_input AS (
@@ -99,48 +102,63 @@ public class RagChunkRepository {
                             WHERE d.team_id=?
                               AND EXISTS (SELECT 1 FROM team_memberships m
                                           WHERE m.team_id=d.team_id AND m.user_id=? AND m.status='APPROVED')
+                        ), body_groups AS (
+                            SELECT e.content COLLATE "C" AS content,min(e.distance) AS distance,
+                                   min(e.deliverable_id) AS first_deliverable_id,
+                                   min(e.chunk_id) AS first_chunk_id,count(*) AS source_count
+                            FROM eligible e
+                            GROUP BY e.content COLLATE "C"
                         ), vector_candidates AS (
-                            SELECT chunk_id,row_number() OVER (
-                                ORDER BY distance,deliverable_id,ordinal) AS search_rank
-                            FROM eligible WHERE distance<?
-                            ORDER BY distance,deliverable_id,ordinal LIMIT ?
-                        ), keyword_matches AS (
-                            SELECT e.*,matches.term_count FROM eligible e
+                            SELECT content,row_number() OVER (
+                                ORDER BY distance,first_deliverable_id,first_chunk_id) AS search_rank
+                            FROM body_groups WHERE distance<?
+                            ORDER BY distance,first_deliverable_id,first_chunk_id LIMIT ?
+                        ), group_matches AS (
+                            SELECT g.*,matches.term_count FROM body_groups g
                             CROSS JOIN LATERAL (
                                 SELECT count(*) AS term_count
                                 FROM jsonb_array_elements_text(
                                     (SELECT keyword_patterns FROM search_input)) AS keyword(pattern)
-                                WHERE e.content ~* keyword.pattern
+                                WHERE g.content ~* keyword.pattern
                             ) matches
-                            WHERE matches.term_count>0
                         ), keyword_candidates AS (
-                            SELECT chunk_id,row_number() OVER (
-                                ORDER BY term_count DESC,distance,deliverable_id,ordinal) AS search_rank
-                            FROM keyword_matches
-                            ORDER BY term_count DESC,distance,deliverable_id,ordinal LIMIT ?
+                            SELECT content,row_number() OVER (
+                                ORDER BY term_count DESC,distance,first_deliverable_id,first_chunk_id) AS search_rank
+                            FROM group_matches WHERE term_count>0
+                            ORDER BY term_count DESC,distance,first_deliverable_id,first_chunk_id LIMIT ?
                         ), ranked_candidates AS (
                             SELECT * FROM vector_candidates UNION ALL SELECT * FROM keyword_candidates
                         ), fused_scores AS (
-                            SELECT chunk_id,sum(1.0/(?+search_rank)) AS score
-                            FROM ranked_candidates GROUP BY chunk_id
+                            SELECT content,sum(1.0/(?+search_rank)) AS score
+                            FROM ranked_candidates GROUP BY content
+                        ), selected_groups AS (
+                            SELECT g.*,row_number() OVER (
+                                ORDER BY f.score DESC,g.distance,g.first_deliverable_id,g.first_chunk_id) AS group_rank
+                            FROM body_groups g JOIN fused_scores f ON f.content=g.content
+                            ORDER BY f.score DESC,g.distance,g.first_deliverable_id,g.first_chunk_id LIMIT ?
+                        ), source_locations AS (
+                            SELECT e.*,g.group_rank,g.source_count,row_number() OVER (
+                                PARTITION BY g.content ORDER BY e.distance,e.deliverable_id,e.ordinal) AS source_rank
+                            FROM eligible e JOIN selected_groups g ON e.content COLLATE "C"=g.content
                         )
-                        SELECT e.* FROM eligible e JOIN fused_scores f ON f.chunk_id=e.chunk_id
-                        ORDER BY f.score DESC,e.distance,e.deliverable_id,e.ordinal
-                        LIMIT ?
+                        SELECT * FROM source_locations WHERE source_rank<=?
+                        ORDER BY group_rank,source_rank
                         """,
                         (row, rowNumber) ->
-                                new RagSource(
-                                        row.getLong("deliverable_id"),
-                                        row.getLong("source_version"),
-                                        row.getString("title"),
-                                        DeliverableType.valueOf(row.getString("type")),
-                                        row.getString("content"),
-                                        List.of(
-                                                jsonMapper.readValue(
-                                                        row.getString("heading_path"),
-                                                        String[].class)),
-                                        row.getInt("start_line"),
-                                        row.getInt("end_line")),
+                                new SourceMatch(
+                                        new RagSource(
+                                                row.getLong("deliverable_id"),
+                                                row.getLong("source_version"),
+                                                row.getString("title"),
+                                                DeliverableType.valueOf(row.getString("type")),
+                                                row.getString("content"),
+                                                List.of(
+                                                        jsonMapper.readValue(
+                                                                row.getString("heading_path"),
+                                                                String[].class)),
+                                                row.getInt("start_line"),
+                                                row.getInt("end_line")),
+                                        row.getLong("source_count")),
                         queryVector,
                         keywordPatterns,
                         teamId,
@@ -149,14 +167,27 @@ public class RagChunkRepository {
                         MAX_SEARCH_CANDIDATES,
                         MAX_SEARCH_CANDIDATES,
                         RRF_RANK_OFFSET,
-                        MAX_SEARCH_CANDIDATES * 2);
-        var selectedSourcesByContent = new LinkedHashMap<String, RagSource>();
-        for (RagSource candidate : candidates) {
-            selectedSourcesByContent.putIfAbsent(candidate.content(), candidate);
-            if (selectedSourcesByContent.size() == MAX_SEARCH_RESULTS) break;
+                        MAX_SEARCH_RESULTS,
+                        MAX_GROUP_SOURCES);
+        var sourcesByContent = new LinkedHashMap<String, List<RagSource>>();
+        var countsByContent = new LinkedHashMap<String, Long>();
+        for (SourceMatch match : matches) {
+            sourcesByContent
+                    .computeIfAbsent(match.source().content(), content -> new ArrayList<>())
+                    .add(match.source());
+            countsByContent.putIfAbsent(match.source().content(), match.sourceCount());
         }
-        return List.copyOf(selectedSourcesByContent.values());
+        return sourcesByContent.entrySet().stream()
+                .map(
+                        entry ->
+                                new RagContentGroup(
+                                        entry.getKey(),
+                                        entry.getValue(),
+                                        countsByContent.get(entry.getKey())))
+                .toList();
     }
+
+    private record SourceMatch(RagSource source, long sourceCount) {}
 
     public RagIndexStatusResponse summarizeIndexStatus(
             long teamId, boolean enabled, int page, int size) {

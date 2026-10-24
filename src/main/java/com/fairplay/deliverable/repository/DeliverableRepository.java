@@ -14,6 +14,9 @@ import org.springframework.data.repository.query.Param;
 
 public interface DeliverableRepository extends JpaRepository<Deliverable, Long>, JpaSpecificationExecutor<Deliverable> {
     interface DeliverableContext { Long getTeamId(); Long getTaskId(); DeliverableType getType(); }
+    interface SourceVersion { Long getId(); Long getTeamId(); Long getVersion(); }
+    @Query("select d.id as id, d.teamId as teamId, d.version as version from Deliverable d where d.id in :ids")
+    List<SourceVersion> findSourceVersionsByIdIn(@Param("ids") List<Long> ids);
     @Query("select d.teamId as teamId, d.taskId as taskId, d.type as type from Deliverable d where d.id = :id")
     Optional<DeliverableContext> findContextById(@Param("id") Long id);
     @Lock(LockModeType.PESSIMISTIC_WRITE)
