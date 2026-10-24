@@ -1,0 +1,9 @@
+<configuration>
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder><pattern>%level %logger - %msg%n</pattern></encoder>
+    </appender>
+    <logger name="org.springframework.ai" level="ERROR"/>
+    <logger name="com.openai" level="ERROR"/>
+    <logger name="com.fairplay.rag.client.OpenAiRagClient" level="INFO"/>
+    <root level="WARN"><appender-ref ref="CONSOLE"/></root>
+</configuration>
