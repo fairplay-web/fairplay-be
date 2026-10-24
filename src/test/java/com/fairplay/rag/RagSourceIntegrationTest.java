@@ -384,12 +384,11 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
         while (worker.processOne()) {}
         doAnswer(
                         call -> {
-                            var sources =
-                                    jsonMapper
-                                            .readTree((String) call.getArgument(0))
-                                            .path("sources");
+                            var input = jsonMapper.readTree((String) call.getArgument(0));
+                            var sources = input.path("sources");
                             for (var entry : sources.properties())
-                                if (entry.getValue()
+                                if (input.path("groups")
+                                        .path(entry.getValue().path("groupId").asString())
                                         .path("content")
                                         .asString()
                                         .contains("전체 예산은 30만 원입니다."))

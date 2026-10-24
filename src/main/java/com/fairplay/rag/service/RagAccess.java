@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Collection;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -31,8 +32,17 @@ public class RagAccess {
     @Transactional(readOnly = true)
     public void recheck(UUID userId, long teamId, Collection<RagSource> sources) {
         requireApprovedTeamMember(userId, teamId);
+        var sourceIds = sources.stream().map(RagSource::deliverableId).distinct().toList();
+        var originals =
+                deliverables.findSourceVersionsByIdIn(sourceIds).stream()
+                        .collect(Collectors.toMap(source -> source.getId(), source -> source));
         for (RagSource source : sources) {
-            requireCurrentSource(teamId, source.deliverableId(), source.deliverableVersion());
+            var original = originals.get(source.deliverableId());
+            if (original == null
+                    || original.getTeamId() != teamId
+                    || original.getVersion() != source.deliverableVersion()) {
+                throw RagException.sourceChanged();
+            }
         }
     }
 

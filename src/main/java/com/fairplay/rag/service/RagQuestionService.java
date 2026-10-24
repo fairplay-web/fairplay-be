@@ -109,14 +109,14 @@ public class RagQuestionService {
                                     List.of(question),
                                     remainingTimeout(deadline, OpenAiRagClient.EMBEDDING_TIMEOUT))
                             .getFirst();
-            var sources = chunks.searchCurrentSources(teamId, userId, question, questionEmbedding);
-            log.info("RAG search teamId={} resultCount={}", teamId, sources.size());
-            if (sources.isEmpty()) {
+            var sourceGroups = chunks.searchCurrentSources(teamId, userId, question, questionEmbedding);
+            log.info("RAG search teamId={} groupCount={}", teamId, sourceGroups.size());
+            if (sourceGroups.isEmpty()) {
                 access.requireApprovedTeamMember(userId, teamId);
                 remainingTimeout(deadline, QUESTION_TIMEOUT);
                 return RagQuestionResponse.unavailable(teamId, "NO_RELEVANT_SOURCES");
             }
-            var input = prompt.prepare(question, sources);
+            var input = prompt.prepare(question, sourceGroups);
             access.recheck(userId, teamId, input.sourcesById().values());
             String rawAnswer =
                     client.answer(
