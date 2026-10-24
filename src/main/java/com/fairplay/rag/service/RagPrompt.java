@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -70,14 +71,37 @@ public class RagPrompt {
             List<RagContentGroup> groups,
             List<List<RagSource>> locations,
             Input input) {
-        int largestSourceList =
-                groups.stream().mapToInt(group -> group.sources().size()).max().orElse(0);
-        for (int sourceIndex = 1; sourceIndex < largestSourceList; sourceIndex++) {
+        var representatives = new ArrayList<List<RagSource>>();
+        var repeatedLocations = new ArrayList<List<RagSource>>();
+        for (RagContentGroup group : groups) {
+            var documentIds = new HashSet<Long>();
+            documentIds.add(group.sources().getFirst().deliverableId());
+            var otherDocuments = new ArrayList<RagSource>();
+            var sameDocuments = new ArrayList<RagSource>();
+            for (RagSource source : group.sources().subList(1, group.sources().size())) {
+                if (documentIds.add(source.deliverableId())) otherDocuments.add(source);
+                else sameDocuments.add(source);
+            }
+            representatives.add(otherDocuments);
+            repeatedLocations.add(sameDocuments);
+        }
+        input = addLocations(question, groups, locations, representatives, input);
+        return addLocations(question, groups, locations, repeatedLocations, input);
+    }
+
+    private Input addLocations(
+            String question,
+            List<RagContentGroup> groups,
+            List<List<RagSource>> locations,
+            List<List<RagSource>> candidates,
+            Input input) {
+        int largestSourceList = candidates.stream().mapToInt(List::size).max().orElse(0);
+        for (int sourceIndex = 0; sourceIndex < largestSourceList; sourceIndex++) {
             for (int groupIndex = 0; groupIndex < groups.size(); groupIndex++) {
                 if (input.sourcesById().size() == MAX_SOURCES) return input;
-                if (sourceIndex >= groups.get(groupIndex).sources().size()) continue;
+                if (sourceIndex >= candidates.get(groupIndex).size()) continue;
                 List<RagSource> groupLocations = locations.get(groupIndex);
-                groupLocations.add(groups.get(groupIndex).sources().get(sourceIndex));
+                groupLocations.add(candidates.get(groupIndex).get(sourceIndex));
                 Input expanded = buildInput(question, groups, locations);
                 if (fitsContext(expanded)) input = expanded;
                 else groupLocations.removeLast();

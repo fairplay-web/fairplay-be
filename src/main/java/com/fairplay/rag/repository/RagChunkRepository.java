@@ -136,10 +136,16 @@ public class RagChunkRepository {
                                 ORDER BY f.score DESC,g.distance,g.first_deliverable_id,g.first_chunk_id) AS group_rank
                             FROM body_groups g JOIN fused_scores f ON f.content=g.content
                             ORDER BY f.score DESC,g.distance,g.first_deliverable_id,g.first_chunk_id LIMIT ?
-                        ), source_locations AS (
+                        ), document_locations AS (
                             SELECT e.*,g.group_rank,g.source_count,row_number() OVER (
-                                PARTITION BY g.content ORDER BY e.distance,e.deliverable_id,e.ordinal) AS source_rank
+                                PARTITION BY e.content COLLATE "C",e.deliverable_id
+                                ORDER BY e.distance,e.ordinal) AS document_location_rank
                             FROM eligible e JOIN selected_groups g ON e.content COLLATE "C"=g.content
+                        ), source_locations AS (
+                            SELECT e.*,row_number() OVER (
+                                PARTITION BY e.content COLLATE "C"
+                                ORDER BY e.document_location_rank,e.distance,e.deliverable_id,e.ordinal) AS source_rank
+                            FROM document_locations e
                         )
                         SELECT * FROM source_locations WHERE source_rank<=?
                         ORDER BY group_rank,source_rank

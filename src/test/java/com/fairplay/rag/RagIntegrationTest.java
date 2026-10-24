@@ -926,6 +926,80 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.references[0].endLine").value(9));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @DisplayName("한 문서의 반복 구간이 다른 문서의 대표 출처를 밀어내지 않고 그 문서를 인용할 수 있다")
+    void repeatedLocationsPreserveOtherDocument(boolean keywordOnly) throws Exception {
+        String section = "## 예산\n\nrefund_policy " + TEXT;
+        var repeated = deliverables.create(leader, teamId, new CreateDeliverableRequest(
+                null, "프로젝트 A", null, DeliverableCategory.OTHER,
+                String.join("\n\n", Collections.nCopies(6, section))));
+        var other = deliverables.create(leader, teamId, new CreateDeliverableRequest(
+                null, "프로젝트 B", null, DeliverableCategory.OTHER, section));
+        if (keywordOnly)
+            doAnswer(call -> {
+                List<String> texts = call.getArgument(0);
+                return texts.stream().map(text -> vector(-1)).toList();
+            }).when(client).embed(anyList(), any());
+        ready();
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        when(client.answer(anyString(), any())).thenAnswer(call -> {
+            JsonNode input = jsonMapper.readTree((String) call.getArgument(0));
+            assertThat(input.path("groups").size()).isEqualTo(1);
+            assertThat(input.path("groups").path("G1").path("content").asString()).isEqualTo(section);
+            assertThat(input.path("groups").path("G1").path("sourcesTruncated").asBoolean()).isTrue();
+            assertThat(input.path("sources").size()).isEqualTo(5);
+            var documentIds = new ArrayList<Long>();
+            var repeatedStartLines = new ArrayList<Integer>();
+            String otherSourceId = null;
+            for (var entry : input.path("sources").properties()) {
+                JsonNode source = entry.getValue();
+                documentIds.add(source.path("deliverableId").asLong());
+                if (source.path("deliverableId").asLong() == other.id())
+                    otherSourceId = entry.getKey();
+                else repeatedStartLines.add(source.path("startLine").asInt());
+            }
+            assertThat(documentIds.subList(0, 2)).containsExactly(repeated.id(), other.id());
+            assertThat(repeatedStartLines).containsExactly(1, 5, 9, 13);
+            assertThat(otherSourceId).isNotNull();
+            return ANSWER.replace("S1", otherSourceId);
+        });
+        ask(member, keywordOnly ? "refund_policy 규정은?" : "프로젝트 B의 예산은?")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(other.id()))
+                .andExpect(jsonPath("$.references[0].title").value("프로젝트 B"))
+                .andExpect(jsonPath("$.references[0].startLine").value(1))
+                .andExpect(jsonPath("$.references[0].endLine").value(3))
+                .andExpect(jsonPath("$.references[0].quote").value(TEXT));
+    }
+
+    @Test
+    @DisplayName("전체 출처 한도에서도 문서별 대표 위치를 먼저 확보하고 반복 위치는 남는 자리에 배분한다")
+    void documentRepresentativesPrecedeRepeatedLocationsAcrossGroups() throws Exception {
+        for (int group = 0; group < 5; group++) {
+            String section = "## 정책 " + group + "\n\n" + TEXT;
+            int documentCount = group == 0 ? 1 : 5;
+            for (int document = 0; document < documentCount; document++) {
+                deliverables.create(leader, teamId, new CreateDeliverableRequest(
+                        null, "그룹 " + group + " 문서 " + document, null, DeliverableCategory.OTHER,
+                        document == 0 ? String.join("\n\n", Collections.nCopies(6, section)) : section));
+            }
+        }
+        ready();
+        when(client.answer(anyString(), any())).thenAnswer(call -> {
+            JsonNode input = jsonMapper.readTree((String) call.getArgument(0));
+            assertThat(input.path("groups").size()).isEqualTo(5);
+            assertThat(input.path("sources").size()).isEqualTo(20);
+            var documentIds = new HashSet<Long>();
+            for (JsonNode source : input.path("sources")) {
+                assertThat(documentIds.add(source.path("deliverableId").asLong())).isTrue();
+                assertThat(source.path("startLine").asInt()).isEqualTo(1);
+            }
+            return UNKNOWN;
+        });
+        ask(member).andExpect(status().isOk());
+    }
+
     @Test
     @DisplayName("인용하지 않은 동일 본문 출처가 생성 중 삭제되어도 답변을 반환하지 않는다")
     void deletedDuplicateInvalidatesAnswer() throws Exception {
