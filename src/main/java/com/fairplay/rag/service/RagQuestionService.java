@@ -109,7 +109,7 @@ public class RagQuestionService {
                                     List.of(question),
                                     remainingTimeout(deadline, OpenAiRagClient.EMBEDDING_TIMEOUT))
                             .getFirst();
-            var sources = chunks.searchCurrentSources(teamId, userId, questionEmbedding);
+            var sources = chunks.searchCurrentSources(teamId, userId, question, questionEmbedding);
             log.info("RAG search teamId={} resultCount={}", teamId, sources.size());
             if (sources.isEmpty()) {
                 access.requireApprovedTeamMember(userId, teamId);
