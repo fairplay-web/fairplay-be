@@ -16,12 +16,14 @@ import org.springframework.stereotype.Repository;
 
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
 
 @Repository
 @RequiredArgsConstructor
 public class RagChunkRepository {
+    private static final int MAX_SEARCH_CANDIDATES = 20;
     private static final int MAX_SEARCH_RESULTS = 5;
     private static final double MAX_COSINE_DISTANCE = 0.7;
     private static final String CURRENT_INDEX_STATUS =
@@ -76,39 +78,47 @@ public class RagChunkRepository {
 
     public List<RagSource> searchCurrentSources(long teamId, UUID userId, float[] embedding) {
         String queryVector = new PGvector(embedding).toString();
-        return jdbcTemplate.query(
-                """
-                SELECT d.id AS deliverable_id,d.version AS source_version,d.title,d.type,
-                       c.content,c.heading_path::text AS heading_path,c.start_line,c.end_line
-                FROM rag_chunks c
-                JOIN deliverables d ON d.id=c.deliverable_id AND d.version=c.source_version
-                JOIN rag_document_indexes i ON i.deliverable_id=d.id
-                    AND i.source_version=d.version AND i.status='READY'
-                WHERE d.team_id=?
-                  AND EXISTS (SELECT 1 FROM team_memberships m
-                              WHERE m.team_id=d.team_id AND m.user_id=? AND m.status='APPROVED')
-                  AND c.embedding OPERATOR(public.<=>) ?::public.vector < ?
-                ORDER BY c.embedding OPERATOR(public.<=>) ?::public.vector,d.id,c.ordinal
-                LIMIT ?
-                """,
-                (row, rowNumber) ->
-                        new RagSource(
-                                row.getLong("deliverable_id"),
-                                row.getLong("source_version"),
-                                row.getString("title"),
-                                DeliverableType.valueOf(row.getString("type")),
-                                row.getString("content"),
-                                List.of(
-                                        jsonMapper.readValue(
-                                                row.getString("heading_path"), String[].class)),
-                                row.getInt("start_line"),
-                                row.getInt("end_line")),
-                teamId,
-                userId,
-                queryVector,
-                MAX_COSINE_DISTANCE,
-                queryVector,
-                MAX_SEARCH_RESULTS);
+        List<RagSource> candidates =
+                jdbcTemplate.query(
+                        """
+                        SELECT d.id AS deliverable_id,d.version AS source_version,d.title,d.type,
+                               c.content,c.heading_path::text AS heading_path,c.start_line,c.end_line
+                        FROM rag_chunks c
+                        JOIN deliverables d ON d.id=c.deliverable_id AND d.version=c.source_version
+                        JOIN rag_document_indexes i ON i.deliverable_id=d.id
+                            AND i.source_version=d.version AND i.status='READY'
+                        WHERE d.team_id=?
+                          AND EXISTS (SELECT 1 FROM team_memberships m
+                                      WHERE m.team_id=d.team_id AND m.user_id=? AND m.status='APPROVED')
+                          AND c.embedding OPERATOR(public.<=>) ?::public.vector < ?
+                        ORDER BY c.embedding OPERATOR(public.<=>) ?::public.vector,d.id,c.ordinal
+                        LIMIT ?
+                        """,
+                        (row, rowNumber) ->
+                                new RagSource(
+                                        row.getLong("deliverable_id"),
+                                        row.getLong("source_version"),
+                                        row.getString("title"),
+                                        DeliverableType.valueOf(row.getString("type")),
+                                        row.getString("content"),
+                                        List.of(
+                                                jsonMapper.readValue(
+                                                        row.getString("heading_path"),
+                                                        String[].class)),
+                                        row.getInt("start_line"),
+                                        row.getInt("end_line")),
+                        teamId,
+                        userId,
+                        queryVector,
+                        MAX_COSINE_DISTANCE,
+                        queryVector,
+                        MAX_SEARCH_CANDIDATES);
+        var selectedSourcesByContent = new LinkedHashMap<String, RagSource>();
+        for (RagSource candidate : candidates) {
+            selectedSourcesByContent.putIfAbsent(candidate.content(), candidate);
+            if (selectedSourcesByContent.size() == MAX_SEARCH_RESULTS) break;
+        }
+        return List.copyOf(selectedSourcesByContent.values());
     }
 
     public RagIndexStatusResponse summarizeIndexStatus(
