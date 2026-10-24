@@ -758,6 +758,29 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
+    @DisplayName("MD 제목 경로에만 있는 한국어로 검색해도 실제 본문과 원래 줄 위치를 인용한다")
+    void koreanHeadingPathFindsBodyWithoutChangingCitation() throws Exception {
+        var source = deliverables.upload(leader, teamId,
+                new UploadDeliverableRequest(null, "운영 안내", null, DeliverableCategory.OTHER),
+                new MockMultipartFile("file", "guide.md", "text/markdown",
+                        ("# 학생회관\n\n" + "가".repeat(1000) + "\n\n" + TEXT)
+                                .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        doAnswer(call -> {
+            List<String> texts = call.getArgument(0);
+            return texts.stream().map(text -> vector(-1)).toList();
+        }).when(client).embed(anyList(), any());
+        ready();
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        answerUsingQuote(TEXT, ANSWER);
+        ask(member, "학생회관?").andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
+                .andExpect(jsonPath("$.references[0].headingPath[0]").value("학생회관"))
+                .andExpect(jsonPath("$.references[0].startLine").value(5))
+                .andExpect(jsonPath("$.references[0].endLine").value(5))
+                .andExpect(jsonPath("$.references[0].quote").value(TEXT));
+    }
+
+    @Test
     @DisplayName("문서 토큰에는 질문의 다섯 개 제한을 적용하지 않아 뒤쪽 근거도 검색한다")
     void laterDocumentTermsRemainSearchable() throws Exception {
         String content = "행사 장소와 예산, 장비, 홍보, 설문, 발표, 준비물은 회의에서 논의했습니다.\n"
