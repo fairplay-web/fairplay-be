@@ -344,6 +344,26 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
+    @DisplayName("원문 인용의 줄바꿈을 보존한 응답만 허용한다")
+    void quotedTextPreservesOriginalLineBreaks() throws Exception {
+        String content = "설문은 익명으로 수집한다.\n이름·학번·전화번호는 받지 않는다.";
+        var source = text(content);
+        ready();
+        when(client.answer(anyString(), any()))
+                .thenReturn(groundedAnswer(content, "설문은 익명이며 이름·학번·전화번호를 받지 않습니다."));
+        ask(member, "설문에서 개인정보를 받아?")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
+                .andExpect(jsonPath("$.references[0].quote").value(content));
+
+        when(client.answer(anyString(), any()))
+                .thenReturn(groundedAnswer(content.replace('\n', ' '), "설문은 익명입니다."));
+        ask(member, "설문에서 개인정보를 받아?")
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.code").value("RAG_INVALID_RESPONSE"));
+    }
+
+    @Test
     @DisplayName("인용하지 않은 전달 자료가 생성 중 바뀌어도 답변 전체를 폐기한다")
     void rejectsChangedUncitedSource() throws Exception {
         text(TEXT);
