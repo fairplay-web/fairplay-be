@@ -18,6 +18,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Component
 public class RagPrompt {
@@ -117,17 +118,19 @@ public class RagPrompt {
         var bodiesById = new LinkedHashMap<String, ModelGroup>();
         var metadataById = new LinkedHashMap<String, ModelSource>();
         var sourcesById = new LinkedHashMap<String, RagSource>();
+        var truncatedSourceIds = new HashSet<String>();
         for (int groupIndex = 0; groupIndex < groups.size(); groupIndex++) {
             String groupId = "G" + (groupIndex + 1);
             RagContentGroup group = groups.get(groupIndex);
+            boolean sourcesTruncated =
+                    locations.get(groupIndex).size() < group.totalSourceCount();
             bodiesById.put(
                     groupId,
-                    new ModelGroup(
-                            group.content(),
-                            locations.get(groupIndex).size() < group.totalSourceCount()));
+                    new ModelGroup(group.content(), sourcesTruncated));
             for (RagSource source : locations.get(groupIndex)) {
                 String sourceId = "S" + (sourcesById.size() + 1);
                 sourcesById.put(sourceId, source);
+                if (sourcesTruncated) truncatedSourceIds.add(sourceId);
                 metadataById.put(
                         sourceId,
                         new ModelSource(
@@ -144,7 +147,7 @@ public class RagPrompt {
         String body =
                 jsonMapper.writeValueAsString(
                         Map.of("question", question, "groups", bodiesById, "sources", metadataById));
-        return new Input(body, sourcesById);
+        return new Input(body, sourcesById, truncatedSourceIds);
     }
 
     private boolean fitsContext(Input input) {
@@ -168,9 +171,11 @@ public class RagPrompt {
             int startLine,
             int endLine) {}
 
-    public record Input(String body, Map<String, RagSource> sourcesById) {
+    public record Input(
+            String body, Map<String, RagSource> sourcesById, Set<String> truncatedSourceIds) {
         public Input {
             sourcesById = Collections.unmodifiableMap(new LinkedHashMap<>(sourcesById));
+            truncatedSourceIds = Set.copyOf(truncatedSourceIds);
         }
     }
 }

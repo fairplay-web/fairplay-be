@@ -41,12 +41,7 @@ class OpenAiRagContractTest {
     @BeforeEach
     void start() throws Exception {
         embeddingResponse.set(embeddings(List.of(result(0, 1))));
-        chatResponse.set(
-                chat(
-                        "stop",
-                        "",
-                        "{\"answerable\":false,\"answer\":\"등록된 자료에서 확인할 수"
-                            + " 없습니다\",\"references\":[],\"limitations\":[]}"));
+        chatResponse.set(chat("stop", "", "{\"answers\":[],\"unanswered\":[]}"));
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         executor = Executors.newCachedThreadPool();
         server.setExecutor(executor);
@@ -63,7 +58,7 @@ class OpenAiRagContractTest {
                                 responseStatus == 200
                                         ? (embedding ? embeddingResponse : chatResponse).get()
                                         : "{\"error\":{\"message\":\"provider"
-                                              + " failure\",\"type\":\"server_error\"}}";
+                                                + " failure\",\"type\":\"server_error\"}}";
                         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
                         exchange.getResponseHeaders().set("Content-Type", "application/json");
                         exchange.getResponseHeaders().set("Retry-After", "90");
@@ -135,7 +130,7 @@ class OpenAiRagContractTest {
     void structuredGenerationContract() {
         String answer =
                 client.answer("{\"question\":\"예산?\",\"sources\":{}}", Duration.ofSeconds(2));
-        assertThat(jsonMapper.readTree(answer).path("answerable").asBoolean()).isFalse();
+        assertThat(jsonMapper.readTree(answer).path("answers").isEmpty()).isTrue();
         JsonNode request = receivedChat.get();
         assertThat(request.path("model").asText()).isEqualTo("gpt-6-luna");
         assertThat(request.path("reasoning_effort").asText()).isEqualTo("none");

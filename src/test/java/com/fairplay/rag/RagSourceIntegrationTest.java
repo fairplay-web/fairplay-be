@@ -394,18 +394,20 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
                                         .contains("전체 예산은 30만 원입니다."))
                                     return jsonMapper.writeValueAsString(
                                             Map.of(
-                                                    "answerable",
-                                                    true,
-                                                    "answer",
-                                                    "전체 예산은 30만 원입니다.",
-                                                    "references",
+                                                    "answers",
                                                     List.of(
                                                             Map.of(
-                                                                    "sourceId",
-                                                                    entry.getKey(),
-                                                                    "quote",
-                                                                    "전체 예산은 30만 원입니다.")),
-                                                    "limitations",
+                                                                    "answer",
+                                                                    "전체 예산은 30만 원입니다.",
+                                                                    "references",
+                                                                    List.of(
+                                                                            Map.of(
+                                                                                    "sourceId",
+                                                                                    entry.getKey(),
+                                                                                    "quote",
+                                                                                    "전체 예산은 30만"
+                                                                                        + " 원입니다.")))),
+                                                    "unanswered",
                                                     List.of()));
                             throw new AssertionError("등록한 원문 구절이 전달되지 않음");
                         })
