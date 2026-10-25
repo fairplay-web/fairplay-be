@@ -23,7 +23,10 @@ import java.util.Map;
 public class RagAnswerValidator {
     private static final int MAX_ANSWER_CHARACTERS = 4000;
     private static final int MAX_REFERENCES = 5;
-    private static final int MAX_LIMITATIONS = 5;
+    // 응답 한계 최대5개 중 하나는 서버의 출처 생략 안내를 위해 확보한다.
+    private static final int MAX_MODEL_LIMITATIONS = 4;
+    private static final String PARTIAL_SOURCE_LIST =
+            "답변에 사용한 본문의 출처가 일부 생략되어, 표시된 출처를 전체 자료 목록으로 볼 수 없습니다.";
     private static final int MAX_LIMITATION_CHARACTERS = 500;
     private static final int MAX_QUOTE_CHARACTERS = 300;
     private final JsonMapper jsonMapper;
@@ -39,13 +42,20 @@ public class RagAnswerValidator {
     }
 
     public RagQuestionResponse validate(
-            long teamId, String json, Map<String, RagSource> sourcesById) {
+            long teamId, String json, RagPrompt.Input input) {
         ModelAnswer answer = parseAnswer(json);
         validateAnswerRules(answer);
         if (!answer.answerable()) return RagQuestionResponse.unavailable(teamId, "NO_EVIDENCE");
-        List<Reference> references = validateReferences(teamId, answer.references(), sourcesById);
+        List<Reference> references =
+                validateReferences(teamId, answer.references(), input.sourcesById());
+        var limitations = new ArrayList<>(answer.limitations());
+        if (references.stream()
+                        .anyMatch(reference -> input.truncatedSourceIds().contains(reference.sourceId()))
+                && !limitations.contains(PARTIAL_SOURCE_LIST)) {
+            limitations.addFirst(PARTIAL_SOURCE_LIST);
+        }
         return new RagQuestionResponse(
-                teamId, true, null, answer.answer(), references, List.copyOf(answer.limitations()));
+                teamId, true, null, answer.answer(), references, List.copyOf(limitations));
     }
 
     private ModelAnswer parseAnswer(String json) {
@@ -82,7 +92,7 @@ public class RagAnswerValidator {
                         && answer.references() != null
                         && answer.references().size() <= MAX_REFERENCES
                         && answer.limitations() != null
-                        && answer.limitations().size() <= MAX_LIMITATIONS);
+                        && answer.limitations().size() <= MAX_MODEL_LIMITATIONS);
         require(
                 answer.limitations().stream()
                         .allMatch(value -> validText(value, MAX_LIMITATION_CHARACTERS)));

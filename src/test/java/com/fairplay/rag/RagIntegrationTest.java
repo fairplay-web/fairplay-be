@@ -1066,6 +1066,67 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     }
 
     @ParameterizedTest
+    @ValueSource(ints = {0, 4})
+    @DisplayName("인용한 본문의 출처가 생략되면 모델 한계를 보존하며 일부 출처 안내를 제공한다")
+    void citedSourceListLimitation(int modelLimitationCount) throws Exception {
+        for (int index = 0; index < 6; index++) text(TEXT);
+        ready();
+        var modelLimitations = new ArrayList<String>();
+        for (int index = 0; index < modelLimitationCount; index++)
+            modelLimitations.add("자료에서 확인할 수 없는 항목 " + index);
+        ObjectNode answer = (ObjectNode) jsonMapper.readTree(ANSWER);
+        answer.set("limitations", jsonMapper.valueToTree(modelLimitations));
+        when(client.answer(anyString(), any())).thenReturn(jsonMapper.writeValueAsString(answer));
+
+        var response = ask(member).andExpect(status().isOk()).andReturn().getResponse();
+        JsonNode body = jsonMapper.readTree(response.getContentAsString());
+        assertThat(body.path("limitations").get(0).asString())
+                .isEqualTo("답변에 사용한 본문의 출처가 일부 생략되어, 표시된 출처를 전체 자료 목록으로 볼 수 없습니다.");
+        assertThat(jsonMapper.treeToValue(body.path("limitations"), String[].class))
+                .hasSize(modelLimitationCount + 1)
+                .containsAll(modelLimitations);
+    }
+
+    @Test
+    @DisplayName("인용하지 않은 본문의 출처 생략은 답변의 추가 확인 사항으로 제공하지 않는다")
+    void uncitedSourceListDoesNotAddLimitation() throws Exception {
+        text(TEXT);
+        for (int index = 0; index < 6; index++) text("회의 장소는 학생회관입니다.");
+        ready();
+        answerUsingQuote(TEXT, ANSWER);
+
+        ask(member).andExpect(status().isOk()).andExpect(jsonPath("$.limitations").isEmpty());
+    }
+
+    @Test
+    @DisplayName("출처를 일부만 제공해도 근거 없는 답변의 인용과 한계 배열은 비어 있다")
+    void unavailableAnswerHasNoSourceListLimitation() throws Exception {
+        for (int index = 0; index < 6; index++) text(TEXT);
+        ready();
+        when(client.answer(anyString(), any())).thenReturn(UNKNOWN);
+
+        ask(member)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.answerable").value(false))
+                .andExpect(jsonPath("$.references").isEmpty())
+                .andExpect(jsonPath("$.limitations").isEmpty());
+    }
+
+    @Test
+    @DisplayName("모델의 추가 확인 사항이 네 개를 초과하면 조용히 버리지 않고 실패한다")
+    void tooManyModelLimitationsFail() throws Exception {
+        text(TEXT);
+        ready();
+        ObjectNode answer = (ObjectNode) jsonMapper.readTree(ANSWER);
+        answer.set("limitations", jsonMapper.valueToTree(List.of("한계1", "한계2", "한계3", "한계4", "한계5")));
+        when(client.answer(anyString(), any())).thenReturn(jsonMapper.writeValueAsString(answer));
+
+        ask(member)
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.code").value("RAG_INVALID_RESPONSE"));
+    }
+
+    @ParameterizedTest
     @ValueSource(booleans = {false, true})
     @DisplayName("벡터와 키워드 각각에서 복사본 스물다섯 개가 다른 본문의 후보 자리를 차지하지 않는다")
     void repeatedBodyDoesNotFillCandidatePool(boolean keywordOnly) throws Exception {

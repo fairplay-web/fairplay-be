@@ -122,7 +122,7 @@ public class RagQuestionService {
                     client.answer(
                             input.body(),
                             remainingTimeout(deadline, OpenAiRagClient.GENERATION_TIMEOUT));
-            var answer = validator.validate(teamId, rawAnswer, input.sourcesById());
+            var answer = validator.validate(teamId, rawAnswer, input);
             access.recheck(userId, teamId, input.sourcesById().values());
             remainingTimeout(deadline, QUESTION_TIMEOUT);
             return answer;

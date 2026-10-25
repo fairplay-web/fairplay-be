@@ -5,7 +5,7 @@
   "properties": {
     "answerable": {"type": "boolean"},
     "answer": {"type": "string"},
-    "limitations": {"type": "array", "items": {"type": "string"}},
+    "limitations": {"type": "array", "maxItems": 4, "items": {"type": "string"}},
     "references": {
       "type": "array",
       "items": {
