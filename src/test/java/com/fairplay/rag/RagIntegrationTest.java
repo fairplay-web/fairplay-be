@@ -357,6 +357,42 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"담당자는 아직 정하지 않았다.", "실제 지급액을 기록한 자료는 없다.", "확정됐는지는 아직 확인하지 않았다."})
+    @DisplayName("질문 대상의 명시된 상태는 본문에서 인용해 안내하고 한계 배열을 비워 둘 수 있다")
+    void documentedStatusCanBeAnswered(String documentedStatus) throws Exception {
+        var source = text(documentedStatus);
+        ready();
+        when(client.answer(anyString(), any()))
+                .thenReturn(groundedAnswer(documentedStatus, documentedStatus));
+
+        ask(member, "문서에는 어떤 상태로 기록되어 있어?")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.answerable").value(true))
+                .andExpect(jsonPath("$.reason").isEmpty())
+                .andExpect(jsonPath("$.answer").value(documentedStatus))
+                .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
+                .andExpect(jsonPath("$.references[0].quote").value(documentedStatus))
+                .andExpect(jsonPath("$.limitations").isEmpty());
+    }
+
+    @Test
+    @DisplayName("확인한 값과 명시된 미정 상태를 본문에 함께 안내해도 같은 한계를 중복할 필요는 없다")
+    void knownValueAndUndecidedStatusCanShareAnswer() throws Exception {
+        String content = "행사 예산은 30만 원이다. 담당자는 아직 정하지 않았다.";
+        text(content);
+        ready();
+        when(client.answer(anyString(), any()))
+                .thenReturn(groundedAnswer(content, "행사 예산은 30만 원이고 담당자는 아직 미정입니다."));
+
+        ask(member, "행사 예산과 담당자를 알려줘")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.answerable").value(true))
+                .andExpect(jsonPath("$.answer").value("행사 예산은 30만 원이고 담당자는 아직 미정입니다."))
+                .andExpect(jsonPath("$.references.length()").value(1))
+                .andExpect(jsonPath("$.limitations").isEmpty());
+    }
+
     @Test
     @DisplayName("일부만 확인된 질문은 확인한 사실을 답하고 미확인 비교 범위를 별도로 제공한다")
     void partialAnswerPreservesKnownFacts() throws Exception {
