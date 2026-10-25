@@ -33,6 +33,7 @@ public class RagIndexWorker {
     private static final int MAX_BATCH_BYTES = 32 * 1024;
     private final RagIndexService indexes;
     private final RagDocumentReader reader;
+    private final RagKeywordIndexService keywordIndex;
     private final OpenAiRagClient client;
     private final RagProperties properties;
     private final ThreadPoolTaskExecutor executor;
@@ -42,12 +43,14 @@ public class RagIndexWorker {
     public RagIndexWorker(
             RagIndexService indexes,
             RagDocumentReader reader,
+            RagKeywordIndexService keywordIndex,
             OpenAiRagClient client,
             RagProperties properties,
             @Qualifier("ragIndexExecutor") ThreadPoolTaskExecutor executor,
             Clock clock) {
         this.indexes = indexes;
         this.reader = reader;
+        this.keywordIndex = keywordIndex;
         this.client = client;
         this.properties = properties;
         this.executor = executor;
@@ -134,11 +137,12 @@ public class RagIndexWorker {
             embeddings.addAll(client.embed(batch, timeout));
             nextChunkIndex += batch.size();
         }
+        var keywordTokens = keywordIndex.prepare(execution.source().getTitle(), chunks);
         if (Thread.currentThread().isInterrupted()) {
             indexes.fail(execution, FailureCode.INDEX_INTERRUPTED, false, Duration.ZERO);
             return;
         }
-        indexes.publishCurrentVersion(execution, chunks, embeddings);
+        indexes.publishCurrentVersion(execution, chunks, embeddings, keywordTokens);
     }
 
     private List<String> nextEmbeddingBatch(String title, List<Chunk> chunks, int startIndex) {

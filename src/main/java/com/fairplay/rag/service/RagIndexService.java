@@ -5,6 +5,7 @@ import static com.fairplay.rag.entity.RagDocumentIndex.EXECUTION_TIMEOUT;
 import com.fairplay.deliverable.entity.Deliverable;
 import com.fairplay.deliverable.repository.DeliverableRepository;
 import com.fairplay.rag.entity.RagDocumentIndex;
+import com.fairplay.rag.dto.RagKeywordTokens;
 import com.fairplay.rag.entity.RagDocumentIndex.FailureCode;
 import com.fairplay.rag.entity.RagDocumentIndex.Status;
 import com.fairplay.rag.repository.RagChunkRepository;
@@ -70,7 +71,8 @@ public class RagIndexService {
 
     @Transactional
     public void publishCurrentVersion(
-            Execution execution, List<Chunk> currentChunks, List<float[]> embeddings) {
+            Execution execution, List<Chunk> currentChunks, List<float[]> embeddings,
+            List<RagKeywordTokens> keywordTokens) {
         // 원본 쓰기와 같은 순서로 잠근다. 모델 호출 중에는 이 잠금을 유지하지 않는다.
         var source = deliverables.findByIdForUpdate(execution.deliverableId()).orElse(null);
         if (source == null || source.getVersion() != execution.sourceVersion()) return;
@@ -83,7 +85,7 @@ public class RagIndexService {
         }
         chunks.deleteByDeliverableId(execution.deliverableId());
         chunks.saveVersionChunks(
-                execution.deliverableId(), execution.sourceVersion(), currentChunks, embeddings);
+                execution.deliverableId(), execution.sourceVersion(), currentChunks, embeddings, keywordTokens);
         index.complete(now());
     }
 

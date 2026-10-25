@@ -35,6 +35,7 @@ dependencies {
     implementation 'org.springframework.ai:spring-ai-openai'
     implementation 'org.springframework.ai:spring-ai-client-chat'
     implementation 'com.pgvector:pgvector:0.1.6'
+    implementation 'org.apache.lucene:lucene-analysis-nori:10.5.2'
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     implementation 'org.springframework.boot:spring-boot-starter-restclient'
     implementation 'org.springframework.boot:spring-boot-starter-validation'

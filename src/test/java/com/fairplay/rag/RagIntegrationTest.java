@@ -19,6 +19,8 @@ import com.fairplay.rag.service.RagIndexService;
 import com.fairplay.rag.service.RagIndexWorker;
 import com.fairplay.rag.service.RagQuestionService;
 import com.fairplay.rag.service.RagPrompt;
+import com.fairplay.rag.service.RagKeywordIndexService;
+import com.fairplay.rag.service.RagKoreanKeywords;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
 import com.fairplay.space.repository.SpaceMembershipRepository;
@@ -33,15 +35,18 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
@@ -77,9 +82,12 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @Autowired RagIndexService indexes;
     @Autowired RagQuestionService rag;
     @Autowired RagPrompt prompt;
+    @Autowired RagKeywordIndexService keywordIndex;
+    @Autowired JdbcTemplate jdbcTemplate;
     @Autowired RagProperties properties;
     @Autowired TeamDeletionService deletions;
     @MockitoBean OpenAiRagClient client;
+    @MockitoSpyBean RagKoreanKeywords keywords;
     @MockitoBean Clock clock;
     AtomicReference<Instant> instant = new AtomicReference<>(Instant.parse("2026-10-23T03:00:00Z"));
     UUID manager, leader, member, colleague, pending;
@@ -323,7 +331,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.reason").value("NO_EVIDENCE"))
                 .andExpect(jsonPath("$.references").isEmpty());
         when(client.embed(anyList(), any())).thenReturn(List.of(vector(-1)));
-        ask(leader)
+        ask(leader, "주차 요금은?")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reason").value("NO_RELEVANT_SOURCES"));
     }
@@ -638,18 +646,241 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("영문 식별자가 없는 질문은 벡터 검색 결과만 사용한다")
-    void questionWithoutIdentifiersUsesVectorSearch() throws Exception {
-        text("참가 취소 정책은 행사 3일 전까지입니다.");
+    @DisplayName("따옴표 유무와 관계없이 한국어 핵심어로 거리 밖 근거를 검색한다")
+    void koreanKeywordsDoNotRequireQuotationMarks() throws Exception {
+        String policy = "참가 취소 정책은 행사 3일 전까지입니다.";
+        var source = text(policy);
         doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
         ready();
         doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        when(client.answer(anyString(), any())).thenReturn(groundedAnswer(policy, policy));
         for (String question : List.of("참가 취소 정책 기준은?", "\"참가 취소 정책\" 기준은?")) {
             ask(member, question)
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.reason").value("NO_RELEVANT_SOURCES"))
-                    .andExpect(jsonPath("$.references").isEmpty());
+                    .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
+                    .andExpect(jsonPath("$.references[0].quote").value(policy));
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+            "환불은 누가 처리하나요?|환불 처리는 회계 담당자가 맡습니다.",
+            "장비 반납 기한이 언제야?|장비는 행사 다음 날까지 반납합니다.",
+            "행사 신청 정원은 몇 명인가요?|행사 신청 정원은 40명입니다."
+    })
+    @DisplayName("조사와 질문 표현을 제외한 한국어 핵심어로 벡터 거리 밖 원문을 찾아 인용한다")
+    void koreanQuestionsRetrieveEvidenceOutsideVectorThreshold(String question, String content) throws Exception {
+        var source = text(content);
+        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        ready();
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        when(client.answer(anyString(), any())).thenReturn(groundedAnswer(content, content));
+        ask(member, question)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
+                .andExpect(jsonPath("$.references[0].quote").value(content));
+    }
+
+    @Test
+    @DisplayName("복합어는 원형이나 구성 단어 전체로 찾고 일부 단어만 맞는 문서는 제외한다")
+    void compoundMatchesSpacedWordsWithoutMatchingOnlyOneComponent() throws Exception {
+        String content = "학생 회관 대여는 3일 전 신청합니다.";
+        var source = text(content);
+        text("학생 상담은 금요일입니다.");
+        doAnswer(call -> {
+            List<String> texts = call.getArgument(0);
+            return texts.stream().map(text -> vector(-1)).toList();
+        }).when(client).embed(anyList(), any());
+        ready();
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        when(client.answer(anyString(), any())).thenAnswer(call -> {
+            JsonNode input = jsonMapper.readTree((String) call.getArgument(0));
+            assertThat(input.path("groups").size()).isEqualTo(1);
+            return groundedAnswer(content, content);
+        });
+        ask(member, "학생회관?")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()));
+    }
+
+    @Test
+    @DisplayName("같은 본문이 많아도 질문과 제목이 일치한 문서의 대표 출처를 우선 전달한다")
+    void matchingTitleKeepsItsDocumentWithinSourceLimit() throws Exception {
+        for (int index = 0; index < 7; index++) text(TEXT);
+        var source = deliverables.create(leader, teamId, new CreateDeliverableRequest(
+                null, "학생회관", null, DeliverableCategory.OTHER, TEXT));
+        ready();
+        when(client.answer(anyString(), any())).thenAnswer(call -> {
+            JsonNode input = jsonMapper.readTree((String) call.getArgument(0));
+            assertThat(input.path("groups").size()).isEqualTo(1);
+            assertThat(input.path("sources").size()).isEqualTo(5);
+            assertThat(input.path("sources").path("S1").path("deliverableId").asLong()).isEqualTo(source.id());
+            assertThat(input.path("sources").path("S1").path("title").asString()).isEqualTo("학생회관");
+            return ANSWER;
+        });
+        ask(member, "학생회관?")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
+                .andExpect(jsonPath("$.references[0].quote").value(TEXT));
+        doReturn(groundedAnswer("학생회관", "학생회관입니다."))
+                .when(client).answer(anyString(), any());
+        ask(member, "학생회관?")
+                .andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.code").value("RAG_INVALID_RESPONSE"));
+    }
+
+    @Test
+    @DisplayName("복합어 구성 단어 일부를 제외해야 할 때는 나머지 단어만으로 일치시키지 않는다")
+    void compoundDoesNotMatchAfterDroppingShortComponent() throws Exception {
+        text("전시 안내는 금요일에 배포합니다.");
+        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        ready();
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        ask(member, "전시관?").andExpect(status().isOk())
+                .andExpect(jsonPath("$.reason").value("NO_RELEVANT_SOURCES"));
+    }
+
+    @Test
+    @DisplayName("복합어 원형과 구성 단어가 함께 있어도 하나의 핵심어로만 순위를 계산한다")
+    void compoundCountsOnceInKeywordRanking() throws Exception {
+        text("학생회관 학생 회관 운영 안내입니다.");
+        String content = "환불 신청은 금요일까지입니다.";
+        var source = text(content);
+        doAnswer(call -> {
+            List<String> texts = call.getArgument(0);
+            return texts.stream().map(text -> vector(-1)).toList();
+        }).when(client).embed(anyList(), any());
+        ready();
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        when(client.answer(anyString(), any())).thenReturn(groundedAnswer(content, content));
+        ask(member, "학생회관 환불 신청은?").andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()));
+    }
+
+    @Test
+    @DisplayName("MD 제목 경로에만 있는 한국어로 검색해도 실제 본문과 원래 줄 위치를 인용한다")
+    void koreanHeadingPathFindsBodyWithoutChangingCitation() throws Exception {
+        var source = deliverables.upload(leader, teamId,
+                new UploadDeliverableRequest(null, "운영 안내", null, DeliverableCategory.OTHER),
+                new MockMultipartFile("file", "guide.md", "text/markdown",
+                        ("# 학생회관\n\n" + "가".repeat(1000) + "\n\n" + TEXT)
+                                .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        doAnswer(call -> {
+            List<String> texts = call.getArgument(0);
+            return texts.stream().map(text -> vector(-1)).toList();
+        }).when(client).embed(anyList(), any());
+        ready();
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        answerUsingQuote(TEXT, ANSWER);
+        ask(member, "학생회관?").andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
+                .andExpect(jsonPath("$.references[0].headingPath[0]").value("학생회관"))
+                .andExpect(jsonPath("$.references[0].startLine").value(5))
+                .andExpect(jsonPath("$.references[0].endLine").value(5))
+                .andExpect(jsonPath("$.references[0].quote").value(TEXT));
+    }
+
+    @Test
+    @DisplayName("문서 토큰에는 질문의 다섯 개 제한을 적용하지 않아 뒤쪽 근거도 검색한다")
+    void laterDocumentTermsRemainSearchable() throws Exception {
+        String content = "행사 장소와 예산, 장비, 홍보, 설문, 발표, 준비물은 회의에서 논의했습니다.\n"
+                + "보증금 환급은 시설 담당자에게 문의합니다.";
+        var source = text(content);
+        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        ready();
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        when(client.answer(anyString(), any())).thenReturn(groundedAnswer(content, content));
+        ask(member, "보증금 환급은?").andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()));
+    }
+
+    @Test
+    @DisplayName("같은 본문의 다른 제목과 복사본 수를 합산하지 않고 한 출처의 최선 일치 수로 순위를 정한다")
+    void keywordGroupScoreUsesBestIndividualSource() throws Exception {
+        String shared = "접수는 담당자에게 문의합니다.";
+        for (String title : List.of("환불", "일정", "환불", "환불", "환불", "환불"))
+            deliverables.create(leader, teamId, new CreateDeliverableRequest(
+                    null, title, null, DeliverableCategory.OTHER, shared));
+        String content = "환불 일정은 월요일입니다.";
+        var source = text(content);
+        doAnswer(call -> {
+            List<String> texts = call.getArgument(0);
+            return texts.stream().map(text -> vector(-1)).toList();
+        }).when(client).embed(anyList(), any());
+        ready();
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        when(client.answer(anyString(), any())).thenAnswer(call -> {
+            JsonNode input = jsonMapper.readTree((String) call.getArgument(0));
+            assertThat(input.path("groups").path("G1").path("content").asString()).isEqualTo(content);
+            return groundedAnswer(content, content);
+        });
+        ask(member, "환불 일정은?")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()));
+    }
+
+    @Test
+    @DisplayName("기존 자료의 한국어 토큰 재구축은 원문·위치·벡터·준비 상태를 유지하며 외부 호출 없이 완료한다")
+    void keywordRebuildPreservesExistingEvidenceAndEmbedding() throws Exception {
+        var source = text(TEXT);
+        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        ready();
+        jdbcTemplate.update("UPDATE rag_chunks SET keyword_rule_version=0,korean_body_tokens='{}',"
+                + "korean_context_tokens='{}' WHERE deliverable_id=?", source.id());
+        String query = "SELECT id,source_version,content,heading_path::text,start_line,end_line,embedding::text "
+                + "FROM rag_chunks WHERE deliverable_id=? ORDER BY ordinal";
+        var original = jdbcTemplate.queryForList(query, source.id());
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        ask(member).andExpect(status().isOk())
+                .andExpect(jsonPath("$.reason").value("NO_RELEVANT_SOURCES"));
+        doThrow(new AssertionError("토큰 재구축에 외부 호출은 필요하지 않음"))
+                .when(client).embed(anyList(), any());
+        keywordIndex.rebuildBatch();
+        assertThat(jdbcTemplate.queryForList(query, source.id())).isEqualTo(original);
+        mvc.perform(get(statusPath()).with(as(member)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.readyCount").value(1));
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        ask(member).andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()));
+    }
+
+    @Test
+    @DisplayName("한국어 핵심어가 없어도 영문 식별자 검색과 벡터 검색을 유지한다")
+    void missingKoreanTermsKeepOtherSearchRoutes() throws Exception {
+        String content = "refund_policy: 행사 3일 전까지 취소할 수 있습니다.";
+        var source = text(content);
+        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        ready();
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        when(client.answer(anyString(), any())).thenReturn(groundedAnswer(content, content));
+        ask(member, "refund_policy?").andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()));
+        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        ask(member, "무엇인가요?").andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()));
+    }
+
+    @Test
+    @DisplayName("토큰 재구축 중 원문이 수정되면 이전 결과를 새 버전에 반영하지 않는다")
+    void changedDocumentRejectsOldKeywordRebuild() throws Exception {
+        var source = text(TEXT);
+        ready();
+        jdbcTemplate.update("UPDATE rag_chunks SET keyword_rule_version=0 WHERE deliverable_id=?", source.id());
+        String changed = "장비 반납은 월요일입니다.";
+        doAnswer(call -> {
+            var request = jsonMapper.readValue(jsonMapper.writeValueAsString(
+                    Map.of("expectedVersion", 0, "text", changed)), UpdateDeliverableRequest.class);
+            deliverables.update(leader, source.id(), request, null);
+            return call.callRealMethod();
+        }).when(keywords).documentTokens(TEXT);
+        keywordIndex.rebuildBatch();
+        ask(member).andExpect(status().isOk())
+                .andExpect(jsonPath("$.reason").value("NO_READY_SOURCES"));
+        ready();
+        doReturn(groundedAnswer(changed, changed)).when(client).answer(anyString(), any());
+        ask(member, "장비 반납은?").andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableVersion").value(1))
+                .andExpect(jsonPath("$.references[0].quote").value(changed));
     }
 
     @Test
