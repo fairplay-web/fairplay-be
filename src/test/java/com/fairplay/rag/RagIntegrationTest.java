@@ -17,10 +17,10 @@ import com.fairplay.rag.client.RagProviderFailure;
 import com.fairplay.rag.config.RagProperties;
 import com.fairplay.rag.service.RagIndexService;
 import com.fairplay.rag.service.RagIndexWorker;
-import com.fairplay.rag.service.RagQuestionService;
-import com.fairplay.rag.service.RagPrompt;
 import com.fairplay.rag.service.RagKeywordIndexService;
 import com.fairplay.rag.service.RagKoreanKeywords;
+import com.fairplay.rag.service.RagPrompt;
+import com.fairplay.rag.service.RagQuestionService;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
 import com.fairplay.space.repository.SpaceMembershipRepository;
@@ -34,8 +34,8 @@ import com.fairplay.team.service.TeamService;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -50,8 +50,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
-import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
 import java.nio.file.Path;
@@ -94,12 +95,11 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     long teamId, spaceId;
     static final String TEXT = "전체 행사 예산은 30만 원입니다.";
     static final String ANSWER =
-            "{\"answerable\":true,\"answer\":\"전체 행사 예산은 30만"
-                    + " 원입니다.\",\"references\":[{\"sourceId\":\"S1\",\"quote\":\"전체 행사 예산은 30만"
-                    + " 원입니다.\"}],\"limitations\":[]}";
-    static final String UNKNOWN =
-            "{\"answerable\":false,\"answer\":\"등록된 자료에서 확인할 수"
-                    + " 없습니다\",\"references\":[],\"limitations\":[]}";
+            """
+            {"answers":[{"answer":"전체 행사 예산은 30만 원입니다.",
+            "references":[{"sourceId":"S1","quote":"전체 행사 예산은 30만 원입니다."}]}],"unanswered":[]}
+            """;
+    static final String UNKNOWN = "{\"answers\":[],\"unanswered\":[\"요청한 정보를 확인할 수 없습니다.\"]}";
 
     @BeforeEach
     void prepare() {
@@ -347,13 +347,128 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                         ANSWER.replace("quote\":\"전체 행사 예산은 30만 원입니다.", "quote\":\"300만 원"),
                         "{}",
                         ANSWER + " {}",
-                        ANSWER.replace("\"answerable\":true", "\"answerable\":\"true\""),
+                        ANSWER.replace("\"unanswered\":[]", "\"unanswered\":[123]"),
                         ANSWER.replace("\"answer\":\"전체 행사 예산은 30만 원입니다.\"", "\"answer\":123"))) {
             when(client.answer(anyString(), any())).thenReturn(bad);
             ask(leader)
                     .andExpect(status().isBadGateway())
                     .andExpect(jsonPath("$.code").value("RAG_INVALID_RESPONSE"));
             advance(60);
+        }
+    }
+
+    @Test
+    @DisplayName("일부만 확인된 질문은 확인한 사실을 답하고 미확인 비교 범위를 별도로 제공한다")
+    void partialAnswerPreservesKnownFacts() throws Exception {
+        text(TEXT);
+        ready();
+        ObjectNode answer = (ObjectNode) jsonMapper.readTree(ANSWER);
+        answer.set("unanswered", jsonMapper.valueToTree(List.of("다른 팀의 예산이 없어 두 팀을 비교할 수 없습니다.")));
+        when(client.answer(anyString(), any())).thenReturn(jsonMapper.writeValueAsString(answer));
+
+        ask(member, "이 팀과 다른 팀의 예산을 비교해 줘")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.answerable").value(true))
+                .andExpect(jsonPath("$.reason").isEmpty())
+                .andExpect(jsonPath("$.answer").value(TEXT))
+                .andExpect(jsonPath("$.references.length()").value(1))
+                .andExpect(jsonPath("$.limitations[0]").value("다른 팀의 예산이 없어 두 팀을 비교할 수 없습니다."));
+    }
+
+    @Test
+    @DisplayName("여러 확인 사실은 순서대로 답하고 공통으로 사용한 동일 인용은 한 번만 제공한다")
+    void supportedPartsShareReference() throws Exception {
+        text(TEXT);
+        ready();
+        var reference = Map.of("sourceId", "S1", "quote", TEXT);
+        when(client.answer(anyString(), any()))
+                .thenReturn(
+                        jsonMapper.writeValueAsString(
+                                Map.of(
+                                        "answers",
+                                                List.of(
+                                                        Map.of(
+                                                                "answer",
+                                                                "전체 예산은 30만 원입니다.",
+                                                                "references",
+                                                                List.of(reference)),
+                                                        Map.of(
+                                                                "answer",
+                                                                "이 금액은 행사 전체 예산입니다.",
+                                                                "references",
+                                                                List.of(reference))),
+                                        "unanswered", List.of())));
+
+        ask(member, "예산 금액과 적용 범위를 알려 줘")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.answer").value("전체 예산은 30만 원입니다.\n\n이 금액은 행사 전체 예산입니다."))
+                .andExpect(jsonPath("$.references.length()").value(1))
+                .andExpect(jsonPath("$.limitations").isEmpty());
+    }
+
+    @Test
+    @DisplayName("답변 항목 하나라도 인용이 없거나 잘못되면 일부만 버리지 않고 전체를 실패 처리한다")
+    void invalidSupportedPartFailsEntireAnswer() throws Exception {
+        text(TEXT);
+        ready();
+        for (var references :
+                List.of(
+                        List.of(),
+                        List.of(Map.of("sourceId", "S9", "quote", TEXT)),
+                        List.of(Map.of("sourceId", "S1", "quote", "원문에 없는 내용")),
+                        List.of(
+                                Map.of("sourceId", "S1", "quote", TEXT),
+                                Map.of("sourceId", "S1", "quote", TEXT)))) {
+            ObjectNode answer = (ObjectNode) jsonMapper.readTree(ANSWER);
+            var parts = (ArrayNode) answer.path("answers");
+            parts.add(
+                    jsonMapper.valueToTree(
+                            Map.of("answer", "추가 사실입니다.", "references", references)));
+            when(client.answer(anyString(), any()))
+                    .thenReturn(jsonMapper.writeValueAsString(answer));
+            ask(member)
+                    .andExpect(status().isBadGateway())
+                    .andExpect(jsonPath("$.code").value("RAG_INVALID_RESPONSE"));
+            advance(60);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {3998, 3999})
+    @DisplayName("응답 본문의 길이는 답변 항목과 구분 줄을 합친 4000자 상한을 적용한다")
+    void combinedAnswerLengthLimit(int textLength) throws Exception {
+        text(TEXT);
+        ready();
+        var reference = Map.of("sourceId", "S1", "quote", TEXT);
+        when(client.answer(anyString(), any()))
+                .thenReturn(
+                        jsonMapper.writeValueAsString(
+                                Map.of(
+                                        "answers",
+                                                List.of(
+                                                        Map.of(
+                                                                "answer",
+                                                                "가".repeat(2000),
+                                                                "references",
+                                                                List.of(reference)),
+                                                        Map.of(
+                                                                "answer",
+                                                                "나".repeat(textLength - 2000),
+                                                                "references",
+                                                                List.of(reference))),
+                                        "unanswered", List.of())));
+        if (textLength == 3998) {
+            String body =
+                    ask(member)
+                            .andExpect(status().isOk())
+                            .andReturn()
+                            .getResponse()
+                            .getContentAsString();
+            assertThat(jsonMapper.readTree(body).path("answer").asString()).hasSize(4000);
+        } else {
+            ask(member)
+                    .andExpect(status().isBadGateway())
+                    .andExpect(jsonPath("$.code").value("RAG_INVALID_RESPONSE"));
         }
     }
 
@@ -825,22 +940,28 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         var source = text(TEXT);
         doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
         ready();
-        jdbcTemplate.update("UPDATE rag_chunks SET keyword_rule_version=0,korean_body_tokens='{}',"
-                + "korean_context_tokens='{}' WHERE deliverable_id=?", source.id());
-        String query = "SELECT id,source_version,content,heading_path::text,start_line,end_line,embedding::text "
-                + "FROM rag_chunks WHERE deliverable_id=? ORDER BY ordinal";
+        jdbcTemplate.update(
+                "UPDATE rag_chunks SET keyword_rule_version=0,korean_body_tokens='{}',"
+                        + "korean_context_tokens='{}' WHERE deliverable_id=?",
+                source.id());
+        String query =
+                "SELECT"
+                    + " id,source_version,content,heading_path::text,start_line,end_line,embedding::text"
+                    + " FROM rag_chunks WHERE deliverable_id=? ORDER BY ordinal";
         var original = jdbcTemplate.queryForList(query, source.id());
         doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
-        ask(member).andExpect(status().isOk())
+        ask(member)
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reason").value("NO_RELEVANT_SOURCES"));
-        doThrow(new AssertionError("토큰 재구축에 외부 호출은 필요하지 않음"))
-                .when(client).embed(anyList(), any());
+        doThrow(new AssertionError("토큰 재구축에 외부 호출은 필요하지 않음")).when(client).embed(anyList(), any());
         keywordIndex.rebuildBatch();
         assertThat(jdbcTemplate.queryForList(query, source.id())).isEqualTo(original);
         mvc.perform(get(statusPath()).with(as(member)))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.readyCount").value(1));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.readyCount").value(1));
         doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
-        ask(member).andExpect(status().isOk())
+        ask(member)
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()));
     }
 
@@ -1075,7 +1196,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         for (int index = 0; index < modelLimitationCount; index++)
             modelLimitations.add("자료에서 확인할 수 없는 항목 " + index);
         ObjectNode answer = (ObjectNode) jsonMapper.readTree(ANSWER);
-        answer.set("limitations", jsonMapper.valueToTree(modelLimitations));
+        answer.set("unanswered", jsonMapper.valueToTree(modelLimitations));
         when(client.answer(anyString(), any())).thenReturn(jsonMapper.writeValueAsString(answer));
 
         var response = ask(member).andExpect(status().isOk()).andReturn().getResponse();
@@ -1118,7 +1239,8 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         text(TEXT);
         ready();
         ObjectNode answer = (ObjectNode) jsonMapper.readTree(ANSWER);
-        answer.set("limitations", jsonMapper.valueToTree(List.of("한계1", "한계2", "한계3", "한계4", "한계5")));
+        answer.set(
+                "unanswered", jsonMapper.valueToTree(List.of("한계1", "한계2", "한계3", "한계4", "한계5")));
         when(client.answer(anyString(), any())).thenReturn(jsonMapper.writeValueAsString(answer));
 
         ask(member)
@@ -1469,13 +1591,14 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         String answer =
                 jsonMapper.writeValueAsString(
                         Map.of(
-                                "answerable",
-                                true,
-                                "answer",
-                                "제목은 100자입니다.",
-                                "references",
-                                List.of(Map.of("sourceId", "S1", "quote", quote)),
-                                "limitations",
+                                "answers",
+                                List.of(
+                                        Map.of(
+                                                "answer",
+                                                "제목은 100자입니다.",
+                                                "references",
+                                                List.of(Map.of("sourceId", "S1", "quote", quote)))),
+                                "unanswered",
                                 List.of()));
         answerUsingQuote(quote, answer);
         String body =
@@ -1505,8 +1628,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         ready();
         doAnswer(
                         call -> {
-                            var sources =
-                                    modelSources(call.getArgument(0));
+                            var sources = modelSources(call.getArgument(0));
                             var delivered = new ArrayList<String>();
                             for (var entry : sources.properties()) {
                                 String chunk = entry.getValue().path("content").asString();
@@ -1528,18 +1650,19 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                                         .contains("30만 원입니다."))
                                     return jsonMapper.writeValueAsString(
                                             Map.of(
-                                                    "answerable",
-                                                    true,
-                                                    "answer",
-                                                    "30만 원입니다.",
-                                                    "references",
+                                                    "answers",
                                                     List.of(
                                                             Map.of(
-                                                                    "sourceId",
-                                                                    entry.getKey(),
-                                                                    "quote",
-                                                                    "30만 원입니다.")),
-                                                    "limitations",
+                                                                    "answer",
+                                                                    "30만 원입니다.",
+                                                                    "references",
+                                                                    List.of(
+                                                                            Map.of(
+                                                                                    "sourceId",
+                                                                                    entry.getKey(),
+                                                                                    "quote",
+                                                                                    "30만 원입니다.")))),
+                                                    "unanswered",
                                                     List.of()));
                             throw new AssertionError("등록한 원문 구절 없음");
                         })
@@ -1650,13 +1773,14 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     private String groundedAnswer(String quote, String answer) {
         return jsonMapper.writeValueAsString(
                 Map.of(
-                        "answerable",
-                        true,
-                        "answer",
-                        answer,
-                        "references",
-                        List.of(Map.of("sourceId", "S1", "quote", quote)),
-                        "limitations",
+                        "answers",
+                        List.of(
+                                Map.of(
+                                        "answer",
+                                        answer,
+                                        "references",
+                                        List.of(Map.of("sourceId", "S1", "quote", quote)))),
+                        "unanswered",
                         List.of()));
     }
 

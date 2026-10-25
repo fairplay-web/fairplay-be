@@ -94,20 +94,21 @@ class RagHttpProviderIntegrationTest extends PostgresIntegrationTest {
                             String output =
                                     jsonMapper.writeValueAsString(
                                             Map.of(
-                                                    "answerable",
-                                                    answerable,
-                                                    "answer",
-                                                    answerable ? CONTENT : "등록된 자료에서 확인할 수 없습니다",
-                                                    "references",
+                                                    "answers",
                                                     answerable
                                                             ? List.of(
                                                                     Map.of(
-                                                                            "sourceId",
-                                                                            "S1",
-                                                                            "quote",
-                                                                            CONTENT))
+                                                                            "answer",
+                                                                            CONTENT,
+                                                                            "references",
+                                                                            List.of(
+                                                                                    Map.of(
+                                                                                            "sourceId",
+                                                                                            "S1",
+                                                                                            "quote",
+                                                                                            CONTENT))))
                                                             : List.of(),
-                                                    "limitations",
+                                                    "unanswered",
                                                     List.of()));
                             response =
                                     Map.of(

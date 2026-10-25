@@ -16,6 +16,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -23,8 +24,9 @@ import java.util.Map;
 public class RagAnswerValidator {
     private static final int MAX_ANSWER_CHARACTERS = 4000;
     private static final int MAX_REFERENCES = 5;
+    private static final int MAX_ANSWER_PARTS = 5;
     // 응답 한계 최대5개 중 하나는 서버의 출처 생략 안내를 위해 확보한다.
-    private static final int MAX_MODEL_LIMITATIONS = 4;
+    private static final int MAX_UNANSWERED_ITEMS = 4;
     private static final String PARTIAL_SOURCE_LIST =
             "답변에 사용한 본문의 출처가 일부 생략되어, 표시된 출처를 전체 자료 목록으로 볼 수 없습니다.";
     private static final int MAX_LIMITATION_CHARACTERS = 500;
@@ -41,21 +43,34 @@ public class RagAnswerValidator {
                         .build();
     }
 
-    public RagQuestionResponse validate(
-            long teamId, String json, RagPrompt.Input input) {
+    public RagQuestionResponse validate(long teamId, String json, RagPrompt.Input input) {
         ModelAnswer answer = parseAnswer(json);
         validateAnswerRules(answer);
-        if (!answer.answerable()) return RagQuestionResponse.unavailable(teamId, "NO_EVIDENCE");
-        List<Reference> references =
-                validateReferences(teamId, answer.references(), input.sourcesById());
-        var limitations = new ArrayList<>(answer.limitations());
+        var referencesByQuote = new LinkedHashMap<ModelReference, Reference>();
+        var answerParts = new ArrayList<String>();
+        for (AnswerPart part : answer.answers()) {
+            answerParts.add(part.answer());
+            for (Reference reference :
+                    validateReferences(teamId, part.references(), input.sourcesById())) {
+                referencesByQuote.putIfAbsent(
+                        new ModelReference(reference.sourceId(), reference.quote()), reference);
+            }
+        }
+        require(referencesByQuote.size() <= MAX_REFERENCES);
+        if (answerParts.isEmpty()) return RagQuestionResponse.unavailable(teamId, "NO_EVIDENCE");
+        String combinedAnswer = String.join("\n\n", answerParts);
+        require(validText(combinedAnswer, MAX_ANSWER_CHARACTERS));
+        List<Reference> references = List.copyOf(referencesByQuote.values());
+        var limitations = new ArrayList<>(answer.unanswered());
         if (references.stream()
-                        .anyMatch(reference -> input.truncatedSourceIds().contains(reference.sourceId()))
+                        .anyMatch(
+                                reference ->
+                                        input.truncatedSourceIds().contains(reference.sourceId()))
                 && !limitations.contains(PARTIAL_SOURCE_LIST)) {
             limitations.addFirst(PARTIAL_SOURCE_LIST);
         }
         return new RagQuestionResponse(
-                teamId, true, null, answer.answer(), references, List.copyOf(limitations));
+                teamId, true, null, combinedAnswer, references, List.copyOf(limitations));
     }
 
     private ModelAnswer parseAnswer(String json) {
@@ -72,38 +87,39 @@ public class RagAnswerValidator {
         require(
                 tree != null
                         && tree.isObject()
-                        && tree.path("answerable").isBoolean()
-                        && tree.path("answer").isString()
-                        && tree.path("references").isArray()
-                        && tree.path("limitations").isArray());
-        for (JsonNode reference : tree.path("references"))
+                        && tree.path("answers").isArray()
+                        && tree.path("unanswered").isArray());
+        for (JsonNode part : tree.path("answers")) {
             require(
-                    reference.isObject()
-                            && reference.path("sourceId").isString()
-                            && reference.path("quote").isString());
-        for (JsonNode limitation : tree.path("limitations")) require(limitation.isString());
+                    part.isObject()
+                            && part.path("answer").isString()
+                            && part.path("references").isArray());
+            for (JsonNode reference : part.path("references"))
+                require(
+                        reference.isObject()
+                                && reference.path("sourceId").isString()
+                                && reference.path("quote").isString());
+        }
+        for (JsonNode unanswered : tree.path("unanswered")) require(unanswered.isString());
     }
 
     private void validateAnswerRules(ModelAnswer answer) {
         require(
                 answer != null
-                        && answer.answerable() != null
-                        && validText(answer.answer(), MAX_ANSWER_CHARACTERS)
-                        && answer.references() != null
-                        && answer.references().size() <= MAX_REFERENCES
-                        && answer.limitations() != null
-                        && answer.limitations().size() <= MAX_MODEL_LIMITATIONS);
+                        && answer.answers() != null
+                        && answer.answers().size() <= MAX_ANSWER_PARTS
+                        && answer.unanswered() != null
+                        && answer.unanswered().size() <= MAX_UNANSWERED_ITEMS);
         require(
-                answer.limitations().stream()
+                answer.unanswered().stream()
                         .allMatch(value -> validText(value, MAX_LIMITATION_CHARACTERS)));
-        if (answer.answerable()) {
-            require(!answer.references().isEmpty());
-        } else {
+        for (AnswerPart part : answer.answers())
             require(
-                    answer.references().isEmpty()
-                            && answer.answer().equals(RagQuestionResponse.NO_EVIDENCE)
-                            && answer.limitations().isEmpty());
-        }
+                    part != null
+                            && validText(part.answer(), MAX_ANSWER_CHARACTERS)
+                            && part.references() != null
+                            && !part.references().isEmpty()
+                            && part.references().size() <= MAX_REFERENCES);
     }
 
     private List<Reference> validateReferences(
@@ -151,9 +167,7 @@ public class RagAnswerValidator {
 
     public record ModelReference(String sourceId, String quote) {}
 
-    public record ModelAnswer(
-            Boolean answerable,
-            String answer,
-            List<ModelReference> references,
-            List<String> limitations) {}
+    public record AnswerPart(String answer, List<ModelReference> references) {}
+
+    public record ModelAnswer(List<AnswerPart> answers, List<String> unanswered) {}
 }
