@@ -19,6 +19,7 @@ import com.fairplay.team.repository.TeamRepository;
 import com.fairplay.team.service.TeamLifecycleGuard;
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
@@ -65,7 +66,8 @@ public class MeetingMinuteService {
         validateContent(request.getTitle(), request.getMeetingAt(), request.getAgenda(), request.getContent(), request.getDecisions());
         Set<UUID> attendees = validateAttendees(teamId, request.getAttendeeIds(), Set.of());
         MeetingMinute minute = minutes.saveAndFlush(new MeetingMinute(teamId, userId, request.getTitle(), request.getMeetingAt(),
-                request.getAgenda(), request.getContent(), request.getDecisions(), attendees, LocalDateTime.now(clock)));
+                request.getAgenda(), request.getContent(), request.getDecisions(), attendees,
+                LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS)));
         return response(minute);
     }
 
@@ -80,7 +82,8 @@ public class MeetingMinuteService {
         validateContent(title, meetingAt, agenda, content, decisions);
         Set<UUID> attendees = request.getAttendeeIds() == null ? Set.copyOf(minute.getAttendeeIds())
                 : validateAttendees(minute.getTeamId(), request.getAttendeeIds(), minute.getAttendeeIds());
-        minute.revise(title, meetingAt, agenda, content, decisions, attendees, LocalDateTime.now(clock));
+        minute.revise(title, meetingAt, agenda, content, decisions, attendees,
+                LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS));
         minutes.flush();
         return response(minute);
     }
