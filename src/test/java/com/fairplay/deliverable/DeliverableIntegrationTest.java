@@ -178,16 +178,90 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         service.delete(f.other, d.id(), 0L);
     }
 
-    @Test @DisplayName("미연결 자료는 등록자가 관리하고 리더만 제목·분류를 정리한다")
+    @Test @DisplayName("미연결 자료는 일반 팀원과 리더 모두 전체 필드를 수정·삭제하고 최초 등록자를 유지한다")
     void unlinkedPermissions() {
         var d = create(f.member, null, "제목", "원본");
-        service.update(f.leader, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"정리\",\"category\":\"OTHER\"}"), null);
-        code(() -> service.update(f.leader, d.id(), patchDto("{\"expectedVersion\":1,\"description\":null}"), null), "FORBIDDEN");
-        code(() -> service.delete(f.leader, d.id(), 1L), "FORBIDDEN");
+        var updated = service.update(f.other, d.id(), patchDto("""
+                {"expectedVersion":0,"title":"공동 수정","description":"새 설명","category":"OTHER","text":"새 본문"}
+                """), null);
+        assertThat(updated.title()).isEqualTo("공동 수정");
+        assertThat(updated.description()).isEqualTo("새 설명");
+        assertThat(updated.category()).isEqualTo(DeliverableCategory.OTHER);
+        assertThat(updated.text()).isEqualTo("새 본문");
+        assertThat(updated.authorId()).isEqualTo(f.member);
+        assertThat(updated.taskId()).isNull();
+        assertThat(updated.version()).isEqualTo(1);
+        code(() -> service.delete(f.leader, d.id(), 0L), "VERSION_CONFLICT");
+        var cleared = service.update(f.leader, d.id(), patchDto("{\"expectedVersion\":1,\"description\":null}"), null);
+        assertThat(cleared.description()).isNull();
+        assertThat(cleared.authorId()).isEqualTo(f.member);
+        service.delete(f.other, d.id(), 2L);
+        assertThat(repository.existsById(d.id())).isFalse();
+        var another = create(f.member, null, "리더 삭제", "내용");
+        service.delete(f.leader, another.id(), 0L);
+        assertThat(repository.existsById(another.id())).isFalse();
+    }
 
-        code(() -> service.update(f.other, d.id(), patchDto("{\"expectedVersion\":1,\"title\":\"정리\"}"), null), "FORBIDDEN");
-        code(() -> service.update(f.other, d.id(), patchDto("{\"expectedVersion\":1,\"text\":\"변경\"}"), null), "FORBIDDEN");
-        service.delete(f.member, d.id(), 1L);
+    @Test @DisplayName("비등록 일반 팀원은 공용 FILE을 교체·삭제하고 이전 파일과 정리 큐를 정상 회수한다")
+    void unlinkedFileSharedManagement() throws Exception {
+        var original = upload(f.member, null, text("old.txt", "원본"));
+        String oldKey = repository.findById(original.id()).orElseThrow().getFileKey();
+        var replaced = service.update(f.other, original.id(), patchDto("""
+                {"expectedVersion":0,"title":"교체","description":null,"category":"OTHER"}
+                """), text("new.md", "# 공동 교체"));
+        assertThat(replaced.authorId()).isEqualTo(f.member);
+        assertThat(replaced.version()).isEqualTo(1);
+        assertThat(replaced.file().originalFilename()).isEqualTo("new.md");
+        assertThat(replaced.description()).isNull();
+        try (var stream = service.download(f.leader, original.id()).stream()) {
+            assertThat(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("# 공동 교체");
+        }
+        cleanup.processDueFileCleanupJobs();
+        assertThat(files.exists(oldKey)).isFalse();
+        String newKey = repository.findById(original.id()).orElseThrow().getFileKey();
+        service.delete(f.other, original.id(), 1L);
+        cleanup.processDueFileCleanupJobs();
+        assertThat(repository.existsById(original.id())).isFalse();
+        assertThat(files.exists(newKey)).isFalse();
+        assertThat(jobCount()).isZero();
+    }
+
+    @Test @DisplayName("대기·거절·다른 팀·탈퇴 등록자·관리자 단독은 공용 자료 수정·파일 교체·삭제 권한이 없다")
+    void unlinkedWritesRequireCurrentApproval() throws Exception {
+        var common = create(f.member, null, "공용", "원본");
+        var file = upload(f.member, null, text("original.txt", "원본 파일"));
+        UUID rejected = user("rejected");
+        Long spaceId = teamRepository.findById(f.team).orElseThrow().getSpaceId();
+        spaceMembers.save(new SpaceMembership(spaceId, rejected, SpaceMemberRole.USER));
+        teamMembers.save(new TeamMembership(f.team, spaceId, rejected, TeamMembershipStatus.REJECTED));
+        jdbc.update("DELETE FROM team_memberships WHERE team_id=? AND user_id=?", f.team, f.member);
+        for (UUID userId : List.of(f.pending, rejected, f.outsider, f.member, f.manager)) {
+            mvc.perform(patch("/api/deliverables/{id}", common.id()).with(as(userId)).with(csrf().asHeader())
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,\"text\":\"차단\"}"))
+                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+            mvc.perform(delete("/api/deliverables/{id}", common.id()).param("expectedVersion", "0")
+                            .with(as(userId)).with(csrf().asHeader()))
+                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+            code(() -> service.update(userId, file.id(), patchDto("{\"expectedVersion\":0}"), text("new.txt", "차단")), "FORBIDDEN");
+            code(() -> service.delete(userId, file.id(), 0L), "FORBIDDEN");
+        }
+        assertThat(repository.findById(common.id()).orElseThrow().getText()).isEqualTo("원본");
+        assertThat(repository.findById(common.id()).orElseThrow().getVersion()).isZero();
+        assertThat(repository.findById(file.id()).orElseThrow().getVersion()).isZero();
+        assertThat(jobCount()).isZero();
+    }
+
+    @Test @DisplayName("최초 등록자가 떠난 1인 팀도 남은 승인 팀원이 공용 자료를 관리한다")
+    void singleRemainingMemberCanManageCommonDeliverables() {
+        var common = create(f.member, null, "공용", "원본");
+        jdbc.update("DELETE FROM team_memberships WHERE team_id=? AND user_id<>?", f.team, f.leader);
+        var updated = service.update(f.leader, common.id(), patchDto("{\"expectedVersion\":0,\"text\":\"유지보수\"}"), null);
+        assertThat(updated.authorId()).isEqualTo(f.member);
+        assertThat(updated.text()).isEqualTo("유지보수");
+        var created = create(f.leader, null, "새 공용", "내용");
+        service.delete(f.leader, updated.id(), updated.version());
+        service.delete(f.leader, created.id(), created.version());
+        assertThat(repository.count()).isZero();
     }
 
     @Test @DisplayName("PATCH 생략·null·빈 수정·유형/연결 변경을 계약에 맞게 검증한다")
