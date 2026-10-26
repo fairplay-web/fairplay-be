@@ -21,6 +21,8 @@ public interface TeamMembershipRepository extends JpaRepository<TeamMembership, 
 
     Optional<TeamMembership> findByTeamIdAndUserId(Long teamId, UUID userId);
 
+    List<TeamMembership> findBySpaceIdAndUserIdOrderByTeamIdAsc(Long spaceId, UUID userId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select m from TeamMembership m where m.teamId = :teamId and m.userId = :userId")
     Optional<TeamMembership> findByTeamIdAndUserIdForUpdate(@Param("teamId") Long teamId, @Param("userId") UUID userId);

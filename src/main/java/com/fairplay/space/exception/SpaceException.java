@@ -4,6 +4,22 @@ import com.fairplay.common.api.ApiException;
 import org.springframework.http.HttpStatus;
 
 public class SpaceException extends ApiException {
+    public static SpaceException memberNotFound() {
+        return new SpaceException(HttpStatus.NOT_FOUND, "SPACE_MEMBER_NOT_FOUND", "스페이스 참여자를 찾을 수 없습니다.");
+    }
+
+    public static SpaceException managerRemovalNotAllowed() {
+        return new SpaceException(HttpStatus.CONFLICT, "SPACE_MANAGER_REMOVAL_NOT_ALLOWED", "스페이스 관리자는 제거할 수 없습니다.");
+    }
+
+    public static SpaceException teamLeaderRemovalNotAllowed() {
+        return new SpaceException(HttpStatus.CONFLICT, "TEAM_LEADER_REMOVAL_NOT_ALLOWED", "현재 팀 리더는 제거할 수 없습니다.");
+    }
+
+    public static SpaceException memberHasDependencies() {
+        return new SpaceException(HttpStatus.CONFLICT, "SPACE_MEMBER_HAS_DEPENDENCIES", "담당 작업과 본인 미연결 산출물을 먼저 정리해주세요.");
+    }
+
     public static SpaceException teamBuildingNotConfigured() {
         return new SpaceException(HttpStatus.CONFLICT, "TEAM_BUILDING_NOT_CONFIGURED", "팀빌딩 기간이 설정되지 않았습니다.");
     }
