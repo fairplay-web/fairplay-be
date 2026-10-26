@@ -68,7 +68,7 @@ public class TeamLeaveService {
     }
 
     private void requireNoLeaveDependencies(Long teamId, UUID userId) {
-        if (workRepository.hasWorkDependencies(teamId, userId)) throw TeamException.leaveHasDependencies();
+        if (workRepository.hasTaskDependencies(teamId, userId)) throw TeamException.leaveHasDependencies();
     }
 
     private List<TeamMembership> approvedMemberships(Long teamId) {

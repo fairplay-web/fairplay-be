@@ -42,6 +42,8 @@ import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -210,12 +212,19 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     @Test
     void leaderSuccessionAndRegularMemberInputKeepRolesConsistent() {
         Fixture f = fixture();
+        var common = deliverables.create(f.leader, f.team, new CreateDeliverableRequest(null, "리더의 공용 자료", null,
+                DeliverableCategory.OTHER, "보존할 본문"));
 
         assertCode(() -> teamLeaves.leaveTeam(f.member, f.team, f.leader), "INVALID_REQUEST");
         assertCode(() -> teamLeaves.leaveTeam(f.leader, f.team, f.leader), "INVALID_NEXT_LEADER");
         assertCode(() -> teamLeaves.leaveTeam(f.leader, f.team, UUID.randomUUID()), "INVALID_NEXT_LEADER");
         teamLeaves.leaveTeam(f.leader, f.team, f.member);
         assertThat(jdbc.queryForObject("SELECT leader_id FROM teams WHERE id=?", UUID.class, f.team)).isEqualTo(f.member);
+        assertThat(deliverables.list(f.member, f.team, null, 0, 20)).singleElement().satisfies(remaining -> {
+            assertThat(remaining.id()).isEqualTo(common.id());
+            assertThat(remaining.authorId()).isEqualTo(f.leader);
+            assertThat(remaining.text()).isEqualTo("보존할 본문");
+        });
     }
 
     @Test
@@ -559,14 +568,68 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         } finally { executor.shutdownNow(); }
     }
 
-    @Test @DisplayName("본인 팀 탈퇴는 관리자 참여자 제거와 별개로 미연결 산출물 의존성 계약을 유지한다")
-    void selfLeaveKeepsUnlinkedDeliverableDependency() {
+    @Test @DisplayName("공용 TEXT·FILE 등록자는 본인 팀 탈퇴 후 자료를 보존하고 남은 팀원이 관리한다")
+    void selfLeavePreservesCommonDeliverablesForRemainingMembers() throws Exception {
         Fixture f = fixture();
-        deliverables.create(f.member, f.team, new CreateDeliverableRequest(null, "공용", null,
+        var common = deliverables.create(f.member, f.team, new CreateDeliverableRequest(null, "공용", null,
                 DeliverableCategory.OTHER, "보존할 원문"));
-        var before = deliverables.list(f.member, f.team, null, 0, 20);
-        assertCode(() -> teamLeaves.leaveTeam(f.member, f.team, null), "TEAM_LEAVE_HAS_DEPENDENCIES");
-        assertThat(deliverables.list(f.member, f.team, null, 0, 20)).isEqualTo(before);
+        var file = deliverables.upload(f.member, f.team, new UploadDeliverableRequest(null, "공용 파일", null,
+                DeliverableCategory.OTHER), testFile());
+        var before = jdbc.queryForList("SELECT * FROM deliverables ORDER BY id");
+        String originalKey = jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, file.id());
+        var request = ready(f);
+
+        mvc.perform(delete("/api/teams/{id}/members/me", f.team).with(as(f.member)).with(csrf()))
+                .andExpect(status().isNoContent()).andExpect(content().string(""));
+
+        assertThat(jdbc.queryForList("SELECT * FROM deliverables ORDER BY id")).isEqualTo(before);
+        assertThat(files.exists(originalKey)).isTrue();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM file_cleanup_jobs", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM users WHERE id=?", Integer.class, f.member)).isOne();
+        assertThat(spaceMembers.existsBySpaceIdAndUserId(f.space, f.member)).isTrue();
+        assertThat(teamDeletions.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.INVALIDATED);
+        assertThat(teamDeletions.getDeletionRequest(f.leader, f.team).id()).isEqualTo(request.id());
+        mvc.perform(get("/api/teams/{id}/deliverables", f.team).with(as(f.member)))
+                .andExpect(status().isForbidden());
+        assertCode(() -> deliverables.download(f.member, file.id()), "FORBIDDEN");
+        assertCode(() -> deliverables.delete(f.member, common.id(), 0L), "FORBIDDEN");
+        var update = jsonMapper.readValue("{\"expectedVersion\":0,\"text\":\"남은 팀원이 수정\"}", UpdateDeliverableRequest.class);
+        var updated = deliverables.update(f.leader, common.id(), update, null);
+        assertThat(updated.authorId()).isEqualTo(f.member);
+        assertThat(updated.text()).isEqualTo("남은 팀원이 수정");
+        var replacement = jsonMapper.readValue("{\"expectedVersion\":0}", UpdateDeliverableRequest.class);
+        var replaced = deliverables.update(f.leader, file.id(), replacement,
+                new MockMultipartFile("file", "replacement.txt", "text/plain", "공동 교체".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        assertThat(replaced.authorId()).isEqualTo(f.member);
+        try (var stream = deliverables.download(f.leader, file.id()).stream()) {
+            assertThat(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("공동 교체");
+        }
+        deliverables.delete(f.leader, updated.id(), updated.version());
+        deliverables.delete(f.leader, replaced.id(), replaced.version());
+        cleanup.processDueFileCleanupJobs();
+        assertThat(deliverables.list(f.leader, f.team, null, 0, 20)).isEmpty();
+        assertThat(files.exists(originalKey)).isFalse();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM file_cleanup_jobs", Integer.class)).isZero();
+    }
+
+    @ParameterizedTest @EnumSource(TaskStatus.class)
+    @DisplayName("공용 자료가 있더라도 DONE을 포함한 담당 작업이 남으면 본인 탈퇴를 차단한다")
+    void assignedWorkStillBlocksSelfLeave(TaskStatus status) throws Exception {
+        Fixture f = fixture();
+        long taskId = createTask(f);
+        jdbc.update("UPDATE tasks SET status=?, completed_at=CASE WHEN ?='DONE' THEN now() ELSE NULL END WHERE id=?",
+                status.name(), status.name(), taskId);
+        deliverables.create(f.member, f.team, new CreateDeliverableRequest(null, "공용", null,
+                DeliverableCategory.OTHER, "보존할 본문"));
+        var tasksBefore = jdbc.queryForList("SELECT * FROM tasks ORDER BY id");
+        var membersBefore = jdbc.queryForList("SELECT * FROM team_memberships ORDER BY id");
+        var deliverablesBefore = jdbc.queryForList("SELECT * FROM deliverables ORDER BY id");
+        mvc.perform(delete("/api/teams/{id}/members/me", f.team).with(as(f.member)).with(csrf()))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TEAM_LEAVE_HAS_DEPENDENCIES"))
+                .andExpect(jsonPath("$.message").value("담당 작업을 먼저 정리해야 합니다."));
+        assertThat(jdbc.queryForList("SELECT * FROM tasks ORDER BY id")).isEqualTo(tasksBefore);
+        assertThat(jdbc.queryForList("SELECT * FROM team_memberships ORDER BY id")).isEqualTo(membersBefore);
+        assertThat(jdbc.queryForList("SELECT * FROM deliverables ORDER BY id")).isEqualTo(deliverablesBefore);
     }
 
     @Test
