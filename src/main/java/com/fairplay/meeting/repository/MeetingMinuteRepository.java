@@ -6,7 +6,6 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -35,8 +34,9 @@ public interface MeetingMinuteRepository extends JpaRepository<MeetingMinute, Lo
             FROM meeting_minutes minute JOIN users author ON author.id = minute.author_id
             WHERE minute.team_id = :teamId
             ORDER BY minute.meeting_at DESC, minute.id DESC
+            LIMIT :size OFFSET :offset
             """, nativeQuery = true)
-    List<Summary> findSummaries(@Param("teamId") Long teamId, Pageable pageable);
+    List<Summary> findSummaries(@Param("teamId") Long teamId, @Param("size") int size, @Param("offset") long offset);
 
     @Query("select minute.teamId from MeetingMinute minute where minute.id = :id")
     Optional<Long> findTeamIdById(@Param("id") Long id);

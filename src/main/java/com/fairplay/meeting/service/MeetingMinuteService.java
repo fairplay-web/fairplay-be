@@ -28,7 +28,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -48,7 +47,7 @@ public class MeetingMinuteService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<MeetingMinuteSummaryResponse> list(UUID userId, Long teamId, int page, int size) {
         requireMember(teamId, userId);
-        return minutes.findSummaries(teamId, PageRequest.of(page, size)).stream()
+        return minutes.findSummaries(teamId, size, (long) page * size).stream()
                 .map(MeetingMinuteSummaryResponse::from).toList();
     }
 
