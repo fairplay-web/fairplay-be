@@ -15,6 +15,13 @@ public interface TeamMembershipWorkRepository extends Repository<TeamMembership,
     }
 
     @Query(value = """
+            SELECT DISTINCT task.team_id AS "teamId", assignment.user_id AS "userId"
+            FROM task_assignments assignment JOIN tasks task ON task.id = assignment.task_id
+            WHERE task.team_id IN (:teamIds)
+            """, nativeQuery = true)
+    List<WorkDependency> findTaskDependencies(@Param("teamIds") Collection<Long> teamIds);
+
+    @Query(value = """
             SELECT task.team_id AS "teamId", assignment.user_id AS "userId"
             FROM task_assignments assignment JOIN tasks task ON task.id = assignment.task_id
             WHERE task.team_id IN (:teamIds)

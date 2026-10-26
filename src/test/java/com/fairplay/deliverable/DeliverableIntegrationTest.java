@@ -3,6 +3,7 @@ package com.fairplay.deliverable;
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.common.api.ApiException;
+import com.fairplay.dashboard.service.ManagerDashboardMemberService;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
 import com.fairplay.deliverable.dto.DeliverableResponse;
 import com.fairplay.deliverable.dto.UpdateDeliverableRequest;
@@ -93,6 +94,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     @Autowired TaskRepository taskRepository;
     @Autowired TeamRepository teamRepository;
     @Autowired DeliverableService service;
+    @Autowired ManagerDashboardMemberService participants;
     @Autowired DeliverableRepository repository;
     @Autowired FilePreparationService preparation;
     @Autowired FileCleanupService cleanup;
@@ -262,6 +264,43 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         service.delete(f.leader, updated.id(), updated.version());
         service.delete(f.leader, created.id(), created.version());
         assertThat(repository.count()).isZero();
+    }
+
+    @Test @DisplayName("공용 TEXT·FILE 등록자를 관리자가 제거해도 자료를 보존하고 남은 일반 팀원이 관리한다")
+    void commonDeliverablesRemainManageableAfterAuthorRemoval() throws Exception {
+        // given
+        var common = create(f.member, null, "공용", "원본");
+        var file = upload(f.member, null, text("original.txt", "원본 파일"));
+        Long spaceId = teamRepository.findById(f.team).orElseThrow().getSpaceId();
+        var before = service.list(f.leader, f.team, null, 0, 20);
+        String fileKey = repository.findById(file.id()).orElseThrow().getFileKey();
+
+        // when
+        assertThat(participants.getMembers(f.manager, spaceId)).filteredOn(row -> row.userId().equals(f.member))
+                .singleElement().satisfies(row -> assertThat(row.canRemove()).isTrue());
+        participants.removeMember(f.manager, spaceId, f.member);
+
+        // then
+        assertThat(service.list(f.other, f.team, null, 0, 20)).isEqualTo(before);
+        assertThat(files.exists(fileKey)).isTrue();
+        assertThat(jobCount()).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM users WHERE id=?", Integer.class, f.member)).isOne();
+        code(() -> service.list(f.member, f.team, null, 0, 20), "FORBIDDEN");
+        code(() -> service.download(f.member, file.id()), "FORBIDDEN");
+        code(() -> service.delete(f.member, common.id(), 0L), "FORBIDDEN");
+        var updated = service.update(f.other, common.id(), patchDto("{\"expectedVersion\":0,\"text\":\"공동 관리\"}"), null);
+        var replaced = service.update(f.other, file.id(), patchDto("{\"expectedVersion\":0}"), text("new.txt", "교체 파일"));
+        assertThat(updated.authorId()).isEqualTo(f.member);
+        assertThat(replaced.authorId()).isEqualTo(f.member);
+        try (var stream = service.download(f.other, file.id()).stream()) {
+            assertThat(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("교체 파일");
+        }
+        service.delete(f.other, common.id(), updated.version());
+        service.delete(f.other, file.id(), replaced.version());
+        cleanup.processDueFileCleanupJobs();
+        assertThat(repository.count()).isZero();
+        assertThat(files.exists(fileKey)).isFalse();
+        assertThat(jobCount()).isZero();
     }
 
     @Test @DisplayName("PATCH 생략·null·빈 수정·유형/연결 변경을 계약에 맞게 검증한다")

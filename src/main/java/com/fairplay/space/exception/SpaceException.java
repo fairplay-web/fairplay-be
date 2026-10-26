@@ -17,7 +17,7 @@ public class SpaceException extends ApiException {
     }
 
     public static SpaceException memberHasDependencies() {
-        return new SpaceException(HttpStatus.CONFLICT, "SPACE_MEMBER_HAS_DEPENDENCIES", "담당 작업과 본인 미연결 산출물을 먼저 정리해주세요.");
+        return new SpaceException(HttpStatus.CONFLICT, "SPACE_MEMBER_HAS_DEPENDENCIES", "담당 작업을 먼저 정리해주세요.");
     }
 
     public static SpaceException teamBuildingNotConfigured() {
