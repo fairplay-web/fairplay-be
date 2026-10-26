@@ -37,6 +37,23 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
     MyWorkSummaryTotals summarizeMyWork(@Param("teamId") Long teamId, @Param("userId") UUID userId,
                                        @Param("asOf") LocalDateTime asOf);
 
+    // 배분율의 공통 분모100은 순서에 영향을 주지 않아 정수 합계로 비교한다.
+    @Query(value = """
+            SELECT membership.user_id
+            FROM team_memberships membership
+            JOIN users member ON member.id = membership.user_id
+            LEFT JOIN (
+                SELECT assignment.user_id, SUM(task.weight * assignment.allocation_percent) AS assigned_units
+                FROM tasks task JOIN task_assignments assignment ON assignment.task_id = task.id
+                WHERE task.team_id = :teamId
+                GROUP BY assignment.user_id
+            ) workload ON workload.user_id = membership.user_id
+            WHERE membership.team_id = :teamId AND membership.status = 'APPROVED'
+            ORDER BY COALESCE(workload.assigned_units, 0), member.name COLLATE "C", membership.user_id
+            LIMIT :count
+            """, nativeQuery = true)
+    List<UUID> findLeastAssignedMemberIds(@Param("teamId") Long teamId, @Param("count") int count);
+
     @Query("select task.teamId from Task task where task.id = :id")
     Optional<Long> findTeamIdById(@Param("id") Long id);
     @Modifying(flushAutomatically = true, clearAutomatically = true)
