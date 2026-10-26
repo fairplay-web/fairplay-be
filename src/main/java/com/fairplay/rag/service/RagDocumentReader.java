@@ -16,6 +16,7 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Matcher;
@@ -27,7 +28,8 @@ public class RagDocumentReader {
     private static final int MAX_DOCUMENT_BYTES = 1024 * 1024;
     private static final int MAX_DOCUMENT_CHARACTERS = 100_000;
     private static final int MAX_DOCUMENT_CHUNKS = 200;
-    private static final int MAX_CHUNK_CHARACTERS = 1000;
+    private static final int MAX_CHUNK_CHARACTERS = 700;
+    private static final int MAX_OVERLAP_CHARACTERS = 100;
     private static final Pattern ATX_HEADING =
             Pattern.compile("^ {0,3}(#{1,6})\\s+(.+?)(?:\\s+#+)?\\s*$");
     private static final Pattern SETEXT_UNDERLINE = Pattern.compile(" {0,3}(=+|-+)\\s*");
@@ -183,8 +185,6 @@ public class RagDocumentReader {
         private List<String> chunkHeadingPath = List.of();
         private int startOffset = -1;
         private int endOffset;
-        private int startLine;
-        private int endLine;
         private boolean hasBody;
 
         private ChunkAccumulator(String text, String[] lines) {
@@ -211,34 +211,14 @@ public class RagDocumentReader {
             if (firstLine > lastLine) return;
             int blockStart = lineOffsets[firstLine];
             int blockEnd = lineOffsets[lastLine] + lines[lastLine].length();
-            if (blockEnd - blockStart <= MAX_CHUNK_CHARACTERS) {
-                appendRange(blockStart, blockEnd, firstLine + 1, lastLine + 1, isHeading);
-                return;
-            }
-            for (int lineIndex = firstLine; lineIndex <= lastLine; lineIndex++) {
-                int offset = lineOffsets[lineIndex];
-                int lineEnd = offset + lines[lineIndex].length();
-                while (offset < lineEnd) {
-                    int end = Math.min(lineEnd, offset + MAX_CHUNK_CHARACTERS);
-                    if (end < lineEnd && Character.isHighSurrogate(text.charAt(end - 1))) end--;
-                    appendRange(offset, end, lineIndex + 1, lineIndex + 1, isHeading);
-                    offset = end;
-                }
-            }
+            appendRange(blockStart, blockEnd, isHeading);
         }
 
-        private void appendRange(
-                int rangeStart,
-                int rangeEnd,
-                int firstLineNumber,
-                int lastLineNumber,
-                boolean isHeading) {
-            if (startOffset >= 0 && rangeEnd - startOffset > MAX_CHUNK_CHARACTERS) flush();
+        private void appendRange(int rangeStart, int rangeEnd, boolean isHeading) {
             List<String> currentPath =
                     headingPath.stream().filter(title -> !title.isBlank()).toList();
             if (startOffset < 0) {
                 startOffset = rangeStart;
-                startLine = firstLineNumber;
                 chunkHeadingPath = currentPath;
             } else if (!hasBody) {
                 chunkHeadingPath = currentPath;
@@ -250,23 +230,39 @@ public class RagDocumentReader {
                 chunkHeadingPath = List.copyOf(chunkHeadingPath.subList(0, common));
             }
             endOffset = rangeEnd;
-            endLine = lastLineNumber;
             if (!isHeading) hasBody = true;
         }
 
         private void flush() {
             if (startOffset < 0) return;
-            if (chunks.size() >= MAX_DOCUMENT_CHUNKS)
-                throw new DocumentFailure(FailureCode.DOCUMENT_LIMIT_EXCEEDED);
-            // 원문의 연속 구간을 사용해 문단 사이 빈 줄과 인용 위치를 보존한다.
-            chunks.add(
-                    new Chunk(
-                            text.substring(startOffset, endOffset),
-                            chunkHeadingPath,
-                            startLine,
-                            endLine));
+            // 같은 논리 절 안에서만 겹치며, 인용 위치는 원문의 연속 구간으로 유지한다.
+            int rangeStart = startOffset;
+            while (rangeStart < endOffset) {
+                while (rangeStart < endOffset && text.charAt(rangeStart) == '\n') rangeStart++;
+                if (rangeStart == endOffset) break;
+                int rangeEnd = Math.min(endOffset, rangeStart + MAX_CHUNK_CHARACTERS);
+                if (rangeEnd < endOffset) {
+                    if (Character.isHighSurrogate(text.charAt(rangeEnd - 1))) rangeEnd--;
+                    int paragraphBoundary = text.lastIndexOf("\n\n", rangeEnd - 1);
+                    if (paragraphBoundary >= rangeStart + MAX_CHUNK_CHARACTERS / 2)
+                        rangeEnd = paragraphBoundary;
+                }
+                if (chunks.size() >= MAX_DOCUMENT_CHUNKS)
+                    throw new DocumentFailure(FailureCode.DOCUMENT_LIMIT_EXCEEDED);
+                chunks.add(new Chunk(text.substring(rangeStart, rangeEnd), chunkHeadingPath,
+                        lineAt(rangeStart), lineAt(rangeEnd - 1)));
+                if (rangeEnd == endOffset) break;
+                int overlap = Math.min(MAX_OVERLAP_CHARACTERS, (rangeEnd - rangeStart) / 2);
+                rangeStart = rangeEnd - overlap;
+                if (Character.isLowSurrogate(text.charAt(rangeStart))) rangeStart++;
+            }
             startOffset = -1;
             hasBody = false;
+        }
+
+        private int lineAt(int offset) {
+            int position = Arrays.binarySearch(lineOffsets, offset);
+            return position >= 0 ? position + 1 : -position - 1;
         }
     }
 

@@ -103,14 +103,16 @@ public class RagQuestionService {
             RagRequestLimiter.Lease lease) {
         try {
             access.requireApprovedTeamMember(userId, teamId);
+            long began = System.nanoTime();
             lease.markExternalCallStarted();
             float[] questionEmbedding =
                     client.embed(
                                     List.of(question),
                                     remainingTimeout(deadline, OpenAiRagClient.EMBEDDING_TIMEOUT))
                             .getFirst();
+            long embeddedAt = System.nanoTime();
             var sourceGroups = chunks.searchCurrentSources(teamId, userId, question, questionEmbedding);
-            log.info("RAG search teamId={} groupCount={}", teamId, sourceGroups.size());
+            long searchedAt = System.nanoTime();
             if (sourceGroups.isEmpty()) {
                 access.requireApprovedTeamMember(userId, teamId);
                 remainingTimeout(deadline, QUESTION_TIMEOUT);
@@ -118,13 +120,27 @@ public class RagQuestionService {
             }
             var input = prompt.prepare(question, sourceGroups);
             access.recheck(userId, teamId, input.sourcesById().values());
+            long inputGroupCount = input.sourcesById().values().stream()
+                    .map(source -> source.content()).distinct().count();
+            var sourceVersions = input.sourcesById().values().stream()
+                    .map(source -> source.deliverableId() + ":" + source.deliverableVersion())
+                    .distinct().toList();
+            log.info("RAG input teamId={} selectedGroups={} inputGroups={} inputSources={} sources={}",
+                    teamId, sourceGroups.size(), inputGroupCount, input.sourcesById().size(), sourceVersions);
+            long generationStarted = System.nanoTime();
             String rawAnswer =
                     client.answer(
                             input.body(),
                             remainingTimeout(deadline, OpenAiRagClient.GENERATION_TIMEOUT));
+            long generatedAt = System.nanoTime();
             var answer = validator.validate(teamId, rawAnswer, input);
             access.recheck(userId, teamId, input.sourcesById().values());
             remainingTimeout(deadline, QUESTION_TIMEOUT);
+            log.info("RAG answer teamId={} answerable={} references={} embeddingMs={} searchMs={} generationMs={} elapsedMs={} citationValidated=true",
+                    teamId, answer.answerable(), answer.references().size(),
+                    (embeddedAt - began) / 1_000_000, (searchedAt - embeddedAt) / 1_000_000,
+                    (generatedAt - generationStarted) / 1_000_000,
+                    (System.nanoTime() - began) / 1_000_000);
             return answer;
         } catch (RagProviderFailure failure) {
             log.warn("RAG question provider failure teamId={} kind={}", teamId, failure.getKind());

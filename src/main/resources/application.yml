@@ -38,6 +38,7 @@ server:
 
 app:
   rag:
+    search-strategy: ${RAG_SEARCH_STRATEGY:KEYWORD_FIRST}
     enabled: ${RAG_ENABLED:false}
     openai-api-key: ${OPENAI_API_KEY:}
   ai-review:
