@@ -303,6 +303,43 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         assertThat(jobCount()).isZero();
     }
 
+    @Test @DisplayName("공용 FILE 교체 준비 중 참여자 권한이 제거되면 원본·버전을 유지하고 준비 파일을 회수한다")
+    void removalDuringCommonFilePreparationRevokesWritePermission() throws Exception {
+        var original = upload(f.member, null, text("original.txt", "원본"));
+        String originalKey = repository.findById(original.id()).orElseThrow().getFileKey();
+        Long spaceId = teamRepository.findById(f.team).orElseThrow().getSpaceId();
+        var prepared = new CountDownLatch(1);
+        var continueReplacement = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            invocation.callRealMethod();
+            prepared.countDown();
+            if (!continueReplacement.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("교체 대기 시간 초과");
+            return null;
+        }).when(files).write(anyString(), any(byte[].class));
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            var replacing = executor.submit(() -> outcome(() -> service.update(f.other, original.id(),
+                    patchDto("{\"expectedVersion\":0}"), text("new.txt", "새 파일"))));
+            assertThat(prepared.await(10, TimeUnit.SECONDS)).isTrue();
+            participants.removeMember(f.manager, spaceId, f.other);
+            continueReplacement.countDown();
+            assertThat(replacing.get(10, TimeUnit.SECONDS)).isEqualTo("FORBIDDEN");
+            assertThat(service.list(f.member, f.team, null, 0, 20)).containsExactly(original);
+            assertThat(files.exists(originalKey)).isTrue();
+            assertThat(jobCount()).isEqualTo(1);
+            String preparedKey = jdbc.queryForObject("SELECT file_key FROM file_cleanup_jobs", String.class);
+            cleanup.processDueFileCleanupJobs();
+            assertThat(jobCount()).isZero();
+            assertThat(files.exists(preparedKey)).isFalse();
+            try (var stream = service.download(f.member, original.id()).stream()) {
+                assertThat(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("원본");
+            }
+        } finally {
+            continueReplacement.countDown();
+            executor.shutdownNow();
+        }
+    }
+
     @Test @DisplayName("PATCH 생략·null·빈 수정·유형/연결 변경을 계약에 맞게 검증한다")
     void patchPresenceRules() throws Exception {
         var d = create(f.member, null, "제목", "내용");

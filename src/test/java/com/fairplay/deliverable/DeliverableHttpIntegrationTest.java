@@ -88,6 +88,42 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
         try(var paths=Files.list(ROOT.resolve("originals"))) { assertThat(paths.toList()).isEmpty(); }
     }
 
+    @Test @DisplayName("실제 HTTP에서 비등록 일반 팀원이 공용 TEXT 전체 수정·FILE 교체·삭제를 수행한다")
+    void memberManagesOtherAuthorsCommonDeliverables() throws Exception {
+        var fixture = fixture();
+        String basePath = "/api/teams/" + fixture.team + "/deliverables";
+        JsonNode common = fixture.leader.json("POST", basePath, """
+                {"title":"공용 자료","description":"원래 설명","category":"DESIGN","text":"원본"}
+                """, 201);
+        String commonPath = "/api/deliverables/" + common.get("id").asText();
+        JsonNode updated = fixture.member.json("PATCH", commonPath, """
+                {"expectedVersion":0,"title":"공동 편집","description":null,"category":"OTHER","text":"수정 내용"}
+                """, 200);
+        assertThat(updated.get("authorId").asText()).isEqualTo(fixture.leaderId);
+        assertThat(updated.get("description").isNull()).isTrue();
+        assertThat(updated.get("text").asText()).isEqualTo("수정 내용");
+        assertThat(updated.get("category").asText()).isEqualTo("OTHER");
+        assertThat(updated.get("version").asLong()).isEqualTo(1);
+        assertThat(fixture.member.json("DELETE", commonPath + "?expectedVersion=0", null, 409)
+                .get("code").asText()).isEqualTo("VERSION_CONFLICT");
+        fixture.member.json("DELETE", commonPath + "?expectedVersion=1", null, 204);
+
+        JsonNode file = fixture.leader.multipart("POST", basePath + "/files", List.of(
+                metadata("공용 파일", "OTHER", null), part("file", "old.txt", "text/plain", "원본")), 201);
+        String filePath = "/api/deliverables/" + file.get("id").asText();
+        JsonNode replaced = fixture.member.multipart("PATCH", filePath, List.of(
+                part("metadata", null, "application/json", "{\"expectedVersion\":0,\"title\":\"공동 교체\",\"description\":null}"),
+                part("file", "new.md", "text/markdown", "# 새 원본")), 200);
+        assertThat(replaced.get("authorId").asText()).isEqualTo(fixture.leaderId);
+        assertThat(replaced.get("version").asLong()).isEqualTo(1);
+        assertThat(new String(fixture.member.raw("GET", filePath + "/file", null, null, true, 200).body(),
+                StandardCharsets.UTF_8)).isEqualTo("# 새 원본");
+        fixture.member.json("DELETE", filePath + "?expectedVersion=1", null, 204);
+        assertThat(fixture.leader.json("GET", basePath, null, 200)).isEmpty();
+        cleanup.processDueFileCleanupJobs();
+        try (var paths = Files.list(ROOT.resolve("originals"))) { assertThat(paths.toList()).isEmpty(); }
+    }
+
     @Test @DisplayName("실제 multipart10 MiB 경계·12 MiB 요청 한도·누락·잘못된 JSON·CSRF를 공통 오류로 응답한다")
     void transportErrorsAndLimits() throws Exception {
         var f = fixture(); String path = "/api/teams/"+f.team+"/deliverables/files";

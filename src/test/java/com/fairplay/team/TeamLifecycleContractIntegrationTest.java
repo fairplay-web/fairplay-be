@@ -41,6 +41,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.DisplayName;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -426,10 +427,12 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                 () -> deliverables.upload(f.member, f.team, new UploadDeliverableRequest(null, "공용 파일", null, DeliverableCategory.OTHER), testFile()),
                 () -> deliverables.update(f.member, text.id(), update, null),
                 () -> deliverables.update(f.member, shared.id(), update, null),
+                () -> deliverables.update(f.leader, shared.id(), update, null),
                 () -> deliverables.update(f.member, file.id(), update, testFile()),
                 () -> deliverables.delete(f.member, text.id(), 0L),
                 () -> deliverables.delete(f.member, file.id(), 0L),
-                () -> deliverables.delete(f.member, shared.id(), 0L));
+                () -> deliverables.delete(f.member, shared.id(), 0L),
+                () -> deliverables.delete(f.leader, shared.id(), 0L));
         for (Runnable write : writes) assertCode(write, "TEAM_DELETION_IN_PROGRESS");
         mvc.perform(patch("/api/tasks/{id}/contribution", task).with(as(f.member)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":3,\"contributionDescription\":\"동결 중 수행 설명 변경\"}"))
@@ -554,6 +557,16 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
             work.get(10, TimeUnit.SECONDS);
             assertThat(tasks.getTask(f.member, task).task().version()).isZero();
         } finally { executor.shutdownNow(); }
+    }
+
+    @Test @DisplayName("본인 팀 탈퇴는 관리자 참여자 제거와 별개로 미연결 산출물 의존성 계약을 유지한다")
+    void selfLeaveKeepsUnlinkedDeliverableDependency() {
+        Fixture f = fixture();
+        deliverables.create(f.member, f.team, new CreateDeliverableRequest(null, "공용", null,
+                DeliverableCategory.OTHER, "보존할 원문"));
+        var before = deliverables.list(f.member, f.team, null, 0, 20);
+        assertCode(() -> teamLeaves.leaveTeam(f.member, f.team, null), "TEAM_LEAVE_HAS_DEPENDENCIES");
+        assertThat(deliverables.list(f.member, f.team, null, 0, 20)).isEqualTo(before);
     }
 
     @Test

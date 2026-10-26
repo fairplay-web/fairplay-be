@@ -384,9 +384,9 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         assertThat(apiCode(() -> deliverables.create(fixture.leader(), fixture.team().id(),
                 new CreateDeliverableRequest(null, "새 산출물", null, DeliverableCategory.DEVELOPMENT, "새 산출물 본문"))))
                 .isEqualTo("TASK_WORK_CLOSED");
-        assertThat(apiCode(() -> deliverables.update(fixture.leader(), unlinked.id(), deliverableUpdate(unlinked.version()), null)))
+        assertThat(apiCode(() -> deliverables.update(fixture.member(), unlinked.id(), deliverableUpdate(unlinked.version()), null)))
                 .isEqualTo("TASK_WORK_CLOSED");
-        assertThat(apiCode(() -> deliverables.delete(fixture.leader(), unlinked.id(), unlinked.version())))
+        assertThat(apiCode(() -> deliverables.delete(fixture.member(), unlinked.id(), unlinked.version())))
                 .isEqualTo("TASK_WORK_CLOSED");
         assertThat(apiCode(() -> tasks.updateTask(fixture.leader(), task.id(), new UpdateTaskRequest(
                 inProgress.version(), null, null, null, null, null, TaskStatus.DONE, null))))
