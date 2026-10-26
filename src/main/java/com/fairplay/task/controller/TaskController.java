@@ -4,11 +4,13 @@ import com.fairplay.auth.security.CurrentUser;
 import com.fairplay.task.dto.request.CreateTaskRequest;
 import com.fairplay.task.dto.request.UpdateTaskRequest;
 import com.fairplay.task.dto.request.UpdateTaskContributionRequest;
+import com.fairplay.task.dto.response.TaskAssigneeResponse;
 import com.fairplay.task.dto.response.TaskContributionResponse;
 import com.fairplay.task.dto.response.TaskDetailResponse;
 import com.fairplay.task.dto.response.TaskResponse;
 import com.fairplay.task.service.TaskService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import java.security.Principal;
@@ -48,6 +50,12 @@ public class TaskController {
                                                   @Valid @RequestBody CreateTaskRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(taskService.createTask(CurrentUser.id(principal), teamId, request));
+    }
+
+    @GetMapping("/teams/{teamId}/task-assignee-recommendations")
+    public List<TaskAssigneeResponse> recommendAssignees(Principal principal, @Positive @PathVariable Long teamId,
+                                                       @Positive @Max(100) @RequestParam int count) {
+        return taskService.recommendAssignees(CurrentUser.id(principal), teamId, count);
     }
 
     @GetMapping("/tasks/{taskId}")

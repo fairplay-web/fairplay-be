@@ -33,6 +33,7 @@ import com.fairplay.team.repository.TeamRepository;
 import com.fairplay.team.service.TeamLifecycleGuard;
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -45,6 +46,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -115,10 +117,7 @@ public class TaskService {
     public TaskResponse createTask(UUID userId, Long teamId, CreateTaskRequest request) {
         lifecycleGuard.work(teamId);
         TeamContext teamContext = loadTeamContext(teamId);
-        membershipAccess.requireApprovedTeamMember(teamId, userId);
-        evaluationWorkGuard.requireWorkOpen(teamId);
-        lifecycleGuard.requireWorkUnlocked(teamId);
-        if (teamContext.approvedMemberIds().size() < 2) throw TaskException.insufficientTeamMembers();
+        requireTaskCreationAllowed(userId, teamId, teamContext);
         validateWeight(request.weight());
         validateSchedule(request.startAt(), request.dueAt());
         validateAssignees(teamContext, request.assignees());
@@ -126,6 +125,26 @@ public class TaskService {
                 request.startAt(), request.dueAt(), LocalDateTime.now(clock)));
         List<TaskAssignment> saved = saveAssignments(task.getId(), request.assignees());
         return buildTaskResponse(task, saved, userId, teamContext);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public List<TaskAssigneeResponse> recommendAssignees(UUID userId, Long teamId, int count) {
+        TeamContext teamContext = loadTeamContext(teamId);
+        requireTaskCreationAllowed(userId, teamId, teamContext);
+        if (count < 1 || count > 100 || count > teamContext.approvedMemberIds().size()) throw ApiException.invalidRequest();
+        List<UUID> selected = taskRepository.findLeastAssignedMemberIds(teamId, count);
+        var recommendations = new ArrayList<TaskAssigneeResponse>();
+        for (int index = 0; index < selected.size(); index++) {
+            recommendations.add(new TaskAssigneeResponse(selected.get(index), 100 / count + (index < 100 % count ? 1 : 0)));
+        }
+        return recommendations;
+    }
+
+    private void requireTaskCreationAllowed(UUID userId, Long teamId, TeamContext teamContext) {
+        membershipAccess.requireApprovedTeamMember(teamId, userId);
+        evaluationWorkGuard.requireWorkOpen(teamId);
+        lifecycleGuard.requireWorkUnlocked(teamId);
+        if (teamContext.approvedMemberIds().size() < 2) throw TaskException.insufficientTeamMembers();
     }
 
     public TaskResponse updateTask(UUID userId, Long taskId, UpdateTaskRequest request) {
