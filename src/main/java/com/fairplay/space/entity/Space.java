@@ -1,6 +1,8 @@
 package com.fairplay.space.entity;
 
 import com.fairplay.space.exception.SpaceException;
+import com.fairplay.report.entity.ReportWeights;
+import com.fairplay.report.exception.ReportException;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -11,6 +13,8 @@ import jakarta.persistence.Version;
 import java.time.LocalDateTime;
 import java.util.UUID;
 import lombok.Getter;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 @Getter
 @Entity
@@ -32,6 +36,9 @@ public class Space {
     private LocalDateTime teamBuildingOpensAt;
     private LocalDateTime teamBuildingClosesAt;
     private LocalDateTime membershipLockedAt;
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "report_weights", columnDefinition = "jsonb")
+    private ReportWeights reportWeights;
     @Version
     private Long version;
     @Column(nullable = false)
@@ -78,6 +85,14 @@ public class Space {
     public void lockMembership(LocalDateTime now) {
         if (membershipLockedAt == null) {
             membershipLockedAt = now;
+            updatedAt = now;
+        }
+    }
+
+    public void confirmReportWeights(ReportWeights weights, LocalDateTime now) {
+        if (reportWeights != null && !reportWeights.equals(weights)) throw ReportException.weightsLocked();
+        if (reportWeights == null) {
+            reportWeights = weights;
             updatedAt = now;
         }
     }

@@ -6,12 +6,19 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.scheduling.TaskScheduler;
 
 public abstract class PostgresIntegrationTest {
     private static final String EXTERNAL_URL = requiredEnvironment("FAIRPLAY_TEST_DB_URL");
 
     @Autowired
     private JdbcTemplate cleanupJdbc;
+
+    // 서로 다른 테스트 시계를 쓰는 캐시된 컨텍스트가 공유 DB의 회차를 자동 마감하지 않게 한다.
+    // 워커의 업무 계약은 각 테스트에서 실제 메서드를 직접 호출해 검증한다.
+    @MockitoBean(name = "taskScheduler")
+    private TaskScheduler taskScheduler;
 
     @BeforeEach
     @AfterEach

@@ -11,6 +11,7 @@ import com.fairplay.evaluation.repository.EvaluationRoundParticipantRepository;
 import com.fairplay.evaluation.repository.EvaluationRoundRepository;
 import com.fairplay.evaluation.repository.PeerEvaluationRepository;
 import com.fairplay.report.entity.ReportSnapshot;
+import com.fairplay.report.entity.ReportWeights;
 import com.fairplay.report.entity.ReportSnapshot.CompletedTask;
 import com.fairplay.report.entity.ReportSnapshot.Assignment;
 import com.fairplay.report.exception.ReportException;
@@ -50,10 +51,10 @@ public class ReportInputService {
 
     private record RoundInputs(EvaluationRound mid, EvaluationRound finalRound, Set<UUID> memberIds) { }
 
-    public ReportSnapshot calculateSnapshot(Team team) {
+    public ReportSnapshot calculateSnapshot(Team team, ReportWeights weights) {
         RoundInputs rounds = completeRounds(team).orElseThrow(ReportException::inputIncomplete);
         if (rounds.memberIds().size() < 2) throw ReportException.teamTooSmall();
-        return calculateSnapshot(team.getId(), rounds);
+        return calculateSnapshot(team.getId(), rounds, weights);
     }
 
     public void requirePublicationReady(Team team) {
@@ -76,7 +77,7 @@ public class ReportInputService {
         return Optional.of(new RoundInputs(mid.get(), finalRound.get(), memberIds));
     }
 
-    private ReportSnapshot calculateSnapshot(Long teamId, RoundInputs rounds) {
+    private ReportSnapshot calculateSnapshot(Long teamId, RoundInputs rounds, ReportWeights weights) {
         List<CompletedTask> tasks = completedTasks(teamId, rounds.finalRound().getClosesAt(), rounds.memberIds());
         Map<UUID, BigInteger> workTotals = zeroTotals(rounds.memberIds());
         for (CompletedTask task : tasks) {
@@ -91,7 +92,8 @@ public class ReportInputService {
         if (names.size() != rounds.memberIds().size()) throw ReportException.inputIncomplete();
         List<MemberInput> inputs = rounds.memberIds().stream().map(userId -> new MemberInput(userId, names.get(userId),
                 workTotals.get(userId), midTotals.get(userId), finalTotals.get(userId))).toList();
-        return new ReportSnapshot(rounds.finalRound().getClosesAt(), rounds.mid().getId(), rounds.finalRound().getId(), tasks, calculator.calculate(inputs));
+        return new ReportSnapshot(rounds.finalRound().getClosesAt(), rounds.mid().getId(), rounds.finalRound().getId(), tasks,
+                calculator.calculate(inputs, weights), weights);
     }
 
     private List<CompletedTask> completedTasks(Long teamId, LocalDateTime cutoffAt, Set<UUID> memberIds) {

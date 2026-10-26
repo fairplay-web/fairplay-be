@@ -22,6 +22,10 @@ public class ReportException extends ApiException {
         return new ReportException(HttpStatus.CONFLICT, "REPORT_UNCALCULABLE", "기여도를 계산할 작업과 평가 입력을 확인해주세요.");
     }
 
+    public static ReportException weightsLocked() {
+        return new ReportException(HttpStatus.CONFLICT, "REPORT_WEIGHTS_LOCKED", "첫 리포트 생성 시 확정한 스페이스 공통 반영 비율은 변경할 수 없습니다.");
+    }
+
     public static ReportException publicationBlocked() {
         return new ReportException(HttpStatus.CONFLICT, "REPORT_PUBLICATION_BLOCKED", "해당 팀의 두 회차 마감과 필수 평가 제출 후 공개할 수 있습니다.");
     }

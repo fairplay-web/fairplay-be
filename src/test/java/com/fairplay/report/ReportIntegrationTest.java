@@ -49,6 +49,9 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -60,6 +63,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -68,6 +72,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -125,7 +130,8 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
         JsonNode generated = generate(fixture);
 
         assertThat(generated.properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder(
-                "id", "teamId", "status", "cutoffAt", "totalPercent", "createdAt", "publishedAt", "members", "myDetails");
+                "id", "teamId", "status", "cutoffAt", "totalPercent", "createdAt", "publishedAt", "members", "myDetails", "weights");
+        assertThat(generated.get("weights")).isEqualTo(jsonMapper.readTree("{\"taskPercent\":70,\"midPercent\":10,\"finalPercent\":20}"));
         assertThat(generated.get("status").asText()).isEqualTo("UNPUBLISHED");
         assertThat(generated.get("publishedAt").isNull()).isTrue();
         assertThat(generated.get("myDetails").isNull()).isTrue();
@@ -202,7 +208,7 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
         completeTask(fixture, 1, Map.of(fixture.leader(), 100));
         finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
         String query = "?teamId=99999999&reportId=99999999&userId=" + fixture.leader() + "&expectedVersion=invalid";
-        String body = "{\"teamId\":99999999,\"reportId\":99999999,\"status\":\"PUBLISHED\",\"members\":[]}";
+        String body = "{\"taskPercent\":70,\"midPercent\":10,\"finalPercent\":20,\"teamId\":99999999,\"reportId\":99999999,\"status\":\"PUBLISHED\",\"members\":[]}";
 
         JsonNode generated = json(mvc.perform(post(path(fixture.teamId()) + query).with(as(fixture.manager()))
                         .with(csrf().asHeader()).contentType("application/json").content(body))
@@ -518,6 +524,163 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
         assertThat(jdbc.queryForList("SELECT * FROM contribution_reports")).isEqualTo(before);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs", Integer.class)).isEqualTo(activityCount);
         assertThat(json(mvc.perform(get(path(fixture.teamId())).with(as(fixture.manager()))).andExpect(status().isOk()).andReturn())).isEqualTo(generated);
+    }
+
+    @Test @DisplayName("관리자가 지정한 비율을 계산·공개 근거로 보존하고 생성 후에는 변경할 수 없다")
+    void appliesAndPreservesSpaceReportWeights() throws Exception {
+        Fixture fixture = fixture("weights", 3);
+        UUID first = fixture.members().get(0), second = fixture.members().get(1), third = fixture.members().get(2);
+        completeTask(fixture, 5, Map.of(first, 60, second, 40));
+        finishRounds(fixture,
+                Map.of(first, new PeerScores(5, 4, 3, 4), second, new PeerScores(3, 2, 4, 3), third, score(3)),
+                Map.of(first, score(5), second, score(4), third, score(1)));
+        mvc.perform(get("/api/spaces/{id}", fixture.spaceId()).with(as(fixture.manager())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.reportWeights").value(nullValue()));
+        String weights = "{\"taskPercent\":50,\"midPercent\":20,\"finalPercent\":30}";
+
+        JsonNode generated = json(generateWithWeights(fixture, weights).andExpect(status().isCreated()).andReturn());
+
+        assertThat(generated.get("weights")).isEqualTo(jsonMapper.readTree(weights));
+        assertDecimal(member(generated, first).get("contributionPercent"), "53.0");
+        assertDecimal(member(generated, second).get("contributionPercent"), "38.0");
+        assertDecimal(member(generated, third).get("contributionPercent"), "9.0");
+        assertSumAndDetails(generated);
+        assertThat(member(generated, first).get("details").get("taskContributionPercent").decimalValue())
+                .isEqualByComparingTo("30.0000");
+        mvc.perform(get("/api/spaces/{id}", fixture.spaceId()).with(as(fixture.leader())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.reportWeights.taskPercent").value(50));
+        generateWithWeights(fixture, "{\"taskPercent\":70,\"midPercent\":10,\"finalPercent\":20}")
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("REPORT_WEIGHTS_LOCKED"));
+        assertThat(json(mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader()))
+                .andExpect(status().isOk()).andReturn())).isEqualTo(generated);
+        JsonNode published = publish(fixture, generated.get("id").asLong());
+        assertThat(published.get("weights")).isEqualTo(generated.get("weights"));
+        mvc.perform(get(path(fixture.teamId())).with(as(fixture.leader())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.weights.finalPercent").value(30));
+    }
+
+    @ParameterizedTest @ValueSource(strings = {
+            "{}", "{\"taskPercent\":100,\"midPercent\":0}",
+            "{\"taskPercent\":null,\"midPercent\":10,\"finalPercent\":20}",
+            "{\"taskPercent\":-1,\"midPercent\":1,\"finalPercent\":100}",
+            "{\"taskPercent\":101,\"midPercent\":0,\"finalPercent\":0}",
+            "{\"taskPercent\":70,\"midPercent\":10,\"finalPercent\":19}",
+            "{\"taskPercent\":0,\"midPercent\":0,\"finalPercent\":0}",
+            "{\"taskPercent\":70.5,\"midPercent\":10,\"finalPercent\":20}",
+            "{\"taskPercent\":\"70\",\"midPercent\":10,\"finalPercent\":20}"
+    }) @DisplayName("반영 비율은 세 정수의 범위와 합계100을 충족해야 하며 실패하면 확정되지 않는다")
+    void rejectsInvalidReportWeights(String weights) throws Exception {
+        Fixture fixture = fixture("invalid-weights", 2);
+
+        generateWithWeights(fixture, weights).andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+
+        mvc.perform(get("/api/spaces/{id}", fixture.spaceId()).with(as(fixture.manager())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.reportWeights").value(nullValue()));
+    }
+
+    @Test @DisplayName("실패한 생성은 비율을 확정하지 않고 작업 비중0이면 완료 작업 없이도 제출한 평가로 계산한다")
+    void confirmsWeightsOnlyOnSuccessAndSupportsZeroWorkWeight() throws Exception {
+        Fixture fixture = fixture("zero-weights", 2);
+        String weights = "{\"taskPercent\":0,\"midPercent\":0,\"finalPercent\":100}";
+        generateWithWeights(fixture, weights).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("REPORT_INPUT_INCOMPLETE"));
+        mvc.perform(get("/api/spaces/{id}", fixture.spaceId()).with(as(fixture.manager())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.reportWeights").value(nullValue()));
+        finishRounds(fixture, uniformScores(fixture, 3),
+                Map.of(fixture.leader(), score(4), fixture.members().get(1), score(1)));
+
+        JsonNode generated = json(generateWithWeights(fixture, weights).andExpect(status().isCreated()).andReturn());
+
+        assertDecimal(member(generated, fixture.leader()).get("contributionPercent"), "80.0");
+        assertDecimal(member(generated, fixture.leader()).get("details").get("taskRatioPercent"), "0.0000");
+        assertDecimal(member(generated, fixture.leader()).get("details").get("taskContributionPercent"), "0.0000");
+        assertDecimal(member(generated, fixture.leader()).get("details").get("midContributionPercent"), "0.0000");
+        assertSumAndDetails(generated);
+    }
+
+    @ParameterizedTest @CsvSource({"100,0,0,60.0", "0,100,0,40.0", "0,0,100,80.0"})
+    @DisplayName("한 항목만100퍼센트로 선택하면 해당 항목의 팀 내 비율로 최종 기여율을 계산한다")
+    void supportsEachComponentAsTheOnlyContributionSource(int taskPercent, int midPercent, int finalPercent,
+                                                         String expectedPercent) throws Exception {
+        Fixture fixture = fixture("single-component", 2);
+        UUID first = fixture.leader(), second = fixture.members().get(1);
+        completeTask(fixture, 1, Map.of(first, 60, second, 40));
+        finishRounds(fixture, Map.of(first, score(2), second, score(3)),
+                Map.of(first, score(4), second, score(1)));
+        String weights = jsonMapper.writeValueAsString(Map.of("taskPercent", taskPercent,
+                "midPercent", midPercent, "finalPercent", finalPercent));
+
+        JsonNode generated = json(generateWithWeights(fixture, weights).andExpect(status().isCreated()).andReturn());
+
+        assertDecimal(member(generated, first).get("contributionPercent"), expectedPercent);
+        assertSumAndDetails(generated);
+    }
+
+    @Test @DisplayName("서로 다른 스페이스는 독립적인 비율을 사용하고 다른 스페이스 관리자는 비율을 확정할 수 없다")
+    void isolatesPoliciesAndManagerAuthorityBySpace() throws Exception {
+        Fixture first = fixture("weight-space-one", 2), second = fixture("weight-space-two", 2);
+        completeTask(first, 1, Map.of(first.leader(), 100));
+        completeTask(second, 1, Map.of(second.leader(), 100));
+        String firstWeights = "{\"taskPercent\":80,\"midPercent\":20,\"finalPercent\":0}";
+        String secondWeights = "{\"taskPercent\":0,\"midPercent\":100,\"finalPercent\":0}";
+        mvc.perform(post(path(first.teamId())).with(as(second.manager())).with(csrf().asHeader())
+                        .contentType("application/json").content(firstWeights))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        finishRounds(first, uniformScores(first, 3), uniformScores(first, 3));
+        JsonNode firstReport = json(generateWithWeights(first, firstWeights).andExpect(status().isCreated()).andReturn());
+        mvc.perform(get("/api/spaces/{id}", second.spaceId()).with(as(second.manager())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.reportWeights").value(nullValue()));
+        finishRounds(second, uniformScores(second, 3), uniformScores(second, 3));
+        JsonNode secondReport = json(generateWithWeights(second, secondWeights).andExpect(status().isCreated()).andReturn());
+        assertThat(firstReport.get("weights")).isEqualTo(jsonMapper.readTree(firstWeights));
+        assertThat(secondReport.get("weights")).isEqualTo(jsonMapper.readTree(secondWeights));
+    }
+
+    @Test @DisplayName("같은 스페이스에서 서로 다른 비율의 동시 첫 생성은 하나만 확정되고 다른 팀은 공통 비율을 따른다")
+    void sharesOneConfirmedPolicyAcrossConcurrentTeamReports() throws Exception {
+        Fixture first = fixture("shared-weights", 2);
+        List<UUID> otherMembers = List.of(user("shared-other-leader"), user("shared-other-member"));
+        otherMembers.forEach(userId -> spaceMembers.save(new SpaceMembership(first.spaceId(), userId, SpaceMemberRole.USER)));
+        Long otherTeamId = teams.createTeam(otherMembers.get(0), first.spaceId(), "다른 팀").id();
+        teamMembers.save(new TeamMembership(otherTeamId, first.spaceId(), otherMembers.get(1), TeamMembershipStatus.APPROVED));
+        Fixture second = new Fixture("shared-other", first.manager(), first.spaceId(), otherTeamId, otherMembers);
+        completeTask(first, 1, Map.of(first.leader(), 100));
+        completeTask(second, 1, Map.of(second.leader(), 100));
+        clock.set(NOW.plusHours(1));
+        var mid = rounds.create(first.manager(), first.spaceId(), new CreateEvaluationRoundRequest(EvaluationRoundType.MID, clock.now(), clock.now().plusHours(1)));
+        var finalRound = rounds.create(first.manager(), first.spaceId(), new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusHours(1)));
+        rounds.open(first.manager(), mid.id());
+        for (Fixture team : List.of(first, second)) submit(team, mid, uniformScores(team, 3), team.members());
+        clock.set(mid.closesAt());
+        rounds.open(first.manager(), finalRound.id());
+        for (Fixture team : List.of(first, second)) submit(team, finalRound, uniformScores(team, 3), team.members());
+        clock.set(finalRound.closesAt());
+        closingWorker.closeExpiredRounds();
+        var executor = Executors.newFixedThreadPool(2);
+        var start = new CyclicBarrier(2);
+        try {
+            var left = executor.submit(() -> { start.await(); return generateWithWeights(first,
+                    "{\"taskPercent\":80,\"midPercent\":10,\"finalPercent\":10}").andReturn(); });
+            var right = executor.submit(() -> { start.await(); return generateWithWeights(second,
+                    "{\"taskPercent\":60,\"midPercent\":20,\"finalPercent\":20}").andReturn(); });
+            var leftResult = left.get(10, TimeUnit.SECONDS);
+            var rightResult = right.get(10, TimeUnit.SECONDS);
+            assertThat(List.of(leftResult.getResponse().getStatus(), rightResult.getResponse().getStatus()))
+                    .containsExactlyInAnyOrder(201, 409);
+            JsonNode created = json(leftResult.getResponse().getStatus() == 201 ? leftResult : rightResult);
+            JsonNode conflict = json(leftResult.getResponse().getStatus() == 409 ? leftResult : rightResult);
+            assertThat(conflict.get("code").asText()).isEqualTo("REPORT_WEIGHTS_LOCKED");
+            Fixture remaining = leftResult.getResponse().getStatus() == 201 ? second : first;
+            JsonNode otherReport = generate(remaining);
+            assertThat(otherReport.get("weights")).isEqualTo(created.get("weights"));
+            assertSumAndDetails(otherReport);
+        } finally { executor.shutdownNow(); }
+    }
+
+    private ResultActions generateWithWeights(Fixture fixture, String weights) throws Exception {
+        return mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader())
+                .contentType("application/json").content(weights));
     }
 
     private Fixture fixture(String prefix, int memberCount) {

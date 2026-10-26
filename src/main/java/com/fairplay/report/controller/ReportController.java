@@ -2,6 +2,7 @@ package com.fairplay.report.controller;
 
 import com.fairplay.auth.security.CurrentUser;
 import com.fairplay.report.dto.ReportResponse;
+import com.fairplay.report.entity.ReportWeights;
 import com.fairplay.report.service.ReportService;
 import jakarta.validation.constraints.Positive;
 import java.security.Principal;
@@ -12,6 +13,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.node.NullNode;
 
@@ -22,8 +24,9 @@ public class ReportController {
     private final ReportService reports;
 
     @PostMapping("/teams/{teamId}/report")
-    public ResponseEntity<ReportResponse> generate(Principal principal, @Positive @PathVariable Long teamId) {
-        var creation = reports.generate(CurrentUser.id(principal), teamId);
+    public ResponseEntity<ReportResponse> generate(Principal principal, @Positive @PathVariable Long teamId,
+                                                 @RequestBody(required = false) ReportWeights weights) {
+        var creation = reports.generate(CurrentUser.id(principal), teamId, weights);
         return ResponseEntity.status(creation.created() ? HttpStatus.CREATED : HttpStatus.OK).body(creation.response());
     }
 
