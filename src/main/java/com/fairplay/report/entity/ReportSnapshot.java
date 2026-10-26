@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.UUID;
 
 public record ReportSnapshot(LocalDateTime cutoffAt, Long midRoundId, Long finalRoundId,
-                             List<CompletedTask> tasks, List<MemberResult> members) {
+                             List<CompletedTask> tasks, List<MemberResult> members, ReportWeights weights) {
     public ReportSnapshot {
         tasks = List.copyOf(tasks);
         members = List.copyOf(members);

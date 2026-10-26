@@ -1,6 +1,7 @@
 package com.fairplay.space.dto.response;
 
 import com.fairplay.space.entity.Space;
+import com.fairplay.report.entity.ReportWeights;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.TeamBuildingStatus;
 import java.time.LocalDateTime;
@@ -18,7 +19,8 @@ public record SpaceResponse(
         Long version,
         LocalDateTime createdAt,
         LocalDateTime updatedAt,
-        SpaceMemberRole myRole
+        SpaceMemberRole myRole,
+        ReportWeights reportWeights
 ) {
     public static SpaceResponse from(Space space, SpaceMemberRole role, LocalDateTime now) {
         return new SpaceResponse(
@@ -34,7 +36,8 @@ public record SpaceResponse(
                 space.getVersion(),
                 space.getCreatedAt(),
                 space.getUpdatedAt(),
-                role
+                role,
+                space.getReportWeights()
         );
     }
 }

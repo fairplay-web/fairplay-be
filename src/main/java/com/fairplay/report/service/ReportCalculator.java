@@ -2,6 +2,7 @@ package com.fairplay.report.service;
 
 import com.fairplay.report.entity.ReportSnapshot.ContributionDetails;
 import com.fairplay.report.entity.ReportSnapshot.MemberResult;
+import com.fairplay.report.entity.ReportWeights;
 import com.fairplay.report.exception.ReportException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
@@ -19,18 +20,23 @@ public class ReportCalculator {
                               BigInteger midScoreTotal, BigInteger finalScoreTotal) { }
     private record ExactResult(MemberInput input, BigInteger tenths, BigInteger remainder) { }
 
-    public List<MemberResult> calculate(List<MemberInput> inputs) {
+    public List<MemberResult> calculate(List<MemberInput> inputs, ReportWeights weights) {
         BigInteger totalWork = inputs.stream().map(MemberInput::completedWorkUnits).reduce(BigInteger.ZERO, BigInteger::add);
         BigInteger totalMid = inputs.stream().map(MemberInput::midScoreTotal).reduce(BigInteger.ZERO, BigInteger::add);
         BigInteger totalFinal = inputs.stream().map(MemberInput::finalScoreTotal).reduce(BigInteger.ZERO, BigInteger::add);
-        if (totalWork.signum() == 0 || totalMid.signum() == 0 || totalFinal.signum() == 0) throw ReportException.uncalculable();
+        BigInteger workDenominator = denominator(totalWork, weights.taskPercent());
+        BigInteger midDenominator = denominator(totalMid, weights.midPercent());
+        BigInteger finalDenominator = denominator(totalFinal, weights.finalPercent());
 
         // 공통 분모를 사용해 중간 반올림 없이 0.1%p 단위와 나머지를 정확히 비교한다.
-        BigInteger denominator = totalWork.multiply(totalMid).multiply(totalFinal);
+        BigInteger denominator = workDenominator.multiply(midDenominator).multiply(finalDenominator);
         List<ExactResult> exactResults = inputs.stream().map(input -> {
-            BigInteger numerator = input.completedWorkUnits().multiply(totalMid).multiply(totalFinal).multiply(BigInteger.valueOf(70))
-                    .add(input.midScoreTotal().multiply(totalWork).multiply(totalFinal).multiply(BigInteger.TEN))
-                    .add(input.finalScoreTotal().multiply(totalWork).multiply(totalMid).multiply(BigInteger.valueOf(20)));
+            BigInteger numerator = input.completedWorkUnits().multiply(midDenominator).multiply(finalDenominator)
+                    .multiply(BigInteger.valueOf(weights.taskPercent()))
+                    .add(input.midScoreTotal().multiply(workDenominator).multiply(finalDenominator)
+                            .multiply(BigInteger.valueOf(weights.midPercent())))
+                    .add(input.finalScoreTotal().multiply(workDenominator).multiply(midDenominator)
+                            .multiply(BigInteger.valueOf(weights.finalPercent())));
             BigInteger[] division = numerator.multiply(BigInteger.TEN).divideAndRemainder(denominator);
             return new ExactResult(input, division[0], division[1]);
         }).toList();
@@ -44,9 +50,9 @@ public class ReportCalculator {
             finalTenths.put(result.input().userId(), result.tenths().add(index < remainingTenths ? BigInteger.ONE : BigInteger.ZERO));
         }
         return inputs.stream().sorted(Comparator.comparing(input -> input.userId().toString())).map(input -> {
-            BigDecimal taskPart = percent(input.completedWorkUnits(), totalWork, 70);
-            BigDecimal midPart = percent(input.midScoreTotal(), totalMid, 10);
-            BigDecimal finalPart = percent(input.finalScoreTotal(), totalFinal, 20);
+            BigDecimal taskPart = percent(input.completedWorkUnits(), totalWork, weights.taskPercent());
+            BigDecimal midPart = percent(input.midScoreTotal(), totalMid, weights.midPercent());
+            BigDecimal finalPart = percent(input.finalScoreTotal(), totalFinal, weights.finalPercent());
             BigDecimal total = new BigDecimal(finalTenths.get(input.userId()), 1);
             ContributionDetails details = new ContributionDetails(percent(input.completedWorkUnits(), totalWork, 100),
                     percent(input.midScoreTotal(), totalMid, 100), percent(input.finalScoreTotal(), totalFinal, 100),
@@ -57,6 +63,13 @@ public class ReportCalculator {
     }
 
     private BigDecimal percent(BigInteger value, BigInteger total, int weight) {
+        if (total.signum() == 0) return BigDecimal.ZERO.setScale(4);
         return new BigDecimal(value.multiply(BigInteger.valueOf(weight))).divide(new BigDecimal(total), 4, RoundingMode.HALF_UP);
+    }
+
+    private BigInteger denominator(BigInteger total, int weight) {
+        if (total.signum() != 0) return total;
+        if (weight > 0) throw ReportException.uncalculable();
+        return BigInteger.ONE;
     }
 }
