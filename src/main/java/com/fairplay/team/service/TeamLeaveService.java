@@ -3,28 +3,22 @@ package com.fairplay.team.service;
 import com.fairplay.activity.service.ActivityLogService;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.common.api.ApiException;
-import com.fairplay.deliverable.entity.Deliverable;
-import com.fairplay.deliverable.repository.DeliverableRepository;
 import com.fairplay.space.entity.Space;
 import com.fairplay.space.exception.SpaceException;
 import com.fairplay.space.repository.SpaceRepository;
-import com.fairplay.task.entity.Task;
-import com.fairplay.task.repository.TaskAssignmentRepository;
-import com.fairplay.task.repository.TaskRepository;
 import com.fairplay.team.entity.Team;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.exception.TeamException;
 import com.fairplay.team.repository.TeamMembershipRepository;
+import com.fairplay.team.repository.TeamMembershipWorkRepository;
 import com.fairplay.team.repository.TeamRepository;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,9 +28,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class TeamLeaveService {
     private final TeamRepository teamRepository;
     private final TeamMembershipRepository teamMembershipRepository;
-    private final TaskRepository taskRepository;
-    private final TaskAssignmentRepository taskAssignmentRepository;
-    private final DeliverableRepository deliverableRepository;
+    private final TeamMembershipWorkRepository workRepository;
     private final TeamLifecycleGuard lifecycleGuard;
     private final MembershipAccess membershipAccess;
     private final SpaceRepository spaceRepository;
@@ -76,24 +68,7 @@ public class TeamLeaveService {
     }
 
     private void requireNoLeaveDependencies(Long teamId, UUID userId) {
-        for (Task task : taskRepository.findByTeamIdOrderByCreatedAtDescIdDesc(teamId)) {
-            boolean hasAssignment = hasTaskAssignment(task, userId);
-            if (hasAssignment) throw TeamException.leaveHasDependencies();
-        }
-        if (teamDeliverables(teamId).stream()
-                .anyMatch(deliverable -> deliverable.getTaskId() == null && userId.equals(deliverable.getAuthorId()))) {
-            throw TeamException.leaveHasDependencies();
-        }
-    }
-
-    private boolean hasTaskAssignment(Task task, UUID userId) {
-        return taskAssignmentRepository.findByTaskIdOrderByIdAsc(task.getId()).stream()
-                .anyMatch(assignment -> assignment.getUserId().equals(userId));
-    }
-
-    private List<Deliverable> teamDeliverables(Long teamId) {
-        return deliverableRepository.findByTeamIdOrderByCreatedAtDescIdDesc(teamId, Pageable.unpaged()).stream()
-                .sorted(Comparator.comparing(Deliverable::getId)).toList();
+        if (workRepository.hasWorkDependencies(teamId, userId)) throw TeamException.leaveHasDependencies();
     }
 
     private List<TeamMembership> approvedMemberships(Long teamId) {
