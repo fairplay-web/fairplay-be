@@ -59,7 +59,7 @@ class SpaceTeamHttpIntegrationTest extends PostgresIntegrationTest {
         assertThat(space.properties()).extracting(Entry::getKey).containsExactlyInAnyOrder(
                 "id", "name", "description", "startAt", "endAt", "teamBuildingOpensAt",
                 "teamBuildingClosesAt", "teamBuildingStatus", "membershipLockedAt", "version",
-                "createdAt", "updatedAt", "myRole");
+                "createdAt", "updatedAt", "myRole", "reportWeights");
         assertThat(space.get("myRole").asText()).isEqualTo("MANAGER");
         String spaceId = space.get("id").asText();
         assertThat(space.get("status")).isNull();

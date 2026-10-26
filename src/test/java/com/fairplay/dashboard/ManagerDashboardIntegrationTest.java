@@ -1,5 +1,7 @@
 package com.fairplay.dashboard;
 
+import com.fairplay.report.entity.ReportWeights;
+
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.common.api.ApiException;
@@ -616,7 +618,8 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     private ContributionReport storedReport(Long teamId, boolean published) {
         // 리포트 생성·공개 조건은 리포트 API 계약 테스트에서 검증한다.
         ContributionReport report = new ContributionReport(teamId,
-                new ReportSnapshot(AS_OF.minusHours(1), 1L, 2L, List.of(), List.of()), AS_OF.minusMinutes(30));
+                new ReportSnapshot(AS_OF.minusHours(1), 1L, 2L, List.of(), List.of(),
+                        ReportWeights.defaults()), AS_OF.minusMinutes(30));
         if (published) report.publish(AS_OF.minusMinutes(10));
         return reports.saveAndFlush(report);
     }
