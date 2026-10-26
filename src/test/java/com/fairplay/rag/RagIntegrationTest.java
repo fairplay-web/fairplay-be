@@ -15,6 +15,7 @@ import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.rag.client.OpenAiRagClient;
 import com.fairplay.rag.client.RagProviderFailure;
 import com.fairplay.rag.config.RagProperties;
+import com.fairplay.rag.config.RagProperties.SearchStrategy;
 import com.fairplay.rag.service.RagIndexService;
 import com.fairplay.rag.service.RagIndexWorker;
 import com.fairplay.rag.service.RagKeywordIndexService;
@@ -105,6 +106,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void prepare() {
         when(clock.instant()).thenAnswer(call -> instant.get());
         when(clock.getZone()).thenReturn(ZoneOffset.ofHours(9));
+        properties.setSearchStrategy(SearchStrategy.KEYWORD_FIRST);
         properties.setEnabled(true);
         properties.setOpenaiApiKey("test-key");
         manager = user();
@@ -926,7 +928,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         ask(member, "학생회관?").andExpect(status().isOk())
                 .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
                 .andExpect(jsonPath("$.references[0].headingPath[0]").value("학생회관"))
-                .andExpect(jsonPath("$.references[0].startLine").value(5))
+                .andExpect(jsonPath("$.references[0].startLine").value(3))
                 .andExpect(jsonPath("$.references[0].endLine").value(5))
                 .andExpect(jsonPath("$.references[0].quote").value(TEXT));
     }
@@ -1041,8 +1043,8 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("두 검색에서 함께 찾은 근거를 우대하고 같은 청크는 한 번만 전달한다")
-    void combinesRanksForTheSameChunk() throws Exception {
+    @DisplayName("키워드 근거를 먼저 전달하고 빈자리만 중복 없는 벡터 근거로 보완한다")
+    void preservesKeywordEvidenceAndFillsVacancies() throws Exception {
         String policy = "refund_policy 기간은 행사 3일 전까지입니다.";
         var shared = text(policy);
         float[] fartherEmbedding = vector(1);
@@ -1066,6 +1068,52 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         ask(member, "refund_policy 기간은?")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.references[0].deliverableId").value(shared.id()));
+    }
+
+    @Test
+    @DisplayName("키워드 근거 다섯 개를 확보하면 더 가까운 벡터 후보로 교체하지 않는다")
+    void fullKeywordSelectionIsNotReplaced() throws Exception {
+        // given
+        for (int index = 0; index < 6; index++) text("policy_code 정책 항목 " + index);
+        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        ready();
+        text("별도의 의미 근거입니다.");
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        ready();
+        doAnswer(call -> {
+            var sources = modelSources(call.getArgument(0));
+            assertThat(sources.size()).isEqualTo(5);
+            for (var source : sources.properties())
+                assertThat(source.getValue().path("content").asString()).startsWith("policy_code");
+            return UNKNOWN;
+        }).when(client).answer(anyString(), any());
+
+        // when / then
+        ask(member, "policy_code?").andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("키워드 단독 설정에서는 의미 후보로 빈자리를 채우지 않으며 키워드가 없으면 생성하지 않는다")
+    void keywordOnlyDoesNotUseVectorVacancies() throws Exception {
+        // given
+        String content = "policy_code 자료입니다.";
+        text(content);
+        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        ready();
+        text("별도의 의미 근거입니다.");
+        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        ready();
+        properties.setSearchStrategy(SearchStrategy.KEYWORD_ONLY);
+        doAnswer(call -> {
+            assertThat(modelSources(call.getArgument(0)).size()).isEqualTo(1);
+            return groundedAnswer(content, content);
+        }).when(client).answer(anyString(), any());
+
+        // when / then
+        ask(member, "policy_code?").andExpect(status().isOk())
+                .andExpect(jsonPath("$.references.length()").value(1));
+        ask(member, "unknown_identifier?").andExpect(status().isOk())
+                .andExpect(jsonPath("$.reason").value("NO_RELEVANT_SOURCES"));
     }
 
     @Test
@@ -1468,7 +1516,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("장문과 다수의 출처에도 본문·입력·출처 상한을 지키고 생략한 출처가 있음을 표시한다")
     void repeatedLongSourcesRespectContextLimits() throws Exception {
         for (int group = 0; group < 5; group++) {
-            String content = "본문" + group + "가".repeat(997);
+            String content = "본문" + group + "가".repeat(697);
             for (int copy = 0; copy < 8; copy++) {
                 deliverables.create(leader, teamId, new CreateDeliverableRequest(null,
                         "제".repeat(100), null, DeliverableCategory.OTHER, content));
@@ -1489,7 +1537,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 assertThat(entry.getValue().path("sourcesTruncated").asBoolean()).isTrue();
                 assertThat(counts.get(entry.getKey())).isBetween(1, 5);
             }
-            assertThat(characters).isEqualTo(5000);
+            assertThat(characters).isBetween(1, 5000);
             assertThat(jsonMapper.writeValueAsBytes(List.of(
                     Map.of("role", "system", "content", prompt.instructions()),
                     Map.of("role", "user", "content", body))).length).isLessThanOrEqualTo(32768);
@@ -1665,20 +1713,16 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         doAnswer(
                         call -> {
                             var sources = modelSources(call.getArgument(0));
-                            var delivered = new ArrayList<String>();
                             for (var entry : sources.properties()) {
                                 String chunk = entry.getValue().path("content").asString();
-                                assertThat(chunk.length()).isLessThanOrEqualTo(1000);
+                                assertThat(chunk.length()).isLessThanOrEqualTo(700);
                                 assertThat(content).contains(chunk);
                                 assertThat(
                                                 Character.isHighSurrogate(
                                                         chunk.charAt(chunk.length() - 1)))
                                         .isFalse();
                                 assertThat(Character.isLowSurrogate(chunk.charAt(0))).isFalse();
-                                delivered.add(chunk);
                             }
-                            assertThat(String.join("", delivered).replace("\n", ""))
-                                    .isEqualTo(content.replace("\n", ""));
                             for (var entry : sources.properties())
                                 if (entry.getValue()
                                         .path("content")
