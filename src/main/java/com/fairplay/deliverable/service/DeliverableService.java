@@ -188,7 +188,7 @@ public class DeliverableService {
             teamRepository.findByIdForUpdate(deliverableContext.getTeamId()).orElseThrow(TeamException::teamNotFound);
         }
         Deliverable deliverable = deliverableRepository.findByIdForUpdate(deliverableId).orElseThrow(DeliverableException::notFound);
-        requireDeliverableUpdatePermission(currentUserId, deliverable, task, request, replacementFile);
+        requireDeliverableUpdatePermission(currentUserId, deliverable, task);
         requireMatchingVersion(deliverable, request.getExpectedVersion());
         lifecycleGuard.requireWorkUnlocked(deliverable.getTeamId());
         DeliverableUpdateValues proposedValues = DeliverableUpdateValues.from(deliverable, request);
@@ -260,20 +260,10 @@ public class DeliverableService {
     }
     public record Download(InputStream stream, String filename, String contentType, long sizeBytes) {}
 
-    private void requireDeliverableUpdatePermission(UUID currentUserId, Deliverable deliverable, Task task,
-            UpdateDeliverableRequest request, PreparedFile replacementFile) {
+    private void requireDeliverableUpdatePermission(UUID currentUserId, Deliverable deliverable, Task task) {
         membershipAccess.requireApprovedTeamMember(deliverable.getTeamId(), currentUserId);
         if (task != null) {
             requireTaskDeliverableModificationPermission(task, currentUserId);
-            return;
-        }
-        if (currentUserId.equals(deliverable.getAuthorId())) return;
-        Team team = getExistingTeam(deliverable.getTeamId());
-        if (replacementFile != null || request.isDescriptionPresent() || request.getText() != null) {
-            throw ApiException.forbidden();
-        }
-        if (!currentUserId.equals(team.getLeaderId())) {
-            throw ApiException.forbidden();
         }
     }
 
@@ -281,9 +271,7 @@ public class DeliverableService {
         membershipAccess.requireApprovedTeamMember(deliverable.getTeamId(), currentUserId);
         if (task != null) {
             requireTaskAssigneeWithEditableState(task, currentUserId);
-            return;
         }
-        if (!currentUserId.equals(deliverable.getAuthorId())) throw ApiException.forbidden();
     }
     private void requireDeliverableReadPermission(UUID currentUserId, Team team) {
         if (spaceMembershipRepository.existsBySpaceIdAndUserIdAndRole(team.getSpaceId(), currentUserId, SpaceMemberRole.MANAGER)) return;

@@ -57,7 +57,7 @@ public class ManagerDashboardMemberService {
         List<Long> teamIds = participants.stream().map(Participant::getTeamId).filter(Objects::nonNull)
                 .distinct().toList();
         Set<MemberTeam> dependencies = teamIds.isEmpty() ? Set.of()
-                : workRepository.findWorkDependencies(teamIds).stream()
+                : workRepository.findTaskDependencies(teamIds).stream()
                     .map(dependency -> new MemberTeam(dependency.getTeamId(), dependency.getUserId()))
                     .collect(Collectors.toSet());
         return participants.stream().map(participant -> memberResponse(participant, managerId, space, dependencies))
@@ -85,7 +85,7 @@ public class ManagerDashboardMemberService {
             }
         }
         List<Long> teamIds = List.copyOf(teams.keySet());
-        if (!teamIds.isEmpty() && workRepository.findWorkDependencies(teamIds).stream()
+        if (!teamIds.isEmpty() && workRepository.findTaskDependencies(teamIds).stream()
                 .anyMatch(dependency -> dependency.getUserId().equals(userId))) {
             throw SpaceException.memberHasDependencies();
         }

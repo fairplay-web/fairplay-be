@@ -169,8 +169,8 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(5));
     }
 
-    @Test @DisplayName("모든 상태의 담당 작업과 본인 미연결 산출물은 삭제 표시와 실제 제거를 함께 차단한다")
-    void blocksAssignedWorkIncludingDoneAndUnlinkedDeliverables() throws Exception {
+    @Test @DisplayName("모든 상태의 담당 작업은 삭제 표시와 실제 제거를 함께 차단한다")
+    void blocksAssignedWorkIncludingDone() throws Exception {
         for (String taskStatus : List.of("TODO", "IN_PROGRESS", "REVISING", "DONE")) {
             // given
             long taskId = createTask(member);
@@ -184,11 +184,30 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
             assertThat(databaseState()).isEqualTo(before);
             jdbc.update("DELETE FROM tasks WHERE id=?", taskId);
         }
+    }
+
+    @Test @DisplayName("미연결 산출물 등록자는 제거할 수 있고 산출물·등록자 계정·최초 작성자는 보존한다")
+    void removesUnlinkedAuthorWithoutDeletingCommonDeliverables() throws Exception {
+        // given
         storedDeliverable(null, member);
-        var before = databaseState();
-        assertThat(find(httpMembers(), member).get("canRemove").asBoolean()).isFalse();
-        assertDeleteError(member, "SPACE_MEMBER_HAS_DEPENDENCIES");
-        assertThat(databaseState()).isEqualTo(before);
+        var deliverablesBefore = jdbc.queryForList("SELECT * FROM deliverables ORDER BY id");
+        var usersBefore = jdbc.queryForList("SELECT * FROM users ORDER BY id");
+        long version = membershipVersion(teamId);
+
+        // when
+        assertThat(find(httpMembers(), member).get("canRemove").asBoolean()).isTrue();
+        remove(member);
+
+        // then
+        assertThat(jdbc.queryForList("SELECT * FROM deliverables ORDER BY id")).isEqualTo(deliverablesBefore);
+        assertThat(jdbc.queryForList("SELECT * FROM users ORDER BY id")).isEqualTo(usersBefore);
+        assertThat(spaceMembers.existsBySpaceIdAndUserId(spaceId, member)).isFalse();
+        assertThat(teamMembers.findBySpaceIdAndUserIdOrderByTeamIdAsc(spaceId, member)).isEmpty();
+        assertThat(membershipVersion(teamId)).isEqualTo(version + 1);
+        mvc.perform(get("/api/teams/{teamId}/deliverables", teamId).with(as(member)))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/teams/{teamId}/deliverables", teamId).with(as(leader)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].authorId").value(member.toString()));
     }
 
     @Test @DisplayName("참여자 제거는 같은 스페이스 소속과 본인 설정만 정리하고 팀 업무·공유 일정·다른 소속·감사를 보존한다")

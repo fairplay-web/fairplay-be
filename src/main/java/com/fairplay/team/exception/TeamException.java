@@ -70,6 +70,6 @@ public class TeamException extends ApiException {
     }
 
     public static TeamException leaveHasDependencies() {
-        return new TeamException(HttpStatus.CONFLICT, "TEAM_LEAVE_HAS_DEPENDENCIES", "담당 작업 또는 미연결 산출물을 먼저 정리해야 합니다.");
+        return new TeamException(HttpStatus.CONFLICT, "TEAM_LEAVE_HAS_DEPENDENCIES", "담당 작업을 먼저 정리해야 합니다.");
     }
 }
