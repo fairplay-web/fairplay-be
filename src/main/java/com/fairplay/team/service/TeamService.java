@@ -1,6 +1,7 @@
 package com.fairplay.team.service;
 
 import com.fairplay.activity.service.ActivityLogService;
+import com.fairplay.notification.NotificationEvents;
 import com.fairplay.auth.entity.User;
 import com.fairplay.auth.repository.UserRepository;
 import com.fairplay.auth.security.MembershipAccess;
@@ -46,6 +47,7 @@ public class TeamService {
     private final ActivityLogService activityLogs;
     private final EvaluationWorkGuard evaluationWorkGuard;
     private final Clock clock;
+    private final NotificationEvents notifications;
 
     @Transactional(readOnly = true)
     public List<Team> getTeams(UUID userId, Long spaceId) {
@@ -120,6 +122,8 @@ public class TeamService {
         activityLogs.record(leaderId, "TEAM_APPLICATION_DECIDED", "TEAM_APPLICATION", applicationId,
                 Map.of("teamId", team.getId(), "userId", application.getUserId(), "status", "PENDING"),
                 Map.of("teamId", team.getId(), "userId", application.getUserId(), "status", status.name()), now);
+        notifications.applicationDecided(leaderId, application.getUserId(), team.getId(), applicationId,
+                status == TeamMembershipStatus.APPROVED);
         return application;
     }
 

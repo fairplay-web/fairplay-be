@@ -1,0 +1,102 @@
+package com.fairplay.notification;
+
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+@Component
+@RequiredArgsConstructor
+@Transactional(propagation = Propagation.MANDATORY)
+public class NotificationEvents {
+    private final JdbcTemplate jdbc;
+    private final Clock clock;
+
+    public void taskChanged(UUID actorId, long teamId, long taskId, Map<UUID, Integer> before,
+            Map<UUID, Integer> after, boolean deadlineChanged) {
+        UUID eventId = UUID.randomUUID();
+        long spaceId = spaceId(teamId);
+        for (UUID recipient : after.keySet()) {
+            if (!before.containsKey(recipient)) {
+                enqueue(eventId.toString(), recipient, actorId, NotificationType.TASK_ASSIGNED, spaceId, teamId, taskId, taskId, null);
+            } else if (deadlineChanged || !Objects.equals(before.get(recipient), after.get(recipient))) {
+                enqueue(eventId.toString(), recipient, actorId, NotificationType.TASK_UPDATED, spaceId, teamId, taskId, taskId, null);
+            }
+        }
+        for (UUID recipient : before.keySet()) {
+            if (!after.containsKey(recipient)) {
+                enqueue(eventId.toString(), recipient, actorId, NotificationType.TASK_UNASSIGNED, spaceId, teamId, taskId, taskId, null);
+            }
+        }
+    }
+
+    public void commentCreated(UUID actorId, long teamId, long taskId, long commentId) {
+        String event = UUID.randomUUID().toString();
+        long spaceId = spaceId(teamId);
+        for (UUID recipient : jdbc.queryForList("SELECT user_id FROM task_assignments WHERE task_id=?", UUID.class, taskId)) {
+            enqueue(event, recipient, actorId, NotificationType.TASK_COMMENT_CREATED, spaceId, teamId, commentId, taskId, null);
+        }
+    }
+
+    public void applicationDecided(UUID actorId, UUID recipient, long teamId, long applicationId, boolean approved) {
+        enqueue(UUID.randomUUID().toString(), recipient, actorId, approved
+                ? NotificationType.TEAM_APPLICATION_APPROVED : NotificationType.TEAM_APPLICATION_REJECTED,
+                spaceId(teamId), teamId, applicationId, null, null);
+    }
+
+    public void roundOpened(UUID actorId, long roundId, long spaceId) {
+        String event = UUID.randomUUID().toString();
+        jdbc.query("SELECT user_id,team_id FROM evaluation_round_participants WHERE round_id=?", row -> {
+            enqueue(event, row.getObject("user_id", UUID.class), actorId, NotificationType.EVALUATION_ROUND_OPENED,
+                    spaceId, row.getLong("team_id"), roundId, null, null);
+        }, roundId);
+    }
+
+    public void reportPublished(UUID actorId, long teamId, long reportId) {
+        String event = UUID.randomUUID().toString();
+        long spaceId = spaceId(teamId);
+        for (UUID recipient : jdbc.queryForList(
+                "SELECT user_id FROM team_memberships WHERE team_id=? AND status='APPROVED'", UUID.class, teamId)) {
+            enqueue(event, recipient, actorId, NotificationType.CONTRIBUTION_REPORT_PUBLISHED,
+                    spaceId, teamId, reportId, null, null);
+        }
+    }
+
+    public void reminder(UUID recipient, long roundId, long spaceId, long teamId, UUID scheduleId) {
+        enqueue("reminder:" + roundId + ":" + scheduleId, recipient, null,
+                NotificationType.EVALUATION_DEADLINE_APPROACHING, spaceId, teamId, roundId, null, scheduleId);
+    }
+
+    public void cancelTask(long taskId) {
+        jdbc.update("UPDATE personal_notification_outbox SET state='CANCELLED' WHERE task_id=? AND state='PENDING'", taskId);
+    }
+
+    public void cancelComment(long commentId) {
+        jdbc.update("UPDATE personal_notification_outbox SET state='CANCELLED' WHERE type='TASK_COMMENT_CREATED' AND target_id=? AND state='PENDING'", commentId);
+    }
+
+    public void cancelTeam(long teamId) {
+        jdbc.update("UPDATE personal_notification_outbox SET state='CANCELLED' WHERE team_id=? AND state='PENDING'", teamId);
+    }
+
+    private long spaceId(long teamId) {
+        return jdbc.queryForObject("SELECT space_id FROM teams WHERE id=?", Long.class, teamId);
+    }
+
+    private void enqueue(String event, UUID recipient, UUID actor, NotificationType type, long spaceId,
+            long teamId, long targetId, Long taskId, UUID scheduleId) {
+        if (recipient.equals(actor)) return;
+        LocalDateTime now = LocalDateTime.now(clock);
+        jdbc.update("""
+                INSERT INTO personal_notification_outbox
+                    (recipient_id,actor_id,type,space_id,team_id,target_id,task_id,dedup_key,reminder_schedule_id,created_at,available_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(recipient_id,dedup_key) DO NOTHING
+                """, recipient, actor, type.name(), spaceId, teamId, targetId, taskId, event, scheduleId, now, now);
+    }
+}

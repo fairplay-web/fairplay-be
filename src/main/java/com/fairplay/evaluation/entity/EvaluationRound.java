@@ -12,6 +12,8 @@ import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import jakarta.persistence.Version;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
+import java.util.UUID;
 import lombok.Getter;
 
 @Getter
@@ -34,6 +36,8 @@ public class EvaluationRound {
     private LocalDateTime opensAt;
     @Column(nullable = false)
     private LocalDateTime closesAt;
+    @Column(name = "reminder_schedule_id", nullable = false)
+    private UUID reminderScheduleId = UUID.randomUUID();
     @Version
     private Long version;
 
@@ -51,12 +55,20 @@ public class EvaluationRound {
     public void reviseDraftWindow(LocalDateTime opensAt, LocalDateTime closesAt) {
         requireStatus(EvaluationRoundStatus.DRAFT);
         this.opensAt = opensAt;
-        this.closesAt = closesAt;
+        reviseClosingTime(closesAt);
     }
 
     public void reviseOpenClosingTime(LocalDateTime closesAt, LocalDateTime now) {
         requireStatus(EvaluationRoundStatus.OPEN);
         if (!now.isBefore(this.closesAt)) throw EvaluationException.roundOutsideWindow();
+        reviseClosingTime(closesAt);
+    }
+
+    private void reviseClosingTime(LocalDateTime closesAt) {
+        if (!this.closesAt.plusNanos(500).truncatedTo(ChronoUnit.MICROS)
+                .equals(closesAt.plusNanos(500).truncatedTo(ChronoUnit.MICROS))) {
+            reminderScheduleId = UUID.randomUUID();
+        }
         this.closesAt = closesAt;
     }
 

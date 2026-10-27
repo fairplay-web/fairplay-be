@@ -474,3 +474,33 @@ DB에 저장된 CLOSED만 허용하고 DRAFT/OPEN은 `409 ROUND_NOT_CLOSED`로 �
 회차 일정 수정은 DRAFT와 OPEN 모두 MID 마감이 FINAL 시작보다 늦지 않도록 검사합니다. OPEN은 시작 시각을 유지하고 기존 마감 전에 미래의 마감으로만 조정할 수 있습니다. MID 마감과 FINAL 시작이 같으면 허용합니다. 충돌은 `409 EVALUATION_SCHEDULE_CONFLICT`이며 일정·버전·참여자·기존 평가·감사 기록을 변경하지 않습니다.
 
 회차 목록은 요청 기준 시각을 한 번 정하고 저장 상태가 OPEN이며 `현재 시각 >= closesAt`이면 응답에 CLOSED를 표시합니다. DRAFT는 기한이 지나도 DRAFT를 유지합니다. 이 표시는 DB 상태·version·평가 데이터를 변경하지 않습니다. DB의 OPEN→CLOSED 전환은 기존30초 주기 마감 워커가 처리하고, 그 전에도 실제 마감 시각부터 제출·업무 변경을 차단합니다. 관리자 대시보드의 회차 표시도 같은 기준을 사용합니다.
+
+## 개인 알림함과 통합 내 할 일
+
+입력·응답·권한의 개발 기준은 [개인 알림·통합 내 할 일 계약](https://app.notion.com/p/4062567033ac814fbfc8c29f620e85ea)과 연결된 상세 API 5개입니다.
+
+| API | 용도 |
+| --- | --- |
+| `GET /api/me/tasks?page=0&size=20` | 전체 스페이스의 본인 담당 미완료 작업 |
+| `GET /api/me/notifications?filter=ALL&size=20` | 본인 알림함·커서 페이지 |
+| `GET /api/me/notifications/unread-count` | 현재 접근 가능한 미읽음 수 |
+| `PATCH /api/me/notifications/{id}/read` | 본인 알림 최초 읽음 |
+| `POST /api/me/notifications/read-all` | 요청 스냅샷의 본인 미읽음 전체 읽음 |
+
+모두 사용자 세션이 필요하고 읽음 변경에는 같은 세션의 CSRF 토큰이 필요합니다. 조회 대상은 세션 사용자로 고정합니다. 알림을 읽어도 작업 완료·평가 제출·가입 승인·팀 삭제 동의는 처리하지 않습니다.
+
+내 할 일은 현재 스페이스와 APPROVED 팀 소속, 본인 담당 배분이 모두 유효한 `TODO/IN_PROGRESS/REVISING`만 `dueAt ASC,taskId ASC`로 반환합니다. DONE은 제외합니다. 시작일 전·기한 경과·FINAL 마감·팀 삭제 동결·최소 인원 미달인 미완료 작업도 표시하고 `workRestrictionReasons`로 업무 제한을 안내합니다. 실제 완료·수정은 기존 작업 상세 API의 권한·버전·조건을 다시 검사합니다. 목록은 DTO 배열 자체이며 빈 결과는 `[]`입니다. 완료 탭·summary·상태/날짜별 필터는 제공하지 않습니다.
+
+알림 목록은 `{items,nextCursor}` 객체 자체를 반환합니다. `filter=ALL/UNREAD`, `accessibleOnly=true/false`, `size=1~100`을 지원하며 다음 페이지는 반환된 커서를 그대로 사용합니다. 헤더의 최근5개는 `filter=ALL&accessibleOnly=true&size=5`로 조회합니다. 접근 불가 기록은 전체 목록에 일반 안내/null로 가리고 안 읽음·헤더·카운트에서 제외합니다. 개별 읽음 반복은 최초 `readAt`을 유지하고, 모두 읽음 중 새로 커밋된 알림은 미읽음으로 남습니다.
+
+업무 전이와 당시 수신자는 같은 DB 트랜잭션의 개인 알림 아웃박스에 저장합니다. 기본1초 주기의 전달 워커가 재시도하며 사건·수신자 유일성으로 중복을 방지합니다. 실패한 전달은30초 후 재시도합니다. 작업 배정·마감/배분 변경·담당 제외·댓글 최초 작성·실제 평가 OPEN·최초 리포트 공개·팀 가입 승인/반려를 연결합니다. 자기 행동·동일 값 저장·댓글 수정에는 새 알림을 만들지 않습니다.
+
+평가 마감 임박 워커는 기본30초마다 실제 OPEN·본인 미제출·남은 시간24시간 이내를 확인합니다. 마감 일정 변경마다 내부 식별자를 바꾸며 전달 직전에도 최신 일정·최종 제출·기한을 재검사합니다. 알림을 조회해서 회차가 개방/마감되거나 예약 알림이 생성되지는 않습니다. 과거 알림은 원본 데이터/권한을 복원하지 않으며 댓글·평가·산출물 원문을 복제하지 않습니다.
+
+V40은 개인 알림·아웃박스·공유 커서 서명 키와 평가 회차의 리마인더 일정 식별자를 추가합니다. 서명 키는 DB에 한 번 생성해 인스턴스/재시작 사이에 공유하므로 신규 필수 환경 변수는 없습니다. 배포 시 기존 Flyway 파일을 수정하지 않고 V40 적용과 Hibernate 검증을 확인합니다. 아웃박스·커서 키는 DB 백업 범위에 포함합니다. Spring 설정 `app.notifications.delivery-delay`/`app.notifications.reminder-delay`로 워커 간격을 조정할 수 있습니다. 초기 알림 자동 만료·이메일·웹 푸시는 제공하지 않습니다.
+
+관련 계약 검증은 별도 로컬 PostgreSQL 테스트 DB에서 실행합니다. 운영/개발 원본 DB를 지정하지 않습니다.
+
+```powershell
+./gradlew.bat test --tests com.fairplay.notification.PersonalWorkspaceIntegrationTest --tests com.fairplay.report.ReportIntegrationTest bootJar
+```

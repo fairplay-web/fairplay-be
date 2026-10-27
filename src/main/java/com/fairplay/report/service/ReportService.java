@@ -1,6 +1,7 @@
 package com.fairplay.report.service;
 
 import com.fairplay.activity.service.ActivityLogService;
+import com.fairplay.notification.NotificationEvents;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.report.dto.ReportResponse;
 import com.fairplay.report.entity.ContributionReport;
@@ -40,6 +41,7 @@ public class ReportService {
     private final ReportInputService inputService;
     private final ActivityLogService activityLogs;
     private final Clock clock;
+    private final NotificationEvents notifications;
 
     public record Creation(ReportResponse response, boolean created) { }
 
@@ -83,6 +85,7 @@ public class ReportService {
         inputService.requirePublicationReady(team);
         report.publish(now());
         recordActivity(userId, "CONTRIBUTION_REPORT_PUBLISHED", report);
+        notifications.reportPublished(userId, teamId, reportId);
         return ReportResponse.from(report, userId, true);
     }
 
