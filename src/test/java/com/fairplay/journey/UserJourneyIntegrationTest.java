@@ -375,16 +375,27 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
 
     private void completePeerRound(List<Actor> actors, long roundId) throws Exception {
         for (Actor evaluator : actors) {
+            assertThat(hasEvaluationTodo(evaluator, roundId)).isTrue();
             JsonNode targets = evaluator.get(roundPath(roundId) + "/targets", 200);
             assertThat(targets).hasSize(actors.size() - 1);
             for (Actor target : actors) if (target != evaluator) {
                 evaluator.put(roundPath(roundId) + "/responses/" + target.id, Map.of("scores", Map.of("taskExecution", 4,
                         "responsibility", 4, "collaboration", 4, "communication", 4), "reason", PRIVATE_REASON), 200);
             }
+            assertThat(hasEvaluationTodo(evaluator, roundId)).isTrue();
             JsonNode submitted = evaluator.post(roundPath(roundId) + "/submit", null, 200);
+            assertThat(hasEvaluationTodo(evaluator, roundId)).isFalse();
             assertThat(evaluator.post(roundPath(roundId) + "/submit", null, 200)).isEqualTo(submitted);
             assertThat(evaluator.get(roundPath(roundId) + "/responses/me", 200)).hasSize(actors.size() - 1);
         }
+    }
+
+    private boolean hasEvaluationTodo(Actor actor, long roundId) throws Exception {
+        for (JsonNode item : actor.get("/api/me/todos", 200)) {
+            if (item.get("type").asText().equals("PEER_EVALUATION")
+                    && item.get("evaluation").get("roundId").asLong() == roundId) return true;
+        }
+        return false;
     }
 
     private JsonNode dashboardTeam(Actor manager, long spaceId, long teamId) throws Exception {

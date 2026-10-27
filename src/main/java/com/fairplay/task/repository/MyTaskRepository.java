@@ -2,6 +2,8 @@ package com.fairplay.task.repository;
 
 import com.fairplay.task.dto.response.MyTaskSummaryResponse;
 import com.fairplay.task.entity.TaskStatus;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -15,8 +17,7 @@ import org.springframework.stereotype.Repository;
 public class MyTaskRepository {
     private final JdbcTemplate jdbc;
 
-    public List<MyTaskSummaryResponse> find(UUID userId, LocalDateTime asOf, int size, long offset) {
-        return jdbc.query("""
+    static final String CURRENT_TASKS = """
                 SELECT task.id, space.id AS space_id, space.name AS space_name,
                     team.id AS team_id, team.name AS team_name, task.title, task.status,
                     task.start_at, task.due_at, assignment.allocation_percent,
@@ -36,18 +37,23 @@ public class MyTaskRepository {
                 JOIN team_memberships team_member ON team_member.team_id=team.id
                     AND team_member.user_id=assignment.user_id AND team_member.status='APPROVED'
                 WHERE assignment.user_id=? AND task.status IN ('TODO','IN_PROGRESS','REVISING')
-                ORDER BY task.due_at, task.id LIMIT ? OFFSET ?
-                """, (row, index) -> {
-                    var reasons = new ArrayList<String>();
-                    if (row.getBoolean("frozen")) reasons.add("TEAM_DELETION_IN_PROGRESS");
-                    if (row.getBoolean("work_closed")) reasons.add("TASK_WORK_CLOSED");
-                    if (row.getBoolean("too_small")) reasons.add("INSUFFICIENT_TEAM_MEMBERS");
-                    LocalDateTime dueAt = row.getObject("due_at", LocalDateTime.class);
-                    return new MyTaskSummaryResponse(row.getLong("id"), row.getLong("space_id"),
-                            row.getString("space_name"), row.getLong("team_id"), row.getString("team_name"),
-                            row.getString("title"), TaskStatus.valueOf(row.getString("status")),
-                            row.getObject("start_at", LocalDateTime.class), dueAt, dueAt.isBefore(asOf),
-                            row.getInt("allocation_percent"), List.copyOf(reasons));
-                }, asOf, userId, size, offset);
+                """;
+
+    public List<MyTaskSummaryResponse> find(UUID userId, LocalDateTime asOf, int size, long offset) {
+        return jdbc.query(CURRENT_TASKS + " ORDER BY task.due_at, task.id LIMIT ? OFFSET ?",
+                (row, index) -> summary(row, asOf), asOf, userId, size, offset);
+    }
+
+    static MyTaskSummaryResponse summary(ResultSet row, LocalDateTime asOf) throws SQLException {
+        var reasons = new ArrayList<String>();
+        if (row.getBoolean("frozen")) reasons.add("TEAM_DELETION_IN_PROGRESS");
+        if (row.getBoolean("work_closed")) reasons.add("TASK_WORK_CLOSED");
+        if (row.getBoolean("too_small")) reasons.add("INSUFFICIENT_TEAM_MEMBERS");
+        LocalDateTime dueAt = row.getObject("due_at", LocalDateTime.class);
+        return new MyTaskSummaryResponse(row.getLong("id"), row.getLong("space_id"),
+                row.getString("space_name"), row.getLong("team_id"), row.getString("team_name"),
+                row.getString("title"), TaskStatus.valueOf(row.getString("status")),
+                row.getObject("start_at", LocalDateTime.class), dueAt, dueAt.isBefore(asOf),
+                row.getInt("allocation_percent"), List.copyOf(reasons));
     }
 }
