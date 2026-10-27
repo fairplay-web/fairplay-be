@@ -391,7 +391,9 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
     }
 
     private boolean hasEvaluationTodo(Actor actor, long roundId) throws Exception {
-        for (JsonNode item : actor.get("/api/me/todos", 200)) {
+        JsonNode page = actor.get("/api/me/todos", 200);
+        assertThat(page.get("totalCount").asLong()).isEqualTo(page.get("items").size());
+        for (JsonNode item : page.get("items")) {
             if (item.get("type").asText().equals("PEER_EVALUATION")
                     && item.get("evaluation").get("roundId").asLong() == roundId) return true;
         }

@@ -492,7 +492,7 @@ DB에 저장된 CLOSED만 허용하고 DRAFT/OPEN은 `409 ROUND_NOT_CLOSED`로 �
 
 작업 전용 `/api/me/tasks`는 현재 스페이스와 APPROVED 팀 소속, 본인 담당 배분이 모두 유효한 `TODO/IN_PROGRESS/REVISING`만 `dueAt ASC,taskId ASC`로 반환합니다. DONE은 제외합니다. 시작일 전·기한 경과·FINAL 마감·팀 삭제 동결·최소 인원 미달인 미완료 작업도 표시하고 `workRestrictionReasons`로 업무 제한을 안내합니다. 실제 완료·수정은 기존 작업 상세 API의 권한·버전·조건을 다시 검사합니다. 목록은 DTO 배열 자체이며 빈 결과는 `[]`입니다. 완료 탭·summary·상태/날짜별 필터는 제공하지 않습니다.
 
-통합 화면은 `/api/me/todos`의 `type`으로 작업과 동료평가를 구분하고 `(type,id)`를 항목 키로 사용합니다. 기존 `/api/me/tasks`는 작업 전용 호환 경로로 유지합니다. 평가는 최종 제출하거나 마감되면 목록에서 빠지며 임시 저장·알림 읽음은 완료로 처리하지 않습니다. 기존 평가 작성 화면으로 이동해 제출합니다. 이 조회 확장에 새 마이그레이션이나 필수 환경 변수는 없습니다.
+통합 화면은 `/api/me/todos` 응답의 `items`에서 `type`으로 작업과 동료평가를 구분하고 `(type,id)`를 항목 키로 사용합니다. `totalCount`는 페이지 크기와 관계없는 동일 조건의 전체 작업·미제출 평가 수입니다. 기존 배열 응답을 사용하는 프론트는 `response.items`와 `response.totalCount`로 변경해야 합니다. 빈 페이지에서도 `totalCount`는 실제 전체 수를 유지하며 목록과 같은 시점으로 계산합니다. 기존 `/api/me/tasks`는 작업 전용 호환 경로로 유지합니다. 평가는 최종 제출하거나 마감되면 목록에서 빠지며 임시 저장·알림 읽음은 완료로 처리하지 않습니다. 기존 평가 작성 화면으로 이동해 제출합니다. 이 조회 확장에 새 마이그레이션이나 필수 환경 변수는 없습니다.
 
 알림 목록은 `{items,nextCursor}` 객체 자체를 반환합니다. `filter=ALL/UNREAD`, `accessibleOnly=true/false`, `size=1~100`을 지원하며 다음 페이지는 반환된 커서를 그대로 사용합니다. 헤더의 최근5개는 `filter=ALL&accessibleOnly=true&size=5`로 조회합니다. 접근 불가 기록은 전체 목록에 일반 안내/null로 가리고 안 읽음·헤더·카운트에서 제외합니다. 개별 읽음 반복은 최초 `readAt`을 유지하고, 모두 읽음 중 새로 커밋된 알림은 미읽음으로 남습니다.
 

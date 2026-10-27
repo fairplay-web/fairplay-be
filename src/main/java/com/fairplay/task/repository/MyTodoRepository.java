@@ -16,9 +16,8 @@ import org.springframework.stereotype.Repository;
 public class MyTodoRepository {
     private final JdbcTemplate jdbc;
 
-    public List<MyTodoResponse> find(UUID userId, LocalDateTime asOf, int size, long offset) {
-        return jdbc.query("WITH current_tasks AS (" + MyTaskRepository.CURRENT_TASKS + ") " + """
-                SELECT * FROM (
+    private static final String CURRENT_ITEMS = "WITH current_tasks AS (" + MyTaskRepository.CURRENT_TASKS + "), " + """
+                current_items AS (
                     SELECT 'TASK' AS item_type, current_tasks.*,
                         NULL::varchar AS round_type, NULL::timestamp AS opens_at
                     FROM current_tasks
@@ -35,7 +34,17 @@ public class MyTodoRepository {
                         AND member.user_id=participant.user_id
                     WHERE participant.user_id=? AND participant.submitted_at IS NULL
                         AND round.status='OPEN' AND round.closes_at>?
-                ) item
+                )
+                """;
+
+    public long count(UUID userId, LocalDateTime asOf) {
+        return jdbc.queryForObject(CURRENT_ITEMS + "SELECT COUNT(*) FROM current_items", Long.class,
+                asOf, userId, userId, asOf);
+    }
+
+    public List<MyTodoResponse> find(UUID userId, LocalDateTime asOf, int size, long offset) {
+        return jdbc.query(CURRENT_ITEMS + """
+                SELECT * FROM current_items
                 ORDER BY due_at, CASE item_type WHEN 'TASK' THEN 0 ELSE 1 END, id
                 LIMIT ? OFFSET ?
                 """, (row, index) -> {
