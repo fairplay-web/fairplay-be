@@ -137,7 +137,7 @@ class ApiContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    void spaceManagerDoesNotGainTeamPermissionsAndOnlyApprovedLeaderCanDecide() throws Exception {
+    void spaceManagerReadsTasksButOnlyApprovedLeaderCanDecideApplications() throws Exception {
         UUID manager = user("manager");
         UUID leader = user("leader");
         UUID applicant = user("applicant");
@@ -146,13 +146,15 @@ class ApiContractIntegrationTest extends PostgresIntegrationTest {
         memberships.save(new SpaceMembership(space.getId(), applicant, SpaceMemberRole.USER));
         TeamDetailResponse team = teams.createTeam(leader, space.getId(), "팀");
         long application = teams.apply(applicant, team.id()).getId();
+        mvc.perform(get("/api/teams/" + team.id() + "/tasks").with(as(manager)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/api/teams/" + team.id() + "/tasks").with(as(applicant)))
+                .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
         for (UUID user : List.of(manager, applicant)) {
-            mvc.perform(get("/api/teams/" + team.id() + "/tasks").with(as(user)))
-                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
             mvc.perform(patch("/api/team-applications/" + application).with(as(user)).with(csrf())
                             .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"APPROVED\"}"))
                     .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
-            }
+        }
         teams.decideApplication(leader, application, TeamMembershipStatus.REJECTED);
         mvc.perform(get("/api/teams/" + team.id() + "/tasks").with(as(applicant)))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));

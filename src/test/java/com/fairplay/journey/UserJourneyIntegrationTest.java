@@ -175,7 +175,11 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         assertThat(contributions.get(0).get("allocationPercent").asInt()).isEqualTo(40);
         assertThat(contributions.get(0).get("deliverableSummary")).hasSize(2);
         member.error("GET", "/api/teams/" + teamId + "/members/" + leader.id + "/contributions", null, 403, "FORBIDDEN");
-        manager.error("GET", taskPath(taskId), null, 403, "FORBIDDEN");
+        JsonNode managerTask = manager.get(taskPath(taskId), 200);
+        assertThat(managerTask.get("task").get("id").asLong()).isEqualTo(taskId);
+        assertThat(managerTask.get("task").get("completionBlockReason").asText()).isEqualTo("NOT_ASSIGNEE");
+        assertThat(managerTask.get("deliverableSummary")).hasSize(2);
+        assertThat(manager.get("/api/teams/" + teamId + "/tasks", 200)).hasSize(1);
 
         long midId = createRound(manager, spaceId, "MID", START.plusSeconds(3600), START.plusSeconds(7200));
         long finalId = createRound(manager, spaceId, "FINAL", START.plusSeconds(7200), START.plusSeconds(10800));
