@@ -188,7 +188,7 @@ public class TaskService {
         Task updated = getExistingTask(taskId);
         recordChanges(userId, "TASK_UPDATED", taskId, before, taskSnapshot(updated, current), now);
         notifications.taskChanged(userId, task.getTeamId(), taskId, previousAllocation, proposedAllocationByUserId,
-                !previousDueAt.equals(proposedValues.dueAt()));
+                !previousDueAt.equals(updated.getDueAt()));
         return buildTaskResponse(updated, current, userId, teamContext);
     }
 

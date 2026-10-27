@@ -65,7 +65,8 @@ public class EvaluationRound {
     }
 
     private void reviseClosingTime(LocalDateTime closesAt) {
-        if (!this.closesAt.truncatedTo(ChronoUnit.MICROS).equals(closesAt.truncatedTo(ChronoUnit.MICROS))) {
+        if (!this.closesAt.plusNanos(500).truncatedTo(ChronoUnit.MICROS)
+                .equals(closesAt.plusNanos(500).truncatedTo(ChronoUnit.MICROS))) {
             reminderScheduleId = UUID.randomUUID();
         }
         this.closesAt = closesAt;
