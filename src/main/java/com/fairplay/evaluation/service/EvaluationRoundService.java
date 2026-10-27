@@ -1,6 +1,7 @@
 package com.fairplay.evaluation.service;
 
 import com.fairplay.activity.service.ActivityLogService;
+import com.fairplay.notification.NotificationEvents;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
@@ -43,6 +44,7 @@ public class EvaluationRoundService {
     private final MembershipAccess membershipAccess;
     private final ActivityLogService activityLogService;
     private final Clock clock;
+    private final NotificationEvents notifications;
 
     public EvaluationRoundResponse create(UUID userId, Long spaceId, CreateEvaluationRoundRequest request) {
         Space space = lockSpace(spaceId);
@@ -96,6 +98,7 @@ public class EvaluationRoundService {
         activityLogService.record(userId, "EVALUATION_ROUND_OPENED", "EVALUATION_ROUND", round.getId(), Map.of(),
                 Map.of("status", round.getStatus().name()), now);
         roundRepository.flush();
+        notifications.roundOpened(userId, roundId, round.getSpaceId());
         return loadRoundResponse(round, userId, now);
     }
 

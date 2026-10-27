@@ -4,6 +4,7 @@ import com.fairplay.auth.entity.User;
 import com.fairplay.auth.repository.UserRepository;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.common.api.ApiException;
+import com.fairplay.notification.NotificationEvents;
 import com.fairplay.task.entity.Task;
 import com.fairplay.task.exception.TaskException;
 import com.fairplay.task.repository.TaskRepository;
@@ -35,6 +36,7 @@ public class TaskCommentService {
     private final MembershipAccess membershipAccess;
     private final TeamLifecycleGuard lifecycleGuard;
     private final Clock clock;
+    private final NotificationEvents notifications;
 
     @Transactional(readOnly = true)
     public List<TaskCommentResponse> getComments(UUID userId, Long taskId, int page, int size) {
@@ -50,6 +52,7 @@ public class TaskCommentService {
         membershipAccess.requireApprovedTeamMember(task.getTeamId(), userId);
         lifecycleGuard.requireWorkUnlocked(task.getTeamId());
         TaskComment comment = taskCommentRepository.saveAndFlush(new TaskComment(taskId, userId, content, now()));
+        notifications.commentCreated(userId, task.getTeamId(), taskId, comment.getId());
         return TaskCommentResponse.from(comment, authorName(userId));
     }
 
@@ -73,6 +76,7 @@ public class TaskCommentService {
         membershipAccess.requireApprovedTeamMember(task.getTeamId(), userId);
         requireAuthor(comment, userId);
         lifecycleGuard.requireWorkUnlocked(task.getTeamId());
+        notifications.cancelComment(commentId);
         taskCommentRepository.delete(comment);
         taskCommentRepository.flush();
     }

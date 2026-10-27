@@ -1,5 +1,7 @@
 package com.fairplay.team.service;
 
+import com.fairplay.notification.NotificationEvents;
+
 import com.fairplay.activity.service.ActivityLogService;
 import com.fairplay.auth.entity.User;
 import com.fairplay.auth.repository.UserRepository;
@@ -44,6 +46,7 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional
 public class TeamDeletionService {
+    private final NotificationEvents notifications;
     private final TeamRepository teamRepository;
     private final TeamMembershipRepository teamMembershipRepository;
     private final TeamDeletionRequestRepository deletionRequestRepository;
@@ -131,6 +134,7 @@ public class TeamDeletionService {
         for (Deliverable deliverable : teamDeliverables(teamId)) {
             fileCleanupService.enqueueFileCleanup(deliverable.getFileKey());
         }
+        notifications.cancelTeam(teamId);
         teamRepository.delete(team);
         teamRepository.flush();
         activityLogs.record(userId, "TEAM_DELETED", "TEAM", teamId, Map.of(),

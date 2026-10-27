@@ -1,6 +1,7 @@
 package com.fairplay.task.service;
 
 import com.fairplay.activity.service.ActivityLogService;
+import com.fairplay.notification.NotificationEvents;
 import com.fairplay.ai.repository.TaskAiReviewRepository;
 import com.fairplay.deliverable.repository.DeliverableRepository;
 import com.fairplay.deliverable.service.DeliverableService;
@@ -70,6 +71,7 @@ public class TaskService {
     private final TeamLifecycleGuard lifecycleGuard;
     private final TaskAiReviewRepository aiReviewRepository;
     private final EvaluationWorkGuard evaluationWorkGuard;
+    private final NotificationEvents notifications;
 
     @Transactional(readOnly = true)
     public List<TaskResponse> getTasks(UUID userId, Long teamId) {
@@ -133,6 +135,7 @@ public class TaskService {
         Task task = taskRepository.save(new Task(teamId, request.title(), request.description(), request.weight(),
                 request.startAt(), request.dueAt(), LocalDateTime.now(clock)));
         List<TaskAssignment> saved = saveAssignments(task.getId(), request.assignees());
+        notifications.taskChanged(userId, teamId, task.getId(), Map.of(), allocationByUserId(saved), false);
         return buildTaskResponse(task, saved, userId, teamContext);
     }
 
@@ -166,6 +169,8 @@ public class TaskService {
         requireTaskUpdatePermission(userId, teamContext.team(), request, previous);
         validateTaskUpdate(task, teamContext, request);
 
+        Map<UUID, Integer> previousAllocation = allocationByUserId(previous);
+        LocalDateTime previousDueAt = task.getDueAt();
         Map<String, Object> before = taskSnapshot(task, previous);
         TaskUpdateValues proposedValues = TaskUpdateValues.from(task, request);
         validateSchedule(proposedValues.startAt(), proposedValues.dueAt());
@@ -182,6 +187,8 @@ public class TaskService {
         if (hasReviewInputChanges) aiReviewRepository.invalidateCurrentInput(taskId, now);
         Task updated = getExistingTask(taskId);
         recordChanges(userId, "TASK_UPDATED", taskId, before, taskSnapshot(updated, current), now);
+        notifications.taskChanged(userId, task.getTeamId(), taskId, previousAllocation, proposedAllocationByUserId,
+                !previousDueAt.equals(proposedValues.dueAt()));
         return buildTaskResponse(updated, current, userId, teamContext);
     }
 
@@ -240,6 +247,7 @@ public class TaskService {
         requireVersion(task, expectedVersion);
         requireMutable(task);
         lifecycleGuard.requireWorkUnlocked(task.getTeamId());
+        notifications.cancelTask(taskId);
         deliverableService.deleteForTask(task);
         taskRepository.delete(task);
         taskRepository.flush();
