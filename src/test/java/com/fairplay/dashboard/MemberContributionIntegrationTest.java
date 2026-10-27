@@ -225,7 +225,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
         }
     }
 
-    @Test @DisplayName("관리자 수행 조회가 팀 전용 작업 상세·수정·수행 설명 변경·완료 권한을 부여하지 않는다")
+    @Test @DisplayName("해당 스페이스 관리자는 작업 상세를 읽지만 수정·수행 설명 변경·완료 권한은 얻지 않는다")
     void preservesTeamOperationPermissionBoundary() throws Exception {
         // given
         Fixture fixture = fixture();
@@ -233,7 +233,9 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
         response(fixture.manager(), fixture.teamId(), fixture.member());
 
         // when / then
-        mvc.perform(get("/api/tasks/" + task).with(as(fixture.manager()))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/tasks/" + task).with(as(fixture.manager()))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.task.id").value(task))
+                .andExpect(jsonPath("$.task.completionBlockReason").value("NOT_ASSIGNEE"));
         String version = jsonMapper.writeValueAsString(Map.of("expectedVersion", 0, "title", "관리자 수정"));
         mvc.perform(patch("/api/tasks/" + task).with(as(fixture.manager())).with(csrf()).contentType("application/json").content(version))
                 .andExpect(status().isForbidden());

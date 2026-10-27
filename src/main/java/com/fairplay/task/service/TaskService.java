@@ -7,6 +7,8 @@ import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.evaluation.service.EvaluationWorkGuard;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.common.api.ApiException;
+import com.fairplay.space.entity.SpaceMemberRole;
+import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.task.dto.request.CreateTaskRequest;
 import com.fairplay.task.dto.request.TaskAssigneeRequest;
 import com.fairplay.task.dto.request.UpdateTaskRequest;
@@ -60,6 +62,7 @@ public class TaskService {
     private final TaskAssignmentRepository taskAssignmentRepository;
     private final TeamMembershipRepository teamMembershipRepository;
     private final TeamRepository teamRepository;
+    private final SpaceMembershipRepository spaceMembershipRepository;
     private final ActivityLogService activityLogs;
     private final Clock clock;
     private final DeliverableRepository deliverableRepository;
@@ -71,7 +74,7 @@ public class TaskService {
     @Transactional(readOnly = true)
     public List<TaskResponse> getTasks(UUID userId, Long teamId) {
         TeamContext teamContext = loadTeamContext(teamId);
-        membershipAccess.requireApprovedTeamMember(teamId, userId);
+        requireTaskReadPermission(userId, teamContext.team());
         List<Task> boardTasks = taskRepository.findByTeamIdOrderByCreatedAtDescIdDesc(teamId);
         if (boardTasks.isEmpty()) return List.of();
         Map<Long, List<TaskAssignment>> assignmentsByTaskId = taskAssignmentRepository.findByTaskIdInOrderByIdAsc(
@@ -84,12 +87,18 @@ public class TaskService {
     @Transactional(readOnly = true)
     public TaskDetailResponse getTask(UUID userId, Long taskId) {
         Task task = getExistingTask(taskId);
-        membershipAccess.requireApprovedTeamMember(task.getTeamId(), userId);
+        TeamContext teamContext = loadTeamContext(task.getTeamId());
+        requireTaskReadPermission(userId, teamContext.team());
         List<TaskAssignment> current = taskAssignments(taskId);
-        return new TaskDetailResponse(buildTaskResponse(task, current, userId, loadTeamContext(task.getTeamId())),
+        return new TaskDetailResponse(buildTaskResponse(task, current, userId, teamContext),
                 deliverableRepository.findByTaskIdOrderByIdAsc(taskId).stream().map(DeliverableSummary::from).toList(),
                 current.stream().sorted(Comparator.comparing(assignment -> assignment.getUserId().toString()))
                         .map(TaskContribution::from).toList());
+    }
+
+    private void requireTaskReadPermission(UUID userId, Team team) {
+        if (spaceMembershipRepository.existsBySpaceIdAndUserIdAndRole(team.getSpaceId(), userId, SpaceMemberRole.MANAGER)) return;
+        membershipAccess.requireApprovedTeamMember(team.getId(), userId);
     }
 
     public TaskContributionResponse updateContribution(UUID userId, Long taskId, UpdateTaskContributionRequest request) {

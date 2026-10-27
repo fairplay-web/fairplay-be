@@ -26,6 +26,7 @@ import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.repository.TeamRepository;
+import com.fairplay.team.service.TeamDeletionService;
 import com.fairplay.team.service.TeamService;
 import java.time.Clock;
 import java.time.Instant;
@@ -80,6 +81,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     @Autowired AuthService auth;
     @Autowired SpaceService spaces;
     @Autowired TeamService teams;
+    @Autowired TeamDeletionService teamDeletions;
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
     @Autowired TaskService tasks;
@@ -265,20 +267,121 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("MANAGER·미승인 신청자·외부인은 보드·상세·수정·삭제 권한이 없다")
-    void managerDoesNotInheritTaskAccess() throws Exception {
+    @DisplayName("미승인 신청자·다른 팀원은 조회할 수 없고 MANAGER 단독은 작업을 변경할 수 없다")
+    void restrictsReadsToMembersOrSpaceManagersAndPreservesWritePermissions() throws Exception {
         Fixture f = fixture();
         TaskResponse task = create(f, f.member());
-        for (UUID actor : List.of(f.manager(), f.pending(), f.outsider())) {
+        for (UUID actor : List.of(f.pending(), f.outsider())) {
             mvc.perform(get("/api/teams/" + f.team().id() + "/tasks").with(as(actor)))
                     .andExpect(status().isForbidden());
             mvc.perform(get("/api/tasks/" + task.id()).with(as(actor))).andExpect(status().isForbidden());
+        }
+        for (UUID actor : List.of(f.manager(), f.pending(), f.outsider())) {
             change(actor, task.id(), "{\"expectedVersion\":0,\"title\":\"변경\"}")
                     .andExpect(status().isForbidden());
             remove(actor, task.id(), "0").andExpect(status().isForbidden());
-
         }
         assertThat(tasks.getTask(f.leader(), task.id()).task()).isEqualTo(task);
+    }
+
+    @Test
+    @DisplayName("해당 스페이스 MANAGER는 팀 소속 없이 빈 보드·작업 내용·배분·산출물 요약·수행 설명을 조회한다")
+    void spaceManagerReadsExistingTaskResponsesWithoutTeamMembership() throws Exception {
+        Fixture f = fixture();
+        mvc.perform(get("/api/teams/{teamId}/tasks", f.team().id()).with(as(f.manager())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        TaskResponse task = create(f, f.member());
+        jdbc.update("UPDATE task_assignments SET contribution_description=?, contribution_updated_at=? WHERE task_id=? AND user_id=?",
+                "조사 내용을 분석하고 보고서로 정리했습니다.", LocalDateTime.now(clock), task.id(), f.member());
+        var deliverable = deliverables.create(f.member(), f.team().id(), new CreateDeliverableRequest(
+                task.id(), "조사 보고서", "결과 요약", DeliverableCategory.OTHER, "조사 결과와 주요 발견입니다."));
+
+        mvc.perform(get("/api/teams/{teamId}/tasks", f.team().id()).with(as(f.manager())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(task.id()))
+                .andExpect(jsonPath("$[0].title").value(task.title()))
+                .andExpect(jsonPath("$[0].assignees[0].userId").value(f.member().toString()))
+                .andExpect(jsonPath("$[0].completionBlockReason").value("NOT_ASSIGNEE"));
+        mvc.perform(get("/api/tasks/{taskId}", task.id()).with(as(f.manager())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.task.id").value(task.id()))
+                .andExpect(jsonPath("$.task.completionBlockReason").value("NOT_ASSIGNEE"))
+                .andExpect(jsonPath("$.deliverableSummary[0].id").value(deliverable.id()))
+                .andExpect(jsonPath("$.contributions[0].userId").value(f.member().toString()))
+                .andExpect(jsonPath("$.contributions[0].contributionDescription").value("조사 내용을 분석하고 보고서로 정리했습니다."));
+        mvc.perform(get("/api/tasks/{taskId}", task.id()).with(as(f.colleague())))
+                .andExpect(status().isOk());
+        assertThat(tasks.getTask(f.manager(), task.id())).isEqualTo(tasks.getTask(f.colleague(), task.id()));
+    }
+
+    @Test
+    @DisplayName("다른 스페이스 관리자·일반 참여자는 조회할 수 없고 현재 MANAGER 역할을 잃으면 즉시 거절한다")
+    void scopesManagerReadAccessToCurrentSpaceRole() throws Exception {
+        Fixture f = fixture();
+        TaskResponse task = create(f, f.member());
+        UUID otherManager = user("otherManager");
+        spaces.createSpace(otherManager, "다른 공간", null, LocalDateTime.parse("2026-11-01T09:00:00"),
+                LocalDateTime.parse("2026-12-01T09:00:00"));
+        spaceMembers.save(new SpaceMembership(f.space().getId(), otherManager, SpaceMemberRole.USER));
+        for (UUID actor : List.of(otherManager, f.outsider(), f.pending())) {
+            mvc.perform(get("/api/teams/{teamId}/tasks", f.team().id()).with(as(actor)))
+                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+            mvc.perform(get("/api/tasks/{taskId}", task.id()).with(as(actor)))
+                    .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        }
+        jdbc.update("UPDATE space_memberships SET role='USER' WHERE space_id=? AND user_id=?", f.space().getId(), f.manager());
+        mvc.perform(get("/api/teams/{teamId}/tasks", f.team().id()).with(as(f.manager())))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/tasks/{taskId}", task.id()).with(as(f.manager())))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("관리자 읽기 추가에도 세션·없는 대상 오류와 작업 생성·수행 설명·추천 권한은 유지한다")
+    void preservesAuthenticationNotFoundAndNonReadPermissions() throws Exception {
+        Fixture f = fixture();
+        TaskResponse task = create(f, f.member());
+        mvc.perform(get("/api/teams/{teamId}/tasks", f.team().id())).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/tasks/{taskId}", task.id())).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/teams/{teamId}/tasks", Long.MAX_VALUE).with(as(f.manager())))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TEAM_NOT_FOUND"));
+        mvc.perform(get("/api/tasks/{taskId}", Long.MAX_VALUE).with(as(f.manager())))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TASK_NOT_FOUND"));
+        CreateTaskRequest request = new CreateTaskRequest("작업", "설명", 1, task.startAt(), task.dueAt(),
+                List.of(new TaskAssigneeRequest(f.member(), 100)));
+        mvc.perform(post("/api/teams/{teamId}/tasks", f.team().id()).with(as(f.manager())).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(jsonMapper.writeValueAsString(request)))
+                .andExpect(status().isForbidden());
+        mvc.perform(patch("/api/tasks/{taskId}/contribution", task.id()).with(as(f.manager())).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"expectedVersion\":0,\"contributionDescription\":\"관리자는 팀원 설명을 대신 수정하지 않습니다.\"}"))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/teams/{teamId}/task-assignee-recommendations", f.team().id()).param("count", "1")
+                        .with(as(f.manager())))
+                .andExpect(status().isForbidden());
+        assertThat(tasks.getTask(f.leader(), task.id()).task()).isEqualTo(task);
+    }
+
+    @Test
+    @DisplayName("관리자는 네 상태와 팀원 감소·FINAL 마감·삭제 동결 이후에도 작업을 읽을 수 있다")
+    void managerReadsAcrossStatusesAndWorkRestrictions() throws Exception {
+        Fixture f = fixture();
+        TaskResponse task = create(f, f.member());
+        for (TaskStatus taskStatus : TaskStatus.values()) {
+            jdbc.update("UPDATE tasks SET status=?, completed_at=CASE WHEN ?='DONE' THEN updated_at ELSE NULL END WHERE id=?",
+                    taskStatus.name(), taskStatus.name(), task.id());
+            mvc.perform(get("/api/tasks/{taskId}", task.id()).with(as(f.manager())))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.task.status").value(taskStatus.name()));
+            mvc.perform(get("/api/teams/{teamId}/tasks", f.team().id()).with(as(f.manager())))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value(taskStatus.name()));
+        }
+        teamMembers.deleteAll(teamMembers.findByTeamIdAndStatus(f.team().id(), TeamMembershipStatus.APPROVED).stream()
+                .filter(member -> !member.getUserId().equals(f.leader())).toList());
+        teamDeletions.createDeletionRequest(f.leader(), f.team().id());
+        jdbc.update("INSERT INTO evaluation_rounds(space_id,type,status,opens_at,closes_at,version) VALUES (?,'FINAL','CLOSED',?,?,0)",
+                f.space().getId(), LocalDateTime.now(clock).minusDays(2), LocalDateTime.now(clock).minusDays(1));
+        mvc.perform(get("/api/teams/{teamId}/tasks", f.team().id()).with(as(f.manager())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(task.id()));
+        mvc.perform(get("/api/tasks/{taskId}", task.id()).with(as(f.manager())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.task.id").value(task.id()));
     }
 
     @Test
