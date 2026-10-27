@@ -80,7 +80,9 @@ class TaskHttpIntegrationTest extends PostgresIntegrationTest {
                  "assignees":[{"userId":"%s","allocationPercent":100}]}
                 """.formatted(memberUser.get("id").asText(), leaderUser.get("id").asText()), 201);
         String taskId = task.get("id").asText();
-        JsonNode todo = member.request("GET", "/api/me/todos", null, 200).get(0);
+        JsonNode todoPage = member.request("GET", "/api/me/todos", null, 200);
+        assertThat(todoPage.get("totalCount").asLong()).isEqualTo(1);
+        JsonNode todo = todoPage.get("items").get(0);
         assertThat(todo.get("type").asText()).isEqualTo("TASK");
         assertThat(todo.get("task").get("taskId").asText()).isEqualTo(taskId);
         assertThat(todo.get("evaluation").isNull()).isTrue();
