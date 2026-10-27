@@ -1,0 +1,37 @@
+package com.fairplay.notification;
+
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Component;
+
+@Component
+@RequiredArgsConstructor
+@Slf4j
+public class NotificationWorker {
+    private final NotificationDelivery delivery;
+    private final NotificationReminderService reminders;
+
+    @Scheduled(fixedDelayString = "${app.notifications.delivery-delay:1000}")
+    public void deliverPending() {
+        for (var candidate : delivery.pending()) {
+            try {
+                delivery.deliver(candidate);
+            } catch (RuntimeException exception) {
+                delivery.defer(candidate.id());
+                log.warn("개인 알림 전달 실패: outboxId={}", candidate.id(), exception);
+            }
+        }
+    }
+
+    @Scheduled(fixedDelayString = "${app.notifications.reminder-delay:30000}")
+    public void enqueueReminders() {
+        for (long roundId : reminders.candidates()) {
+            try {
+                reminders.enqueue(roundId);
+            } catch (RuntimeException exception) {
+                log.warn("평가 알림 예약 실패: roundId={}", roundId, exception);
+            }
+        }
+    }
+}
