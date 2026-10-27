@@ -2,6 +2,10 @@ package com.fairplay.report;
 
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
+import com.fairplay.notification.NotificationFilter;
+import com.fairplay.notification.NotificationService;
+import com.fairplay.notification.NotificationType;
+import com.fairplay.notification.NotificationWorker;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
 import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.service.DeliverableService;
@@ -108,6 +112,8 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
     @Autowired PlatformTransactionManager transactions;
+    @Autowired NotificationService notifications;
+    @Autowired NotificationWorker notificationWorker;
 
     private record Fixture(String prefix, UUID manager, Long spaceId, Long teamId, List<UUID> members) {
         UUID leader() { return members.get(0); }
@@ -159,6 +165,15 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
         assertThat(reused).isEqualTo(generated);
 
         JsonNode published = publish(fixture, generated.get("id").asLong());
+        notificationWorker.deliverPending();
+        for (UUID userId : fixture.members()) {
+            assertThat(notifications.list(userId, NotificationFilter.ALL, false, 100, null).items())
+                    .filteredOn(item -> item.type() == NotificationType.CONTRIBUTION_REPORT_PUBLISHED)
+                    .singleElement().satisfies(item -> {
+                        assertThat(item.target().id()).isEqualTo(generated.get("id").asLong());
+                        assertThat(item.accessible()).isTrue();
+                    });
+        }
         assertThat(published.get("status").asText()).isEqualTo("PUBLISHED");
         assertThat(member(published, first).get("name").asText()).isEqualTo(fixture.prefix() + "-member0");
         assertThat(published.get("publishedAt").isTextual()).isTrue();
@@ -172,6 +187,9 @@ class ReportIntegrationTest extends PostgresIntegrationTest {
         }
         clock.set(clock.now().plusDays(1));
         assertThat(publish(fixture, generated.get("id").asLong())).isEqualTo(published);
+        notificationWorker.deliverPending();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM personal_notifications WHERE type='CONTRIBUTION_REPORT_PUBLISHED'",
+                Integer.class)).isEqualTo(fixture.members().size());
         assertThat(json(mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader()))
                 .andExpect(status().isOk()).andReturn())).isEqualTo(published);
         assertThat(jdbc.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId())).isEqualTo(snapshot);
