@@ -11,10 +11,10 @@ import com.fairplay.evaluation.repository.EvaluationRoundParticipantRepository;
 import com.fairplay.evaluation.repository.EvaluationRoundRepository;
 import com.fairplay.evaluation.repository.PeerEvaluationRepository;
 import com.fairplay.report.dto.ReportBlockReason;
+import com.fairplay.report.entity.ReportSnapshot.Assignment;
+import com.fairplay.report.entity.ReportSnapshot.CompletedTask;
 import com.fairplay.report.entity.ReportSnapshot;
 import com.fairplay.report.entity.ReportWeights;
-import com.fairplay.report.entity.ReportSnapshot.CompletedTask;
-import com.fairplay.report.entity.ReportSnapshot.Assignment;
 import com.fairplay.report.exception.ReportException;
 import com.fairplay.report.service.ReportCalculator.MemberInput;
 import com.fairplay.task.entity.Task;
@@ -53,14 +53,20 @@ public class ReportInputService {
 
     private record RoundInputs(EvaluationRound mid, EvaluationRound finalRound, Set<UUID> memberIds) { }
     private record RoundAssessment(RoundInputs inputs, List<ReportBlockReason> blockReasons) { }
+    private record CompletedTasks(List<CompletedTask> tasks, boolean valid) { }
+    private record PeerTotals(Map<UUID, BigInteger> totals, boolean complete) { }
+    private record CalculationInputs(RoundInputs rounds, List<CompletedTask> tasks, List<MemberInput> members,
+                                     List<ReportBlockReason> blockReasons) {
+        static CalculationInputs blocked(List<ReportBlockReason> reasons) {
+            return new CalculationInputs(null, List.of(), List.of(), reasons);
+        }
+    }
 
     public ReportSnapshot calculateSnapshot(Team team, ReportWeights weights) {
-        RoundAssessment assessment = assessRounds(team);
-        if (assessment.blockReasons().stream().anyMatch(reason -> reason != ReportBlockReason.TEAM_TOO_SMALL)) {
-            throw ReportException.inputIncomplete();
-        }
-        if (!assessment.blockReasons().isEmpty()) throw ReportException.teamTooSmall();
-        return calculateSnapshot(team.getId(), assessment.inputs(), weights);
+        CalculationInputs inputs = prepareCalculation(team, weights);
+        requireGenerationReady(inputs.blockReasons());
+        return new ReportSnapshot(inputs.rounds().finalRound().getClosesAt(), inputs.rounds().mid().getId(),
+                inputs.rounds().finalRound().getId(), inputs.tasks(), calculator.calculate(inputs.members(), weights), weights);
     }
 
     public void requirePublicationReady(Team team) {
@@ -72,18 +78,14 @@ public class ReportInputService {
     }
 
     public List<ReportBlockReason> generationBlockReasons(Team team, ReportWeights weights) {
-        RoundAssessment assessment = assessRounds(team);
-        if (!assessment.blockReasons().isEmpty()) return assessment.blockReasons();
-        try {
-            calculateSnapshot(team.getId(), assessment.inputs(), weights);
-            return List.of();
-        } catch (ReportException exception) {
-            return switch (exception.getCode()) {
-                case "REPORT_INPUT_INCOMPLETE" -> List.of(ReportBlockReason.REPORT_INPUT_INCOMPLETE);
-                case "REPORT_UNCALCULABLE" -> List.of(ReportBlockReason.REPORT_UNCALCULABLE);
-                default -> throw exception;
-            };
-        }
+        return prepareCalculation(team, weights).blockReasons();
+    }
+
+    private void requireGenerationReady(List<ReportBlockReason> reasons) {
+        if (reasons.isEmpty()) return;
+        if (reasons.equals(List.of(ReportBlockReason.TEAM_TOO_SMALL))) throw ReportException.teamTooSmall();
+        if (reasons.contains(ReportBlockReason.REPORT_UNCALCULABLE)) throw ReportException.uncalculable();
+        throw ReportException.inputIncomplete();
     }
 
     private RoundAssessment assessRounds(Team team) {
@@ -108,54 +110,64 @@ public class ReportInputService {
         return new RoundAssessment(new RoundInputs(mid.get(), finalRound.get(), memberIds), List.copyOf(reasons));
     }
 
-    private ReportSnapshot calculateSnapshot(Long teamId, RoundInputs rounds, ReportWeights weights) {
-        List<CompletedTask> tasks = completedTasks(teamId, rounds.finalRound().getClosesAt(), rounds.memberIds());
+    private CalculationInputs prepareCalculation(Team team, ReportWeights weights) {
+        RoundAssessment assessment = assessRounds(team);
+        if (!assessment.blockReasons().isEmpty()) return CalculationInputs.blocked(assessment.blockReasons());
+        RoundInputs rounds = assessment.inputs();
+        CompletedTasks completed = completedTasks(team.getId(), rounds.finalRound().getClosesAt(), rounds.memberIds());
+        if (!completed.valid()) return CalculationInputs.blocked(List.of(ReportBlockReason.REPORT_UNCALCULABLE));
         Map<UUID, BigInteger> workTotals = zeroTotals(rounds.memberIds());
-        for (CompletedTask task : tasks) {
+        for (CompletedTask task : completed.tasks()) {
             for (Assignment assignment : task.assignments()) {
                 BigInteger units = BigInteger.valueOf(task.weight()).multiply(BigInteger.valueOf(assignment.allocationPercent()));
                 workTotals.merge(assignment.userId(), units, BigInteger::add);
             }
         }
-        Map<UUID, BigInteger> midTotals = peerTotals(rounds.mid().getId(), teamId, rounds.memberIds());
-        Map<UUID, BigInteger> finalTotals = peerTotals(rounds.finalRound().getId(), teamId, rounds.memberIds());
+        PeerTotals midTotals = peerTotals(rounds.mid().getId(), team.getId(), rounds.memberIds());
+        if (!midTotals.complete()) return CalculationInputs.blocked(List.of(ReportBlockReason.REPORT_INPUT_INCOMPLETE));
+        PeerTotals finalTotals = peerTotals(rounds.finalRound().getId(), team.getId(), rounds.memberIds());
+        if (!finalTotals.complete()) return CalculationInputs.blocked(List.of(ReportBlockReason.REPORT_INPUT_INCOMPLETE));
         Map<UUID, String> names = userRepository.findAllById(rounds.memberIds()).stream().collect(Collectors.toMap(User::getId, User::getName));
-        if (names.size() != rounds.memberIds().size()) throw ReportException.inputIncomplete();
+        if (names.size() != rounds.memberIds().size()) return CalculationInputs.blocked(List.of(ReportBlockReason.REPORT_INPUT_INCOMPLETE));
         List<MemberInput> inputs = rounds.memberIds().stream().map(userId -> new MemberInput(userId, names.get(userId),
-                workTotals.get(userId), midTotals.get(userId), finalTotals.get(userId))).toList();
-        return new ReportSnapshot(rounds.finalRound().getClosesAt(), rounds.mid().getId(), rounds.finalRound().getId(), tasks,
-                calculator.calculate(inputs, weights), weights);
+                workTotals.get(userId), midTotals.totals().get(userId), finalTotals.totals().get(userId))).toList();
+        if (!calculator.isCalculable(inputs, weights)) return CalculationInputs.blocked(List.of(ReportBlockReason.REPORT_UNCALCULABLE));
+        return new CalculationInputs(rounds, completed.tasks(), inputs, List.of());
     }
 
-    private List<CompletedTask> completedTasks(Long teamId, LocalDateTime cutoffAt, Set<UUID> memberIds) {
+    private CompletedTasks completedTasks(Long teamId, LocalDateTime cutoffAt, Set<UUID> memberIds) {
         List<Task> tasks = taskRepository.findCompletedForReport(teamId, cutoffAt);
         List<Long> taskIds = tasks.stream().map(Task::getId).toList();
         Map<Long, List<TaskAssignment>> assignments = assignmentRepository.findByTaskIdInOrderByIdAsc(taskIds).stream()
                 .collect(Collectors.groupingBy(TaskAssignment::getTaskId));
-        return tasks.stream().map(task -> {
+        List<CompletedTask> completed = new ArrayList<>();
+        for (Task task : tasks) {
             List<TaskAssignment> taskAssignments = assignments.getOrDefault(task.getId(), List.of());
             if (taskAssignments.isEmpty() || taskAssignments.stream().mapToInt(TaskAssignment::getAllocationPercent).sum() != 100
-                    || taskAssignments.stream().anyMatch(assignment -> !memberIds.contains(assignment.getUserId()))) throw ReportException.uncalculable();
-            return new CompletedTask(task.getId(), task.getCompletedAt(), task.getWeight(),
+                    || taskAssignments.stream().anyMatch(assignment -> !memberIds.contains(assignment.getUserId()))) {
+                return new CompletedTasks(List.of(), false);
+            }
+            completed.add(new CompletedTask(task.getId(), task.getCompletedAt(), task.getWeight(),
                     taskAssignments.stream().sorted(Comparator.comparing(assignment -> assignment.getUserId().toString()))
-                            .map(assignment -> new Assignment(assignment.getUserId(), assignment.getAllocationPercent())).toList());
-        }).toList();
+                            .map(assignment -> new Assignment(assignment.getUserId(), assignment.getAllocationPercent())).toList()));
+        }
+        return new CompletedTasks(List.copyOf(completed), true);
     }
 
-    private Map<UUID, BigInteger> peerTotals(Long roundId, Long teamId, Set<UUID> memberIds) {
+    private PeerTotals peerTotals(Long roundId, Long teamId, Set<UUID> memberIds) {
         Map<UUID, BigInteger> totals = zeroTotals(memberIds);
         Map<UUID, Integer> responseCounts = new HashMap<>();
         for (var response : peerEvaluationRepository.findByRoundIdAndTargetTeamId(roundId, teamId)) {
-            if (!memberIds.contains(response.getEvaluatorId()) || response.getEvaluatorId().equals(response.getTargetId())) throw ReportException.inputIncomplete();
+            if (!memberIds.contains(response.getEvaluatorId()) || response.getEvaluatorId().equals(response.getTargetId())) return new PeerTotals(Map.of(), false);
             PeerScores scores = PeerScores.from(response.getScores());
-            if (!scores.isValid()) throw ReportException.inputIncomplete();
+            if (!scores.isValid()) return new PeerTotals(Map.of(), false);
             int sum = scores.taskExecution() + scores.responsibility() + scores.collaboration() + scores.communication();
             totals.merge(response.getTargetId(), BigInteger.valueOf(sum), BigInteger::add);
             responseCounts.merge(response.getTargetId(), 1, Integer::sum);
         }
-        if (memberIds.stream().anyMatch(userId -> responseCounts.getOrDefault(userId, 0) != memberIds.size() - 1)) throw ReportException.inputIncomplete();
+        if (memberIds.stream().anyMatch(userId -> responseCounts.getOrDefault(userId, 0) != memberIds.size() - 1)) return new PeerTotals(Map.of(), false);
         // 모두 같은 수의 평가를 받으므로 수신 평균의 공통 분모 4*(N-1)는 정규화 시 상쇄된다.
-        return totals;
+        return new PeerTotals(totals, true);
     }
 
     private Map<UUID, BigInteger> zeroTotals(Set<UUID> memberIds) {

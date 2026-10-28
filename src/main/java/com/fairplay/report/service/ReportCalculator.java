@@ -19,11 +19,18 @@ public class ReportCalculator {
     public record MemberInput(UUID userId, String name, BigInteger completedWorkUnits,
                               BigInteger midScoreTotal, BigInteger finalScoreTotal) { }
     private record ExactResult(MemberInput input, BigInteger tenths, BigInteger remainder) { }
+    private record Totals(BigInteger work, BigInteger mid, BigInteger finalRound) { }
+
+    public boolean isCalculable(List<MemberInput> inputs, ReportWeights weights) {
+        Totals totals = totals(inputs);
+        return isComponentCalculable(totals.work(), weights.taskPercent())
+                && isComponentCalculable(totals.mid(), weights.midPercent())
+                && isComponentCalculable(totals.finalRound(), weights.finalPercent());
+    }
 
     public List<MemberResult> calculate(List<MemberInput> inputs, ReportWeights weights) {
-        BigInteger totalWork = inputs.stream().map(MemberInput::completedWorkUnits).reduce(BigInteger.ZERO, BigInteger::add);
-        BigInteger totalMid = inputs.stream().map(MemberInput::midScoreTotal).reduce(BigInteger.ZERO, BigInteger::add);
-        BigInteger totalFinal = inputs.stream().map(MemberInput::finalScoreTotal).reduce(BigInteger.ZERO, BigInteger::add);
+        Totals totals = totals(inputs);
+        BigInteger totalWork = totals.work(), totalMid = totals.mid(), totalFinal = totals.finalRound();
         BigInteger workDenominator = denominator(totalWork, weights.taskPercent());
         BigInteger midDenominator = denominator(totalMid, weights.midPercent());
         BigInteger finalDenominator = denominator(totalFinal, weights.finalPercent());
@@ -68,8 +75,18 @@ public class ReportCalculator {
     }
 
     private BigInteger denominator(BigInteger total, int weight) {
-        if (total.signum() != 0) return total;
-        if (weight > 0) throw ReportException.uncalculable();
-        return BigInteger.ONE;
+        if (!isComponentCalculable(total, weight)) throw ReportException.uncalculable();
+        return total.signum() == 0 ? BigInteger.ONE : total;
+    }
+
+    private boolean isComponentCalculable(BigInteger total, int weight) {
+        return total.signum() != 0 || weight == 0;
+    }
+
+    private Totals totals(List<MemberInput> inputs) {
+        return new Totals(
+                inputs.stream().map(MemberInput::completedWorkUnits).reduce(BigInteger.ZERO, BigInteger::add),
+                inputs.stream().map(MemberInput::midScoreTotal).reduce(BigInteger.ZERO, BigInteger::add),
+                inputs.stream().map(MemberInput::finalScoreTotal).reduce(BigInteger.ZERO, BigInteger::add));
     }
 }
