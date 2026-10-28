@@ -1,27 +1,21 @@
 package com.fairplay.report.service;
 
-import com.fairplay.activity.service.ActivityLogService;
-import com.fairplay.notification.NotificationEvents;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.report.dto.ReportResponse;
 import com.fairplay.report.entity.ContributionReport;
-import com.fairplay.report.entity.ReportSnapshot;
 import com.fairplay.report.entity.ReportStatus;
 import com.fairplay.report.entity.ReportWeights;
 import com.fairplay.report.exception.ReportException;
 import com.fairplay.report.repository.ContributionReportRepository;
-import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.Space;
+import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.exception.SpaceException;
-import com.fairplay.space.repository.SpaceRepository;
 import com.fairplay.space.repository.SpaceMembershipRepository;
+import com.fairplay.space.repository.SpaceRepository;
 import com.fairplay.team.entity.Team;
 import com.fairplay.team.exception.TeamException;
 import com.fairplay.team.repository.TeamRepository;
 import com.fairplay.team.service.TeamLifecycleGuard;
-import java.time.Clock;
-import java.time.LocalDateTime;
-import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -39,9 +33,7 @@ public class ReportService {
     private final MembershipAccess membershipAccess;
     private final TeamLifecycleGuard lifecycleGuard;
     private final ReportInputService inputService;
-    private final ActivityLogService activityLogs;
-    private final Clock clock;
-    private final NotificationEvents notifications;
+    private final ReportWriter reportWriter;
 
     public record Creation(ReportResponse response, boolean created) { }
 
@@ -53,15 +45,11 @@ public class ReportService {
         // 업무 변경의 공유 잠금이 해제된 뒤 입력을 읽어 마감 직전 완료까지 반영한다.
         lifecycleGuard.lifecycle(teamId);
         team = requireTeam(teamId);
-        ReportWeights weights = requestedWeights == null ? space.getReportWeights() : requestedWeights;
-        if (weights == null) weights = ReportWeights.defaults();
-        space.confirmReportWeights(weights, now());
+        ReportWeights weights = reportWriter.confirmWeights(space, requestedWeights);
         Optional<ContributionReport> existing = reportRepository.findByTeamId(teamId);
         if (existing.isPresent()) return new Creation(ReportResponse.from(existing.get(), userId, true), false);
 
-        ReportSnapshot snapshot = inputService.calculateSnapshot(team, weights);
-        ContributionReport report = reportRepository.saveAndFlush(new ContributionReport(teamId, snapshot, now()));
-        recordActivity(userId, "CONTRIBUTION_REPORT_CREATED", report);
+        ContributionReport report = reportWriter.create(userId, team, weights);
         return new Creation(ReportResponse.from(report, userId, true), true);
     }
 
@@ -83,18 +71,9 @@ public class ReportService {
         membershipAccess.requireSpaceManager(team.getSpaceId(), userId);
         if (report.getStatus() == ReportStatus.PUBLISHED) return ReportResponse.from(report, userId, true);
         inputService.requirePublicationReady(team);
-        report.publish(now());
-        recordActivity(userId, "CONTRIBUTION_REPORT_PUBLISHED", report);
-        notifications.reportPublished(userId, teamId, reportId);
+        reportWriter.publish(userId, report);
         return ReportResponse.from(report, userId, true);
     }
 
     private Team requireTeam(Long teamId) { return teamRepository.findById(teamId).orElseThrow(TeamException::teamNotFound); }
-    private LocalDateTime now() { return LocalDateTime.now(clock); }
-
-    private void recordActivity(UUID userId, String action, ContributionReport report) {
-        activityLogs.record(userId, action, "CONTRIBUTION_REPORT", report.getId(), Map.of(),
-                Map.of("teamId", report.getTeamId(), "status", report.getStatus().name(),
-                        "weights", report.getSnapshot().weights()), now());
-    }
 }

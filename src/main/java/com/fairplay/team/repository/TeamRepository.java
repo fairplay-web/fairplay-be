@@ -12,6 +12,7 @@ import org.springframework.data.repository.query.Param;
 public interface TeamRepository extends JpaRepository<Team, Long> {
 
     List<Team> findBySpaceIdOrderByCreatedAtDescIdDesc(Long spaceId);
+    List<Team> findBySpaceIdOrderByIdAsc(Long spaceId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select t from Team t where t.id = :id")
