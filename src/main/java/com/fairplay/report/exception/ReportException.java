@@ -33,4 +33,12 @@ public class ReportException extends ApiException {
     public static ReportException publicationBlocked() {
         return new ReportException(HttpStatus.CONFLICT, "REPORT_PUBLICATION_BLOCKED", "해당 팀의 두 회차 마감과 필수 평가 제출 후 공개할 수 있습니다.");
     }
+
+    public static ReportException reportsNotGenerated() {
+        return new ReportException(HttpStatus.CONFLICT, "REPORTS_NOT_GENERATED", "모든 팀의 리포트를 생성한 후 일괄 공개할 수 있습니다.");
+    }
+
+    public static ReportException teamsEmpty() {
+        return new ReportException(HttpStatus.CONFLICT, "REPORT_TEAMS_EMPTY", "리포트를 생성·공개할 팀이 없습니다.");
+    }
 }
