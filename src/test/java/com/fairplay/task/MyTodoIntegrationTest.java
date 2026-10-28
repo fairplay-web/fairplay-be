@@ -378,7 +378,7 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
         when(clock.instant()).thenReturn(NOW.plusSeconds(2 * 86400));
         long id = rounds.create(manager, fixture.spaceId(), new CreateEvaluationRoundRequest(
                 EvaluationRoundType.MID, now().minusSeconds(1), now().plusHours(2))).id();
-        rounds.open(manager, id);
+        processSchedulesAndGetRound(manager, id);
         return id;
     }
 

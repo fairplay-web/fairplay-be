@@ -20,7 +20,7 @@ import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
 import com.fairplay.evaluation.dto.request.UpdateEvaluationRoundRequest;
 import com.fairplay.evaluation.dto.response.EvaluationRoundResponse;
 import com.fairplay.evaluation.entity.EvaluationRoundType;
-import com.fairplay.evaluation.service.EvaluationRoundClosingWorker;
+import com.fairplay.evaluation.service.EvaluationRoundLifecycleWorker;
 import com.fairplay.evaluation.service.EvaluationRoundService;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
@@ -106,7 +106,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
     @Autowired EvaluationRoundService rounds;
-    @Autowired EvaluationRoundClosingWorker closingRounds;
+    @Autowired EvaluationRoundLifecycleWorker roundWorker;
     @Autowired JsonMapper jsonMapper;
     @Autowired MockMvc mvc;
     @Autowired JdbcTemplate jdbc;
@@ -474,9 +474,9 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         EvaluationRoundResponse mid = rounds.create(manager, spaceId,
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, midOpensAt, midOpensAt.plusMinutes(1)));
         time.set(mid.opensAt().toInstant(ZoneOffset.ofHours(9)));
-        rounds.open(manager, mid.id());
+        processSchedulesAndGetRound(manager, mid.id());
         time.set(mid.closesAt().toInstant(ZoneOffset.ofHours(9)));
-        closingRounds.closeExpiredRounds();
+        roundWorker.processScheduledRounds();
 
         mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
                 .andExpect(status().isAccepted());
@@ -536,9 +536,9 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         EvaluationRoundResponse finalRound = rounds.create(manager, spaceId,
                 new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusMinutes(3)));
         time.set(mid.opensAt().toInstant(ZoneOffset.ofHours(9)));
-        rounds.open(manager, mid.id());
+        processSchedulesAndGetRound(manager, mid.id());
         time.set(finalRound.opensAt().toInstant(ZoneOffset.ofHours(9)));
-        return rounds.open(manager, finalRound.id());
+        return processSchedulesAndGetRound(manager, finalRound.id());
     }
     private TaskResponse task() {
         return tasks.createTask(member, teamId, new CreateTaskRequest("작업", "자료를 정리합니다", 1, (at("2026-10-10T09:00:00")).minusDays(1), at("2026-10-10T09:00:00"), List.of(new TaskAssigneeRequest(member, 100))));

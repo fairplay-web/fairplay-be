@@ -499,7 +499,7 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
         CountDownLatch commitOpening = new CountDownLatch(1);
         try (var executor = Executors.newFixedThreadPool(2)) {
             var opening = executor.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
-                rounds.open(manager, roundId);
+                processSchedulesAndGetRound(manager, roundId);
                 opened.countDown();
                 await(commitOpening);
             }));

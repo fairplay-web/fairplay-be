@@ -13,6 +13,7 @@ import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
 import com.fairplay.evaluation.dto.request.SavePeerResponseRequest;
 import com.fairplay.evaluation.dto.request.UpdateEvaluationRoundRequest;
 import com.fairplay.evaluation.dto.response.EvaluationRoundResponse;
+import com.fairplay.evaluation.dto.response.EvaluationRoundStartBlockReason;
 import com.fairplay.evaluation.dto.response.MidFeedbackResponse;
 import com.fairplay.evaluation.entity.EvaluationRoundStatus;
 import com.fairplay.evaluation.entity.EvaluationRoundType;
@@ -177,7 +178,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
                 var round = StreamSupport.stream(response.spliterator(), false)
                         .filter(item -> item.get("id").asLong() == opened.id()).findFirst().orElseThrow();
                 assertThat(round.properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder(
-                        "id", "spaceId", "type", "status", "version", "opensAt", "closesAt", "participantCount", "mySubmissionStatus");
+                        "id", "spaceId", "type", "status", "version", "opensAt", "closesAt", "participantCount", "mySubmissionStatus", "openedAt", "startBlockReasons");
                 assertThat(round.get("status").asText()).isEqualTo(offset < 0 ? "OPEN" : "CLOSED");
                 assertThat(round.get("version").asLong()).isEqualTo(opened.version());
                 assertThat(round.get("participantCount").asInt()).isEqualTo(2);
@@ -264,7 +265,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, now(), now().plusHours(1)));
 
-        EvaluationRoundResponse opened = rounds.open(fixture.manager(), mid.id());
+        EvaluationRoundResponse opened = processSchedulesAndGetRound(fixture.manager(), mid.id());
 
         assertThat(opened.status()).isEqualTo(EvaluationRoundStatus.OPEN);
         assertThat(opened.participantCount()).isEqualTo(2);
@@ -289,12 +290,12 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         closeTeamBuilding();
         EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, now(), now().plusHours(1)));
-        rounds.open(fixture.manager(), mid.id());
+        processSchedulesAndGetRound(fixture.manager(), mid.id());
         closeRound(mid);
 
         EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, now(), now().plusHours(2)));
-        EvaluationRoundResponse openedFinal = rounds.open(fixture.manager(), finalRound.id());
+        EvaluationRoundResponse openedFinal = processSchedulesAndGetRound(fixture.manager(), finalRound.id());
 
         assertThat(openedFinal.status()).isEqualTo(EvaluationRoundStatus.OPEN);
         assertThat(openedFinal.participantCount()).isEqualTo(2);
@@ -393,6 +394,221 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
                 .isEqualTo("TASK_WORK_CLOSED");
     }
 
+    @Test
+    @DisplayName("예약 시작 전에는 대기하며 지연 실행은 원래 마감과 실제 개방 시각을 기록한다")
+    void opensDueRoundAfterRestartWithoutExtendingDeadline() throws Exception {
+        Fixture fixture = fixture();
+        EvaluationRoundResponse scheduled = rounds.create(fixture.manager(), fixture.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, NOW.plusHours(1), NOW.plusHours(3)));
+        assertThat(processSchedulesAndGetRound(fixture.manager(), scheduled.id()).status()).isEqualTo(EvaluationRoundStatus.DRAFT);
+        testClock.set(NOW.plusHours(2));
+
+        EvaluationRoundResponse opened = processSchedulesAndGetRound(fixture.manager(), scheduled.id());
+
+        assertThat(opened.status()).isEqualTo(EvaluationRoundStatus.OPEN);
+        assertThat(opened.openedAt()).isEqualTo(now());
+        assertThat(opened.opensAt()).isEqualTo(scheduled.opensAt());
+        assertThat(opened.closesAt()).isEqualTo(scheduled.closesAt());
+        assertThat(opened.startBlockReasons()).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT membership_locked_at FROM spaces WHERE id=?", LocalDateTime.class, fixture.space().getId()))
+                .isEqualTo(opened.openedAt());
+        assertThat(jdbc.queryForObject("SELECT actor_id FROM activity_logs WHERE action='EVALUATION_ROUND_OPENED' AND target_id=?", UUID.class, opened.id())).isNull();
+        assertThat(jdbc.queryForObject("SELECT after_json->>'trigger' FROM activity_logs WHERE action='EVALUATION_ROUND_OPENED' AND target_id=?", String.class, opened.id())).isEqualTo("AUTO");
+        String json = mvc.perform(get("/api/spaces/{id}/evaluation-rounds", fixture.space().getId())
+                .with(authenticated(fixture.leader()))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(jsonMapper.readTree(json).get(0).get("openedAt").asText()).isEqualTo("2026-10-03T23:00:00");
+    }
+
+    @Test
+    @DisplayName("1인 팀으로 시작하지 못하면 대기 사유를 제공하고 일정·팀빌딩 보완 후 자동 시작한다")
+    void retriesBlockedRoundAfterTeamBuildingRecovery() {
+        Fixture fixture = fixture();
+        UUID extraLeader = user("extraLeader");
+        UUID extraMember = user("extraMember");
+        memberships.save(new SpaceMembership(fixture.space().getId(), extraLeader, SpaceMemberRole.USER));
+        memberships.save(new SpaceMembership(fixture.space().getId(), extraMember, SpaceMemberRole.USER));
+        var smallTeam = teams.createTeam(extraLeader, fixture.space().getId(), "보완할 팀");
+        EvaluationRoundResponse draft = rounds.create(fixture.manager(), fixture.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, NOW.plusHours(1), NOW.plusHours(4)));
+        closeTeamBuilding();
+
+        EvaluationRoundResponse blocked = processSchedulesAndGetRound(fixture.manager(), draft.id());
+
+        assertThat(blocked.status()).isEqualTo(EvaluationRoundStatus.DRAFT);
+        assertThat(blocked.startBlockReasons()).containsExactly(EvaluationRoundStartBlockReason.TEAM_TOO_SMALL);
+        assertThat(blocked.participantCount()).isZero();
+        assertThat(blocked.openedAt()).isNull();
+        assertThat(blocked.version()).isEqualTo(draft.version());
+        assertThat(spaces.getSpace(fixture.manager(), fixture.space().getId()).membershipLockedAt()).isNull();
+        rounds.update(fixture.manager(), draft.id(), new UpdateEvaluationRoundRequest(NOW.plusHours(2), draft.closesAt(), draft.version()));
+        var currentSpace = spaces.getSpace(fixture.manager(), fixture.space().getId());
+        spaces.updateTeamBuildingPeriod(fixture.manager(), fixture.space().getId(), NOW.minusDays(1), NOW.plusHours(2), currentSpace.version());
+        var application = teams.apply(extraMember, smallTeam.id());
+        teams.decideApplication(extraLeader, application.getId(), TeamMembershipStatus.APPROVED);
+        testClock.set(NOW.plusHours(2));
+
+        EvaluationRoundResponse opened = processSchedulesAndGetRound(fixture.manager(), draft.id());
+        assertThat(opened.status()).isEqualTo(EvaluationRoundStatus.OPEN);
+        assertThat(opened.startBlockReasons()).isEmpty();
+        assertThat(opened.participantCount()).isEqualTo(4);
+    }
+
+    @Test
+    @DisplayName("시작하지 못한 회차는 마감 정각 이후 개방하지 않고 일정 재설정으로 복구한다")
+    void doesNotOpenExpiredScheduleAndRecoversByRescheduling() {
+        Fixture fixture = fixture();
+        EvaluationRoundResponse draft = rounds.create(fixture.manager(), fixture.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, NOW.plusHours(1), NOW.plusHours(2)));
+        testClock.set(draft.closesAt());
+
+        EvaluationRoundResponse expired = processSchedulesAndGetRound(fixture.manager(), draft.id());
+        assertThat(expired.status()).isEqualTo(EvaluationRoundStatus.DRAFT);
+        assertThat(expired.openedAt()).isNull();
+        assertThat(expired.startBlockReasons()).containsExactly(EvaluationRoundStartBlockReason.SCHEDULE_EXPIRED);
+        assertThat(expired.participantCount()).isZero();
+        rounds.update(fixture.manager(), draft.id(), new UpdateEvaluationRoundRequest(now(), now().plusHours(1), draft.version()));
+        assertThat(processSchedulesAndGetRound(fixture.manager(), draft.id()).status()).isEqualTo(EvaluationRoundStatus.OPEN);
+    }
+
+    @Test
+    @DisplayName("MID 마감과 FINAL 시작이 같으면 미제출자가 있어도 마감을 먼저 확정하고 참여자를 복사한다")
+    void closesMidBeforeStartingFinalWithoutRequiringSubmissions() {
+        Fixture fixture = fixture();
+        EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, NOW.plusHours(1), NOW.plusHours(2)));
+        EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusHours(1)));
+        closeTeamBuilding();
+        processSchedulesAndGetRound(fixture.manager(), mid.id());
+        testClock.set(mid.closesAt());
+
+        EvaluationRoundResponse openedFinal = processSchedulesAndGetRound(fixture.manager(), finalRound.id());
+
+        assertThat(openedFinal.status()).isEqualTo(EvaluationRoundStatus.OPEN);
+        assertThat(openedFinal.participantCount()).isEqualTo(2);
+        assertThat(rounds.list(fixture.manager(), fixture.space().getId()).getFirst().status()).isEqualTo(EvaluationRoundStatus.CLOSED);
+        assertThat(jdbc.queryForObject("SELECT status FROM evaluation_rounds WHERE id=?", String.class, mid.id())).isEqualTo("CLOSED");
+        assertThat(jdbc.queryForList("SELECT user_id FROM evaluation_round_participants WHERE round_id=?", UUID.class, finalRound.id()))
+                .containsExactlyInAnyOrder(fixture.leader(), fixture.member());
+    }
+
+    @Test
+    @DisplayName("MID가 미시작이면 FINAL도 대기하고 두 회차의 기간이 지나도 뒤늦게 시작하지 않는다")
+    void keepsFinalWaitingForActuallyClosedMid() {
+        Fixture fixture = fixture();
+        EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, NOW.plusHours(1), NOW.plusHours(2)));
+        EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusHours(1)));
+        testClock.set(mid.closesAt());
+        EvaluationRoundResponse blockedFinal = processSchedulesAndGetRound(fixture.manager(), finalRound.id());
+        assertThat(blockedFinal.status()).isEqualTo(EvaluationRoundStatus.DRAFT);
+        assertThat(blockedFinal.startBlockReasons()).containsExactly(EvaluationRoundStartBlockReason.MID_ROUND_NOT_CLOSED);
+        testClock.set(finalRound.closesAt());
+        assertThat(processSchedulesAndGetRound(fixture.manager(), finalRound.id()).startBlockReasons())
+                .containsExactly(EvaluationRoundStartBlockReason.SCHEDULE_EXPIRED);
+    }
+
+    @Test
+    @DisplayName("자동 시작이 동시에 반복 실행돼도 참여자·시작 알림·시작 이력은 한 번만 생성한다")
+    void opensOnceAcrossConcurrentWorkers() throws Exception {
+        Fixture fixture = fixture();
+        EvaluationRoundResponse draft = rounds.create(fixture.manager(), fixture.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, NOW.plusHours(1), NOW.plusHours(2)));
+        closeTeamBuilding();
+        CyclicBarrier start = new CyclicBarrier(2);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var first = executor.submit(() -> { start.await(5, TimeUnit.SECONDS); return processSchedulesAndGetRound(fixture.manager(), draft.id()); });
+            var second = executor.submit(() -> { start.await(5, TimeUnit.SECONDS); return processSchedulesAndGetRound(fixture.manager(), draft.id()); });
+            assertThat(first.get(15, TimeUnit.SECONDS).status()).isEqualTo(EvaluationRoundStatus.OPEN);
+            assertThat(second.get(15, TimeUnit.SECONDS).status()).isEqualTo(EvaluationRoundStatus.OPEN);
+        }
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM evaluation_round_participants WHERE round_id=?", Integer.class, draft.id())).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM activity_logs WHERE action='EVALUATION_ROUND_OPENED' AND target_id=?", Integer.class, draft.id())).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM personal_notification_outbox WHERE type='EVALUATION_ROUND_OPENED' AND target_id=?", Integer.class, draft.id())).isEqualTo(2);
+        assertThat(jdbc.queryForList("SELECT actor_id FROM personal_notification_outbox WHERE type='EVALUATION_ROUND_OPENED' AND target_id=?", UUID.class, draft.id())).containsOnlyNulls();
+    }
+
+    @Test
+    @DisplayName("한 회차 시작의 장애는 원자적으로 취소하고 앞선 MID 마감과 다른 공간 시작을 유지한다")
+    void isolatesFailedOpeningFromCommittedClosuresAndOtherSpaces() {
+        Fixture first = fixture();
+        Fixture second = fixture();
+        closeTeamBuilding();
+        EvaluationRoundResponse mid = rounds.create(first.manager(), first.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, now(), now().plusHours(1)));
+        processSchedulesAndGetRound(first.manager(), mid.id());
+        EvaluationRoundResponse finalRound = rounds.create(first.manager(), first.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusHours(1)));
+        EvaluationRoundResponse otherMid = rounds.create(second.manager(), second.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, mid.closesAt(), mid.closesAt().plusHours(1)));
+        jdbc.execute("CREATE FUNCTION reject_round_opening() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id=" + finalRound.id()
+                + " AND NEW.status='OPEN' THEN RAISE EXCEPTION 'simulated persistence failure'; END IF; RETURN NEW; END $$");
+        jdbc.execute("CREATE TRIGGER reject_round_opening BEFORE UPDATE ON evaluation_rounds FOR EACH ROW EXECUTE FUNCTION reject_round_opening()");
+        try {
+            testClock.set(mid.closesAt());
+            assertThat(processSchedulesAndGetRound(second.manager(), otherMid.id()).status()).isEqualTo(EvaluationRoundStatus.OPEN);
+            assertThat(jdbc.queryForObject("SELECT status FROM evaluation_rounds WHERE id=?", String.class, mid.id())).isEqualTo("CLOSED");
+            assertThat(jdbc.queryForObject("SELECT status FROM evaluation_rounds WHERE id=?", String.class, finalRound.id())).isEqualTo("DRAFT");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM evaluation_round_participants WHERE round_id=?", Integer.class, finalRound.id())).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM activity_logs WHERE action='EVALUATION_ROUND_OPENED' AND target_id=?", Integer.class, finalRound.id())).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM personal_notification_outbox WHERE type='EVALUATION_ROUND_OPENED' AND target_id=?", Integer.class, finalRound.id())).isZero();
+        } finally {
+            jdbc.execute("DROP TRIGGER reject_round_opening ON evaluation_rounds");
+            jdbc.execute("DROP FUNCTION reject_round_opening()");
+        }
+        assertThat(processSchedulesAndGetRound(first.manager(), finalRound.id()).status()).isEqualTo(EvaluationRoundStatus.OPEN);
+    }
+
+    @Test
+    @DisplayName("일정 수정과 자동 시작이 경합하면 새 예약 또는 실제 개방 중 하나만 확정한다")
+    void serializesScheduleUpdatesWithAutomaticOpening() throws Exception {
+        Fixture fixture = fixture();
+        EvaluationRoundResponse draft = rounds.create(fixture.manager(), fixture.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, NOW.plusHours(1), NOW.plusHours(3)));
+        closeTeamBuilding();
+        CyclicBarrier start = new CyclicBarrier(2);
+        String updateResult;
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var opening = executor.submit(() -> { start.await(5, TimeUnit.SECONDS); return processSchedulesAndGetRound(fixture.manager(), draft.id()); });
+            var updating = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return apiCode(() -> rounds.update(fixture.manager(), draft.id(), new UpdateEvaluationRoundRequest(
+                        NOW.plusHours(2), NOW.plusHours(4), draft.version())));
+            });
+            opening.get(15, TimeUnit.SECONDS);
+            updateResult = updating.get(15, TimeUnit.SECONDS);
+        }
+        EvaluationRoundResponse current = rounds.list(fixture.manager(), fixture.space().getId()).getFirst();
+        if (updateResult.equals("OK")) {
+            assertThat(current.status()).isEqualTo(EvaluationRoundStatus.DRAFT);
+            assertThat(current.opensAt()).isEqualTo(NOW.plusHours(2));
+            assertThat(current.openedAt()).isNull();
+            assertThat(current.participantCount()).isZero();
+        } else {
+            assertThat(updateResult).isEqualTo("VERSION_CONFLICT");
+            assertThat(current.status()).isEqualTo(EvaluationRoundStatus.OPEN);
+            assertThat(current.opensAt()).isEqualTo(draft.opensAt());
+            assertThat(current.closesAt()).isEqualTo(draft.closesAt());
+            assertThat(current.participantCount()).isEqualTo(2);
+        }
+    }
+
+    @Test
+    @DisplayName("실제 개방 시각을 알 수 없는 기존 회차는 null을 유지하고 OPEN 상태로 조회한다")
+    void preservesUnknownLegacyOpeningTime() {
+        Fixture fixture = fixture();
+        EvaluationRoundResponse opened = openedRound(fixture, EvaluationRoundType.MID);
+        jdbc.update("UPDATE evaluation_rounds SET opened_at=null WHERE id=?", opened.id());
+
+        EvaluationRoundResponse current = rounds.list(fixture.manager(), fixture.space().getId()).getFirst();
+
+        assertThat(current.status()).isEqualTo(EvaluationRoundStatus.OPEN);
+        assertThat(current.openedAt()).isNull();
+        assertThat(current.startBlockReasons()).isEmpty();
+        assertThat(processSchedulesAndGetRound(fixture.manager(), opened.id()).openedAt()).isNull();
+    }
+
     private Fixture fixture() {
         UUID manager = user("manager");
         UUID leader = user("leader");
@@ -417,7 +633,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         closeTeamBuilding();
         EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, now(), now().plusHours(1)));
-        rounds.open(fixture.manager(), mid.id());
+        processSchedulesAndGetRound(fixture.manager(), mid.id());
         return mid;
     }
 
@@ -425,12 +641,12 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         closeTeamBuilding();
         EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, now(), now().plusHours(1)));
-        EvaluationRoundResponse openedMid = rounds.open(fixture.manager(), mid.id());
+        EvaluationRoundResponse openedMid = processSchedulesAndGetRound(fixture.manager(), mid.id());
         if (type == EvaluationRoundType.MID) return openedMid;
         testClock.set(mid.closesAt());
         EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, now(), now().plusHours(1)));
-        return rounds.open(fixture.manager(), finalRound.id());
+        return processSchedulesAndGetRound(fixture.manager(), finalRound.id());
     }
 
     private RequestPostProcessor authenticated(UUID userId) {

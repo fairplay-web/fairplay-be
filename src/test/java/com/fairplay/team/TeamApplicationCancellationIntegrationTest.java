@@ -365,7 +365,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         var finalRound = rounds.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL,
                 now().plusHours(4), now().plusHours(5)));
         when(clock.instant()).thenReturn(mid.opensAt().toInstant(ZoneOffset.ofHours(9)));
-        rounds.open(manager, mid.id());
+        processSchedulesAndGetRound(manager, mid.id());
         Map<String, List<Map<String, Object>>> beforeMidCancellation = preservedData();
 
         cancel(applicant);
@@ -374,7 +374,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         assertThat(teams.getTeamDetail(applicant, teamId).canApply()).isFalse();
         assertThat(outcome(() -> teams.apply(applicant, teamId))).isEqualTo("MEMBERSHIP_LOCKED");
         when(clock.instant()).thenReturn(finalRound.opensAt().toInstant(ZoneOffset.ofHours(9)));
-        rounds.open(manager, finalRound.id());
+        processSchedulesAndGetRound(manager, finalRound.id());
         when(clock.instant()).thenReturn(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)));
         Map<String, List<Map<String, Object>>> beforeFinalCancellation = preservedData();
 

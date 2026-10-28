@@ -332,7 +332,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         jdbc.update("UPDATE spaces SET team_building_closes_at=? WHERE id=?", AS_OF.minusSeconds(1), fixture.spaceId());
         long roundId = rounds.create(fixture.manager(), fixture.spaceId(), new CreateEvaluationRoundRequest(
                 EvaluationRoundType.MID, AS_OF, AS_OF.plusHours(1))).id();
-        rounds.open(fixture.manager(), roundId);
+        processSchedulesAndGetRound(fixture.manager(), roundId);
         for (UUID target : List.of(fixture.member(), fixture.colleague())) {
             savePeerResponse(fixture.leader(), roundId, target, new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null));
         }
@@ -362,7 +362,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         jdbc.update("UPDATE spaces SET team_building_closes_at=? WHERE id=?", AS_OF.minusSeconds(1), fixture.spaceId());
         long roundId = rounds.create(fixture.manager(), fixture.spaceId(), new CreateEvaluationRoundRequest(
                 EvaluationRoundType.MID, AS_OF, AS_OF.plusHours(1))).id();
-        rounds.open(fixture.manager(), roundId);
+        processSchedulesAndGetRound(fixture.manager(), roundId);
         for (UUID target : List.of(fixture.member(), fixture.colleague())) {
             savePeerResponse(fixture.leader(), roundId, target, new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null));
         }

@@ -364,11 +364,11 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
         var finalRound = rounds.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL,
                 now().plusDays(4), now().plusDays(5)));
         when(clock.instant()).thenReturn(NOW.plusSeconds(2 * 86400));
-        rounds.open(manager, mid.id());
+        processSchedulesAndGetRound(manager, mid.id());
         var request = event("single", "2026-10-30T10:00:00", "2026-10-30T11:00:00");
         var created = events.create(member, teamId, request);
         when(clock.instant()).thenReturn(NOW.plusSeconds(4 * 86400));
-        rounds.open(manager, finalRound.id());
+        processSchedulesAndGetRound(manager, finalRound.id());
         when(clock.instant()).thenReturn(NOW.plusSeconds(6 * 86400));
         var revised = events.update(colleague, created.id(), update(0, request));
         events.delete(member, revised.id(), revised.version());

@@ -228,15 +228,15 @@ class SpaceReportIntegrationTest extends ReportIntegrationSupport {
         clock.set(NOW.plusHours(1));
         var mid = rounds.create(first.manager(), first.spaceId(), new CreateEvaluationRoundRequest(EvaluationRoundType.MID, clock.now(), clock.now().plusHours(1)));
         var finalRound = rounds.create(first.manager(), first.spaceId(), new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusHours(1)));
-        rounds.open(first.manager(), mid.id());
+        processSchedulesAndGetRound(first.manager(), mid.id());
         for (Fixture team : allTeams) {
             if (!omitSecondTeamMidSubmission || team == first) submit(team, mid, uniformScores(team, 3), team.members());
         }
         clock.set(mid.closesAt());
-        rounds.open(first.manager(), finalRound.id());
+        processSchedulesAndGetRound(first.manager(), finalRound.id());
         for (Fixture team : allTeams) submit(team, finalRound, uniformScores(team, 3), team.members());
         clock.set(finalRound.closesAt());
-        closingWorker.closeExpiredRounds();
+        roundWorker.processScheduledRounds();
     }
 
     private String bulkPath(Fixture fixture) { return "/api/spaces/" + fixture.spaceId() + "/reports"; }
