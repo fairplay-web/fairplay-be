@@ -3,6 +3,10 @@ package com.fairplay.notification;
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.common.api.ApiException;
+import com.fairplay.deliverable.dto.CreateDeliverableRequest;
+import com.fairplay.deliverable.entity.DeliverableCategory;
+import com.fairplay.deliverable.service.DeliverableService;
+import com.fairplay.task.dto.request.UpdateTaskContributionRequest;
 import com.fairplay.evaluation.dto.PeerScores;
 import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
 import com.fairplay.evaluation.dto.request.SavePeerResponseRequest;
@@ -74,6 +78,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
     @Autowired TaskService tasks;
+    @Autowired DeliverableService deliverables;
     @Autowired MyTaskService myTasks;
     @Autowired TaskCommentService comments;
     @Autowired NotificationService notifications;
@@ -184,6 +189,99 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
         worker.deliverPending();
         assertThat(list(member).getFirst().type()).isEqualTo(NotificationType.TASK_ASSIGNED);
         assertThat(myTasks.list(member,0,20)).hasSize(1);
+    }
+
+    @Test @DisplayName("담당자 한 명이 완료·재수정·재완료하면 다른 현재 담당자에게 사건별로 한 번 알린다")
+    void notifiesOtherAssigneesOfCompletionAndRevision() {
+        var task = readyJointTask();
+        assertThat(list(member)).isEmpty();
+        var completed = tasks.updateTask(member, task.id(), update(Map.of("expectedVersion", task.version(), "status", "DONE")));
+        worker.deliverPending();
+        worker.deliverPending();
+
+        assertThat(list(colleague)).hasSize(1);
+        var notification = list(colleague).getFirst();
+        assertThat(notification.type()).isEqualTo(NotificationType.TASK_COMPLETED);
+        assertThat(notification.title()).isEqualTo("담당 작업이 완료되었습니다");
+        assertThat(notification.message()).isEqualTo("공동 작업");
+        assertThat(notification.target().type()).isEqualTo("TASK");
+        assertThat(notification.target().id()).isEqualTo(task.id());
+        assertThat(notification.target().taskId()).isNull();
+        assertThat(notification.accessible()).isTrue();
+        assertThat(list(member)).isEmpty();
+        assertThat(list(leader)).isEmpty();
+        assertThat(list(manager)).isEmpty();
+
+        var revising = tasks.updateTask(member, task.id(), update(Map.of("expectedVersion", completed.version(), "status", "REVISING")));
+        worker.deliverPending();
+        assertThat(list(colleague).getFirst().type()).isEqualTo(NotificationType.TASK_REVISING);
+        var unchanged = tasks.updateTask(member, task.id(), update(Map.of("expectedVersion", revising.version(), "status", "REVISING")));
+        worker.deliverPending();
+        assertThat(list(colleague)).hasSize(2);
+        tasks.updateTask(colleague, task.id(), update(Map.of("expectedVersion", unchanged.version(), "status", "DONE")));
+        worker.deliverPending();
+        assertThat(list(member)).extracting(NotificationResponse::type).containsExactly(NotificationType.TASK_COMPLETED);
+        assertThat(list(colleague)).hasSize(2);
+    }
+
+    @Test @DisplayName("실패하거나 롤백한 완료 요청은 작업 상태와 완료 알림을 함께 보존한다")
+    void doesNotNotifyFailedOrRolledBackCompletion() {
+        var task = task("미완료", Map.of(member, 50, colleague, 50), now().plusDays(1));
+        var progress = tasks.updateTask(member, task.id(), update(Map.of("expectedVersion", task.version(), "status", "IN_PROGRESS")));
+        worker.deliverPending();
+        jdbc.update("DELETE FROM personal_notifications");
+        assertCode(() -> tasks.updateTask(member, progress.id(), update(Map.of("expectedVersion", progress.version(), "status", "DONE"))),
+                "CONTRIBUTION_DESCRIPTION_REQUIRED");
+        worker.deliverPending();
+        assertThat(list(colleague)).isEmpty();
+
+        var ready = readyJointTask();
+        new TransactionTemplate(transactionManager).executeWithoutResult(transaction -> {
+            tasks.updateTask(member, ready.id(), update(Map.of("expectedVersion", ready.version(), "status", "DONE")));
+            transaction.setRollbackOnly();
+        });
+        worker.deliverPending();
+        assertThat(tasks.getTask(member, ready.id()).task().status().name()).isEqualTo("IN_PROGRESS");
+        assertThat(tasks.getTask(member, ready.id()).task().version()).isEqualTo(ready.version());
+        assertThat(list(colleague)).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM personal_notification_outbox WHERE type IN ('TASK_COMPLETED','TASK_REVISING')", Long.class)).isZero();
+    }
+
+    @Test @DisplayName("완료 알림은 전달·조회 시 접근 권한을 확인하고 삭제 작업의 제목을 숨긴다")
+    void protectsCompletedTaskNotificationsAfterAccessChanges() {
+        var task = readyJointTask();
+        tasks.updateTask(member, task.id(), update(Map.of("expectedVersion", task.version(), "status", "DONE")));
+        worker.deliverPending();
+        assertThat(notifications.unreadCount(colleague)).isEqualTo(1);
+        jdbc.update("DELETE FROM team_memberships WHERE team_id=? AND user_id=?", teamId, colleague);
+        assertThat(list(colleague)).hasSize(1).allSatisfy(item -> {
+            assertThat(item.accessible()).isFalse();
+            assertThat(item.message()).isNull();
+            assertThat(item.target()).isNull();
+        });
+        assertThat(notifications.unreadCount(colleague)).isZero();
+        var current = tasks.getTask(member, task.id()).task();
+        var revising = tasks.updateTask(member, task.id(), update(Map.of("expectedVersion", current.version(), "status", "REVISING")));
+        worker.deliverPending();
+        assertThat(list(colleague)).hasSize(1);
+        tasks.deleteTask(leader, task.id(), revising.version());
+        assertThat(list(colleague).getFirst().accessible()).isFalse();
+    }
+
+    private TaskResponse readyJointTask() {
+        var task = task("공동 작업", Map.of(member, 50, colleague, 50), now().plusDays(1));
+        var progress = tasks.updateTask(member, task.id(), update(Map.of("expectedVersion", task.version(), "status", "IN_PROGRESS")));
+        for (UUID assignee : List.of(member, colleague)) {
+            var description = json.readValue(json.writeValueAsString(Map.of("expectedVersion", progress.version(),
+                    "contributionDescription", "담당 범위의 결과를 작성하고 확인했습니다.")), UpdateTaskContributionRequest.class);
+            tasks.updateContribution(assignee, task.id(), description);
+            progress = tasks.getTask(member, task.id()).task();
+        }
+        deliverables.create(member, teamId, new CreateDeliverableRequest(task.id(), "작업 결과", null,
+                DeliverableCategory.OTHER, "완료한 공동 작업의 산출물"));
+        worker.deliverPending();
+        jdbc.update("DELETE FROM personal_notifications");
+        return tasks.getTask(member, task.id()).task();
     }
 
     @Test @DisplayName("댓글 최초 작성만 담당자에게 알리고 수정·자기 댓글에는 새 알림을 만들지 않는다")
