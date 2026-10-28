@@ -507,3 +507,12 @@ V40은 개인 알림·아웃박스·공유 커서 서명 키와 평가 회차의
 ```powershell
 ./gradlew.bat test --tests com.fairplay.notification.PersonalWorkspaceIntegrationTest --tests com.fairplay.report.ReportIntegrationTest bootJar
 ```
+
+
+## 평가 회차 자동 처리
+
+평가 회차 일정을 저장하면 기본 30초 주기의 워커가 마감된 회차를 먼저 정리한 뒤 기간 안의 시작 대기 회차를 개방합니다. 정각 개방을 보장하지 않으며, 재시작 후에도 마감 전이면 다시 처리합니다. 지연 개방으로 기존 마감 시각이 연장되지는 않습니다.
+
+회차별 트랜잭션으로 처리하므로 한 회차의 실패가 다른 회차의 시작·마감을 취소하지 않습니다. 업무 조건이 부족하면 대기 상태를 유지하고, 예상하지 못한 처리 오류는 서버 로그의 회차 ID로 확인합니다. 조회의 `startBlockReasons`는 현재 업무 조건이며 장애 로그를 반환하지 않습니다. 미시작 상태로 마감이 지났으면 일정을 재설정해야 합니다.
+
+V41은 실제 개방 시각 `opened_at`을 추가합니다. 기존 회차의 알 수 없는 개방 시각은 null로 유지합니다. 신규 필수 환경 변수는 없으며 배포 시 V41 적용과 Hibernate 검증을 확인합니다. 자동 시작과 응답의 상세 계약은 노션 API 명세서를 따릅니다.

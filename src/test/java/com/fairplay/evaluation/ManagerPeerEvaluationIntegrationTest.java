@@ -7,7 +7,7 @@ import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
 import com.fairplay.evaluation.dto.request.SavePeerResponseRequest;
 import com.fairplay.evaluation.dto.response.EvaluationRoundResponse;
 import com.fairplay.evaluation.entity.EvaluationRoundType;
-import com.fairplay.evaluation.service.EvaluationRoundClosingWorker;
+import com.fairplay.evaluation.service.EvaluationRoundLifecycleWorker;
 import com.fairplay.evaluation.service.EvaluationRoundService;
 import com.fairplay.evaluation.service.PeerEvaluationService;
 import com.fairplay.space.entity.SpaceMemberRole;
@@ -75,7 +75,7 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamService teams;
     @Autowired EvaluationRoundService rounds;
     @Autowired PeerEvaluationService peers;
-    @Autowired EvaluationRoundClosingWorker closingWorker;
+    @Autowired EvaluationRoundLifecycleWorker roundWorker;
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
 
@@ -187,7 +187,7 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
         EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.spaceId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, clock.now(), clock.now().plusHours(1)));
         expectError(fixture.manager(), finalRound.id(), fixture.teamId(), 409, "ROUND_NOT_CLOSED");
-        rounds.open(fixture.manager(), finalRound.id());
+        processSchedulesAndGetRound(fixture.manager(), finalRound.id());
         submitResponses(finalRound.id(), fixture.members().get(0), fixture.members());
         expectError(fixture.manager(), finalRound.id(), fixture.teamId(), 409, "ROUND_NOT_CLOSED");
         close(finalRound);
@@ -239,7 +239,7 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
 
         // when / then
         expectError(fixture.manager(), mid.id(), fixture.teamId(), 409, "ROUND_NOT_CLOSED");
-        rounds.open(fixture.manager(), mid.id());
+        processSchedulesAndGetRound(fixture.manager(), mid.id());
         expectError(fixture.manager(), mid.id(), fixture.teamId(), 409, "ROUND_NOT_CLOSED");
         clock.set(mid.closesAt());
         mvc.perform(get("/api/spaces/" + fixture.spaceId() + "/evaluation-rounds").with(as(fixture.manager())))
@@ -247,7 +247,7 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
         var before = evaluationData();
         expectError(fixture.manager(), mid.id(), fixture.teamId(), 409, "ROUND_NOT_CLOSED");
         assertThat(evaluationData()).isEqualTo(before);
-        closingWorker.closeExpiredRounds();
+        roundWorker.processScheduledRounds();
         response(fixture.manager(), mid.id(), fixture.teamId());
     }
 
@@ -318,13 +318,13 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
         clock.set(NOW.plusHours(1));
         var round = rounds.create(fixture.manager(), fixture.spaceId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, clock.now(), clock.now().plusHours(1)));
-        rounds.open(fixture.manager(), round.id());
+        processSchedulesAndGetRound(fixture.manager(), round.id());
         return round;
     }
 
     private void close(EvaluationRoundResponse round) {
         clock.set(round.closesAt());
-        closingWorker.closeExpiredRounds();
+        roundWorker.processScheduledRounds();
     }
 
     private void submitResponses(Long roundId, UUID evaluator, List<UUID> members) {

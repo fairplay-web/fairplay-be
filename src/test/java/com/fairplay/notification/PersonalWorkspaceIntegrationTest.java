@@ -355,7 +355,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
     void schedulesOnlyActualOpenRoundsAndChangedDeadlines() {
         long roundId=createMid();
         worker.enqueueReminders(); worker.deliverPending(); assertThat(list(member)).isEmpty();
-        var opened=rounds.open(manager,roundId);
+        var opened=processSchedulesAndGetRound(manager,roundId);
         worker.deliverPending(); worker.enqueueReminders(); worker.deliverPending();
         assertThat(list(member)).extracting(NotificationResponse::type).containsExactly(
                 NotificationType.EVALUATION_DEADLINE_APPROACHING,NotificationType.EVALUATION_ROUND_OPENED);
@@ -375,7 +375,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
 
     @Test @DisplayName("최종 제출이 먼저 커밋되면 해당 사용자의 미전달 마감 임박 알림을 취소한다")
     void rechecksSubmissionBeforeReminderDelivery() {
-        long roundId=createMid(); rounds.open(manager,roundId); worker.deliverPending();
+        long roundId=createMid(); processSchedulesAndGetRound(manager,roundId); worker.deliverPending();
         worker.enqueueReminders();
         for (UUID target : List.of(leader,colleague)) {
             peers.saveResponse(member,roundId,target,new SavePeerResponseRequest(new PeerScores(3,3,3,3),null));
@@ -389,7 +389,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
 
     @Test @DisplayName("마감 일정 변경은 이전 예약을 취소하고 복구 시 새 일정의24시간 경계에서 한 번 알린다")
     void reschedulesAndRecoversAtTwentyFourHourBoundary() {
-        long roundId=createMid(); var opened=rounds.open(manager,roundId); worker.deliverPending();
+        long roundId=createMid(); var opened=processSchedulesAndGetRound(manager,roundId); worker.deliverPending();
         worker.enqueueReminders();
         rounds.update(manager,roundId,new UpdateEvaluationRoundRequest(null,now().plusHours(26),opened.version()));
         worker.deliverPending(); assertThat(list(member)).hasSize(1);

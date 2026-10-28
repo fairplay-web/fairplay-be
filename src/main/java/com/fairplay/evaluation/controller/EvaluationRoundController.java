@@ -57,11 +57,6 @@ public class EvaluationRoundController {
         return evaluationRoundService.update(CurrentUser.id(principal), roundId, request);
     }
 
-    @PostMapping("/evaluation-rounds/{roundId}/open")
-    public EvaluationRoundResponse open(Principal principal, @Positive @PathVariable Long roundId) {
-        return evaluationRoundService.open(CurrentUser.id(principal), roundId);
-    }
-
     @GetMapping("/evaluation-rounds/{roundId}/targets")
     public List<PeerTargetResponse> targets(Principal principal, @Positive @PathVariable Long roundId) {
         return peerEvaluationService.getTargets(CurrentUser.id(principal), roundId);

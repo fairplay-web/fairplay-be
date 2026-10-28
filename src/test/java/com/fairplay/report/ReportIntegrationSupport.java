@@ -10,7 +10,7 @@ import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
 import com.fairplay.evaluation.dto.request.SavePeerResponseRequest;
 import com.fairplay.evaluation.dto.response.EvaluationRoundResponse;
 import com.fairplay.evaluation.entity.EvaluationRoundType;
-import com.fairplay.evaluation.service.EvaluationRoundClosingWorker;
+import com.fairplay.evaluation.service.EvaluationRoundLifecycleWorker;
 import com.fairplay.evaluation.service.EvaluationRoundService;
 import com.fairplay.evaluation.service.PeerEvaluationService;
 import com.fairplay.notification.NotificationService;
@@ -91,7 +91,7 @@ abstract class ReportIntegrationSupport extends PostgresIntegrationTest {
     @Autowired DeliverableService deliverables;
     @Autowired EvaluationRoundService rounds;
     @Autowired PeerEvaluationService peers;
-    @Autowired EvaluationRoundClosingWorker closingWorker;
+    @Autowired EvaluationRoundLifecycleWorker roundWorker;
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
     @Autowired PlatformTransactionManager transactions;
@@ -148,17 +148,17 @@ abstract class ReportIntegrationSupport extends PostgresIntegrationTest {
         clock.set(NOW.plusHours(1));
         EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.spaceId(), new CreateEvaluationRoundRequest(EvaluationRoundType.MID, clock.now(), clock.now().plusHours(1)));
         EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.spaceId(), new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusHours(1)));
-        rounds.open(fixture.manager(), mid.id());
+        processSchedulesAndGetRound(fixture.manager(), mid.id());
         submit(fixture, mid, midScores, fixture.members());
         clock.set(mid.closesAt());
-        return new EvaluationRounds(mid, rounds.open(fixture.manager(), finalRound.id()));
+        return new EvaluationRounds(mid, processSchedulesAndGetRound(fixture.manager(), finalRound.id()));
     }
 
     EvaluationRounds finishRounds(Fixture fixture, Map<UUID, PeerScores> midScores, Map<UUID, PeerScores> finalScores) {
         EvaluationRounds evaluation = openRounds(fixture, midScores);
         submit(fixture, evaluation.finalRound(), finalScores, fixture.members());
         clock.set(evaluation.finalRound().closesAt());
-        closingWorker.closeExpiredRounds();
+        roundWorker.processScheduledRounds();
         return evaluation;
     }
 

@@ -283,7 +283,7 @@ class MeetingMinuteIntegrationTest extends PostgresIntegrationTest {
         jdbc.update("DELETE FROM teams WHERE id=?", otherTeamId);
         when(clock.instant()).thenReturn(NOW.plusSeconds(2 * 86400));
         var mid = rounds.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.MID, now(), now().plusHours(1)));
-        rounds.open(manager, mid.id());
+        processSchedulesAndGetRound(manager, mid.id());
         var midMinute = create(member, List.of());
         var finalRound = rounds.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL,
                 mid.closesAt(), mid.closesAt().plusHours(1)));

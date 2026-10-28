@@ -40,22 +40,6 @@ public class EvaluationException extends ApiException {
         return new EvaluationException(HttpStatus.CONFLICT, "ROUND_NOT_CLOSED", "평가 회차가 마감된 후에 조회할 수 있습니다.");
     }
 
-    public static EvaluationException participantsEmpty() {
-        return new EvaluationException(HttpStatus.CONFLICT, "ROUND_PARTICIPANTS_EMPTY", "평가할 팀이 없습니다.");
-    }
-
-    public static EvaluationException teamBuildingOpen() {
-        return new EvaluationException(HttpStatus.CONFLICT, "TEAM_BUILDING_OPEN", "팀빌딩 기간이 종료되지 않았습니다.");
-    }
-
-    public static EvaluationException teamTooSmall() {
-        return new EvaluationException(HttpStatus.CONFLICT, "TEAM_TOO_SMALL", "각 팀은 승인된 팀원이 2명 이상이어야 합니다.");
-    }
-
-    public static EvaluationException midNotClosed() {
-        return new EvaluationException(HttpStatus.CONFLICT, "MID_ROUND_NOT_CLOSED", "중간 평가가 마감되어야 합니다.");
-    }
-
     public static EvaluationException invalidPeerTarget() {
         return new EvaluationException(HttpStatus.FORBIDDEN, "INVALID_PEER_TARGET", "같은 팀의 다른 팀원만 평가할 수 있습니다.");
     }

@@ -1,5 +1,9 @@
 package com.fairplay.support;
 
+import com.fairplay.evaluation.dto.response.EvaluationRoundResponse;
+import com.fairplay.evaluation.service.EvaluationRoundLifecycleWorker;
+import com.fairplay.evaluation.service.EvaluationRoundService;
+import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -10,12 +14,21 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.scheduling.TaskScheduler;
 
 public abstract class PostgresIntegrationTest {
+    @Autowired private EvaluationRoundLifecycleWorker scheduledRounds;
+    @Autowired private EvaluationRoundService evaluationRounds;
+
+    protected EvaluationRoundResponse processSchedulesAndGetRound(UUID viewerId, Long roundId) {
+        scheduledRounds.processScheduledRounds();
+        Long spaceId = cleanupJdbc.queryForObject("SELECT space_id FROM evaluation_rounds WHERE id=?", Long.class, roundId);
+        return evaluationRounds.list(viewerId, spaceId).stream().filter(round -> round.id().equals(roundId)).findFirst().orElseThrow();
+    }
+
     private static final String EXTERNAL_URL = requiredEnvironment("FAIRPLAY_TEST_DB_URL");
 
     @Autowired
     private JdbcTemplate cleanupJdbc;
 
-    // 서로 다른 테스트 시계를 쓰는 캐시된 컨텍스트가 공유 DB의 회차를 자동 마감하지 않게 한다.
+    // 서로 다른 테스트 시계를 쓰는 캐시된 컨텍스트가 공유 DB의 회차를 자동 시작·마감하지 않게 한다.
     // 워커의 업무 계약은 각 테스트에서 실제 메서드를 직접 호출해 검증한다.
     @MockitoBean(name = "taskScheduler")
     private TaskScheduler taskScheduler;

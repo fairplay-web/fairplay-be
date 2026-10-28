@@ -228,7 +228,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
                 .andExpect(status().isOk()).andExpect(jsonPath("$[1].status").value("CLOSED"));
         expectGenerationError(fixture, "REPORT_INPUT_INCOMPLETE");
         assertThat(jdbc.queryForObject("SELECT status FROM evaluation_rounds WHERE id=?", String.class, evaluation.finalRound().id())).isEqualTo("OPEN");
-        closingWorker.closeExpiredRounds();
+        roundWorker.processScheduledRounds();
         generate(fixture);
     }
 
@@ -245,7 +245,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         // 미제출자에게 저장된 응답이 있어도 최종 제출과 같게 취급하지 않는다.
         peers.saveResponse(fixture.members().get(1), evaluation.finalRound().id(), fixture.leader(), new SavePeerResponseRequest(score(3), null));
         clock.set(evaluation.finalRound().closesAt());
-        closingWorker.closeExpiredRounds();
+        roundWorker.processScheduledRounds();
         expectGenerationError(fixture, "REPORT_INPUT_INCOMPLETE");
 
         // 다른 팀은 두 회차 모두 미제출인 상태로, 제출을 마친 팀의 공개 독립성을 검증한다.
@@ -309,19 +309,19 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, clock.now(), clock.now().plusHours(1)));
         EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.spaceId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusHours(1)));
-        rounds.open(fixture.manager(), mid.id());
+        processSchedulesAndGetRound(fixture.manager(), mid.id());
         submitByEvaluator(mid.id(), Map.of(
                 first, Map.of(second, new PeerScores(4, 3, 2, 3), third, score(5)),
                 second, Map.of(first, new PeerScores(5, 4, 3, 4), third, score(2)),
                 third, Map.of(first, new PeerScores(1, 2, 3, 2), second, new PeerScores(2, 3, 4, 3))));
         clock.set(mid.closesAt());
-        rounds.open(fixture.manager(), finalRound.id());
+        processSchedulesAndGetRound(fixture.manager(), finalRound.id());
         submitByEvaluator(finalRound.id(), Map.of(
                 first, Map.of(second, score(1), third, score(3)),
                 second, Map.of(first, score(5), third, score(3)),
                 third, Map.of(first, score(4), second, score(2))));
         clock.set(finalRound.closesAt());
-        closingWorker.closeExpiredRounds();
+        roundWorker.processScheduledRounds();
 
         // when
         JsonNode report = generate(fixture);
@@ -439,7 +439,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
             }));
             assertThat(completionStored.await(10, TimeUnit.SECONDS)).isTrue();
             clock.set(evaluation.finalRound().closesAt());
-            closingWorker.closeExpiredRounds();
+            roundWorker.processScheduledRounds();
             var generation = executor.submit(() -> { generationStarted.countDown(); return generate(fixture); });
             assertThat(generationStarted.await(10, TimeUnit.SECONDS)).isTrue();
             assertThatThrownBy(() -> generation.get(200, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
@@ -594,13 +594,13 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         clock.set(NOW.plusHours(1));
         var mid = rounds.create(first.manager(), first.spaceId(), new CreateEvaluationRoundRequest(EvaluationRoundType.MID, clock.now(), clock.now().plusHours(1)));
         var finalRound = rounds.create(first.manager(), first.spaceId(), new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusHours(1)));
-        rounds.open(first.manager(), mid.id());
+        processSchedulesAndGetRound(first.manager(), mid.id());
         for (Fixture team : List.of(first, second)) submit(team, mid, uniformScores(team, 3), team.members());
         clock.set(mid.closesAt());
-        rounds.open(first.manager(), finalRound.id());
+        processSchedulesAndGetRound(first.manager(), finalRound.id());
         for (Fixture team : List.of(first, second)) submit(team, finalRound, uniformScores(team, 3), team.members());
         clock.set(finalRound.closesAt());
-        closingWorker.closeExpiredRounds();
+        roundWorker.processScheduledRounds();
         var executor = Executors.newFixedThreadPool(2);
         var start = new CyclicBarrier(2);
         try {
