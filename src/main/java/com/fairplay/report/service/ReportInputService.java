@@ -12,6 +12,7 @@ import com.fairplay.evaluation.repository.EvaluationRoundRepository;
 import com.fairplay.evaluation.repository.PeerEvaluationRepository;
 import com.fairplay.report.dto.ReportBlockReason;
 import com.fairplay.report.entity.ReportSnapshot.Assignment;
+import com.fairplay.report.entity.ReportSnapshot.CriteriaTotals;
 import com.fairplay.report.entity.ReportSnapshot.CompletedTask;
 import com.fairplay.report.entity.ReportSnapshot;
 import com.fairplay.report.entity.ReportWeights;
@@ -54,7 +55,7 @@ public class ReportInputService {
     private record RoundInputs(EvaluationRound mid, EvaluationRound finalRound, Set<UUID> memberIds) { }
     private record RoundAssessment(RoundInputs inputs, List<ReportBlockReason> blockReasons) { }
     private record CompletedTasks(List<CompletedTask> tasks, boolean valid) { }
-    private record PeerTotals(Map<UUID, BigInteger> totals, boolean complete) { }
+    private record PeerTotals(Map<UUID, CriteriaTotals> totals, boolean complete) { }
     private record CalculationInputs(RoundInputs rounds, List<CompletedTask> tasks, List<MemberInput> members,
                                      List<ReportBlockReason> blockReasons) {
         static CalculationInputs blocked(List<ReportBlockReason> reasons) {
@@ -66,7 +67,8 @@ public class ReportInputService {
         CalculationInputs inputs = prepareCalculation(team, weights);
         requireGenerationReady(inputs.blockReasons());
         return new ReportSnapshot(inputs.rounds().finalRound().getClosesAt(), inputs.rounds().mid().getId(),
-                inputs.rounds().finalRound().getId(), inputs.tasks(), calculator.calculate(inputs.members(), weights), weights);
+                inputs.rounds().finalRound().getId(), inputs.rounds().memberIds().size(), inputs.tasks(),
+                calculator.calculate(inputs.members(), weights), weights);
     }
 
     public void requirePublicationReady(Team team) {
@@ -155,18 +157,17 @@ public class ReportInputService {
     }
 
     private PeerTotals peerTotals(Long roundId, Long teamId, Set<UUID> memberIds) {
-        Map<UUID, BigInteger> totals = zeroTotals(memberIds);
+        Map<UUID, CriteriaTotals> totals = memberIds.stream()
+                .collect(Collectors.toMap(Function.identity(), ignored -> CriteriaTotals.zero()));
         Map<UUID, Integer> responseCounts = new HashMap<>();
         for (var response : peerEvaluationRepository.findByRoundIdAndTargetTeamId(roundId, teamId)) {
             if (!memberIds.contains(response.getEvaluatorId()) || response.getEvaluatorId().equals(response.getTargetId())) return new PeerTotals(Map.of(), false);
             PeerScores scores = PeerScores.from(response.getScores());
             if (!scores.isValid()) return new PeerTotals(Map.of(), false);
-            int sum = scores.taskExecution() + scores.responsibility() + scores.collaboration() + scores.communication();
-            totals.merge(response.getTargetId(), BigInteger.valueOf(sum), BigInteger::add);
+            totals.compute(response.getTargetId(), (targetId, received) -> received.add(scores));
             responseCounts.merge(response.getTargetId(), 1, Integer::sum);
         }
         if (memberIds.stream().anyMatch(userId -> responseCounts.getOrDefault(userId, 0) != memberIds.size() - 1)) return new PeerTotals(Map.of(), false);
-        // 모두 같은 수의 평가를 받으므로 수신 평균의 공통 분모 4*(N-1)는 정규화 시 상쇄된다.
         return new PeerTotals(totals, true);
     }
 

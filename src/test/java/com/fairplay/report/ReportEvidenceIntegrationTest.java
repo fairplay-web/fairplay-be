@@ -39,7 +39,10 @@ class ReportEvidenceIntegrationTest extends ReportIntegrationSupport {
         assertDecimal(response.get("workSummary").get("memberUnits"), "3.00");
         assertDecimal(response.get("workSummary").get("teamUnits"), "5.00");
         assertThat(response.get("details")).isEqualTo(member(report, owner).get("details"));
-        assertThat(response.toString()).doesNotContain(PRIVATE_REASON, "midScoreTotal", "finalScoreTotal", "evaluatorId");
+        assertThat(response.get("totalScore")).isEqualTo(member(report, owner).get("totalScore"));
+        assertDecimal(response.get("workSummary").get("taskScore"), "100.0000");
+        assertDecimal(response.get("workSummary").get("taskWeightedScore"), "70.0000");
+        assertThat(response.toString()).doesNotContain(PRIVATE_REASON, "midCriteriaTotals", "finalCriteriaTotals", "evaluatorId");
         mvc.perform(get(evidencePath).param("userId", other.toString()).with(as(owner))).andExpect(status().isForbidden());
         jdbc.update("DELETE FROM team_memberships WHERE team_id=? AND user_id=?", fixture.teamId(), other);
         mvc.perform(get(evidencePath).with(as(other))).andExpect(status().isForbidden());
@@ -85,7 +88,7 @@ class ReportEvidenceIntegrationTest extends ReportIntegrationSupport {
                 .andExpect(jsonPath("$.workSummary.memberUnits").value(3));
     }
 
-    @Test @DisplayName("반영된 완료 작업이 없는 팀원도 평가 기여율과 빈 작업 목록을 확인한다")
+    @Test @DisplayName("반영된 완료 작업이 없는 팀원도 본인 평가 점수와 빈 작업 목록을 확인한다")
     void evidenceForMemberWithoutCompletedTasks() throws Exception {
         Fixture fixture = fixture("evidence-zero", 3);
         completeTask(fixture, 3, Map.of(fixture.leader(), 100));

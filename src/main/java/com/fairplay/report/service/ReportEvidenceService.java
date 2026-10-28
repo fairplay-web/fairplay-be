@@ -61,7 +61,7 @@ public class ReportEvidenceService {
         CurrentEvidence current = loadCurrentEvidence(teamId, targetId, includedTasks);
         List<TaskEvidence> evidence = includedTasks.stream().map(task -> buildTaskEvidence(task, targetId, current)).toList();
         return new ReportEvidenceResponse(report.getId(), teamId, targetId, member.name(), report.getStatus(),
-                snapshot.cutoffAt(), report.getCreatedAt(), report.getPublishedAt(), snapshot.weights(), member.details(),
+                snapshot.cutoffAt(), report.getCreatedAt(), report.getPublishedAt(), snapshot.weights(), snapshot.evaluatedMemberCount(), member.totalScore(), member.details(),
                 buildWorkSummary(snapshot, member), evidence);
     }
 
@@ -112,7 +112,7 @@ public class ReportEvidenceService {
     private WorkSummary buildWorkSummary(ReportSnapshot snapshot, MemberResult member) {
         BigInteger teamUnits = snapshot.members().stream().map(MemberResult::completedWorkUnits).reduce(BigInteger.ZERO, BigInteger::add);
         return new WorkSummary(workUnits(member.completedWorkUnits()), workUnits(teamUnits), member.details().taskRatioPercent(),
-                snapshot.weights().taskPercent(), member.details().taskContributionPercent());
+                member.details().taskScore(), snapshot.weights().taskPercent(), member.details().taskWeightedScore());
     }
 
     // 저장된 정수 단위를 작업별·팀 합계 모두 weight × allocation/100 단위로 반환한다.
