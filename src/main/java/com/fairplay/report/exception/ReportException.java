@@ -10,6 +10,10 @@ public class ReportException extends ApiException {
         return new ReportException(HttpStatus.NOT_FOUND, "REPORT_NOT_FOUND", "기여도 리포트를 찾을 수 없습니다.");
     }
 
+    public static ReportException memberNotFound() {
+        return new ReportException(HttpStatus.NOT_FOUND, "REPORT_MEMBER_NOT_FOUND", "리포트에 포함된 팀원을 찾을 수 없습니다.");
+    }
+
     public static ReportException inputIncomplete() {
         return new ReportException(HttpStatus.CONFLICT, "REPORT_INPUT_INCOMPLETE", "두 회차 마감과 해당 팀의 필수 평가 제출을 확인해주세요.");
     }
