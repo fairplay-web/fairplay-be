@@ -50,10 +50,10 @@ public class NotificationEvents {
                 spaceId(teamId), teamId, applicationId, null, null);
     }
 
-    public void roundOpened(UUID actorId, long roundId, long spaceId) {
-        String event = UUID.randomUUID().toString();
+    public void roundOpened(long roundId, long spaceId) {
+        String event = "round-opened:" + roundId;
         jdbc.query("SELECT user_id,team_id FROM evaluation_round_participants WHERE round_id=?", row -> {
-            enqueue(event, row.getObject("user_id", UUID.class), actorId, NotificationType.EVALUATION_ROUND_OPENED,
+            enqueue(event, row.getObject("user_id", UUID.class), null, NotificationType.EVALUATION_ROUND_OPENED,
                     spaceId, row.getLong("team_id"), roundId, null, null);
         }, roundId);
     }

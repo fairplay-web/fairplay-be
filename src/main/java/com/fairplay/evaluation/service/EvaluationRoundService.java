@@ -1,7 +1,6 @@
 package com.fairplay.evaluation.service;
 
 import com.fairplay.activity.service.ActivityLogService;
-import com.fairplay.notification.NotificationEvents;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
@@ -10,7 +9,6 @@ import com.fairplay.evaluation.dto.response.EvaluationRoundResponse;
 import com.fairplay.evaluation.dto.response.EvaluationRoundResponse.SubmissionStatus;
 import com.fairplay.evaluation.entity.EvaluationRound;
 import com.fairplay.evaluation.entity.EvaluationRoundParticipant;
-import com.fairplay.evaluation.entity.EvaluationRoundStatus;
 import com.fairplay.evaluation.entity.EvaluationRoundType;
 import com.fairplay.evaluation.exception.EvaluationException;
 import com.fairplay.evaluation.repository.EvaluationRoundParticipantRepository;
@@ -18,11 +16,6 @@ import com.fairplay.evaluation.repository.EvaluationRoundRepository;
 import com.fairplay.space.entity.Space;
 import com.fairplay.space.exception.SpaceException;
 import com.fairplay.space.repository.SpaceRepository;
-import com.fairplay.team.entity.Team;
-import com.fairplay.team.entity.TeamMembership;
-import com.fairplay.team.entity.TeamMembershipStatus;
-import com.fairplay.team.repository.TeamMembershipRepository;
-import com.fairplay.team.repository.TeamRepository;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -39,12 +32,10 @@ public class EvaluationRoundService {
     private final EvaluationRoundRepository roundRepository;
     private final EvaluationRoundParticipantRepository participantRepository;
     private final SpaceRepository spaceRepository;
-    private final TeamRepository teamRepository;
-    private final TeamMembershipRepository teamMembershipRepository;
     private final MembershipAccess membershipAccess;
     private final ActivityLogService activityLogService;
     private final Clock clock;
-    private final NotificationEvents notifications;
+    private final EvaluationRoundLifecycleService lifecycle;
 
     public EvaluationRoundResponse create(UUID userId, Long spaceId, CreateEvaluationRoundRequest request) {
         Space space = lockSpace(spaceId);
@@ -87,21 +78,6 @@ public class EvaluationRoundService {
         return loadRoundResponse(round, userId, now);
     }
 
-    public EvaluationRoundResponse open(UUID userId, Long roundId) {
-        EvaluationRound round = lockRound(roundId);
-        Space space = lockSpace(round.getSpaceId());
-        membershipAccess.requireSpaceManager(space.getId(), userId);
-        LocalDateTime now = now();
-        if (round.getType() == EvaluationRoundType.MID) openMidRound(round, space, now);
-        else openFinalRound(round, now);
-        round.open(now);
-        activityLogService.record(userId, "EVALUATION_ROUND_OPENED", "EVALUATION_ROUND", round.getId(), Map.of(),
-                Map.of("status", round.getStatus().name()), now);
-        roundRepository.flush();
-        notifications.roundOpened(userId, roundId, round.getSpaceId());
-        return loadRoundResponse(round, userId, now);
-    }
-
     private void updateDraftSchedule(EvaluationRound round, Space space,
                                      UpdateEvaluationRoundRequest request, LocalDateTime now) {
         if (request.opensAt() == null) throw ApiException.invalidRequest();
@@ -116,34 +92,6 @@ public class EvaluationRoundService {
         round.reviseOpenClosingTime(request.closesAt(), now);
         if (!round.getOpensAt().isBefore(request.closesAt())) throw EvaluationException.invalidWindow();
         validateSchedule(space, round.getType(), round.getOpensAt(), request.closesAt());
-    }
-
-    private void openMidRound(EvaluationRound round, Space space, LocalDateTime now) {
-        if (space.getTeamBuildingClosesAt() == null) throw SpaceException.teamBuildingNotConfigured();
-        if (now.isBefore(space.getTeamBuildingClosesAt())) throw EvaluationException.teamBuildingOpen();
-        List<Team> teams = teamRepository.findBySpaceIdOrderByCreatedAtDescIdDesc(space.getId());
-        if (teams.isEmpty()) throw EvaluationException.participantsEmpty();
-        List<EvaluationRoundParticipant> participants = teams.stream().flatMap(team -> {
-            List<TeamMembership> members = teamMembershipRepository
-                    .findByTeamIdAndStatus(team.getId(), TeamMembershipStatus.APPROVED);
-            if (members.size() < 2) throw EvaluationException.teamTooSmall();
-            return members.stream()
-                    .map(member -> new EvaluationRoundParticipant(round.getId(), member.getUserId(), team.getId()));
-        }).toList();
-        participantRepository.saveAll(participants);
-        space.lockMembership(now);
-    }
-
-    private void openFinalRound(EvaluationRound round, LocalDateTime now) {
-        EvaluationRound mid = roundRepository.findBySpaceIdAndType(round.getSpaceId(), EvaluationRoundType.MID)
-                .orElseThrow(EvaluationException::midNotClosed);
-        mid.closeIfExpired(now);
-        if (mid.getStatus() != EvaluationRoundStatus.CLOSED) throw EvaluationException.midNotClosed();
-        List<EvaluationRoundParticipant> participants = participantRepository.findByRoundIdOrderByUserIdAsc(mid.getId());
-        if (participants.isEmpty()) throw EvaluationException.midNotClosed();
-        participantRepository.saveAll(participants.stream()
-                .map(participant -> new EvaluationRoundParticipant(
-                        round.getId(), participant.getUserId(), participant.getTeamId())).toList());
     }
 
     private void validateSchedule(Space space, EvaluationRoundType type, LocalDateTime opensAt, LocalDateTime closesAt) {
@@ -165,7 +113,8 @@ public class EvaluationRoundService {
                 .findByRoundIdAndUserId(round.getId(), userId).orElse(null);
         SubmissionStatus status = participant == null ? SubmissionStatus.NOT_PARTICIPATING
                 : participant.getSubmittedAt() == null ? SubmissionStatus.NOT_SUBMITTED : SubmissionStatus.SUBMITTED;
-        return EvaluationRoundResponse.from(round, (int) participantRepository.countByRoundId(round.getId()), status, asOf);
+        return EvaluationRoundResponse.from(round, (int) participantRepository.countByRoundId(round.getId()), status, asOf,
+                lifecycle.startBlockReasons(round, asOf));
     }
 
     private Space lockSpace(Long spaceId) {

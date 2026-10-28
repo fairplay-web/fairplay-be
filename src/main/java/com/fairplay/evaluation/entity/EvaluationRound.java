@@ -36,6 +36,8 @@ public class EvaluationRound {
     private LocalDateTime opensAt;
     @Column(nullable = false)
     private LocalDateTime closesAt;
+    @Column(name = "opened_at")
+    private LocalDateTime openedAt;
     @Column(name = "reminder_schedule_id", nullable = false)
     private UUID reminderScheduleId = UUID.randomUUID();
     @Version
@@ -76,6 +78,7 @@ public class EvaluationRound {
         requireStatus(EvaluationRoundStatus.DRAFT);
         if (now.isBefore(opensAt) || !now.isBefore(closesAt)) throw EvaluationException.roundOutsideWindow();
         status = EvaluationRoundStatus.OPEN;
+        openedAt = now;
     }
 
     public boolean closeIfExpired(LocalDateTime now) {
