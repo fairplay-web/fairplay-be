@@ -10,6 +10,10 @@ public class ReportException extends ApiException {
         return new ReportException(HttpStatus.NOT_FOUND, "REPORT_NOT_FOUND", "기여도 리포트를 찾을 수 없습니다.");
     }
 
+    public static ReportException memberNotFound() {
+        return new ReportException(HttpStatus.NOT_FOUND, "REPORT_MEMBER_NOT_FOUND", "리포트에 포함된 팀원을 찾을 수 없습니다.");
+    }
+
     public static ReportException inputIncomplete() {
         return new ReportException(HttpStatus.CONFLICT, "REPORT_INPUT_INCOMPLETE", "두 회차 마감과 해당 팀의 필수 평가 제출을 확인해주세요.");
     }
@@ -28,5 +32,13 @@ public class ReportException extends ApiException {
 
     public static ReportException publicationBlocked() {
         return new ReportException(HttpStatus.CONFLICT, "REPORT_PUBLICATION_BLOCKED", "해당 팀의 두 회차 마감과 필수 평가 제출 후 공개할 수 있습니다.");
+    }
+
+    public static ReportException reportsNotGenerated() {
+        return new ReportException(HttpStatus.CONFLICT, "REPORTS_NOT_GENERATED", "모든 팀의 리포트를 생성한 후 일괄 공개할 수 있습니다.");
+    }
+
+    public static ReportException teamsEmpty() {
+        return new ReportException(HttpStatus.CONFLICT, "REPORT_TEAMS_EMPTY", "리포트를 생성·공개할 팀이 없습니다.");
     }
 }

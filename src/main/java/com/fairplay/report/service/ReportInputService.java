@@ -10,6 +10,7 @@ import com.fairplay.evaluation.entity.EvaluationRoundType;
 import com.fairplay.evaluation.repository.EvaluationRoundParticipantRepository;
 import com.fairplay.evaluation.repository.EvaluationRoundRepository;
 import com.fairplay.evaluation.repository.PeerEvaluationRepository;
+import com.fairplay.report.dto.ReportBlockReason;
 import com.fairplay.report.entity.ReportSnapshot;
 import com.fairplay.report.entity.ReportWeights;
 import com.fairplay.report.entity.ReportSnapshot.CompletedTask;
@@ -23,6 +24,7 @@ import com.fairplay.task.repository.TaskRepository;
 import com.fairplay.team.entity.Team;
 import java.math.BigInteger;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -50,31 +52,60 @@ public class ReportInputService {
     private final ReportCalculator calculator;
 
     private record RoundInputs(EvaluationRound mid, EvaluationRound finalRound, Set<UUID> memberIds) { }
+    private record RoundAssessment(RoundInputs inputs, List<ReportBlockReason> blockReasons) { }
 
     public ReportSnapshot calculateSnapshot(Team team, ReportWeights weights) {
-        RoundInputs rounds = completeRounds(team).orElseThrow(ReportException::inputIncomplete);
-        if (rounds.memberIds().size() < 2) throw ReportException.teamTooSmall();
-        return calculateSnapshot(team.getId(), rounds, weights);
+        RoundAssessment assessment = assessRounds(team);
+        if (assessment.blockReasons().stream().anyMatch(reason -> reason != ReportBlockReason.TEAM_TOO_SMALL)) {
+            throw ReportException.inputIncomplete();
+        }
+        if (!assessment.blockReasons().isEmpty()) throw ReportException.teamTooSmall();
+        return calculateSnapshot(team.getId(), assessment.inputs(), weights);
     }
 
     public void requirePublicationReady(Team team) {
-        completeRounds(team).filter(rounds -> rounds.memberIds().size() >= 2)
-                .orElseThrow(ReportException::publicationBlocked);
+        if (!publicationBlockReasons(team).isEmpty()) throw ReportException.publicationBlocked();
     }
 
-    private Optional<RoundInputs> completeRounds(Team team) {
+    public List<ReportBlockReason> publicationBlockReasons(Team team) {
+        return assessRounds(team).blockReasons();
+    }
+
+    public List<ReportBlockReason> generationBlockReasons(Team team, ReportWeights weights) {
+        RoundAssessment assessment = assessRounds(team);
+        if (!assessment.blockReasons().isEmpty()) return assessment.blockReasons();
+        try {
+            calculateSnapshot(team.getId(), assessment.inputs(), weights);
+            return List.of();
+        } catch (ReportException exception) {
+            return switch (exception.getCode()) {
+                case "REPORT_INPUT_INCOMPLETE" -> List.of(ReportBlockReason.REPORT_INPUT_INCOMPLETE);
+                case "REPORT_UNCALCULABLE" -> List.of(ReportBlockReason.REPORT_UNCALCULABLE);
+                default -> throw exception;
+            };
+        }
+    }
+
+    private RoundAssessment assessRounds(Team team) {
         Optional<EvaluationRound> mid = roundRepository.findBySpaceIdAndTypeAndStatus(
                 team.getSpaceId(), EvaluationRoundType.MID, EvaluationRoundStatus.CLOSED);
         Optional<EvaluationRound> finalRound = roundRepository.findBySpaceIdAndTypeAndStatus(
                 team.getSpaceId(), EvaluationRoundType.FINAL, EvaluationRoundStatus.CLOSED);
-        if (mid.isEmpty() || finalRound.isEmpty()) return Optional.empty();
+        if (mid.isEmpty() || finalRound.isEmpty()) {
+            return new RoundAssessment(null, List.of(ReportBlockReason.ROUNDS_NOT_CLOSED));
+        }
         List<EvaluationRoundParticipant> midMembers = participantRepository.findByRoundIdAndTeamIdOrderByUserIdAsc(mid.get().getId(), team.getId());
         List<EvaluationRoundParticipant> finalMembers = participantRepository.findByRoundIdAndTeamIdOrderByUserIdAsc(finalRound.get().getId(), team.getId());
         Set<UUID> memberIds = midMembers.stream().map(EvaluationRoundParticipant::getUserId).collect(Collectors.toSet());
         Set<UUID> finalIds = finalMembers.stream().map(EvaluationRoundParticipant::getUserId).collect(Collectors.toSet());
-        if (!memberIds.equals(finalIds) || midMembers.stream().anyMatch(member -> member.getSubmittedAt() == null)
-                || finalMembers.stream().anyMatch(member -> member.getSubmittedAt() == null)) return Optional.empty();
-        return Optional.of(new RoundInputs(mid.get(), finalRound.get(), memberIds));
+        List<ReportBlockReason> reasons = new ArrayList<>();
+        if (!memberIds.equals(finalIds)) reasons.add(ReportBlockReason.PARTICIPANTS_MISMATCH);
+        if (memberIds.size() < 2 || finalIds.size() < 2) reasons.add(ReportBlockReason.TEAM_TOO_SMALL);
+        if (midMembers.stream().anyMatch(member -> member.getSubmittedAt() == null)
+                || finalMembers.stream().anyMatch(member -> member.getSubmittedAt() == null)) {
+            reasons.add(ReportBlockReason.PEER_EVALUATIONS_INCOMPLETE);
+        }
+        return new RoundAssessment(new RoundInputs(mid.get(), finalRound.get(), memberIds), List.copyOf(reasons));
     }
 
     private ReportSnapshot calculateSnapshot(Long teamId, RoundInputs rounds, ReportWeights weights) {

@@ -1,0 +1,12 @@
+package com.fairplay.report.dto;
+
+public enum ReportBlockReason {
+    NO_TEAMS,
+    ROUNDS_NOT_CLOSED,
+    PARTICIPANTS_MISMATCH,
+    TEAM_TOO_SMALL,
+    PEER_EVALUATIONS_INCOMPLETE,
+    REPORT_INPUT_INCOMPLETE,
+    REPORT_UNCALCULABLE,
+    REPORT_NOT_GENERATED
+}

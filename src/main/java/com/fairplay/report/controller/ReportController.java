@@ -2,10 +2,15 @@ package com.fairplay.report.controller;
 
 import com.fairplay.auth.security.CurrentUser;
 import com.fairplay.report.dto.ReportResponse;
+import com.fairplay.report.dto.ReportEvidenceResponse;
+import com.fairplay.report.dto.SpaceReportResponse;
+import com.fairplay.report.service.SpaceReportService;
+import com.fairplay.report.service.ReportEvidenceService;
 import com.fairplay.report.entity.ReportWeights;
 import com.fairplay.report.service.ReportService;
 import jakarta.validation.constraints.Positive;
 import java.security.Principal;
+import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -14,6 +19,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.node.NullNode;
 
@@ -22,6 +28,30 @@ import tools.jackson.databind.node.NullNode;
 @RequiredArgsConstructor
 public class ReportController {
     private final ReportService reports;
+    private final ReportEvidenceService evidence;
+    private final SpaceReportService spaceReports;
+
+    @GetMapping("/spaces/{spaceId}/reports")
+    public SpaceReportResponse management(Principal principal, @Positive @PathVariable Long spaceId) {
+        return spaceReports.get(CurrentUser.id(principal), spaceId);
+    }
+
+    @PostMapping("/spaces/{spaceId}/reports")
+    public SpaceReportResponse generateAll(Principal principal, @Positive @PathVariable Long spaceId,
+                                         @RequestBody(required = false) ReportWeights weights) {
+        return spaceReports.generate(CurrentUser.id(principal), spaceId, weights);
+    }
+
+    @PostMapping("/spaces/{spaceId}/reports/publish")
+    public SpaceReportResponse publishAll(Principal principal, @Positive @PathVariable Long spaceId) {
+        return spaceReports.publish(CurrentUser.id(principal), spaceId);
+    }
+
+    @GetMapping("/teams/{teamId}/report/evidence")
+    public ReportEvidenceResponse evidence(Principal principal, @Positive @PathVariable Long teamId,
+                                           @RequestParam(required = false) UUID userId) {
+        return evidence.get(CurrentUser.id(principal), teamId, userId);
+    }
 
     @PostMapping("/teams/{teamId}/report")
     public ResponseEntity<ReportResponse> generate(Principal principal, @Positive @PathVariable Long teamId,
