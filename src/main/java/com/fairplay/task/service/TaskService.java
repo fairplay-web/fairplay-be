@@ -171,6 +171,7 @@ public class TaskService {
 
         Map<UUID, Integer> previousAllocation = allocationByUserId(previous);
         LocalDateTime previousDueAt = task.getDueAt();
+        TaskStatus previousStatus = task.getStatus();
         Map<String, Object> before = taskSnapshot(task, previous);
         TaskUpdateValues proposedValues = TaskUpdateValues.from(task, request);
         validateSchedule(proposedValues.startAt(), proposedValues.dueAt());
@@ -189,6 +190,8 @@ public class TaskService {
         recordChanges(userId, "TASK_UPDATED", taskId, before, taskSnapshot(updated, current), now);
         notifications.taskChanged(userId, task.getTeamId(), taskId, previousAllocation, proposedAllocationByUserId,
                 !previousDueAt.equals(updated.getDueAt()));
+        notifications.taskStatusChanged(userId, task.getTeamId(), taskId, previousStatus, updated.getStatus(),
+                proposedAllocationByUserId.keySet());
         return buildTaskResponse(updated, current, userId, teamContext);
     }
 
