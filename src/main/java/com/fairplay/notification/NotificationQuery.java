@@ -8,7 +8,7 @@ final class NotificationQuery {
         return """
                 SELECT notification.*,
                     space_member.id IS NOT NULL AND CASE
-                        WHEN notification.type IN ('TASK_ASSIGNED','TASK_UPDATED','TASK_UNASSIGNED')
+                        WHEN notification.type IN ('TASK_ASSIGNED','TASK_UPDATED','TASK_UNASSIGNED','TASK_COMPLETED','TASK_REVISING')
                             THEN task.id=notification.target_id AND team.space_id=notification.space_id
                                 AND (team_member.id IS NOT NULL OR space_member.role='MANAGER')
                         WHEN notification.type='TASK_COMMENT_CREATED'
@@ -25,7 +25,7 @@ final class NotificationQuery {
                                 AND team.space_id=notification.space_id
                         ELSE false END AS accessible,
                     CASE
-                        WHEN notification.type IN ('TASK_ASSIGNED','TASK_UPDATED','TASK_UNASSIGNED','TASK_COMMENT_CREATED')
+                        WHEN notification.type IN ('TASK_ASSIGNED','TASK_UPDATED','TASK_UNASSIGNED','TASK_COMPLETED','TASK_REVISING','TASK_COMMENT_CREATED')
                             THEN task.title
                         WHEN notification.type IN ('EVALUATION_ROUND_OPENED','EVALUATION_DEADLINE_APPROACHING')
                             THEN CASE WHEN evaluation_round.type='MID' THEN '중간 동료 평가' ELSE '최종 동료 평가' END

@@ -1,9 +1,11 @@
 package com.fairplay.notification;
 
+import com.fairplay.task.entity.TaskStatus;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -33,6 +35,20 @@ public class NotificationEvents {
             if (!after.containsKey(recipient)) {
                 enqueue(eventId.toString(), recipient, actorId, NotificationType.TASK_UNASSIGNED, spaceId, teamId, taskId, taskId, null);
             }
+        }
+    }
+
+    public void taskStatusChanged(UUID actorId, long teamId, long taskId, TaskStatus before,
+            TaskStatus after, Set<UUID> assignees) {
+        if (before == after) return;
+        NotificationType type;
+        if (after == TaskStatus.DONE) type = NotificationType.TASK_COMPLETED;
+        else if (after == TaskStatus.REVISING) type = NotificationType.TASK_REVISING;
+        else return;
+        String event = UUID.randomUUID().toString();
+        long spaceId = spaceId(teamId);
+        for (UUID recipient : assignees) {
+            enqueue(event, recipient, actorId, type, spaceId, teamId, taskId, taskId, null);
         }
     }
 

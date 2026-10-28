@@ -2,6 +2,8 @@ package com.fairplay.notification;
 
 public enum NotificationType {
     TASK_ASSIGNED("새 작업에 배정되었습니다", "TASK"),
+    TASK_COMPLETED("담당 작업이 완료되었습니다", "TASK"),
+    TASK_REVISING("담당 작업이 수정 중으로 변경되었습니다", "TASK"),
     TASK_UPDATED("담당 작업이 변경되었습니다", "TASK"),
     TASK_UNASSIGNED("작업 담당에서 제외되었습니다", "TASK"),
     TASK_COMMENT_CREATED("담당 작업에 댓글이 작성되었습니다", "TASK_COMMENT"),
