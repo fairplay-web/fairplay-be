@@ -21,6 +21,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Comparator;
 import java.util.List;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -62,22 +63,25 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         JsonNode generated = generate(fixture);
 
         assertThat(generated.properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder(
-                "id", "teamId", "status", "cutoffAt", "totalPercent", "createdAt", "publishedAt", "members", "myDetails", "weights");
+                "id", "teamId", "status", "cutoffAt", "createdAt", "publishedAt", "members", "weights", "evaluatedMemberCount");
         assertThat(generated.get("weights")).isEqualTo(jsonMapper.readTree("{\"taskPercent\":70,\"midPercent\":10,\"finalPercent\":20}"));
         assertThat(generated.get("status").asText()).isEqualTo("UNPUBLISHED");
         assertThat(generated.get("publishedAt").isNull()).isTrue();
-        assertThat(generated.get("myDetails").isNull()).isTrue();
+        assertThat(generated.get("evaluatedMemberCount").asInt()).isEqualTo(3);
         assertThat(LocalDateTime.parse(generated.get("cutoffAt").asText()).toInstant(ZoneOffset.ofHours(9))).isEqualTo(evaluation.finalRound().closesAt().toInstant(ZoneOffset.ofHours(9)));
-        assertDecimal(member(generated, first).get("contributionPercent"), "56.0");
-        assertDecimal(member(generated, second).get("contributionPercent"), "39.0");
-        assertDecimal(member(generated, third).get("contributionPercent"), "5.0");
+        assertDecimal(member(generated, first).get("totalScore"), "98.0");
+        assertDecimal(member(generated, second).get("totalScore"), "92.0");
+        assertDecimal(member(generated, third).get("totalScore"), "10.0");
         JsonNode details = member(generated, first).get("details");
         assertDecimal(details.get("taskRatioPercent"), "60.0000");
-        assertDecimal(details.get("midRatioPercent"), "40.0000");
-        assertDecimal(details.get("finalRatioPercent"), "50.0000");
-        assertDecimal(details.get("taskContributionPercent"), "42.0000");
-        assertDecimal(details.get("midContributionPercent"), "4.0000");
-        assertDecimal(details.get("finalContributionPercent"), "10.0000");
+        assertDecimal(details.get("midEvaluationAverage"), "4.0000");
+        assertDecimal(details.get("midEvaluationScore"), "80.0000");
+        assertDecimal(details.get("finalEvaluationAverage"), "5.0000");
+        assertDecimal(details.get("finalEvaluationScore"), "100.0000");
+        assertDecimal(details.get("taskScore"), "100.0000");
+        assertDecimal(details.get("taskWeightedScore"), "70.0000");
+        assertDecimal(details.get("midWeightedScore"), "8.0000");
+        assertDecimal(details.get("finalWeightedScore"), "20.0000");
         assertDecimal(member(generated, third).get("details").get("taskRatioPercent"), "0.0000");
         for (UUID userId : fixture.members()) mvc.perform(get(path(fixture.teamId())).with(as(userId)))
                 .andExpect(status().isOk()).andExpect(content().string("null"));
@@ -105,10 +109,10 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         assertThat(published.get("publishedAt").isTextual()).isTrue();
         for (UUID userId : fixture.members()) {
             JsonNode viewed = json(mvc.perform(get(path(fixture.teamId())).with(as(userId))).andExpect(status().isOk()).andReturn());
-            assertThat(viewed.get("members")).allSatisfy(row -> {
-                assertThat(row.properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder("userId", "name", "contributionPercent");
-            });
-            assertThat(viewed.get("myDetails")).isEqualTo(member(published, userId).get("details"));
+            assertThat(viewed.get("members")).hasSize(1);
+            assertThat(viewed.get("members").get(0)).isEqualTo(member(published, userId));
+            assertThat(viewed.get("members").get(0).properties()).extracting(Map.Entry::getKey)
+                    .containsExactlyInAnyOrder("userId", "name", "totalScore", "details");
             assertThat(viewed.toString()).doesNotContain(PRIVATE_REASON, PRIVATE_CONTRIBUTION, "evaluatorId", "scores");
         }
         clock.set(clock.now().plusDays(1));
@@ -161,7 +165,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         assertThat(generated.get("teamId").asLong()).isEqualTo(fixture.teamId());
         assertThat(generated.get("status").asText()).isEqualTo("UNPUBLISHED");
         assertThat(generated.get("members")).hasSize(2);
-        assertDecimal(generated.get("totalPercent"), "100.0");
+        assertThat(generated.get("evaluatedMemberCount").asInt()).isEqualTo(2);
         mvc.perform(get(path(fixture.teamId()) + query).with(as(fixture.leader())).content(body))
                 .andExpect(status().isOk()).andExpect(content().string("null"));
         assertThat(json(mvc.perform(get(path(fixture.teamId()) + query).with(as(fixture.manager())).content(body))
@@ -178,9 +182,8 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         assertThat(published.get("status").asText()).isEqualTo("PUBLISHED");
         JsonNode viewed = json(mvc.perform(get(path(fixture.teamId()) + query).with(as(fixture.leader())).content(body))
                 .andExpect(status().isOk()).andReturn());
-        assertThat(viewed.get("members")).allSatisfy(row ->
-                assertThat(row.properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder("userId", "name", "contributionPercent"));
-        assertThat(viewed.get("myDetails")).isEqualTo(member(published, fixture.leader()).get("details"));
+        assertThat(viewed.get("members")).hasSize(1);
+        assertThat(viewed.get("members").get(0)).isEqualTo(member(published, fixture.leader()));
     }
 
     @Test @DisplayName("세션·CSRF·식별자를 검사하고 팀원·다른 팀·다른 스페이스 관리자의 변경을 차단한다")
@@ -291,14 +294,14 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
 
         JsonNode report = generate(fixture);
 
-        assertDecimal(member(report, fixture.members().get(0)).get("contributionPercent"), "45.0");
-        assertDecimal(member(report, fixture.members().get(1)).get("contributionPercent"), "45.0");
-        assertDecimal(member(report, fixture.members().get(2)).get("contributionPercent"), "10.0");
+        assertDecimal(member(report, fixture.members().get(0)).get("totalScore"), "88.0");
+        assertDecimal(member(report, fixture.members().get(1)).get("totalScore"), "88.0");
+        assertDecimal(member(report, fixture.members().get(2)).get("totalScore"), "18.0");
         JsonNode snapshot = jsonMapper.readTree(jdbc.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId()));
         assertThat(snapshot.get("tasks")).hasSize(2);
     }
 
-    @Test @DisplayName("평가자별로 다른 네 항목 점수를 같은 비중으로 합산해 MID·FINAL 비율을 계산한다")
+    @Test @DisplayName("평가자별로 다른 네 항목 점수를 같은 비중으로 합산해 MID·FINAL 절대 평점을 계산한다")
     void aggregatesDifferentScoresFromEachEvaluator() throws Exception {
         // given
         Fixture fixture = fixture("different-evaluators", 3);
@@ -326,17 +329,21 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         // when
         JsonNode report = generate(fixture);
 
-        // then: MID 수신 합계는24:24:28, FINAL은36:12:24다.
-        assertDecimal(member(report, first).get("details").get("midRatioPercent"), "31.5789");
-        assertDecimal(member(report, second).get("details").get("midRatioPercent"), "31.5789");
-        assertDecimal(member(report, third).get("details").get("midRatioPercent"), "36.8421");
-        assertDecimal(member(report, first).get("details").get("finalRatioPercent"), "50.0000");
-        assertDecimal(member(report, second).get("details").get("finalRatioPercent"), "16.6667");
-        assertDecimal(member(report, third).get("details").get("finalRatioPercent"), "33.3333");
-        assertDecimal(member(report, first).get("contributionPercent"), "83.2");
-        assertDecimal(member(report, second).get("contributionPercent"), "6.5");
-        assertDecimal(member(report, third).get("contributionPercent"), "10.3");
-        assertSumAndDetails(report);
+        // MID 수신 합계는24:24:28, FINAL은36:12:24이고 각자8개 항목을 받는다.
+        assertDecimal(member(report, first).get("details").get("midEvaluationAverage"), "3.0000");
+        assertDecimal(member(report, second).get("details").get("midEvaluationAverage"), "3.0000");
+        assertDecimal(member(report, third).get("details").get("midEvaluationAverage"), "3.5000");
+        assertDecimal(member(report, first).get("details").get("finalEvaluationAverage"), "4.5000");
+        assertDecimal(member(report, second).get("details").get("finalEvaluationAverage"), "1.5000");
+        assertDecimal(member(report, third).get("details").get("finalEvaluationAverage"), "3.0000");
+        assertDecimal(member(report, first).get("details").get("midCriteriaAverages").get("taskExecution"), "3.0000");
+        assertDecimal(member(report, first).get("details").get("midCriteriaAverages").get("responsibility"), "3.0000");
+        assertDecimal(member(report, first).get("details").get("midCriteriaAverages").get("collaboration"), "3.0000");
+        assertDecimal(member(report, first).get("details").get("midCriteriaAverages").get("communication"), "3.0000");
+        assertDecimal(member(report, first).get("totalScore"), "94.0");
+        assertDecimal(member(report, second).get("totalScore"), "12.0");
+        assertDecimal(member(report, third).get("totalScore"), "19.0");
+        assertScoreDetails(report);
     }
 
     @Test @DisplayName("완료 후 수정·재완료한 작업은 최종 가중치로 한 번만 집계한다")
@@ -359,41 +366,44 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         // then
         assertDecimal(member(report, first).get("details").get("taskRatioPercent"), "75.0000");
         assertDecimal(member(report, second).get("details").get("taskRatioPercent"), "25.0000");
-        assertDecimal(member(report, first).get("contributionPercent"), "67.5");
-        assertDecimal(member(report, second).get("contributionPercent"), "32.5");
-        assertSumAndDetails(report);
+        assertDecimal(member(report, first).get("totalScore"), "88.0");
+        assertDecimal(member(report, second).get("totalScore"), "53.0");
+        assertScoreDetails(report);
     }
 
-    @Test @DisplayName("최대 나머지부터 0.1%p를 배분하고 표시된 기여분과 보정값의 합을 일치시킨다")
-    void allocatesByExactRemainder() throws Exception {
-        Fixture fixture = fixture("remainder", 3);
-        List<UUID> sorted = fixture.members().stream().sorted(Comparator.comparing(UUID::toString)).toList();
-        for (UUID member : fixture.members()) completeTask(fixture, 1, Map.of(member, 100));
-        finishRounds(fixture, Map.of(sorted.get(0), score(3), sorted.get(1), score(4), sorted.get(2), score(5)), uniformScores(fixture, 3));
-
-        JsonNode report = generate(fixture);
-
-        assertDecimal(member(report, sorted.get(0)).get("contributionPercent"), "32.5");
-        assertDecimal(member(report, sorted.get(1)).get("contributionPercent"), "33.3");
-        assertDecimal(member(report, sorted.get(2)).get("contributionPercent"), "34.2");
-        assertSumAndDetails(report);
-    }
-
-    @Test @DisplayName("같은 나머지는 UUID 문자열 순으로 보정하고 구성원 배열도 같은 순서로 반환한다")
-    void breaksRemainderTiesByUuidString() throws Exception {
-        Fixture fixture = fixture("tie", 3);
-        for (UUID member : fixture.members()) completeTask(fixture, 1, Map.of(member, 100));
+    @Test @DisplayName("개인별 반영점수는 원본 분수로 합산한 뒤 최종 점수만 소수 첫째 자리로 반올림한다")
+    void roundsIndependentScoresFromExactInputs() throws Exception {
+        Fixture fixture = fixture("fractional-work", 2);
+        UUID first = fixture.members().get(0), second = fixture.members().get(1);
+        completeTask(fixture, 1, Map.of(first, 100));
+        completeTask(fixture, 2, Map.of(second, 100));
         finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
 
         JsonNode report = generate(fixture);
 
-        List<String> sorted = fixture.members().stream().map(UUID::toString).sorted().toList();
-        assertThat(report.get("members")).extracting(row -> row.get("userId").asText()).containsExactlyElementsOf(sorted);
-        assertDecimal(report.get("members").get(0).get("contributionPercent"), "33.4");
-        assertDecimal(report.get("members").get(1).get("contributionPercent"), "33.3");
-        assertDecimal(report.get("members").get(2).get("contributionPercent"), "33.3");
-        assertDecimal(report.get("members").get(0).get("details").get("roundingAdjustmentPercent"), "0.0667");
-        assertSumAndDetails(report);
+        assertDecimal(member(report, first).get("details").get("taskScore"), "66.6667");
+        assertDecimal(member(report, first).get("details").get("taskWeightedScore"), "46.6667");
+        assertDecimal(member(report, first).get("totalScore"), "64.7");
+        assertDecimal(member(report, second).get("totalScore"), "88.0");
+        assertScoreDetails(report);
+    }
+
+    @ParameterizedTest @ValueSource(ints = {2, 3, 4, 5})
+    @DisplayName("고정 인원별로 균등한 작업량은 모두 작업100점이며 종합점수 합계를100으로 제한하지 않는다")
+    void awardsFullWorkScoreAtTeamAverage(int memberCount) throws Exception {
+        Fixture fixture = fixture("equal-work", memberCount);
+        for (UUID member : fixture.members()) completeTask(fixture, 1, Map.of(member, 100));
+        finishRounds(fixture, uniformScores(fixture, 5), uniformScores(fixture, 5));
+
+        JsonNode report = generate(fixture);
+
+        assertThat(report.get("evaluatedMemberCount").asInt()).isEqualTo(memberCount);
+        for (JsonNode member : report.get("members")) {
+            assertDecimal(member.get("totalScore"), "100.0");
+            assertDecimal(member.get("details").get("taskScore"), "100.0000");
+            assertDecimal(member.get("details").get("midEvaluationScore"), "100.0000");
+            assertDecimal(member.get("details").get("finalEvaluationScore"), "100.0000");
+        }
     }
 
     @Test @DisplayName("동시 생성은 하나의 ID를 반환하고 동시 공개도 공개 시각과 감사 기록을 한 번 확정한다")
@@ -485,12 +495,12 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         JsonNode generated = json(generateWithWeights(fixture, weights).andExpect(status().isCreated()).andReturn());
 
         assertThat(generated.get("weights")).isEqualTo(jsonMapper.readTree(weights));
-        assertDecimal(member(generated, first).get("contributionPercent"), "53.0");
-        assertDecimal(member(generated, second).get("contributionPercent"), "38.0");
-        assertDecimal(member(generated, third).get("contributionPercent"), "9.0");
-        assertSumAndDetails(generated);
-        assertThat(member(generated, first).get("details").get("taskContributionPercent").decimalValue())
-                .isEqualByComparingTo("30.0000");
+        assertDecimal(member(generated, first).get("totalScore"), "96.0");
+        assertDecimal(member(generated, second).get("totalScore"), "86.0");
+        assertDecimal(member(generated, third).get("totalScore"), "18.0");
+        assertScoreDetails(generated);
+        assertThat(member(generated, first).get("details").get("taskWeightedScore").decimalValue())
+                .isEqualByComparingTo("50.0000");
         mvc.perform(get("/api/spaces/{id}", fixture.spaceId()).with(as(fixture.leader())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.reportWeights.taskPercent").value(50));
         generateWithWeights(fixture, "{\"taskPercent\":70,\"midPercent\":10,\"finalPercent\":20}")
@@ -536,17 +546,18 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
 
         JsonNode generated = json(generateWithWeights(fixture, weights).andExpect(status().isCreated()).andReturn());
 
-        assertDecimal(member(generated, fixture.leader()).get("contributionPercent"), "80.0");
-        assertDecimal(member(generated, fixture.leader()).get("details").get("taskRatioPercent"), "0.0000");
-        assertDecimal(member(generated, fixture.leader()).get("details").get("taskContributionPercent"), "0.0000");
-        assertDecimal(member(generated, fixture.leader()).get("details").get("midContributionPercent"), "0.0000");
-        assertSumAndDetails(generated);
+        assertDecimal(member(generated, fixture.leader()).get("totalScore"), "80.0");
+        assertThat(member(generated, fixture.leader()).get("details").get("taskRatioPercent").isNull()).isTrue();
+        assertThat(member(generated, fixture.leader()).get("details").get("taskScore").isNull()).isTrue();
+        assertDecimal(member(generated, fixture.leader()).get("details").get("taskWeightedScore"), "0.0000");
+        assertDecimal(member(generated, fixture.leader()).get("details").get("midWeightedScore"), "0.0000");
+        assertScoreDetails(generated);
     }
 
-    @ParameterizedTest @CsvSource({"100,0,0,60.0", "0,100,0,40.0", "0,0,100,80.0"})
-    @DisplayName("한 항목만100퍼센트로 선택하면 해당 항목의 팀 내 비율로 최종 기여율을 계산한다")
-    void supportsEachComponentAsTheOnlyContributionSource(int taskPercent, int midPercent, int finalPercent,
-                                                         String expectedPercent) throws Exception {
+    @ParameterizedTest @CsvSource({"100,0,0,100.0", "0,100,0,40.0", "0,0,100,80.0"})
+    @DisplayName("한 항목만100퍼센트로 선택하면 해당 항목의100점 환산 결과를 사용한다")
+    void supportsEachComponentAsTheOnlyScoreSource(int taskPercent, int midPercent, int finalPercent,
+                                                         String expectedScore) throws Exception {
         Fixture fixture = fixture("single-component", 2);
         UUID first = fixture.leader(), second = fixture.members().get(1);
         completeTask(fixture, 1, Map.of(first, 60, second, 40));
@@ -557,8 +568,8 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
 
         JsonNode generated = json(generateWithWeights(fixture, weights).andExpect(status().isCreated()).andReturn());
 
-        assertDecimal(member(generated, first).get("contributionPercent"), expectedPercent);
-        assertSumAndDetails(generated);
+        assertDecimal(member(generated, first).get("totalScore"), expectedScore);
+        assertScoreDetails(generated);
     }
 
     @Test @DisplayName("서로 다른 스페이스는 독립적인 비율을 사용하고 다른 스페이스 관리자는 비율을 확정할 수 없다")
@@ -618,7 +629,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
             Fixture remaining = leftResult.getResponse().getStatus() == 201 ? second : first;
             JsonNode otherReport = generate(remaining);
             assertThat(otherReport.get("weights")).isEqualTo(created.get("weights"));
-            assertSumAndDetails(otherReport);
+            assertScoreDetails(otherReport);
         } finally { executor.shutdownNow(); }
     }
     private ResultActions generateWithWeights(Fixture fixture, String weights) throws Exception {
@@ -632,17 +643,67 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM contribution_reports", Integer.class)).isZero();
     }
 
-    private void assertSumAndDetails(JsonNode report) {
-        BigDecimal total = BigDecimal.ZERO;
+    @ParameterizedTest @ValueSource(ints = {1, 5})
+    @DisplayName("다른 팀원의 수신 점수가 바뀌어도 본인의 절대 평점과 종합점수는 변하지 않는다")
+    void evaluatesPeerScoresIndependentlyOfOtherRecipients(int otherScore) throws Exception {
+        Fixture fixture = fixture("independent-peer", 3);
+        UUID owner = fixture.leader();
+        Map<UUID, PeerScores> mid = new HashMap<>(uniformScores(fixture, otherScore));
+        Map<UUID, PeerScores> finalScores = new HashMap<>(uniformScores(fixture, otherScore));
+        mid.put(owner, score(3));
+        finalScores.put(owner, score(4));
+        finishRounds(fixture, mid, finalScores);
+
+        JsonNode report = json(generateWithWeights(fixture,
+                "{\"taskPercent\":0,\"midPercent\":50,\"finalPercent\":50}").andExpect(status().isCreated()).andReturn());
+
+        assertDecimal(member(report, owner).get("details").get("midEvaluationAverage"), "3.0000");
+        assertDecimal(member(report, owner).get("details").get("finalEvaluationAverage"), "4.0000");
+        assertDecimal(member(report, owner).get("totalScore"), "70.0");
+    }
+
+    @Test @DisplayName("반영 비율이0이어도 필수 동료 평가의 최종 제출을 생략할 수 없다")
+    void requiresSubmissionsForZeroWeightedRounds() throws Exception {
+        Fixture fixture = fixture("required-submission", 2);
+        completeTask(fixture, 1, Map.of(fixture.leader(), 100));
+        EvaluationRounds rounds = finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
+        jdbc.update("UPDATE evaluation_round_participants SET submitted_at=null WHERE round_id=? AND user_id=?",
+                rounds.mid().id(), fixture.leader());
+
+        generateWithWeights(fixture, "{\"taskPercent\":100,\"midPercent\":0,\"finalPercent\":0}")
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("REPORT_INPUT_INCOMPLETE"));
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM contribution_reports", Integer.class)).isZero();
+    }
+
+    @Test @DisplayName("원점수의 반올림 경계는 HALF_UP을 적용하고 다른 사람에게 점수를 분배하지 않는다")
+    void roundsHalfUpAtTheFinalScoreBoundary() throws Exception {
+        Fixture fixture = fixture("half-up", 3);
+        completeTask(fixture, 3, Map.of(fixture.leader(), 100));
+        Map<UUID, PeerScores> mid = uniformScores(fixture, 3);
+        EvaluationRounds rounds = finishRounds(fixture, mid, uniformScores(fixture, 3));
+        UUID evaluator = fixture.members().get(1);
+        jdbc.update("UPDATE peer_evaluations SET scores_json=CAST(? AS jsonb) WHERE round_id=? AND evaluator_id=? AND target_id=?",
+                "{\"taskExecution\":4,\"responsibility\":3,\"collaboration\":3,\"communication\":3}",
+                rounds.mid().id(), evaluator, fixture.leader());
+
+        JsonNode report = generate(fixture);
+
+        // MID 25/8점 → 62.5점, 작업70 + MID6.25 + FINAL12 = 88.25점.
+        assertDecimal(member(report, fixture.leader()).get("details").get("midEvaluationAverage"), "3.1250");
+        assertDecimal(member(report, fixture.leader()).get("details").get("midWeightedScore"), "6.2500");
+        assertDecimal(member(report, fixture.leader()).get("totalScore"), "88.3");
+        assertDecimal(member(report, fixture.members().get(1)).get("totalScore"), "18.0");
+    }
+
+    private void assertScoreDetails(JsonNode report) {
         for (JsonNode member : report.get("members")) {
+            assertThat(member.get("totalScore").decimalValue()).isBetween(BigDecimal.ZERO, new BigDecimal("100"));
             JsonNode details = member.get("details");
-            BigDecimal sum = details.get("taskContributionPercent").decimalValue().add(details.get("midContributionPercent").decimalValue())
-                    .add(details.get("finalContributionPercent").decimalValue()).add(details.get("roundingAdjustmentPercent").decimalValue());
-            assertThat(sum).isEqualByComparingTo(member.get("contributionPercent").decimalValue());
-            assertThat(details.get("totalPercent").decimalValue()).isEqualByComparingTo(sum);
-            total = total.add(member.get("contributionPercent").decimalValue());
+            assertThat(details.properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder(
+                    "taskRatioPercent", "taskScore", "midEvaluationAverage", "midCriteriaAverages", "midEvaluationScore",
+                    "finalEvaluationAverage", "finalCriteriaAverages", "finalEvaluationScore", "taskWeightedScore",
+                    "midWeightedScore", "finalWeightedScore");
         }
-        assertThat(total).isEqualByComparingTo("100.0");
     }
 
 }

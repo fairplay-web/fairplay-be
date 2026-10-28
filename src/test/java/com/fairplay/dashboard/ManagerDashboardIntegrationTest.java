@@ -233,7 +233,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
                         .with(authenticated(fixture.manager()))).andExpect(status().isForbidden());
         mvc.perform(get("/api/spaces/{id}/manager-dashboard", fixture.spaceId()).with(authenticated(fixture.member())))
                 .andExpect(status().isForbidden());
-        assertThat(all.toString()).doesNotContain("snapshot", "myDetails", "contributionPercent", "evaluatorId", "reason");
+        assertThat(all.toString()).doesNotContain("snapshot", "totalScore", "midEvaluationAverage", "evaluatorId", "reason");
         assertThat(jdbc.queryForList("SELECT * FROM contribution_reports ORDER BY id")).isEqualTo(before);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class)).isEqualTo(activityCount);
     }
@@ -618,7 +618,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     private ContributionReport storedReport(Long teamId, boolean published) {
         // 리포트 생성·공개 조건은 리포트 API 계약 테스트에서 검증한다.
         ContributionReport report = new ContributionReport(teamId,
-                new ReportSnapshot(AS_OF.minusHours(1), 1L, 2L, List.of(), List.of(),
+                new ReportSnapshot(AS_OF.minusHours(1), 1L, 2L, 2, List.of(), List.of(),
                         ReportWeights.defaults()), AS_OF.minusMinutes(30));
         if (published) report.publish(AS_OF.minusMinutes(10));
         return reports.saveAndFlush(report);

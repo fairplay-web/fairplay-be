@@ -214,9 +214,9 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         JsonNode generated = manager.post(reportPath, null, 201);
         long reportId = generated.get("id").asLong();
         assertThat(generated.get("status").asText()).isEqualTo("UNPUBLISHED");
-        assertDecimal(reportMember(generated, leader).get("contributionPercent"), "52.0");
-        assertDecimal(reportMember(generated, member).get("contributionPercent"), "38.0");
-        assertDecimal(reportMember(generated, otherMember).get("contributionPercent"), "10.0");
+        assertDecimal(reportMember(generated, leader).get("totalScore"), "94.0");
+        assertDecimal(reportMember(generated, member).get("totalScore"), "94.0");
+        assertDecimal(reportMember(generated, otherMember).get("totalScore"), "24.0");
         assertThat(manager.post(reportPath, null, 200)).isEqualTo(generated);
         assertThat(member.get(reportPath, 200).isNull()).isTrue();
         assertThat(dashboardTeam(manager, spaceId, teamId).get("reportStatus").asText()).isEqualTo("UNPUBLISHED");
@@ -225,9 +225,8 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         assertThat(manager.post("/api/reports/" + reportId + "/publish", null, 200)).isEqualTo(published);
         JsonNode visible = member.get(reportPath, 200);
         assertThat(visible.get("status").asText()).isEqualTo("PUBLISHED");
-        assertDecimal(visible.get("totalPercent"), "100.0");
-        assertThat(visible.get("myDetails").isObject()).isTrue();
-        for (JsonNode result : visible.get("members")) assertThat(result.has("details")).isFalse();
+        assertThat(visible.get("members")).hasSize(1);
+        assertThat(visible.get("members").get(0)).isEqualTo(reportMember(published, member));
         assertThat(visible.toString()).doesNotContain(PRIVATE_REASON, FILE_TEXT);
         outsider.error("GET", reportPath, null, 403, "FORBIDDEN");
         JsonNode dashboard = dashboardTeam(manager, spaceId, teamId);
