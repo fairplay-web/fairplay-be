@@ -231,6 +231,39 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
         }
     }
 
+    @Test @DisplayName("실제 HTTP 세션·CSRF로 공지 전체 개수와 첨부 업로드·다운로드·삭제를 확인한다")
+    void announcementAttachmentsOverHttp() throws Exception {
+        var fixture=fixture();
+        String space=fixture.leader.json("GET","/api/teams/"+fixture.team,null,200).get("spaceId").asText();
+        String base="/api/spaces/"+space+"/announcements";
+        String id=fixture.leader.json("POST",base,"{\"title\":\"운영 공지\",\"content\":\"일반 본문\"}",201).get("id").asText();
+        String upload=base+"/"+id+"/attachments";
+        var metadata=part("metadata",null,"application/json","{\"expectedVersion\":0}");
+        var first=fixture.leader.multipart("POST",upload,List.of(metadata,part("file","공지.txt","application/octet-stream","공지 원본")),201);
+        assertThat(first.get("version").asLong()).isEqualTo(1);
+        String attachment=first.get("attachments").get(0).get("id").asText();
+        JsonNode list=fixture.member.json("GET",base+"?size=1",null,200);
+        assertThat(list.get("totalCount").asLong()).isEqualTo(1);
+        assertThat(list.get("items").get(0).get("attachments")).hasSize(1);
+        assertThat(fixture.member.json("GET",base+"?page=2147483647",null,200).get("items")).isEmpty();
+        var original=fixture.member.raw("GET",upload+"/"+attachment+"/file",null,null,true,200);
+        assertThat(new String(original.body(),StandardCharsets.UTF_8)).isEqualTo("공지 원본");
+        assertThat(original.headers().firstValue("Content-Disposition").orElseThrow()).contains("attachment","filename*");
+        assertThat(original.headers().firstValue("Cache-Control").orElseThrow()).isEqualTo("private, no-store");
+        fixture.member.multipart("POST",upload,List.of(part("metadata",null,"application/json","{\"expectedVersion\":1}"),part("file","회원.txt","text/plain","원본")),403);
+        fixture.leader.multipart("POST",upload,List.of(metadata,metadata,part("file","중복.txt","text/plain","원본")),400);
+        fixture.leader.multipart("POST",upload,List.of(part("metadata",null,"application/json","{\"expectedVersion\":1}"),
+                new Part("file","large.txt","text/plain",new byte[10485761])),413);
+        fixture.leader.raw("POST",upload,"application/json","{}".getBytes(StandardCharsets.UTF_8),false,403);
+        fixture.leader.json("DELETE",upload+"/"+attachment+"?expectedVersion=1",null,204);
+        fixture.member.raw("GET",upload+"/"+attachment+"/file",null,null,true,404);
+        assertThat(fixture.member.json("GET",base+"/"+id,null,200).get("version").asLong()).isEqualTo(2);
+        fixture.leader.multipart("POST",upload,List.of(part("metadata",null,"application/json","{\"expectedVersion\":2}"),part("file","원본.pdf","text/plain","%PDF-1.4 body")),201);
+        fixture.leader.json("DELETE",base+"/"+id+"?expectedVersion=3",null,204);
+        cleanup.processDueFileCleanupJobs();
+        assertThat(fixture.member.json("GET",base,null,200).get("totalCount").asLong()).isZero();
+    }
+
     private Fixture fixture() throws Exception {
         when(google.authenticate("leader-code")).thenReturn(new GoogleIdentity("leader", "leader@example.com", "리더"));
         when(google.authenticate("member-code")).thenReturn(new GoogleIdentity("member", "member@example.com", "팀원"));
