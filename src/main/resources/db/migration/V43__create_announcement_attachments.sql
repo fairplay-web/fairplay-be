@@ -13,7 +13,7 @@ CREATE INDEX ix_announcement_attachments_parent ON announcement_attachments(anno
 CREATE FUNCTION enqueue_announcement_attachment_cleanup() RETURNS trigger AS $$
 BEGIN
     INSERT INTO file_cleanup_jobs(file_key,not_before)
-    VALUES(OLD.file_key, CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Seoul')
+    VALUES(OLD.file_key, '-infinity'::timestamp)
     ON CONFLICT(file_key) DO NOTHING;
     RETURN OLD;
 END;
