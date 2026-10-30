@@ -141,7 +141,7 @@ public class DeliverableService {
                 if (task != null) requireTaskDeliverableModificationPermission(task, currentUserId);
                 lifecycleGuard.requireWorkUnlocked(teamId);
                 requireAvailableTeamFileCapacity(teamId, 0L, preparedFile.sizeBytes());
-                fileCleanupService.claimPreparedFileForDeliverable(preparedFile.fileKey());
+                fileCleanupService.claimPreparedFile(preparedFile.fileKey());
                 Deliverable deliverable = deliverableRepository.saveAndFlush(new Deliverable(teamId, request.taskId(), currentUserId,
                         request.title(), request.description(), request.category(), DeliverableType.FILE, null, preparedFile, now()));
                 ragIndexService.scheduleCurrentVersion(deliverable);
@@ -195,7 +195,7 @@ public class DeliverableService {
         validateUpdatedContent(deliverable, request, replacementFile, proposedValues.text());
         if (replacementFile != null) {
             requireAvailableTeamFileCapacity(deliverable.getTeamId(), deliverable.getSizeBytes(), replacementFile.sizeBytes());
-            fileCleanupService.claimPreparedFileForDeliverable(replacementFile.fileKey());
+            fileCleanupService.claimPreparedFile(replacementFile.fileKey());
             fileCleanupService.enqueueFileCleanup(deliverable.getFileKey());
         }
         boolean hasReviewInputChanges = replacementFile != null || !Objects.equals(deliverable.getText(), proposedValues.text());

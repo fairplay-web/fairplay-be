@@ -74,9 +74,10 @@ class AnnouncementIntegrationTest extends PostgresIntegrationTest {
 
         mvc.perform(get(path()).with(as(member)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].id").value(pinned))
-                .andExpect(jsonPath("$[0].pinned").value(true))
-                .andExpect(jsonPath("$[1].id").value(ordinary));
+                .andExpect(jsonPath("$.totalCount").value(2))
+                .andExpect(jsonPath("$.items[0].id").value(pinned))
+                .andExpect(jsonPath("$.items[0].pinned").value(true))
+                .andExpect(jsonPath("$.items[1].id").value(ordinary));
 
         mvc.perform(get(path(pinned)).with(as(member)))
                 .andExpect(status().isOk())
