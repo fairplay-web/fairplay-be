@@ -6,20 +6,17 @@ import com.fairplay.deliverable.dto.DeliverableResponse;
 import com.fairplay.deliverable.dto.DeliverableSearchRequest;
 import com.fairplay.deliverable.dto.UpdateDeliverableRequest;
 import com.fairplay.deliverable.dto.UploadDeliverableRequest;
-import com.fairplay.deliverable.exception.DeliverableException;
+import com.fairplay.common.api.MultipartRequests;
 import com.fairplay.deliverable.service.DeliverableService;
-import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.Principal;
 import java.util.List;
-import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.ContentDisposition;
@@ -38,8 +35,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
-import org.springframework.web.multipart.MultipartHttpServletRequest;
-import org.springframework.web.util.WebUtils;
 
 @RestController
 @RequestMapping("/api")
@@ -99,26 +94,6 @@ public class DeliverableController {
     }
 
     private void validateMultipartParts(HttpServletRequest request) {
-        Set<String> allowedPartNames = Set.of("metadata", "file");
-        try {
-            var requestParts = request.getParts();
-            var multipartRequest = WebUtils.getNativeRequest(request, MultipartHttpServletRequest.class);
-            if (multipartRequest == null) throw DeliverableException.invalidRequest();
-            if (requestParts.stream().anyMatch(part -> !allowedPartNames.contains(part.getName()))) {
-                throw DeliverableException.invalidRequest();
-            }
-            if (multipartRequest.getFiles("file").size() != 1) throw DeliverableException.invalidRequest();
-            if (multipartRequest.getMultiFileMap().keySet().stream().anyMatch(partName -> !allowedPartNames.contains(partName))) {
-                throw DeliverableException.invalidRequest();
-            }
-            long metadataPartCount = Math.max(requestParts.stream().filter(part -> part.getName().equals("metadata")).count(),
-                    multipartRequest.getFiles("metadata").size());
-            if (metadataPartCount != 1) throw DeliverableException.invalidRequest();
-            if (request.getParameterMap().keySet().stream().anyMatch(partName -> !allowedPartNames.contains(partName))) {
-                throw DeliverableException.invalidRequest();
-            }
-        } catch (IOException | ServletException exception) {
-            throw DeliverableException.invalidRequest();
-        }
+        MultipartRequests.requireSingleFileWithMetadata(request);
     }
 }

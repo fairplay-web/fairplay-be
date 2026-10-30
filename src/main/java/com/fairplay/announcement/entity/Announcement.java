@@ -61,6 +61,11 @@ public class Announcement {
         version++;
     }
 
+    public void attachmentsChanged(LocalDateTime now) {
+        version++;
+        updatedAt = now;
+    }
+
     private void apply(String proposedTitle, String proposedContent, boolean proposedPinned, LocalDateTime now) {
         title = normalize(proposedTitle, 100);
         content = normalize(proposedContent, 5000);

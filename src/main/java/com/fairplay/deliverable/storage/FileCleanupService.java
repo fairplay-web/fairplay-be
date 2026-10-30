@@ -26,7 +26,7 @@ public class FileCleanupService {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    public void claimPreparedFileForDeliverable(String fileKey) {
+    public void claimPreparedFile(String fileKey) {
         List<String> reservedFileKeys = jdbcTemplate.queryForList("SELECT file_key FROM file_cleanup_jobs WHERE file_key=? FOR UPDATE", String.class, fileKey);
         if (reservedFileKeys.isEmpty() || !localFileStore.exists(fileKey)) throw DeliverableException.storageFailure();
         deleteCleanupJob(fileKey);
@@ -56,7 +56,7 @@ public class FileCleanupService {
 
     private void processFileCleanupJob(String fileKey, LocalDateTime now) {
         // 정상 참조가 있는 원본은 정리하지 않는다.
-        if (isReferencedByDeliverable(fileKey)) {
+        if (isReferencedByCurrentFile(fileKey)) {
             deleteCleanupJob(fileKey);
             return;
         }
@@ -69,9 +69,10 @@ public class FileCleanupService {
         }
     }
 
-    private boolean isReferencedByDeliverable(String fileKey) {
+    private boolean isReferencedByCurrentFile(String fileKey) {
         return Boolean.TRUE.equals(jdbcTemplate.queryForObject(
-                "SELECT EXISTS(SELECT 1 FROM deliverables WHERE file_key=?)", Boolean.class, fileKey));
+                "SELECT EXISTS(SELECT 1 FROM deliverables WHERE file_key=?) "
+                        + "OR EXISTS(SELECT 1 FROM announcement_attachments WHERE file_key=?)", Boolean.class, fileKey, fileKey));
     }
 
     private void deleteCleanupJob(String fileKey) {

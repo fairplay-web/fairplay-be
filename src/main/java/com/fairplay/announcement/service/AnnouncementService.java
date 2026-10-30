@@ -8,6 +8,9 @@ import com.fairplay.announcement.dto.response.AnnouncementPageResponse;
 import com.fairplay.announcement.entity.Announcement;
 import com.fairplay.announcement.exception.AnnouncementException;
 import com.fairplay.announcement.repository.AnnouncementRepository;
+import com.fairplay.announcement.repository.AnnouncementAttachmentRepository;
+import com.fairplay.announcement.dto.response.AnnouncementAttachmentResponse;
+import com.fairplay.announcement.entity.AnnouncementAttachment;
 import com.fairplay.auth.entity.User;
 import com.fairplay.auth.repository.UserRepository;
 import com.fairplay.auth.security.MembershipAccess;
@@ -32,6 +35,7 @@ public class AnnouncementService {
     private static final List<String> MUTABLE_FIELDS = List.of("title", "content", "pinned");
 
     private final AnnouncementRepository announcementRepository;
+    private final AnnouncementAttachmentRepository attachmentRepository;
     private final SpaceRepository spaceRepository;
     private final UserRepository userRepository;
     private final MembershipAccess membershipAccess;
@@ -46,7 +50,7 @@ public class AnnouncementService {
         return new AnnouncementPageResponse(responses(announcementRepository.findPage(spaceId, size, (long) page * size)), totalCount);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public AnnouncementResponse get(UUID userId, Long spaceId, Long announcementId) {
         requireSpaceMember(spaceId, userId);
         Announcement announcement = findInSpace(spaceId, announcementId);
@@ -65,6 +69,7 @@ public class AnnouncementService {
     public AnnouncementResponse update(UUID userId, Long spaceId, Long announcementId, UpdateAnnouncementRequest request) {
         requireSpaceManager(spaceId, userId);
         Announcement announcement = lockInSpace(spaceId, announcementId);
+        requireSpaceManager(spaceId, userId);
         requireVersion(announcement, request.expectedVersion());
         Map<String, Object> before = auditSnapshot(announcement);
         LocalDateTime now = LocalDateTime.now(clock);
@@ -78,6 +83,7 @@ public class AnnouncementService {
     public void delete(UUID userId, Long spaceId, Long announcementId, Long expectedVersion) {
         requireSpaceManager(spaceId, userId);
         Announcement announcement = lockInSpace(spaceId, announcementId);
+        requireSpaceManager(spaceId, userId);
         requireVersion(announcement, expectedVersion);
         LocalDateTime now = LocalDateTime.now(clock);
         activityLogs.record(userId, "ANNOUNCEMENT_DELETED", "ANNOUNCEMENT", announcement.getId(),
@@ -86,46 +92,53 @@ public class AnnouncementService {
         announcementRepository.flush();
     }
 
-    private void requireSpaceMember(Long spaceId, UUID userId) {
+    void requireSpaceMember(Long spaceId, UUID userId) {
         if (!spaceRepository.existsById(spaceId)) throw SpaceException.spaceNotFound();
         membershipAccess.requireSpaceMember(spaceId, userId);
     }
 
-    private void requireSpaceManager(Long spaceId, UUID userId) {
+    void requireSpaceManager(Long spaceId, UUID userId) {
         if (!spaceRepository.existsById(spaceId)) throw SpaceException.spaceNotFound();
         membershipAccess.requireSpaceManager(spaceId, userId);
     }
 
-    private Announcement findInSpace(Long spaceId, Long announcementId) {
+    Announcement findInSpace(Long spaceId, Long announcementId) {
         Long announcementSpaceId = announcementRepository.findSpaceIdById(announcementId)
                 .orElseThrow(AnnouncementException::notFound);
         if (!announcementSpaceId.equals(spaceId)) throw ApiException.forbidden();
         return announcementRepository.findById(announcementId).orElseThrow(AnnouncementException::notFound);
     }
 
-    private Announcement lockInSpace(Long spaceId, Long announcementId) {
+    Announcement lockInSpace(Long spaceId, Long announcementId) {
         Long announcementSpaceId = announcementRepository.findSpaceIdById(announcementId)
                 .orElseThrow(AnnouncementException::notFound);
         if (!announcementSpaceId.equals(spaceId)) throw ApiException.forbidden();
         return announcementRepository.findByIdForUpdate(announcementId).orElseThrow(AnnouncementException::notFound);
     }
 
-    private void requireVersion(Announcement announcement, Long expectedVersion) {
+    void requireVersion(Announcement announcement, Long expectedVersion) {
         if (!Long.valueOf(announcement.getVersion()).equals(expectedVersion)) throw AnnouncementException.versionConflict();
     }
 
     private List<AnnouncementResponse> responses(List<Announcement> announcements) {
+        if (announcements.isEmpty()) return List.of();
         Map<UUID, String> authorNames = userRepository.findAllById(announcements.stream()
                         .map(Announcement::getAuthorId).distinct().toList()).stream()
                 .collect(Collectors.toMap(User::getId, User::getName));
+        Map<Long, List<AnnouncementAttachmentResponse>> attachments = attachmentRepository
+                .findByAnnouncementIdInOrderByIdAsc(announcements.stream().map(Announcement::getId).toList()).stream()
+                .collect(Collectors.groupingBy(AnnouncementAttachment::getAnnouncementId,
+                        Collectors.mapping(AnnouncementAttachmentResponse::from, Collectors.toList())));
         return announcements.stream().map(announcement -> AnnouncementResponse.from(announcement,
-                authorNames.get(announcement.getAuthorId()))).toList();
+                authorNames.get(announcement.getAuthorId()), attachments.getOrDefault(announcement.getId(), List.of()))).toList();
     }
 
-    private AnnouncementResponse response(Announcement announcement) {
+    AnnouncementResponse response(Announcement announcement) {
         String authorName = userRepository.findById(announcement.getAuthorId()).map(User::getName)
                 .orElseThrow(ApiException::forbidden);
-        return AnnouncementResponse.from(announcement, authorName);
+        return AnnouncementResponse.from(announcement, authorName, attachmentRepository
+                .findByAnnouncementIdOrderByIdAsc(announcement.getId()).stream()
+                .map(AnnouncementAttachmentResponse::from).toList());
     }
 
     private Map<String, Object> auditSnapshot(Announcement announcement) {
