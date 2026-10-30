@@ -53,6 +53,8 @@ class RagDocumentReaderTest {
         }
         assertThat(overlappingPairs).isPositive();
         assertThat(chunks.getLast().content()).isEqualTo("# 별개 정책\n\n다른 절은 겹치지 않습니다.");
-        assertThat(chunks.getLast().headingPath()).isEmpty();
+        assertThat(chunks.getLast().headingPath()).containsExactly("별개 정책");
+        assertThat(chunks.subList(0, chunks.size() - 1))
+                .allSatisfy(chunk -> assertThat(chunk.headingPath()).containsExactly("관찰 기록"));
     }
 }

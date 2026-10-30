@@ -913,14 +913,15 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()));
     }
 
-    @Test
-    @DisplayName("MD 제목 경로에만 있는 한국어로 검색해도 실제 본문과 원래 줄 위치를 인용한다")
-    void koreanHeadingPathFindsBodyWithoutChangingCitation() throws Exception {
-        var source = deliverables.upload(leader, teamId,
+    @ParameterizedTest
+    @ValueSource(strings = {"TEXT", "MD"})
+    @DisplayName("TEXT와 MD의 뒤쪽 청크도 절 제목으로 검색하고 제목 경로와 원래 인용 위치를 제공한다")
+    void koreanHeadingPathFindsBodyWithoutChangingCitation(String format) throws Exception {
+        String body = "# 학생회관\n\n" + "가".repeat(1000) + "\n\n" + TEXT;
+        var source = format.equals("TEXT") ? text(body) : deliverables.upload(leader, teamId,
                 new UploadDeliverableRequest(null, "운영 안내", null, DeliverableCategory.OTHER),
                 new MockMultipartFile("file", "guide.md", "text/markdown",
-                        ("# 학생회관\n\n" + "가".repeat(1000) + "\n\n" + TEXT)
-                                .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                        body.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         doAnswer(call -> {
             List<String> texts = call.getArgument(0);
             return texts.stream().map(text -> vector(-1)).toList();
@@ -1770,15 +1771,15 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("제목 문법이 있는 TEXT도 원문을 인용하며 제목 경로는 빈 배열 계약을 유지한다")
-    void structuredTextKeepsPlainReferencePath() throws Exception {
+    @DisplayName("제목 문법이 있는 TEXT는 원문 인용과 절 제목 경로를 함께 제공한다")
+    void structuredTextProvidesHeadingPath() throws Exception {
         var source = text("# 정책\n\n문서 기준: v1\n\n## 예산\n\n" + TEXT + "\n\n## 취소\n\n취소는 하루 전입니다.");
         ready();
         answerUsingQuote(TEXT, ANSWER);
         ask(member)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
-                .andExpect(jsonPath("$.references[0].headingPath").isEmpty())
+                .andExpect(jsonPath("$.references[0].headingPath[0]").value("정책"))
                 .andExpect(jsonPath("$.references[0].quote").value(TEXT));
     }
 

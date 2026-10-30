@@ -48,7 +48,7 @@ public class RagDocumentReader {
                 source.getType() == DeliverableType.FILE
                         && source.getOriginalFilename().toLowerCase(Locale.ROOT).endsWith(".md");
         List<Chunk> chunks = split(text, markdown || source.getType() == DeliverableType.TEXT);
-        if (markdown) return chunks;
+        if (markdown || source.getType() == DeliverableType.TEXT) return chunks;
         return chunks.stream()
                 .map(
                         chunk ->
