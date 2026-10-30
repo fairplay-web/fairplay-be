@@ -3,6 +3,7 @@ package com.fairplay.announcement.controller;
 import com.fairplay.announcement.dto.request.CreateAnnouncementRequest;
 import com.fairplay.announcement.dto.request.UpdateAnnouncementRequest;
 import com.fairplay.announcement.dto.response.AnnouncementResponse;
+import com.fairplay.announcement.dto.response.AnnouncementPageResponse;
 import com.fairplay.announcement.service.AnnouncementService;
 import com.fairplay.auth.security.CurrentUser;
 import jakarta.validation.Valid;
@@ -12,7 +13,6 @@ import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.PositiveOrZero;
 import java.net.URI;
 import java.security.Principal;
-import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -33,7 +33,7 @@ public class AnnouncementController {
     private final AnnouncementService announcements;
 
     @GetMapping
-    public List<AnnouncementResponse> list(Principal principal, @Positive @PathVariable Long spaceId,
+    public AnnouncementPageResponse list(Principal principal, @Positive @PathVariable Long spaceId,
             @PositiveOrZero @RequestParam(defaultValue = "0") int page,
             @Min(1) @Max(100) @RequestParam(defaultValue = "20") int size) {
         return announcements.list(CurrentUser.id(principal), spaceId, page, size);

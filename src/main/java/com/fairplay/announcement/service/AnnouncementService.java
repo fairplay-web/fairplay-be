@@ -4,6 +4,7 @@ import com.fairplay.activity.service.ActivityLogService;
 import com.fairplay.announcement.dto.request.CreateAnnouncementRequest;
 import com.fairplay.announcement.dto.request.UpdateAnnouncementRequest;
 import com.fairplay.announcement.dto.response.AnnouncementResponse;
+import com.fairplay.announcement.dto.response.AnnouncementPageResponse;
 import com.fairplay.announcement.entity.Announcement;
 import com.fairplay.announcement.exception.AnnouncementException;
 import com.fairplay.announcement.repository.AnnouncementRepository;
@@ -20,9 +21,9 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.annotation.Isolation;
 
 @Service
 @RequiredArgsConstructor
@@ -37,11 +38,12 @@ public class AnnouncementService {
     private final ActivityLogService activityLogs;
     private final Clock clock;
 
-    @Transactional(readOnly = true)
-    public List<AnnouncementResponse> list(UUID userId, Long spaceId, int page, int size) {
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public AnnouncementPageResponse list(UUID userId, Long spaceId, int page, int size) {
+        if (page < 0 || size < 1 || size > 100) throw ApiException.invalidRequest();
         requireSpaceMember(spaceId, userId);
-        return responses(announcementRepository.findBySpaceIdOrderByPinnedDescCreatedAtDescIdDesc(
-                spaceId, PageRequest.of(page, size)));
+        long totalCount = announcementRepository.countBySpaceId(spaceId);
+        return new AnnouncementPageResponse(responses(announcementRepository.findPage(spaceId, size, (long) page * size)), totalCount);
     }
 
     @Transactional(readOnly = true)
