@@ -110,6 +110,11 @@ class RagHttpProviderIntegrationTest extends PostgresIntegrationTest {
                                                             : List.of(),
                                                     "unanswered",
                                                     List.of()));
+                            if (body.has("requestedCount")) {
+                                output = jsonMapper.writeValueAsString(Map.of("groupIds",
+                                        body.path("groups").properties().stream().limit(5)
+                                                .map(Map.Entry::getKey).toList()));
+                            }
                             response =
                                     Map.of(
                                             "id",

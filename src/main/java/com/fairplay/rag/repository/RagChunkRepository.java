@@ -1,8 +1,6 @@
 package com.fairplay.rag.repository;
 
 import com.fairplay.deliverable.entity.DeliverableType;
-import com.fairplay.rag.config.RagProperties;
-import com.fairplay.rag.config.RagProperties.SearchStrategy;
 import com.fairplay.rag.dto.RagIndexStatusResponse;
 import com.fairplay.rag.dto.RagIndexStatusResponse.Item;
 import com.fairplay.rag.dto.RagContentGroup;
@@ -32,7 +30,6 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class RagChunkRepository {
     private static final int MAX_SEARCH_CANDIDATES = 20;
-    private static final int MAX_SEARCH_RESULTS = 5;
     private static final int MAX_GROUP_SOURCES = 5;
     private static final Logger log = LoggerFactory.getLogger(RagChunkRepository.class);
     private static final double MAX_COSINE_DISTANCE = 0.7;
@@ -50,7 +47,6 @@ public class RagChunkRepository {
     private final JdbcTemplate jdbcTemplate;
     private final JsonMapper jsonMapper;
     private final RagKoreanKeywords koreanKeywords;
-    private final RagProperties properties;
 
     public void deleteByDeliverableId(long deliverableId) {
         jdbcTemplate.update("DELETE FROM rag_chunks WHERE deliverable_id=?", deliverableId);
@@ -132,7 +128,6 @@ public class RagChunkRepository {
     public List<RagContentGroup> searchCurrentSources(
             long teamId, UUID userId, String question, float[] embedding) {
         long began = System.nanoTime();
-        SearchStrategy strategy = properties.getSearchStrategy();
         String queryVector = new PGvector(embedding).toString();
         String keywordPatterns = jsonMapper.writeValueAsString(RagKeywordQuery.patterns(question));
         String koreanTerms = jsonMapper.writeValueAsString(koreanKeywords.queryTerms(question));
@@ -193,23 +188,18 @@ public class RagChunkRepository {
                                 ORDER BY term_count DESC,distance,first_deliverable_id,first_chunk_id) AS search_rank
                             FROM group_matches WHERE term_count>0
                             ORDER BY term_count DESC,distance,first_deliverable_id,first_chunk_id LIMIT ?
-                        ), preferred_candidates AS (
-                            SELECT content,search_rank,0 AS route_priority
-                            FROM keyword_candidates WHERE search_rank<=?
-                            UNION ALL
-                            SELECT v.content,v.search_rank,1 AS route_priority
-                            FROM vector_candidates v
-                            WHERE ? AND NOT EXISTS (
-                                SELECT 1 FROM keyword_candidates k
-                                WHERE k.search_rank<=? AND k.content=v.content)
+                        ), combined_candidates AS (
+                            SELECT DISTINCT ON (content) content,search_rank AS best_rank,route
+                            FROM (SELECT content,search_rank,0 AS route FROM keyword_candidates
+                                  UNION ALL
+                                  SELECT content,search_rank,1 AS route FROM vector_candidates) candidates
+                            ORDER BY content,search_rank,route
                         ), selected_groups AS (
-                            SELECT g.*,p.route_priority,row_number() OVER (
-                                ORDER BY p.route_priority,p.search_rank) AS group_rank
-                            FROM body_groups g JOIN preferred_candidates p ON p.content=g.content
-                            ORDER BY p.route_priority,p.search_rank LIMIT ?
+                            SELECT g.*,row_number() OVER (
+                                ORDER BY c.best_rank,c.route,g.first_deliverable_id,g.first_chunk_id) AS group_rank
+                            FROM body_groups g JOIN combined_candidates c ON c.content=g.content
                         ), document_locations AS (
-                            SELECT e.*,g.group_rank,g.source_count,g.route_priority,
-                                   (SELECT count(*) FROM keyword_candidates) AS keyword_candidate_count,
+                            SELECT e.*,g.group_rank,g.source_count,
                                    row_number() OVER (
                                 PARTITION BY e.content COLLATE "C",e.deliverable_id
                                 ORDER BY e.korean_term_count DESC,e.distance,e.ordinal) AS document_location_rank
@@ -238,9 +228,7 @@ public class RagChunkRepository {
                                                                 String[].class)),
                                                 row.getInt("start_line"),
                                                 row.getInt("end_line")),
-                                        row.getLong("source_count"),
-                                        row.getInt("route_priority") == 0,
-                                        row.getInt("keyword_candidate_count")),
+                                        row.getLong("source_count")),
                         queryVector,
                         keywordPatterns,
                         koreanTerms,
@@ -250,10 +238,6 @@ public class RagChunkRepository {
                         MAX_COSINE_DISTANCE,
                         MAX_SEARCH_CANDIDATES,
                         MAX_SEARCH_CANDIDATES,
-                        MAX_SEARCH_RESULTS,
-                        strategy == SearchStrategy.KEYWORD_FIRST,
-                        MAX_SEARCH_RESULTS,
-                        MAX_SEARCH_RESULTS,
                         MAX_GROUP_SOURCES);
         var sourcesByContent = new LinkedHashMap<String, List<RagSource>>();
         var countsByContent = new LinkedHashMap<String, Long>();
@@ -263,11 +247,7 @@ public class RagChunkRepository {
                     .add(match.source());
             countsByContent.putIfAbsent(match.source().content(), match.sourceCount());
         }
-        long keywordGroups = matches.stream().filter(SourceMatch::keywordGroup)
-                .map(match -> match.source().content()).distinct().count();
-        log.info("RAG search strategy={} keywordCandidates={} keywordGroups={} vectorAddedGroups={} groupCount={} elapsedMs={}",
-                strategy, matches.isEmpty() ? 0 : matches.getFirst().keywordCandidateCount(), keywordGroups,
-                sourcesByContent.size() - keywordGroups, sourcesByContent.size(),
+        log.info("RAG search candidateGroups={} elapsedMs={}", sourcesByContent.size(),
                 (System.nanoTime() - began) / 1_000_000);
         return sourcesByContent.entrySet().stream()
                 .map(
@@ -280,7 +260,7 @@ public class RagChunkRepository {
     }
 
     private record SourceMatch(
-            RagSource source, long sourceCount, boolean keywordGroup, int keywordCandidateCount) {}
+            RagSource source, long sourceCount) {}
 
     public RagIndexStatusResponse summarizeIndexStatus(
             long teamId, boolean enabled, int page, int size) {

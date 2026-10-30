@@ -96,6 +96,11 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
 
     @BeforeEach
     void prepare() {
+        doAnswer(call -> {
+            var groups = jsonMapper.readTree((String) call.getArgument(2)).path("groups");
+            return jsonMapper.writeValueAsString(Map.of("groupIds",
+                    groups.properties().stream().limit(5).map(Map.Entry::getKey).toList()));
+        }).when(client).rerank(anyString(), anyString(), anyString(), any());
         when(clock.instant()).thenReturn(Instant.parse("2026-10-24T03:00:00Z"));
         when(clock.getZone()).thenReturn(ZoneOffset.ofHours(9));
         properties.setEnabled(true);

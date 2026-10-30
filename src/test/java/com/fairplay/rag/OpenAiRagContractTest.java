@@ -78,6 +78,20 @@ class OpenAiRagContractTest {
         client = new OpenAiRagClient(properties, new RagPrompt(jsonMapper));
     }
 
+    @Test
+    @DisplayName("재순위화는 지정 지침과 엄격한 선택 응답 형식으로 호출한다")
+    void rerankRequestContract() {
+        chatResponse.set(chat("stop", "", "{\"groupIds\":[\"G1\"]}"));
+        String schema = "{\"type\":\"object\",\"properties\":{\"groupIds\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}},\"required\":[\"groupIds\"],\"additionalProperties\":false}";
+        assertThat(client.rerank("후보 선택 지침", schema, "후보 본문", Duration.ofSeconds(2)))
+                .isEqualTo("{\"groupIds\":[\"G1\"]}");
+        var request = receivedChat.get();
+        assertThat(request.path("messages").get(0).path("content").asString()).isEqualTo("후보 선택 지침");
+        assertThat(request.path("response_format").path("json_schema").path("strict").asBoolean()).isTrue();
+        assertThat(request.path("model").asString()).isEqualTo("gpt-6-luna");
+        assertThat(request.path("store").asBoolean()).isFalse();
+    }
+
     @AfterEach
     void stop() {
         server.stop(0);
