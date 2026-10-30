@@ -15,6 +15,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.text.BreakIterator;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -164,7 +165,7 @@ public class RagDocumentReader {
         return null;
     }
 
-    private String updateCodeFence(String activeFence, Matcher fenceLine) {
+    private static String updateCodeFence(String activeFence, Matcher fenceLine) {
         String marker = fenceLine.group(1);
         if (activeFence == null) return marker;
         boolean closesFence =
@@ -180,6 +181,8 @@ public class RagDocumentReader {
         private final String text;
         private final String[] lines;
         private final int[] lineOffsets;
+        private final boolean[] structuralLines;
+        private final boolean[] sentenceStarts;
         private final List<Chunk> chunks = new ArrayList<>();
         private final List<String> headingPath = new ArrayList<>();
         private List<String> chunkHeadingPath = List.of();
@@ -193,6 +196,24 @@ public class RagDocumentReader {
             lineOffsets = new int[lines.length];
             for (int index = 1; index < lines.length; index++)
                 lineOffsets[index] = lineOffsets[index - 1] + lines[index - 1].length() + 1;
+            structuralLines = new boolean[lines.length];
+            String activeFence = null;
+            for (int index = 0; index < lines.length; index++) {
+                String line = lines[index];
+                var fence = CODE_FENCE.matcher(line);
+                structuralLines[index] = activeFence != null || fence.matches()
+                        || line.contains("|") || line.startsWith("    ");
+                if (fence.matches()) activeFence = updateCodeFence(activeFence, fence);
+            }
+            sentenceStarts = new boolean[text.length() + 1];
+            var sentences = BreakIterator.getSentenceInstance(Locale.KOREAN);
+            sentences.setText(text);
+            for (int boundary = sentences.first(); boundary != BreakIterator.DONE;
+                    boundary = sentences.next()) {
+                int next = boundary;
+                while (next < text.length() && Character.isWhitespace(text.charAt(next))) next++;
+                sentenceStarts[next] = true;
+            }
         }
 
         private void startHeading(Heading heading, int lineIndex) {
@@ -240,24 +261,57 @@ public class RagDocumentReader {
             while (rangeStart < endOffset) {
                 while (rangeStart < endOffset && text.charAt(rangeStart) == '\n') rangeStart++;
                 if (rangeStart == endOffset) break;
-                int rangeEnd = Math.min(endOffset, rangeStart + MAX_CHUNK_CHARACTERS);
-                if (rangeEnd < endOffset) {
-                    if (Character.isHighSurrogate(text.charAt(rangeEnd - 1))) rangeEnd--;
-                    int paragraphBoundary = text.lastIndexOf("\n\n", rangeEnd - 1);
-                    if (paragraphBoundary >= rangeStart + MAX_CHUNK_CHARACTERS / 2)
-                        rangeEnd = paragraphBoundary;
-                }
+                int hardEnd = Math.min(endOffset, rangeStart + MAX_CHUNK_CHARACTERS);
+                int rangeEnd = chooseEnd(rangeStart, hardEnd,
+                        isStructural(rangeStart) || isStructural(hardEnd - 1));
+                boolean structural = isStructural(rangeStart) || isStructural(rangeEnd - 1);
                 if (chunks.size() >= MAX_DOCUMENT_CHUNKS)
                     throw new DocumentFailure(FailureCode.DOCUMENT_LIMIT_EXCEEDED);
                 chunks.add(new Chunk(text.substring(rangeStart, rangeEnd), chunkHeadingPath,
                         lineAt(rangeStart), lineAt(rangeEnd - 1)));
                 if (rangeEnd == endOffset) break;
                 int overlap = Math.min(MAX_OVERLAP_CHARACTERS, (rangeEnd - rangeStart) / 2);
-                rangeStart = rangeEnd - overlap;
+                rangeStart = structural ? rangeEnd - overlap
+                        : chooseOverlapStart(rangeStart, rangeEnd, overlap);
                 if (Character.isLowSurrogate(text.charAt(rangeStart))) rangeStart++;
+
             }
             startOffset = -1;
             hasBody = false;
+        }
+
+        private int chooseEnd(int start, int hardEnd, boolean structural) {
+            if (hardEnd == endOffset) return hardEnd;
+            if (Character.isHighSurrogate(text.charAt(hardEnd - 1))) hardEnd--;
+            int minimum = start + MAX_CHUNK_CHARACTERS / 2;
+            int paragraph = text.lastIndexOf("\n\n", hardEnd - 1);
+            if (paragraph >= minimum) return paragraph;
+            // Keep existing table/code splitting; prose boundaries do not parse these structures.
+            if (structural) return hardEnd;
+            for (int position = hardEnd; position >= minimum; position--)
+                if (sentenceStarts[position] && !isStructural(position - 1)) return position;
+            for (int position = hardEnd; position >= minimum; position--)
+                if (isWordStart(position) && !isStructural(position)) return position;
+            return hardEnd;
+        }
+
+        private int chooseOverlapStart(int previousStart, int end, int overlap) {
+            int minimum = Math.max(previousStart + 1, end - overlap);
+            for (int position = minimum; position < end; position++)
+                if (sentenceStarts[position] && !isStructural(position)) return position;
+            for (int position = minimum; position < end; position++)
+                if (isWordStart(position) && !isStructural(position)) return position;
+            return end;
+        }
+
+        private boolean isWordStart(int position) {
+            return position > 0 && position < text.length()
+                    && Character.isWhitespace(text.charAt(position - 1))
+                    && !Character.isWhitespace(text.charAt(position));
+        }
+
+        private boolean isStructural(int offset) {
+            return structuralLines[lineAt(offset) - 1];
         }
 
         private int lineAt(int offset) {
