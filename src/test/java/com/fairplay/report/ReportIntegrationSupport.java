@@ -3,7 +3,6 @@ package com.fairplay.report;
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
-import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.evaluation.dto.PeerScores;
 import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
@@ -122,7 +121,7 @@ abstract class ReportIntegrationSupport extends PostgresIntegrationTest {
         var task = tasks.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("결과 작성", "결과를 정리합니다.", weight,
                 NOW.plusDays(4), NOW.plusDays(5), allocation.entrySet().stream()
                         .map(entry -> new TaskAssigneeRequest(entry.getKey(), entry.getValue())).toList()));
-        deliverables.create(assignee, fixture.teamId(), new CreateDeliverableRequest(task.id(), "산출물", null, DeliverableCategory.OTHER, "완료 산출물 본문"));
+        deliverables.create(assignee, fixture.teamId(), new CreateDeliverableRequest(task.id(), "산출물", null, "완료 산출물 본문"));
         for (UUID userId : allocation.keySet()) {
             var request = new UpdateTaskContributionRequest();
             request.setExpectedVersion(tasks.getTask(userId, task.id()).task().version());

@@ -143,9 +143,9 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         contribute(member, taskId, "주요 발견을 바탕으로 서비스 개선안을 작성하고 보고서를 교정했습니다.");
         leader.error("PATCH", taskPath(taskId), completionBody(leader, taskId), 409, "DELIVERABLE_REQUIRED");
         JsonNode text = leader.post("/api/teams/" + teamId + "/deliverables", Map.of("taskId", taskId,
-                "title", "설문 분석 보고서", "category", "DEVELOPMENT", "text", "20명의 설문 응답을 집계하고 서비스 개선안 세 가지를 정리했습니다."), 201);
+                "title", "설문 분석 보고서", "text", "20명의 설문 응답을 집계하고 서비스 개선안 세 가지를 정리했습니다."), 201);
         JsonNode file = member.multipart("POST", "/api/teams/" + teamId + "/deliverables/files",
-                Map.of("taskId", taskId, "title", "응답 집계 자료", "category", "DEVELOPMENT"), FILE_TEXT, 201);
+                Map.of("taskId", taskId, "title", "응답 집계 자료"), FILE_TEXT, 201);
         assertThat(manager.download(file.get("file").get("downloadPath").asText())).isEqualTo(FILE_TEXT);
         assertThat(leader.get(taskPath(taskId), 200).get("deliverableSummary")).hasSize(2);
 
@@ -261,7 +261,7 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         contribute(successor, taskId, "집계 기준과 보고서 구조를 설계하고 자료를 정리했습니다.");
         contribute(colleague, taskId, "문항별 집계표를 작성하고 결과의 누락을 검증했습니다.");
         JsonNode file = colleague.multipart("POST", "/api/teams/" + teamId + "/deliverables/files",
-                Map.of("taskId", taskId, "title", "공동 수행 자료", "category", "DEVELOPMENT"), FILE_TEXT, 201);
+                Map.of("taskId", taskId, "title", "공동 수행 자료"), FILE_TEXT, 201);
         long deliverableId = file.get("id").asLong();
         String replacement = "20건의 설문 집계표와 검증 결과를 보완한 원본입니다.";
         colleague.multipart("PATCH", "/api/deliverables/" + deliverableId,

@@ -1,6 +1,5 @@
 package com.fairplay.dashboard.repository;
 
-import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.entity.DeliverableType;
 import com.fairplay.task.entity.Task;
 import com.fairplay.task.entity.TaskStatus;
@@ -29,7 +28,6 @@ public interface MemberContributionRepository extends Repository<Task, Long> {
         Long getTaskId();
         Long getId();
         String getTitle();
-        DeliverableCategory getCategory();
         DeliverableType getType();
         Long getVersion();
     }
@@ -47,7 +45,7 @@ public interface MemberContributionRepository extends Repository<Task, Long> {
 
     @Query("""
             select deliverable.taskId as taskId, deliverable.id as id, deliverable.title as title,
-                deliverable.category as category, deliverable.type as type, deliverable.version as version
+                deliverable.type as type, deliverable.version as version
             from Deliverable deliverable
             where deliverable.teamId = :teamId and deliverable.taskId in :taskIds
             order by deliverable.id

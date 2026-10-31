@@ -4,7 +4,6 @@ import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
-import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.task.dto.request.UpdateTaskContributionRequest;
 import com.fairplay.evaluation.dto.PeerScores;
@@ -277,8 +276,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
             tasks.updateContribution(assignee, task.id(), description);
             progress = tasks.getTask(member, task.id()).task();
         }
-        deliverables.create(member, teamId, new CreateDeliverableRequest(task.id(), "작업 결과", null,
-                DeliverableCategory.OTHER, "완료한 공동 작업의 산출물"));
+        deliverables.create(member, teamId, new CreateDeliverableRequest(task.id(), "작업 결과", null, "완료한 공동 작업의 산출물"));
         worker.deliverPending();
         jdbc.update("DELETE FROM personal_notifications");
         return tasks.getTask(member, task.id()).task();

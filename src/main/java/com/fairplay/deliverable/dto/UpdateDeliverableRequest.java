@@ -1,6 +1,5 @@
 package com.fairplay.deliverable.dto;
 
-import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.exception.DeliverableException;
 import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.fasterxml.jackson.annotation.JsonIgnore;
@@ -18,7 +17,6 @@ public class UpdateDeliverableRequest {
     @JsonSetter(nulls = Nulls.FAIL) @Pattern(regexp = "(?s).*\\S.*") @Size(max = 100)
     private String title;
     @Size(max = 2000) private String description;
-    @JsonSetter(nulls = Nulls.FAIL) private DeliverableCategory category;
     @JsonSetter(nulls = Nulls.FAIL) @Pattern(regexp = "(?s).*\\S.*")
     private String text;
     @JsonIgnore private boolean descriptionPresent;
@@ -30,5 +28,5 @@ public class UpdateDeliverableRequest {
     }
     @JsonAnySetter
     public void rejectUnknownField(String field, Object value) { throw DeliverableException.invalidRequest(); }
-    public boolean hasChanges() { return title != null || descriptionPresent || category != null || text != null; }
+    public boolean hasChanges() { return title != null || descriptionPresent || text != null; }
 }

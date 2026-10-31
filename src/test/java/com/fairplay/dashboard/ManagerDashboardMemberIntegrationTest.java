@@ -539,8 +539,8 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
     }
 
     private void storedDeliverable(Long taskId, UUID authorId) {
-        jdbc.update("INSERT INTO deliverables(team_id,task_id,author_id,title,category,type,text,version,created_at,updated_at) "
-                        + "VALUES(?,?,?,?,?,'TEXT',?,0,?,?)", teamId, taskId, authorId, "현재 자료", "OTHER", "현재 원문", NOW, NOW);
+        jdbc.update("INSERT INTO deliverables(team_id,task_id,author_id,title,type,text,version,created_at,updated_at) "
+                        + "VALUES(?,?,?,?,'TEXT',?,0,?,?)", teamId, taskId, authorId, "현재 자료", "현재 원문", NOW, NOW);
     }
 
     private long storedCalendar(UUID authorId) {

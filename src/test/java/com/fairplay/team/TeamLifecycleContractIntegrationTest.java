@@ -6,7 +6,6 @@ import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
 import com.fairplay.deliverable.dto.UpdateDeliverableRequest;
 import com.fairplay.deliverable.dto.UploadDeliverableRequest;
-import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.entity.DeliverableType;
 import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.deliverable.storage.FileCleanupService;
@@ -212,8 +211,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     @Test
     void leaderSuccessionAndRegularMemberInputKeepRolesConsistent() {
         Fixture f = fixture();
-        var common = deliverables.create(f.leader, f.team, new CreateDeliverableRequest(null, "리더의 공용 자료", null,
-                DeliverableCategory.OTHER, "보존할 본문"));
+        var common = deliverables.create(f.leader, f.team, new CreateDeliverableRequest(null, "리더의 공용 자료", null, "보존할 본문"));
 
         assertCode(() -> teamLeaves.leaveTeam(f.member, f.team, f.leader), "INVALID_REQUEST");
         assertCode(() -> teamLeaves.leaveTeam(f.leader, f.team, f.leader), "INVALID_NEXT_LEADER");
@@ -261,18 +259,16 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     void oneMemberBlocksLinkedTextAndFileWritesButNotSharedMaterialsOrCleanup() throws Exception {
         Fixture f = fixture();
         long task = createTask(f);
-        var linkedText = deliverables.create(f.member, f.team, new CreateDeliverableRequest(task, "원본 텍스트", null,
-                DeliverableCategory.OTHER, "원본"));
-        var linkedFile = deliverables.upload(f.member, f.team, new UploadDeliverableRequest(task, "원본 파일", null,
-                DeliverableCategory.OTHER), new MockMultipartFile("file", "old.txt", "text/plain", "원본 파일".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        var linkedText = deliverables.create(f.member, f.team, new CreateDeliverableRequest(task, "원본 텍스트", null, "원본"));
+        var linkedFile = deliverables.upload(f.member, f.team, new UploadDeliverableRequest(task, "원본 파일", null), new MockMultipartFile("file", "old.txt", "text/plain", "원본 파일".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         String originalKey = jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, linkedFile.id());
         teamLeaves.leaveTeam(f.leader, f.team, f.member);
         mvc.perform(post("/api/teams/{teamId}/deliverables", f.team).with(as(f.member)).with(csrf())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"taskId\":"+task+",\"title\":\"자료\",\"category\":\"OTHER\",\"text\":\"내용\"}"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"taskId\":"+task+",\"title\":\"자료\",\"text\":\"내용\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSUFFICIENT_TEAM_MEMBERS"));
         mvc.perform(multipart("/api/teams/{teamId}/deliverables/files", f.team)
                         .file(new MockMultipartFile("file", "new.txt", "text/plain", "새 파일".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
-                        .file(new MockMultipartFile("metadata", "", "application/json", jsonMapper.writeValueAsBytes(new UploadDeliverableRequest(task, "새 파일", null, DeliverableCategory.OTHER))))
+                        .file(new MockMultipartFile("metadata", "", "application/json", jsonMapper.writeValueAsBytes(new UploadDeliverableRequest(task, "새 파일", null))))
                         .with(as(f.member)).with(csrf().asHeader()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSUFFICIENT_TEAM_MEMBERS"));
         for (long id : List.of(linkedText.id(), linkedFile.id())) {
@@ -290,8 +286,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         assertThat(files.exists(originalKey)).isTrue();
         mvc.perform(get("/api/teams/{teamId}/deliverables", f.team).with(as(f.member))).andExpect(status().isOk());
         mvc.perform(get("/api/deliverables/{id}/file", linkedFile.id()).with(as(f.member))).andExpect(status().isOk());
-        var shared = deliverables.create(f.member, f.team, new CreateDeliverableRequest(null, "공용 자료", null,
-                DeliverableCategory.OTHER, "내용"));
+        var shared = deliverables.create(f.member, f.team, new CreateDeliverableRequest(null, "공용 자료", null, "내용"));
         mvc.perform(patch("/api/deliverables/{id}", shared.id()).with(as(f.member)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,\"title\":\"공용 수정\"}"))
                 .andExpect(status().isOk());
@@ -312,8 +307,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         teams.decideApplication(f.member, application, TeamMembershipStatus.APPROVED);
         tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, "다시 작성", null, null, null, null, null, null));
         tasks.updateTask(f.member, task, new UpdateTaskRequest(1L, "다시 수정", null, null, null, null, TaskStatus.IN_PROGRESS, null));
-        var created = deliverables.create(f.member, f.team, new CreateDeliverableRequest(task, "다시 등록", null,
-                DeliverableCategory.OTHER, "내용"));
+        var created = deliverables.create(f.member, f.team, new CreateDeliverableRequest(task, "다시 등록", null, "내용"));
         mvc.perform(patch("/api/deliverables/{id}", created.id()).with(as(f.member)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,\"title\":\"다시 수정\"}"))
                 .andExpect(status().isOk());
@@ -324,8 +318,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     @Test
     void filesAreQueuedOnlyOnSuccessfulCommitAndRemovedByDurableCleanup() {
         Fixture f = fixture();
-        var uploaded = deliverables.upload(f.member, f.team, new UploadDeliverableRequest(null, "파일", null,
-                DeliverableCategory.OTHER), new MockMultipartFile("file", "data.txt", "text/plain", "원본".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        var uploaded = deliverables.upload(f.member, f.team, new UploadDeliverableRequest(null, "파일", null), new MockMultipartFile("file", "data.txt", "text/plain", "원본".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         String key = jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, uploaded.id());
         var request = ready(f);
         jdbc.execute("ALTER TABLE activity_logs ADD CONSTRAINT reject_team_delete_audit CHECK (action <> 'TEAM_DELETED')");
@@ -407,16 +400,12 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         Fixture f = fixture();
         long task = createTask(f);
         tasks.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, null, TaskStatus.IN_PROGRESS, null));
-        var text = deliverables.create(f.member, f.team, new CreateDeliverableRequest(task, "텍스트", null,
-                DeliverableCategory.OTHER, "내용"));
-        var file = deliverables.upload(f.member, f.team, new UploadDeliverableRequest(task, "파일", null,
-                DeliverableCategory.OTHER), testFile());
-        var shared = deliverables.create(f.member, f.team, new CreateDeliverableRequest(null, "공용", null,
-                DeliverableCategory.OTHER, "내용"));
+        var text = deliverables.create(f.member, f.team, new CreateDeliverableRequest(task, "텍스트", null, "내용"));
+        var file = deliverables.upload(f.member, f.team, new UploadDeliverableRequest(task, "파일", null), testFile());
+        var shared = deliverables.create(f.member, f.team, new CreateDeliverableRequest(null, "공용", null, "내용"));
         long pendingTask = createTask(f);
         tasks.updateTask(f.member, pendingTask, new UpdateTaskRequest(0L, null, null, null, null, null, TaskStatus.IN_PROGRESS, null));
-        deliverables.create(f.member, f.team, new CreateDeliverableRequest(pendingTask, "작업 결과", null,
-                DeliverableCategory.DEVELOPMENT, "작업 설명에 따른 결과를 작성했습니다."));
+        deliverables.create(f.member, f.team, new CreateDeliverableRequest(pendingTask, "작업 결과", null, "작업 설명에 따른 결과를 작성했습니다."));
         var request = teamDeletions.createDeletionRequest(f.leader, f.team).response();
         assertThat(request.workFrozen()).isTrue();
         assertThat(request.canDelete()).isFalse();
@@ -430,10 +419,10 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                 () -> tasks.updateTask(f.member, task, new UpdateTaskRequest(3L, null, null, null, null, null, TaskStatus.TODO, null)),
                 () -> tasks.updateTask(f.member, task, new UpdateTaskRequest(3L, null, null, null, null, null, TaskStatus.DONE, null)),
                 () -> tasks.deleteTask(f.leader, task, 3L),
-                () -> deliverables.create(f.member, f.team, new CreateDeliverableRequest(task, "자료", null, DeliverableCategory.OTHER, "내용")),
-                () -> deliverables.create(f.member, f.team, new CreateDeliverableRequest(null, "공용", null, DeliverableCategory.OTHER, "내용")),
-                () -> deliverables.upload(f.member, f.team, new UploadDeliverableRequest(task, "파일", null, DeliverableCategory.OTHER), testFile()),
-                () -> deliverables.upload(f.member, f.team, new UploadDeliverableRequest(null, "공용 파일", null, DeliverableCategory.OTHER), testFile()),
+                () -> deliverables.create(f.member, f.team, new CreateDeliverableRequest(task, "자료", null, "내용")),
+                () -> deliverables.create(f.member, f.team, new CreateDeliverableRequest(null, "공용", null, "내용")),
+                () -> deliverables.upload(f.member, f.team, new UploadDeliverableRequest(task, "파일", null), testFile()),
+                () -> deliverables.upload(f.member, f.team, new UploadDeliverableRequest(null, "공용 파일", null), testFile()),
                 () -> deliverables.update(f.member, text.id(), update, null),
                 () -> deliverables.update(f.member, shared.id(), update, null),
                 () -> deliverables.update(f.leader, shared.id(), update, null),
@@ -571,10 +560,8 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("공용 TEXT·FILE 등록자는 본인 팀 탈퇴 후 자료를 보존하고 남은 팀원이 관리한다")
     void selfLeavePreservesCommonDeliverablesForRemainingMembers() throws Exception {
         Fixture f = fixture();
-        var common = deliverables.create(f.member, f.team, new CreateDeliverableRequest(null, "공용", null,
-                DeliverableCategory.OTHER, "보존할 원문"));
-        var file = deliverables.upload(f.member, f.team, new UploadDeliverableRequest(null, "공용 파일", null,
-                DeliverableCategory.OTHER), testFile());
+        var common = deliverables.create(f.member, f.team, new CreateDeliverableRequest(null, "공용", null, "보존할 원문"));
+        var file = deliverables.upload(f.member, f.team, new UploadDeliverableRequest(null, "공용 파일", null), testFile());
         var before = jdbc.queryForList("SELECT * FROM deliverables ORDER BY id");
         String originalKey = jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, file.id());
         var request = ready(f);
@@ -619,8 +606,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         long taskId = createTask(f);
         jdbc.update("UPDATE tasks SET status=?, completed_at=CASE WHEN ?='DONE' THEN now() ELSE NULL END WHERE id=?",
                 status.name(), status.name(), taskId);
-        deliverables.create(f.member, f.team, new CreateDeliverableRequest(null, "공용", null,
-                DeliverableCategory.OTHER, "보존할 본문"));
+        deliverables.create(f.member, f.team, new CreateDeliverableRequest(null, "공용", null, "보존할 본문"));
         var tasksBefore = jdbc.queryForList("SELECT * FROM tasks ORDER BY id");
         var membersBefore = jdbc.queryForList("SELECT * FROM team_memberships ORDER BY id");
         var deliverablesBefore = jdbc.queryForList("SELECT * FROM deliverables ORDER BY id");
