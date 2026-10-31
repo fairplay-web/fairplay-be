@@ -17,7 +17,6 @@ public final class DeliverableSearchSpecification {
             if (taskId != null) conditions.add(builder.equal(root.get("taskId"), taskId));
             if (search.isUnlinkedOnly()) conditions.add(builder.isNull(root.get("taskId")));
             if (search.type() != null) conditions.add(builder.equal(root.get("type"), search.type()));
-            if (search.category() != null) conditions.add(builder.equal(root.get("category"), search.category()));
             if (search.authorId() != null) conditions.add(builder.equal(root.get("authorId"), search.authorId()));
             if (search.q() != null && !search.q().isBlank()) {
                 String escapedQuery = search.q().strip().toLowerCase(Locale.ROOT)
