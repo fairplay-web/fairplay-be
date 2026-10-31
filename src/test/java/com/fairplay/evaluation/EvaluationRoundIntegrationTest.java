@@ -6,7 +6,6 @@ import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
 import com.fairplay.deliverable.dto.DeliverableResponse;
 import com.fairplay.deliverable.dto.UpdateDeliverableRequest;
-import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.evaluation.dto.PeerScores;
 import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
@@ -361,9 +360,9 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = tasks.createTask(fixture.leader(), fixture.team().id(), new CreateTaskRequest(
                 "작업", "설명", 3, (NOW.plusDays(1)).minusDays(1), NOW.plusDays(1), List.of(new TaskAssigneeRequest(fixture.leader(), 100))));
         DeliverableResponse unlinked = deliverables.create(fixture.leader(), fixture.team().id(),
-                new CreateDeliverableRequest(null, "공통 산출물", null, DeliverableCategory.DEVELOPMENT, "공통 산출물 본문"));
+                new CreateDeliverableRequest(null, "공통 산출물", null, "공통 산출물 본문"));
         deliverables.create(fixture.leader(), fixture.team().id(),
-                new CreateDeliverableRequest(task.id(), "작업 산출물", null, DeliverableCategory.DEVELOPMENT, "작업 산출물 본문"));
+                new CreateDeliverableRequest(task.id(), "작업 산출물", null, "작업 산출물 본문"));
         TaskResponse inProgress = tasks.updateTask(fixture.leader(), task.id(), new UpdateTaskRequest(
                 tasks.getTask(fixture.leader(), task.id()).task().version(), null, null, null, null, null,
                 TaskStatus.IN_PROGRESS, null));
@@ -383,7 +382,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         assertThat(apiCode(() -> tasks.deleteTask(fixture.leader(), task.id(), task.version())))
                 .isEqualTo("TASK_WORK_CLOSED");
         assertThat(apiCode(() -> deliverables.create(fixture.leader(), fixture.team().id(),
-                new CreateDeliverableRequest(null, "새 산출물", null, DeliverableCategory.DEVELOPMENT, "새 산출물 본문"))))
+                new CreateDeliverableRequest(null, "새 산출물", null, "새 산출물 본문"))))
                 .isEqualTo("TASK_WORK_CLOSED");
         assertThat(apiCode(() -> deliverables.update(fixture.member(), unlinked.id(), deliverableUpdate(unlinked.version()), null)))
                 .isEqualTo("TASK_WORK_CLOSED");

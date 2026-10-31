@@ -5,7 +5,6 @@ import com.fairplay.auth.oauth.GoogleOAuthClient;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
-import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
 import com.fairplay.evaluation.entity.EvaluationRoundType;
@@ -542,8 +541,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
     private void createWork() {
         var task = tasks.createTask(member, teamId, new CreateTaskRequest("분석 보고서", "설문 결과를 정리합니다.", 1,
                 now(), now().plusDays(1), List.of(new TaskAssigneeRequest(member, 100))));
-        deliverables.create(member, teamId, new CreateDeliverableRequest(task.id(), "분석 결과", null,
-                DeliverableCategory.OTHER, "정리한 설문 결과"));
+        deliverables.create(member, teamId, new CreateDeliverableRequest(task.id(), "분석 결과", null, "정리한 설문 결과"));
     }
 
     private Map<String, List<Map<String, Object>>> preservedData() {

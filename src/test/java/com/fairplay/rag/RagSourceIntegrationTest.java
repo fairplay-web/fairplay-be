@@ -13,7 +13,6 @@ import com.fairplay.deliverable.dto.CreateDeliverableRequest;
 import com.fairplay.deliverable.dto.DeliverableResponse;
 import com.fairplay.deliverable.dto.UpdateDeliverableRequest;
 import com.fairplay.deliverable.dto.UploadDeliverableRequest;
-import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.exception.DeliverableException;
 import com.fairplay.deliverable.repository.DeliverableRepository;
 import com.fairplay.deliverable.service.DeliverableService;
@@ -228,7 +227,7 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
                         otherLeader,
                         otherTeam,
                         new CreateDeliverableRequest(
-                                null, "비공개", null, DeliverableCategory.OTHER, "다른 팀 본문"));
+                                null, "비공개", null, "다른 팀 본문"));
         read(leader, foreign.id(), 0)
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("DELIVERABLE_NOT_FOUND"))
@@ -467,14 +466,14 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
         return deliverables.create(
                 leader,
                 teamId,
-                new CreateDeliverableRequest(null, "자료", null, DeliverableCategory.OTHER, content));
+                new CreateDeliverableRequest(null, "자료", null, content));
     }
 
     private DeliverableResponse upload(String filename, String content) {
         return deliverables.upload(
                 leader,
                 teamId,
-                new UploadDeliverableRequest(null, "자료", null, DeliverableCategory.OTHER),
+                new UploadDeliverableRequest(null, "자료", null),
                 new MockMultipartFile(
                         "file",
                         filename,

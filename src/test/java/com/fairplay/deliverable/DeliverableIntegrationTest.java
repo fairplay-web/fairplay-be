@@ -8,7 +8,6 @@ import com.fairplay.deliverable.dto.CreateDeliverableRequest;
 import com.fairplay.deliverable.dto.DeliverableResponse;
 import com.fairplay.deliverable.dto.UpdateDeliverableRequest;
 import com.fairplay.deliverable.dto.UploadDeliverableRequest;
-import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.entity.DeliverableType;
 import com.fairplay.deliverable.repository.DeliverableRepository;
 import com.fairplay.deliverable.service.DeliverableService;
@@ -139,10 +138,10 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$[0].text").value("내용")).andReturn();
         var responseBody = jsonMapper.readTree(response.getResponse().getContentAsString()).get(0);
         assertThat(responseBody.properties()).extracting(entry -> entry.getKey()).containsExactlyInAnyOrder(
-                "id", "teamId", "taskId", "authorId", "title", "description", "category", "type", "text",
+                "id", "teamId", "taskId", "authorId", "title", "description", "type", "text",
                 "version", "createdAt", "updatedAt", "file");
         mvc.perform(post("/api/teams/"+f.team+"/deliverables").with(as(f.member)).with(csrf().asHeader())
-                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"자료\",\"category\":\"OTHER\",\"type\":\"UNKNOWN\",\"text\":\"내용\"}"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"자료\",\"type\":\"UNKNOWN\",\"text\":\"내용\"}"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         assertThatThrownBy(() -> jdbc.update("UPDATE deliverables SET type='UNKNOWN' WHERE id=?", deliverable.id()))
                 .isInstanceOf(DataIntegrityViolationException.class);
@@ -184,11 +183,10 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     void unlinkedPermissions() {
         var d = create(f.member, null, "제목", "원본");
         var updated = service.update(f.other, d.id(), patchDto("""
-                {"expectedVersion":0,"title":"공동 수정","description":"새 설명","category":"OTHER","text":"새 본문"}
+                {"expectedVersion":0,"title":"공동 수정","description":"새 설명","text":"새 본문"}
                 """), null);
         assertThat(updated.title()).isEqualTo("공동 수정");
         assertThat(updated.description()).isEqualTo("새 설명");
-        assertThat(updated.category()).isEqualTo(DeliverableCategory.OTHER);
         assertThat(updated.text()).isEqualTo("새 본문");
         assertThat(updated.authorId()).isEqualTo(f.member);
         assertThat(updated.taskId()).isNull();
@@ -209,7 +207,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         var original = upload(f.member, null, text("old.txt", "원본"));
         String oldKey = repository.findById(original.id()).orElseThrow().getFileKey();
         var replaced = service.update(f.other, original.id(), patchDto("""
-                {"expectedVersion":0,"title":"교체","description":null,"category":"OTHER"}
+                {"expectedVersion":0,"title":"교체","description":null}
                 """), text("new.md", "# 공동 교체"));
         assertThat(replaced.authorId()).isEqualTo(f.member);
         assertThat(replaced.version()).isEqualTo(1);
@@ -345,7 +343,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         var d = create(f.member, null, "제목", "내용");
         for (String body : List.of("{\"expectedVersion\":0}", "{\"expectedVersion\":-1,\"title\":\"변경\"}",
                 "{\"title\":\"변경\"}", "{\"expectedVersion\":0,\"title\":null}",
-                "{\"expectedVersion\":0,\"category\":null}", "{\"expectedVersion\":0,\"text\":null}",
+                "{\"expectedVersion\":0,\"text\":null}",
                 "{\"expectedVersion\":0,\"type\":\"TEXT\"}", "{\"expectedVersion\":0,\"taskId\":null}",
                 "{\"expectedVersion\":0,\"file\":\"invalid\"}")) {
             mvc.perform(patch("/api/deliverables/"+d.id()).with(as(f.member)).with(csrf().asHeader())
@@ -378,8 +376,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
             code(() -> service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"변경\"}"), null), "TASK_LOCKED");
             code(() -> service.delete(f.member, d.id(), 0L), "TASK_LOCKED");
         }
-        code(() -> service.create(f.outsider, f.another, new CreateDeliverableRequest(task.id(), "자료", null,
-                DeliverableCategory.OTHER, "내용")), "TASK_TEAM_MISMATCH");
+        code(() -> service.create(f.outsider, f.another, new CreateDeliverableRequest(task.id(), "자료", null, "내용")), "TASK_TEAM_MISMATCH");
         code(() -> service.list(f.outsider, f.another, task.id(), 0, 20), "TASK_TEAM_MISMATCH");
     }
 
@@ -400,12 +397,12 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("평문 파일 업로드·인증 다운로드는 원본만 반환하고 저장 키를 노출하지 않는다")
     void uploadAndDownload() throws Exception {
         var uploadResponse = mvc.perform(multipart("/api/teams/"+f.team+"/deliverables/files").file(text("문서.md", "# 기획"))
-                .file(new MockMultipartFile("metadata", "", "application/json", jsonMapper.writeValueAsBytes(new UploadDeliverableRequest(null, "기획", null, DeliverableCategory.PLANNING)))).with(as(f.member)).with(csrf().asHeader()))
+                .file(new MockMultipartFile("metadata", "", "application/json", jsonMapper.writeValueAsBytes(new UploadDeliverableRequest(null, "기획", null)))).with(as(f.member)).with(csrf().asHeader()))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.type").value("FILE"))
                 .andExpect(jsonPath("$.file.contentType").value("text/markdown")).andReturn();
         var uploadBody = jsonMapper.readTree(uploadResponse.getResponse().getContentAsString());
         assertThat(uploadBody.properties()).extracting(entry -> entry.getKey()).containsExactlyInAnyOrder(
-                "id", "teamId", "taskId", "authorId", "title", "description", "category", "type", "text",
+                "id", "teamId", "taskId", "authorId", "title", "description", "type", "text",
                 "version", "createdAt", "updatedAt", "file");
         assertThat(uploadBody.get("file").properties()).extracting(entry -> entry.getKey()).containsExactlyInAnyOrder(
                 "originalFilename", "contentType", "sizeBytes", "downloadPath");
@@ -548,9 +545,9 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         var d = upload(f.member, null, text("quota.txt", "내용"));
         // 원본 메타데이터로 용량 경계를 구성하고 실제 파일은 작게 유지한다.
         jdbc.update("""
-                INSERT INTO deliverables(team_id,author_id,title,category,type,file_key,original_filename,content_type,
+                INSERT INTO deliverables(team_id,author_id,title,type,file_key,original_filename,content_type,
                   size_bytes,version,created_at,updated_at)
-                SELECT ?,?,'용량 경계','OTHER','FILE','originals/'||gen_random_uuid(),'seed.txt','text/plain',
+                SELECT ?,?,'용량 경계','FILE','originals/'||gen_random_uuid(),'seed.txt','text/plain',
                   LEAST(10485760, ? - (n-1)*10485760::bigint),0,now(),now()
                 FROM generate_series(1,102) n
                 """, f.team, f.member, 1073741824L-6*1048576L-d.file().sizeBytes());
@@ -580,7 +577,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         var d = create(f.member, null, "제목", "내용");
         mvc.perform(delete("/api/deliverables/"+d.id()).param("expectedVersion", "0").with(as(f.member)))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("INVALID_CSRF_TOKEN"));
-        mvc.perform(multipart("/api/teams/"+f.team+"/deliverables/files").file(new MockMultipartFile("metadata", "", "application/json", jsonMapper.writeValueAsBytes(new UploadDeliverableRequest(null, "파일", null, DeliverableCategory.OTHER)))).with(as(f.member)).with(csrf().asHeader()))
+        mvc.perform(multipart("/api/teams/"+f.team+"/deliverables/files").file(new MockMultipartFile("metadata", "", "application/json", jsonMapper.writeValueAsBytes(new UploadDeliverableRequest(null, "파일", null)))).with(as(f.member)).with(csrf().asHeader()))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
     }
 
@@ -621,7 +618,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         var target = create(f.member, null, "API 예외 기획안", "내용");
         var file = upload(f.member, null, text("Release_100%.md", "# 결과"));
         for (int index = 0; index < 22; index++) create(f.other, null, "추가 자료 " + index, "내용");
-        service.create(f.outsider, f.another, new CreateDeliverableRequest(null, "API 다른 팀", null, DeliverableCategory.DESIGN, "내용"));
+        service.create(f.outsider, f.another, new CreateDeliverableRequest(null, "API 다른 팀", null, "내용"));
         assertThat(service.list(f.member, f.team, null, 0, 20)).extracting(DeliverableResponse::id).doesNotContain(target.id());
         mvc.perform(get("/api/teams/" + f.team + "/deliverables").with(as(f.member)).param("q", " api ").param("size", "1"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
@@ -635,7 +632,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
     }
 
-    @Test @DisplayName("유형·분류·등록자·공용 또는 작업 범위를 함께 적용하고 읽기 권한을 유지한다")
+    @Test @DisplayName("유형·등록자·공용 또는 작업 범위를 함께 적용하고 읽기 권한을 유지한다")
     void combinesSearchFiltersWithinTeamPermissions() throws Exception {
         var common = create(f.member, null, "공용 자료", "내용");
         var linkedTask = task(f.member);
@@ -643,14 +640,14 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         create(f.other, null, "다른 등록자", "내용");
         upload(f.member, null, text("result.md", "# 결과"));
         String path = "/api/teams/" + f.team + "/deliverables";
-        mvc.perform(get(path).with(as(f.manager)).param("type", "TEXT").param("category", "DEVELOPMENT")
+        mvc.perform(get(path).with(as(f.manager)).param("type", "TEXT")
                         .param("authorId", f.member.toString()).param("unlinkedOnly", "true"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].id").value(common.id()));
         mvc.perform(get(path).with(as(f.member)).param("taskId", linkedTask.id().toString()).param("type", "TEXT"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].id").value(linked.id()));
-        mvc.perform(get(path).with(as(f.member)).param("type", "TEXT").param("category", "DESIGN"))
+        mvc.perform(get(path).with(as(f.member)).param("type", "FILE").param("authorId", f.other.toString()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
         for (UUID user : List.of(f.pending, f.outsider)) {
             mvc.perform(get(path).with(as(user)).param("q", "자료").param("unlinkedOnly", "true"))
@@ -678,7 +675,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         mvc.perform(get(path).with(as(f.member)).param("page", "3").param("size", "1"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
         for (var invalid : java.util.Map.of("q", "x".repeat(101), "sort", "UNKNOWN", "type", "URL",
-                "category", "UNKNOWN", "authorId", "invalid", "unlinkedOnly", "maybe").entrySet()) {
+                "authorId", "invalid", "unlinkedOnly", "maybe").entrySet()) {
             mvc.perform(get(path).with(as(f.member)).param(invalid.getKey(), invalid.getValue()))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
@@ -689,9 +686,9 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
                 java.util.stream.IntStream.range(0, users.length).mapToObj(i -> new TaskAssigneeRequest(users[i], 100/users.length)).toList()));
     }
     private DeliverableResponse create(UUID user, Long taskId, String title, String content) { return service.create(user, f.team,
-            new CreateDeliverableRequest(taskId, title, "설명", DeliverableCategory.DEVELOPMENT, content)); }
+            new CreateDeliverableRequest(taskId, title, "설명", content)); }
     private DeliverableResponse upload(UUID user, Long taskId, MockMultipartFile file) { return service.upload(user, f.team,
-            new UploadDeliverableRequest(taskId, "파일", "설명", DeliverableCategory.DEVELOPMENT), file); }
+            new UploadDeliverableRequest(taskId, "파일", "설명"), file); }
     private MockMultipartFile text(String filename, String content) { return new MockMultipartFile("file", filename, "application/octet-stream", content.getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
     private UpdateDeliverableRequest patchDto(String json) { try { return jsonMapper.readValue(json, UpdateDeliverableRequest.class); } catch (Exception e) { throw new IllegalStateException(e); } }
     private RequestPostProcessor as(UUID user) { return authentication(UsernamePasswordAuthenticationToken.authenticated(user.toString(), null, List.of(new SimpleGrantedAuthority("ROLE_USER")))); }

@@ -4,7 +4,6 @@ import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
-import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
 import com.fairplay.evaluation.entity.EvaluationRoundType;
@@ -309,7 +308,7 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
                         .map(id -> new TaskAssigneeRequest(id, 100 / assignees.length)).toList()));
     }
     private void material(Long taskId) {
-        deliverables.create(member, teamId, new CreateDeliverableRequest(taskId, "결과", null, DeliverableCategory.OTHER, "작업 결과를 정리했습니다."));
+        deliverables.create(member, teamId, new CreateDeliverableRequest(taskId, "결과", null, "작업 결과를 정리했습니다."));
     }
     private TaskResponse transition(UUID actor, Long taskId, TaskStatus target) {
         return tasks.updateTask(actor, taskId, new UpdateTaskRequest(current(taskId).version(), null, null, null, null, null, target, null));

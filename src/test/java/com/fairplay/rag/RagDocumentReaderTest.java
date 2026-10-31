@@ -3,7 +3,6 @@ package com.fairplay.rag;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fairplay.deliverable.entity.Deliverable;
-import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.entity.DeliverableType;
 import com.fairplay.deliverable.storage.LocalFileStore;
 import com.fairplay.rag.service.RagDocumentReader;
@@ -27,8 +26,7 @@ class RagDocumentReaderTest {
                 + "확인값🔎".repeat(140);
         String text = firstSection + "\n\n# 별개 정책\n\n다른 절은 겹치지 않습니다.";
         var reader = new RagDocumentReader(new LocalFileStore(storageRoot.toString()));
-        var source = new Deliverable(1L, null, UUID.randomUUID(), "관찰", null,
-                DeliverableCategory.OTHER, DeliverableType.TEXT, text, null, LocalDateTime.now());
+        var source = new Deliverable(1L, null, UUID.randomUUID(), "관찰", null, DeliverableType.TEXT, text, null, LocalDateTime.now());
 
         // when
         var chunks = reader.read(source);
