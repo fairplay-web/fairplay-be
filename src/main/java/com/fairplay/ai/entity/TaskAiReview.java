@@ -28,14 +28,17 @@ public class TaskAiReview {
     @JdbcTypeCode(SqlTypes.JSON) @Column(columnDefinition = "jsonb") private String resultJson;
     @Enumerated(EnumType.STRING) @Column(length = 50) private FailureCode failureCode;
     private Long failureDeliverableId;
+    private LocalDateTime completedAt;
+    @Column(nullable = false) private int reviewPolicyVersion;
     @Column(nullable = false) private LocalDateTime createdAt;
     @Column(nullable = false) private LocalDateTime updatedAt;
 
     protected TaskAiReview() {}
 
-    public TaskAiReview(Long taskId, UUID requestedBy, LocalDateTime now) {
+    public TaskAiReview(Long taskId, UUID requestedBy, int reviewPolicyVersion, LocalDateTime now) {
         this.taskId = taskId;
         this.requestedBy = requestedBy;
+        this.reviewPolicyVersion = reviewPolicyVersion;
         this.status = Status.PENDING;
         this.current = true;
         this.createdAt = now;
@@ -47,6 +50,7 @@ public class TaskAiReview {
     public void complete(String resultJson, LocalDateTime now) {
         status = Status.COMPLETED;
         this.resultJson = resultJson;
+        completedAt = now;
         updatedAt = now;
     }
     public void fail(FailureCode code, Long deliverableId, LocalDateTime now) {

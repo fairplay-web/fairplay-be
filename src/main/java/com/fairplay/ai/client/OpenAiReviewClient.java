@@ -83,7 +83,7 @@ public class OpenAiReviewClient {
         List<Map<String, Object>> content = new ArrayList<>();
         content.add(Map.of("type", "input_text", "text", json(Map.of("task", Map.of("title", input.title(), "description", input.description())))));
         for (ReviewInput.Source source : input.sources()) {
-            content.add(Map.of("type", "input_text", "text", json(Map.of("deliverableId", source.id(), "type", source.type().name()))));
+            content.add(Map.of("type", "input_text", "text", json(Map.of("deliverableId", source.id(), "title", source.title(), "type", source.type().name()))));
             if (source.type() == DeliverableType.TEXT) {
                 content.add(Map.of("type", "input_text", "text", json(Map.of("text", source.text()))));
             } else {
