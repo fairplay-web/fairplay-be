@@ -59,10 +59,6 @@ public class AiReviewExecutionService {
         TaskAiReview review = locked.review();
         LocalDateTime now = now();
         if (expire(review, now)) return false;
-        if (review.getReviewPolicyVersion() != AiReviewPolicy.CURRENT_VERSION) {
-            review.fail(FailureCode.REVIEW_INTERRUPTED, null, now);
-            return false;
-        }
         if (!review.isCurrent()) { review.fail(FailureCode.REVIEW_INPUT_CHANGED, null, now); return false; }
         try {
             if (!properties.isEnabled()) throw ApiException.forbidden();

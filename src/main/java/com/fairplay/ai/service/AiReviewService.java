@@ -45,8 +45,7 @@ public class AiReviewService {
         LocalDateTime now = LocalDateTime.now(clock);
         TaskAiReview existing = reviewRepository.findByTaskId(taskId).orElse(null);
         expire(existing, now);
-        if (existing != null && existing.getReviewPolicyVersion() == AiReviewPolicy.CURRENT_VERSION
-                && existing.isCurrent() && (existing.getStatus() == Status.COMPLETED || existing.isActive())) {
+        if (existing != null && existing.isCurrent() && (existing.getStatus() == Status.COMPLETED || existing.isActive())) {
             return new Submission(response(existing), false);
         }
         if (existing != null && existing.isActive()) throw AiReviewException.inProgress();
@@ -58,7 +57,7 @@ public class AiReviewService {
             reviewRepository.delete(existing);
             reviewRepository.flush();
         }
-        TaskAiReview submitted = reviewRepository.saveAndFlush(new TaskAiReview(taskId, userId, AiReviewPolicy.CURRENT_VERSION, now));
+        TaskAiReview submitted = reviewRepository.saveAndFlush(new TaskAiReview(taskId, userId, now));
         return new Submission(response(submitted), true);
     }
 
@@ -79,8 +78,7 @@ public class AiReviewService {
 
     private AiReviewResponse response(TaskAiReview review) {
         Feedback feedback = review.getStatus() == Status.COMPLETED ? readFeedback(review) : null;
-        return new AiReviewResponse(review.getId(), review.getTaskId(), review.getStatus(),
-                review.isCurrent() && review.getReviewPolicyVersion() == AiReviewPolicy.CURRENT_VERSION,
+        return new AiReviewResponse(review.getId(), review.getTaskId(), review.getStatus(), review.isCurrent(),
                 feedback == null ? null : feedback.summary(), feedback == null ? List.of() : feedback.strengths(),
                 feedback == null ? List.of() : feedback.findings(), feedback == null ? List.of() : feedback.limitations(),
                 feedback == null ? List.of() : feedback.reviewedSources(), review.getCompletedAt(),

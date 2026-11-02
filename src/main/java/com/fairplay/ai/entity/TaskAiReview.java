@@ -29,16 +29,14 @@ public class TaskAiReview {
     @Enumerated(EnumType.STRING) @Column(length = 50) private FailureCode failureCode;
     private Long failureDeliverableId;
     private LocalDateTime completedAt;
-    @Column(nullable = false) private int reviewPolicyVersion;
     @Column(nullable = false) private LocalDateTime createdAt;
     @Column(nullable = false) private LocalDateTime updatedAt;
 
     protected TaskAiReview() {}
 
-    public TaskAiReview(Long taskId, UUID requestedBy, int reviewPolicyVersion, LocalDateTime now) {
+    public TaskAiReview(Long taskId, UUID requestedBy, LocalDateTime now) {
         this.taskId = taskId;
         this.requestedBy = requestedBy;
-        this.reviewPolicyVersion = reviewPolicyVersion;
         this.status = Status.PENDING;
         this.current = true;
         this.createdAt = now;

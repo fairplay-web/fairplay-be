@@ -257,24 +257,6 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         assertThat(fresh.reviewedSources()).containsExactly(new ReviewedSource(material.id(), "바뀐 자료명", DeliverableType.TEXT, 2L));
     }
 
-    @Test @DisplayName("이전 검토 정책의 완료 결과는 입력이 같아도 재사용하지 않고 같은 POST로 새 검토한다")
-    void neverReusesFeedbackFromAnotherReviewPolicy() {
-        var task = task(); text(task.id(), "원문");
-        var initial = reviews.request(member, task.id()).response();
-        worker.processOne();
-        // 이전 정책 결과의 접수 이력은 간격 제한에 포함한다.
-        jdbc.update("UPDATE task_ai_reviews SET review_policy_version=0 WHERE id=?", initial.id());
-        assertThat(reviews.get(member, task.id()).isCurrent()).isFalse();
-        assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_RATE_LIMITED");
-        time.set(START.plusSeconds(60));
-        var next = reviews.request(member, task.id());
-        assertThat(next.created()).isTrue();
-        assertThat(next.response().id()).isNotEqualTo(initial.id());
-        assertThat(next.response().status()).isEqualTo(Status.PENDING);
-        worker.processOne();
-        assertThat(reviews.request(member, task.id()).response().id()).isEqualTo(next.response().id());
-    }
-
     @Test @DisplayName("담당자들의 동시 새 요청은 하나만 접수하며 같은 진행 상태를 공유한다")
     void concurrentRequests() throws Exception {
         var task = tasks.createTask(member, teamId, new CreateTaskRequest("공동 작업", "결과 작성", 1, (at("2026-10-10T09:00:00")).minusDays(1), at("2026-10-10T09:00:00"),

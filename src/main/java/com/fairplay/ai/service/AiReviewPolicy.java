@@ -16,7 +16,6 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class AiReviewPolicy {
-    public static final int CURRENT_VERSION = 1;
     private final MembershipAccess membershipAccess;
     private final TaskAssignmentRepository assignmentRepository;
     private final TeamMembershipRepository teamMembershipRepository;
