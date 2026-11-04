@@ -16,6 +16,8 @@ import com.fairplay.task.dto.request.UpdateTaskRequest;
 import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
+import com.fairplay.team.service.TeamLeaveService;
+import org.springframework.beans.factory.annotation.Autowired;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -50,6 +52,61 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class ReportIntegrationTest extends ReportIntegrationSupport {
+    @Autowired TeamLeaveService teamLeaves;
+
+    @Test @DisplayName("탈퇴자의 완료 작업 배분을 팀 합계에 유지하되 평가 대상에게 이전하지 않는다")
+    void preservesDepartedContributionInReportDenominator() throws Exception {
+        Fixture original = fixture("departed", 3);
+        UUID leader = original.leader();
+        UUID other = original.members().get(1);
+        UUID departing = original.members().get(2);
+        ReadyTask task = completeTask(original, 5, Map.of(leader, 30, departing, 70));
+
+        teamLeaves.leaveTeam(departing, original.teamId(), null);
+
+        var detail = tasks.getTask(leader, task.taskId());
+        assertThat(detail.task().assignees()).anySatisfy(assignment -> {
+            assertThat(assignment.userId()).isEqualTo(departing);
+            assertThat(assignment.allocationPercent()).isEqualTo(70);
+        });
+        assertThat(detail.contributions()).anySatisfy(contribution -> {
+            assertThat(contribution.userId()).isEqualTo(departing);
+            assertThat(contribution.contributionDescription()).isEqualTo(PRIVATE_CONTRIBUTION);
+        });
+        Fixture active = new Fixture(original.prefix(), original.manager(), original.spaceId(),
+                original.teamId(), List.of(leader, other));
+        finishRounds(active, uniformScores(active, 3), uniformScores(active, 3));
+        JsonNode report = generate(active);
+        assertThat(report.get("evaluatedMemberCount").asInt()).isEqualTo(2);
+        assertThat(report.get("members")).extracting(row -> row.get("userId").asText())
+                .containsExactlyInAnyOrder(leader.toString(), other.toString());
+        assertDecimal(member(report, leader).get("details").get("taskRatioPercent"), "30.0000");
+        assertDecimal(member(report, leader).get("totalScore"), "60.0");
+        publish(active, report.get("id").asLong());
+        mvc.perform(get(path(active.teamId())).with(as(departing))).andExpect(status().isForbidden());
+        mvc.perform(get(path(active.teamId()) + "/evidence").with(as(leader)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.workSummary.teamUnits").value(5));
+    }
+
+    @Test @DisplayName("리더가 탈퇴한 담당자의 완료 작업을 재배정하며 수정 중으로 전환한다")
+    void reassignsCompletedWorkWhenReopening() {
+        Fixture original = fixture("departed-reopen", 3);
+        UUID leader = original.leader();
+        UUID departing = original.members().get(2);
+        ReadyTask task = completeTask(original, 5, Map.of(departing, 100));
+        teamLeaves.leaveTeam(departing, original.teamId(), null);
+
+        var detail = tasks.getTask(leader, task.taskId());
+        tasks.updateTask(leader, task.taskId(), new UpdateTaskRequest(detail.task().version(), null, null,
+                null, null, null, TaskStatus.REVISING, List.of(new TaskAssigneeRequest(leader, 100))));
+
+        var reopened = tasks.getTask(leader, task.taskId());
+        assertThat(reopened.task().status()).isEqualTo(TaskStatus.REVISING);
+        assertThat(reopened.task().assignees()).singleElement()
+                .satisfies(assignment -> assertThat(assignment.userId()).isEqualTo(leader));
+        assertThat(reopened.deliverableSummary()).isEqualTo(detail.deliverableSummary());
+    }
+
     @Test @DisplayName("팀 리포트를 한 번 생성해 관리자 산정 요약과 공개 후 팀원의 본인 내역을 제공한다")
     void generatesPublishesAndLimitsDetailsByViewer() throws Exception {
         Fixture fixture = fixture("main", 3);

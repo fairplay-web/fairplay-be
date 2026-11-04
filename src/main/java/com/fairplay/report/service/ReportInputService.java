@@ -57,9 +57,9 @@ public class ReportInputService {
     private record CompletedTasks(List<CompletedTask> tasks, boolean valid) { }
     private record PeerTotals(Map<UUID, CriteriaTotals> totals, boolean complete) { }
     private record CalculationInputs(RoundInputs rounds, List<CompletedTask> tasks, List<MemberInput> members,
-                                     List<ReportBlockReason> blockReasons) {
+                                     BigInteger totalWork, List<ReportBlockReason> blockReasons) {
         static CalculationInputs blocked(List<ReportBlockReason> reasons) {
-            return new CalculationInputs(null, List.of(), List.of(), reasons);
+            return new CalculationInputs(null, List.of(), List.of(), BigInteger.ZERO, reasons);
         }
     }
 
@@ -68,7 +68,7 @@ public class ReportInputService {
         requireGenerationReady(inputs.blockReasons());
         return new ReportSnapshot(inputs.rounds().finalRound().getClosesAt(), inputs.rounds().mid().getId(),
                 inputs.rounds().finalRound().getId(), inputs.rounds().memberIds().size(), inputs.tasks(),
-                calculator.calculate(inputs.members(), weights), weights);
+                calculator.calculate(inputs.members(), weights, inputs.totalWork()), weights);
     }
 
     public void requirePublicationReady(Team team) {
@@ -122,7 +122,7 @@ public class ReportInputService {
         for (CompletedTask task : completed.tasks()) {
             for (Assignment assignment : task.assignments()) {
                 BigInteger units = BigInteger.valueOf(task.weight()).multiply(BigInteger.valueOf(assignment.allocationPercent()));
-                workTotals.merge(assignment.userId(), units, BigInteger::add);
+                workTotals.computeIfPresent(assignment.userId(), (userId, total) -> total.add(units));
             }
         }
         PeerTotals midTotals = peerTotals(rounds.mid().getId(), team.getId(), rounds.memberIds());
@@ -133,8 +133,9 @@ public class ReportInputService {
         if (names.size() != rounds.memberIds().size()) return CalculationInputs.blocked(List.of(ReportBlockReason.REPORT_INPUT_INCOMPLETE));
         List<MemberInput> inputs = rounds.memberIds().stream().map(userId -> new MemberInput(userId, names.get(userId),
                 workTotals.get(userId), midTotals.totals().get(userId), finalTotals.totals().get(userId))).toList();
-        if (!calculator.isCalculable(inputs, weights)) return CalculationInputs.blocked(List.of(ReportBlockReason.REPORT_UNCALCULABLE));
-        return new CalculationInputs(rounds, completed.tasks(), inputs, List.of());
+        BigInteger totalWork = ReportSnapshot.totalCompletedWorkUnits(completed.tasks());
+        if (!calculator.isCalculable(inputs, weights, totalWork)) return CalculationInputs.blocked(List.of(ReportBlockReason.REPORT_UNCALCULABLE));
+        return new CalculationInputs(rounds, completed.tasks(), inputs, totalWork, List.of());
     }
 
     private CompletedTasks completedTasks(Long teamId, LocalDateTime cutoffAt, Set<UUID> memberIds) {
@@ -146,7 +147,8 @@ public class ReportInputService {
         for (Task task : tasks) {
             List<TaskAssignment> taskAssignments = assignments.getOrDefault(task.getId(), List.of());
             if (taskAssignments.isEmpty() || taskAssignments.stream().mapToInt(TaskAssignment::getAllocationPercent).sum() != 100
-                    || taskAssignments.stream().anyMatch(assignment -> !memberIds.contains(assignment.getUserId()))) {
+                    || taskAssignments.stream().anyMatch(assignment -> !memberIds.contains(assignment.getUserId())
+                            && assignment.getLeftTeamAt() == null)) {
                 return new CompletedTasks(List.of(), false);
             }
             completed.add(new CompletedTask(task.getId(), task.getCompletedAt(), task.getWeight(),

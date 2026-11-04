@@ -68,7 +68,6 @@ public class TeamLeaveService {
         BlockReason blockReason = null;
         if (space.isMembershipLocked()) blockReason = BlockReason.MEMBERSHIP_LOCKED;
         else if (remaining.isEmpty()) blockReason = BlockReason.LAST_MEMBER_MUST_DELETE_TEAM;
-        else if (completedCount > 0) blockReason = BlockReason.TEAM_LEAVE_HAS_DEPENDENCIES;
         Map<UUID, String> names = userRepository.findAllById(remaining.stream().map(TeamMembership::getUserId).toList())
                 .stream().collect(Collectors.toMap(User::getId, User::getName));
         List<TeamMemberResponse> eligibleMembers = remaining.stream()
@@ -92,14 +91,19 @@ public class TeamLeaveService {
         requireValidNextLeader(team, userId, nextLeaderId, approvedMembers);
 
         List<Task> assigned = taskRepository.findAssignedInTeam(teamId, userId);
-        if (assigned.stream().anyMatch(task -> task.getStatus() == TaskStatus.DONE)) {
-            throw TeamException.leaveHasDependencies();
-        }
-        requireHandoffRecipient(userId, handoffToUserId, approvedMembers, assigned);
+        List<Task> handoffTasks = assigned.stream().filter(task -> task.getStatus() != TaskStatus.DONE).toList();
+        requireHandoffRecipient(userId, handoffToUserId, approvedMembers, handoffTasks);
         LocalDateTime now = LocalDateTime.now(clock);
-        List<AssignmentAtLeave> handedOff = new ArrayList<>();
+        List<AssignmentAtLeave> assignmentsAtLeave = new ArrayList<>();
         for (Task task : assigned) {
-            handedOff.add(handoff(task, userId, handoffToUserId, now));
+            if (task.getStatus() == TaskStatus.DONE) {
+                TaskAssignment completed = taskAssignmentRepository.findByTaskIdAndUserId(task.getId(), userId)
+                        .orElseThrow();
+                completed.recordTeamDeparture(now);
+                assignmentsAtLeave.add(assignmentAtLeave(task, completed, null));
+            } else {
+                assignmentsAtLeave.add(handoff(task, userId, handoffToUserId, now));
+            }
         }
 
         if (team.getLeaderId().equals(userId)) team.transferLeadership(nextLeaderId);
@@ -107,7 +111,7 @@ public class TeamLeaveService {
         team.incrementMembershipVersion();
         teamMembershipRepository.flush();
         activityLogs.record(userId, "TEAM_LEFT", "TEAM", teamId,
-                Map.of("teamId", teamId, "handedOffAssignments", handedOff),
+                Map.of("teamId", teamId, "assignments", assignmentsAtLeave),
                 Map.of("teamId", teamId, "leaderId", team.getLeaderId()), now);
     }
 
@@ -139,8 +143,12 @@ public class TeamLeaveService {
         taskAssignmentRepository.delete(departing);
         taskRepository.updateTaskVersionAndActivity(task.getId(), now, now);
         notifications.taskChanged(userId, task.getTeamId(), task.getId(), before, after, false);
-        return new AssignmentAtLeave(task.getId(), task.getStatus(), departing.getAllocationPercent(),
-                departing.getContributionDescription(), departing.getContributionUpdatedAt(), recipientId);
+        return assignmentAtLeave(task, departing, recipientId);
+    }
+
+    private AssignmentAtLeave assignmentAtLeave(Task task, TaskAssignment assignment, UUID recipientId) {
+        return new AssignmentAtLeave(task.getId(), task.getStatus(), assignment.getAllocationPercent(),
+                assignment.getContributionDescription(), assignment.getContributionUpdatedAt(), recipientId);
     }
 
     private record AssignmentAtLeave(Long taskId, TaskStatus status, int allocationPercent,
