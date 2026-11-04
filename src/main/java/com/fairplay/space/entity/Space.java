@@ -77,6 +77,14 @@ public class Space {
         }
     }
 
+    public boolean isMembershipLocked() {
+        return membershipLockedAt != null;
+    }
+
+    public void requireMembershipUnlocked() {
+        if (isMembershipLocked()) throw SpaceException.membershipLocked();
+    }
+
     public void requireTeamBuildingPeriodEditable(Long expectedVersion) {
         if (!version.equals(expectedVersion)) throw SpaceException.versionConflict();
         if (membershipLockedAt != null) throw SpaceException.membershipLocked();

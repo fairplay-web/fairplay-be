@@ -73,7 +73,7 @@ public class TeamService {
         Space space = lockTeamSpace(teamId);
         membershipAccess.requireSpaceMember(space.getId(), userId);
         LocalDateTime now = LocalDateTime.now(clock);
-        space.requireTeamBuildingOpen(now);
+        space.requireMembershipUnlocked();
         TeamMembership existing = teamMembershipRepository.findByTeamIdAndUserId(teamId, userId).orElse(null);
         if (existing != null && existing.getStatus() != TeamMembershipStatus.REJECTED) {
             throw TeamException.applicationConflict();
@@ -113,7 +113,7 @@ public class TeamService {
         if (application.getStatus() != TeamMembershipStatus.PENDING) throw TeamException.alreadyDecided();
         LocalDateTime now = LocalDateTime.now(clock);
         if (status == TeamMembershipStatus.APPROVED) {
-            space.requireTeamBuildingOpen(now);
+            space.requireMembershipUnlocked();
             requireNoApprovedTeam(spaceId, application.getUserId());
         }
         application.decide(status, now);
@@ -141,7 +141,7 @@ public class TeamService {
         TeamMembershipStatus membershipStatus = teamMembershipRepository.findByTeamIdAndUserId(teamId, userId)
                 .map(TeamMembership::getStatus).orElse(null);
         TeamBuildingStatus teamBuildingStatus = space.teamBuildingStatus(LocalDateTime.now(clock));
-        boolean canApply = teamBuildingStatus == TeamBuildingStatus.OPEN
+        boolean canApply = !space.isMembershipLocked()
                 && (membershipStatus == null || membershipStatus == TeamMembershipStatus.REJECTED)
                 && !hasApprovedTeam(space.getId(), userId)
                 && !hasPendingApplication(space.getId(), userId);
@@ -171,7 +171,7 @@ public class TeamService {
     public List<TeamApplicationResponse> getApplications(UUID userId, Long teamId, TeamMembershipStatus status) {
         Team team = getTeam(teamId);
         membershipAccess.requireTeamLeader(team, userId);
-        boolean teamBuildingOpen = getSpace(team.getSpaceId()).teamBuildingStatus(LocalDateTime.now(clock)) == TeamBuildingStatus.OPEN;
+        boolean membershipUnlocked = !getSpace(team.getSpaceId()).isMembershipLocked();
         List<TeamMembership> memberships = teamMembershipRepository
                 .findByTeamIdAndStatusOrderByRequestedAtDescIdDesc(teamId, status);
         Map<UUID, String> names = memberNamesByUserId(memberships);
@@ -179,7 +179,7 @@ public class TeamService {
                 .findUserIdsBySpaceIdAndStatus(team.getSpaceId(), TeamMembershipStatus.APPROVED));
         return memberships.stream()
                 .map(membership -> TeamApplicationResponse.from(membership, names.get(membership.getUserId()),
-                        membership.getStatus() == TeamMembershipStatus.PENDING && teamBuildingOpen
+                        membership.getStatus() == TeamMembershipStatus.PENDING && membershipUnlocked
                                 && !approvedUserIds.contains(membership.getUserId())))
                 .toList();
     }
@@ -189,7 +189,7 @@ public class TeamService {
         Team team = getTeam(membership.getTeamId());
         boolean canApprove = team.getLeaderId().equals(callerId)
                 && membership.getStatus() == TeamMembershipStatus.PENDING
-                && getSpace(team.getSpaceId()).teamBuildingStatus(LocalDateTime.now(clock)) == TeamBuildingStatus.OPEN
+                && !getSpace(team.getSpaceId()).isMembershipLocked()
                 && !teamMembershipRepository.existsBySpaceIdAndUserIdAndStatus(team.getSpaceId(),
                     membership.getUserId(), TeamMembershipStatus.APPROVED);
         String name = userRepository.findById(membership.getUserId()).orElseThrow().getName();

@@ -65,6 +65,11 @@ public class TeamException extends ApiException {
         return new TeamException(HttpStatus.BAD_REQUEST, "INVALID_NEXT_LEADER", "리더 탈퇴 시 같은 팀의 승인된 다른 팀원을 지정해야 합니다.");
     }
 
+    public static TeamException lastTeamDeletionNotAllowed() {
+        return new TeamException(HttpStatus.CONFLICT, "LAST_TEAM_DELETION_NOT_ALLOWED",
+                "팀을 새로 만들 수 없는 기간에는 스페이스의 마지막 팀을 삭제할 수 없습니다.");
+    }
+
     public static TeamException lastMemberMustDeleteTeam() {
         return new TeamException(HttpStatus.CONFLICT, "LAST_MEMBER_MUST_DELETE_TEAM", "마지막 팀원은 팀 삭제 절차를 사용해야 합니다.");
     }

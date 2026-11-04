@@ -290,8 +290,11 @@ PUT·DELETE의 CORS 허용이 해당 업무 API 구현을 의미하지는 않습
   팀 목록은 createdAt DESC, id DESC, 신청 목록은 requestedAt DESC, id DESC입니다.
 - 팀빌딩은 시작 시각 포함·종료 시각 제외입니다. 미설정은 `TEAM_BUILDING_NOT_CONFIGURED`,
   시작 전/종료 후는 `TEAM_BUILDING_CLOSED`, 잠금 상태는 `MEMBERSHIP_LOCKED`(각 409)입니다.
-  생성·신청·승인은 같은 스페이스 행 잠금 뒤 현재 시각과 승인 소속을 검사합니다.
-- 종료 후 PENDING을 보존하고 거절을 허용합니다. 기간 연장 후 기존 PENDING을 승인할 수 있습니다.
+  이 기간은 신규 팀 생성에 적용합니다. 기존 팀의 신청·승인은 중간 평가 대상 확정과 함께 기록되는
+  `membershipLockedAt`까지 가능합니다. 신청 취소와 거절은 구성 잠금 이후에도 가능합니다.
+  생성·신청·승인은 스페이스 행 잠금 아래 권한과 한 팀 소속·한 대기 신청 조건을 다시 확인합니다.
+- 신규 팀을 만들 수 없는 기간에는 스페이스의 마지막 팀 삭제 요청과 최종 삭제가
+  `409 LAST_TEAM_DELETION_NOT_ALLOWED`로 제한됩니다.
   REJECTED 재신청은 같은 행을 PENDING으로 바꾸고 requestedAt을 갱신하며 decidedAt을 비웁니다.
 - 기간 변경은 required `expectedVersion`(0 이상), 시작 < 종료, 종료 > 현재를 검사합니다.
   nullable 기간 제거는 제공하지 않습니다. 버전과 updatedAt 변경 및 감사 기록을 같은 트랜잭션으로 저장합니다.
