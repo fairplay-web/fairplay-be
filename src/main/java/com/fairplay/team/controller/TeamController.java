@@ -4,6 +4,7 @@ import com.fairplay.auth.security.CurrentUser;
 import com.fairplay.team.dto.request.CreateTeamRequest;
 import com.fairplay.team.dto.request.TeamDeletionConsentRequest;
 import com.fairplay.team.dto.response.TeamDeletionRequestResponse;
+import com.fairplay.team.dto.response.TeamLeavePreviewResponse;
 import com.fairplay.team.dto.response.TeamResponse;
 import com.fairplay.team.dto.response.TeamDetailResponse;
 import com.fairplay.team.dto.response.TeamMemberResponse;
@@ -119,12 +120,18 @@ public class TeamController {
         return ResponseEntity.noContent().build();
     }
 
+    @GetMapping("/teams/{teamId}/members/me/leave-preview")
+    public TeamLeavePreviewResponse previewLeave(Principal principal, @Positive @PathVariable Long teamId) {
+        return teamLeaveService.preview(CurrentUser.id(principal), teamId);
+    }
+
     @DeleteMapping("/teams/{teamId}/members/me")
     public ResponseEntity<Void> leaveTeam(
             Principal principal, @Positive @PathVariable Long teamId,
-            @RequestParam(required = false) UUID nextLeaderId
+            @RequestParam(required = false) UUID nextLeaderId,
+            @RequestParam(required = false) UUID handoffToUserId
     ) {
-        teamLeaveService.leaveTeam(CurrentUser.id(principal), teamId, nextLeaderId);
+        teamLeaveService.leaveTeam(CurrentUser.id(principal), teamId, nextLeaderId, handoffToUserId);
         return ResponseEntity.noContent().build();
     }
 

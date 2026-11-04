@@ -225,6 +225,39 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
+    @DisplayName("팀 탈퇴 화면에서 미완료 작업을 일괄 인계하고 산출물을 보존한다")
+    void handsOffOpenWorkWhenLeaving() throws Exception {
+        Fixture f = fixture();
+        long taskId = createTask(f);
+        var material = deliverables.create(f.member, f.team,
+                new CreateDeliverableRequest(taskId, "작업 자료", null, "보존할 본문"));
+        String path = "/api/teams/" + f.team + "/members/me";
+
+        mvc.perform(get(path + "/leave-preview").with(as(f.member)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.requiresNextLeader").value(false))
+                .andExpect(jsonPath("$.eligibleMembers[0].userId").value(f.leader.toString()))
+                .andExpect(jsonPath("$.handoffTasks[0].id").value(taskId));
+        mvc.perform(delete(path).param("handoffToUserId", f.member.toString()).with(as(f.member)).with(csrf()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_HANDOFF_RECIPIENT"));
+        assertThat(tasks.getTask(f.member, taskId).task().assignees()).singleElement()
+                .satisfies(assignment -> assertThat(assignment.userId()).isEqualTo(f.member));
+
+        mvc.perform(delete(path).param("handoffToUserId", f.leader.toString()).with(as(f.member)).with(csrf()))
+                .andExpect(status().isNoContent());
+        var task = tasks.getTask(f.leader, taskId);
+        assertThat(task.task().assignees()).singleElement().satisfies(assignment -> {
+            assertThat(assignment.userId()).isEqualTo(f.leader);
+            assertThat(assignment.allocationPercent()).isEqualTo(100);
+        });
+        assertThat(task.deliverableSummary()).singleElement()
+                .satisfies(summary -> assertThat(summary.id()).isEqualTo(material.id()));
+        assertThat(teams.getTeamDetail(f.leader, f.team).approvedMemberCount()).isEqualTo(1);
+        mvc.perform(get(path + "/leave-preview").with(as(f.member))).andExpect(status().isForbidden());
+    }
+
+    @Test
     void leaderSuccessionAndRegularMemberInputKeepRolesConsistent() {
         Fixture f = fixture();
         var common = deliverables.create(f.leader, f.team, new CreateDeliverableRequest(null, "리더의 공용 자료", null, "보존할 본문"));
