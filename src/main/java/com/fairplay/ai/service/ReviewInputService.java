@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -44,7 +45,7 @@ public class ReviewInputService {
         }
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public ReviewInput load(Long taskId) {
         Task task = taskRepository.findById(taskId).orElseThrow(() -> new ReviewFailure(FailureCode.REVIEW_NOT_EXECUTABLE));
         List<Deliverable> materials = deliverableRepository.findByTaskIdOrderByIdAsc(taskId);
@@ -53,7 +54,8 @@ public class ReviewInputService {
         long totalBytes = 0;
         for (Deliverable material : materials) {
             ReviewInput.Source source = material.getType() == DeliverableType.TEXT
-                    ? new ReviewInput.Source(material.getId(), DeliverableType.TEXT, material.getText(), null, null, null)
+                    ? new ReviewInput.Source(material.getId(), material.getTitle(), material.getVersion(),
+                        DeliverableType.TEXT, material.getText(), null, null, null)
                     : readFile(material);
             totalBytes += source.type() == DeliverableType.TEXT ? source.text().getBytes(StandardCharsets.UTF_8).length : source.bytes().length;
             if (sources.size() >= properties.getMaxDeliverables() || totalBytes > properties.getMaxInputBytes()) {
@@ -71,7 +73,7 @@ public class ReviewInputService {
         try (var stream = localFileStore.open(material.getFileKey())) {
             byte[] bytes = stream.readNBytes(10485761);
             if (bytes.length != material.getSizeBytes()) throw new ReviewFailure(FailureCode.DOCUMENT_UNREADABLE, material.getId());
-            return new ReviewInput.Source(material.getId(), DeliverableType.FILE, null,
+            return new ReviewInput.Source(material.getId(), material.getTitle(), material.getVersion(), DeliverableType.FILE, null,
                     "deliverable-" + material.getId() + "." + extension(material), material.getContentType(), bytes);
         } catch (IOException | ApiException failure) {
             throw new ReviewFailure(FailureCode.DOCUMENT_UNREADABLE, material.getId(), failure);

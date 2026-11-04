@@ -66,7 +66,29 @@
         "additionalProperties": false
       }
     },
-    "improvements": {
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "failureCode": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "DOCUMENT_UNREADABLE",
+        null
+      ]
+    },
+    "failureDeliverableId": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "findings": {
       "type": "array",
       "items": {
         "type": "object",
@@ -75,14 +97,23 @@
             "type": "string",
             "enum": [
               "ISSUE",
-              "QUESTION"
+              "SUGGESTION"
             ]
           },
-          "issue": {
+          "title": {
             "type": "string"
           },
-          "suggestion": {
+          "description": {
             "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "requirementQuote": {
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "references": {
             "type": "array",
@@ -123,41 +154,21 @@
         },
         "required": [
           "type",
-          "issue",
-          "suggestion",
+          "title",
+          "description",
+          "action",
+          "requirementQuote",
           "references"
         ],
         "additionalProperties": false
       }
-    },
-    "limitations": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      }
-    },
-    "failureCode": {
-      "type": [
-        "string",
-        "null"
-      ],
-      "enum": [
-        "DOCUMENT_UNREADABLE",
-        null
-      ]
-    },
-    "failureDeliverableId": {
-      "type": [
-        "integer",
-        "null"
-      ]
     }
   },
   "required": [
     "status",
     "summary",
     "strengths",
-    "improvements",
+    "findings",
     "limitations",
     "failureCode",
     "failureDeliverableId"

@@ -38,7 +38,7 @@ class OpenAiReviewContractTest {
 
     @BeforeEach
     void startServer() throws Exception {
-        response.set(envelope("{\"status\":\"COMPLETED\",\"summary\":\"자료 확인\",\"strengths\":[],\"improvements\":[],\"limitations\":[],\"failureCode\":null,\"failureDeliverableId\":null}"));
+        response.set(envelope("{\"status\":\"COMPLETED\",\"summary\":\"자료 확인\",\"strengths\":[],\"findings\":[],\"limitations\":[],\"failureCode\":null,\"failureDeliverableId\":null}"));
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         serverExecutor = Executors.newCachedThreadPool();
         server.setExecutor(serverExecutor);
@@ -63,9 +63,9 @@ class OpenAiReviewContractTest {
     @Test @DisplayName("Responses 요청은 작업 제목·설명과 TEXT 및 지원 FILE 원본을 구조화 검토 입력으로 전달한다")
     void transmitsOriginalFilesAndStructuredOutput() throws Exception {
         List<ReviewInput.Source> sources = new ArrayList<>();
-        sources.add(new ReviewInput.Source(1L, DeliverableType.TEXT, "텍스트 원문", null, null, null));
+        sources.add(new ReviewInput.Source(1L, "검토 자료", 2L, DeliverableType.TEXT, "텍스트 원문", null, null, null));
         List<String> formats = List.of("txt", "md", "pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx");
-        for (int index = 0; index < formats.size(); index++) sources.add(new ReviewInput.Source((long) index + 2, DeliverableType.FILE, null,
+        for (int index = 0; index < formats.size(); index++) sources.add(new ReviewInput.Source((long) index + 2, "검토 자료", 2L, DeliverableType.FILE, null,
                 "deliverable-" + (index + 2) + "." + formats.get(index), "application/octet-stream", new byte[]{1, 2, (byte) index}));
         String output = client.review(new ReviewInput("제목", "설명", sources), Duration.ofSeconds(5));
         assertThat(jsonMapper.readTree(output).get("status").asText()).isEqualTo("COMPLETED");
@@ -74,6 +74,11 @@ class OpenAiReviewContractTest {
         assertThat(request.get("store").asBoolean()).isFalse();
         assertThat(request.at("/text/format/type").asText()).isEqualTo("json_schema");
         assertThat(request.at("/text/format/strict").asBoolean()).isTrue();
+        JsonNode findingsSchema = request.at("/text/format/schema/properties/findings/items");
+        assertThat(findingsSchema.get("required")).extracting(JsonNode::asText)
+                .containsExactlyInAnyOrder("type", "title", "description", "action", "requirementQuote", "references");
+        assertThat(findingsSchema.at("/properties/type/enum")).extracting(JsonNode::asText)
+                .containsExactly("ISSUE", "SUGGESTION");
         assertThat(jsonMapper.readTree(request.at("/input/0/content/0/text").asText()).get("task").properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder("title", "description");
         List<JsonNode> files = new ArrayList<>();
         for (JsonNode content : request.at("/input/0/content")) if (content.path("type").asText().equals("input_file")) files.add(content);
@@ -115,7 +120,7 @@ class OpenAiReviewContractTest {
                 .extracting(failure -> ((ReviewFailure) failure).getCode()).isEqualTo(FailureCode.REVIEW_TIMEOUT);
     }
 
-    private ReviewInput input() { return new ReviewInput("제목", "설명", List.of(new ReviewInput.Source(1L, DeliverableType.TEXT, "원문", null, null, null))); }
+    private ReviewInput input() { return new ReviewInput("제목", "설명", List.of(new ReviewInput.Source(1L, "검토 자료", 2L, DeliverableType.TEXT, "원문", null, null, null))); }
     private String envelope(String output) throws Exception {
         return jsonMapper.writeValueAsString(Map.of("status", "completed", "output", List.of(Map.of("type", "message", "role", "assistant", "content", List.of(Map.of("type", "output_text", "text", output))))));
     }

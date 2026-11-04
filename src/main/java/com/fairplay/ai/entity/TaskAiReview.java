@@ -28,6 +28,7 @@ public class TaskAiReview {
     @JdbcTypeCode(SqlTypes.JSON) @Column(columnDefinition = "jsonb") private String resultJson;
     @Enumerated(EnumType.STRING) @Column(length = 50) private FailureCode failureCode;
     private Long failureDeliverableId;
+    private LocalDateTime completedAt;
     @Column(nullable = false) private LocalDateTime createdAt;
     @Column(nullable = false) private LocalDateTime updatedAt;
 
@@ -47,6 +48,7 @@ public class TaskAiReview {
     public void complete(String resultJson, LocalDateTime now) {
         status = Status.COMPLETED;
         this.resultJson = resultJson;
+        completedAt = now;
         updatedAt = now;
     }
     public void fail(FailureCode code, Long deliverableId, LocalDateTime now) {

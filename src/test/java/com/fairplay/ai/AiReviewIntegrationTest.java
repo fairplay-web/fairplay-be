@@ -13,6 +13,7 @@ import com.fairplay.auth.oauth.GoogleOAuthClient;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.dto.*;
+import com.fairplay.deliverable.entity.DeliverableType;
 import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.deliverable.storage.LocalFileStore;
 import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
@@ -160,7 +161,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         assertThat(accepted.statusCode()).isEqualTo(202);
         JsonNode response = jsonMapper.readTree(accepted.body());
         assertThat(response.properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder("id", "taskId", "status", "isCurrent",
-                "summary", "strengths", "improvements", "limitations", "failureCode", "failureDeliverableId", "createdAt", "updatedAt");
+                "summary", "strengths", "findings", "limitations", "reviewedSources", "completedAt", "failureCode", "failureDeliverableId", "createdAt", "updatedAt");
         assertThat(response.get("status").asText()).isEqualTo("PENDING");
         assertThat(response.get("taskId").asLong()).isEqualTo(task.id());
         assertThat(response.get("summary").isNull()).isTrue();
@@ -222,6 +223,40 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         assertThat(reviews.request(member, task.id()).response().id()).isNotEqualTo(submitted.response().id());
     }
 
+    @Test @DisplayName("완료 시각과 검토 당시 자료 정보는 자료명 변경·본문 수정·삭제 후에도 유지된다")
+    void preservesReviewedSourcesAndCompletionTime() throws Exception {
+        var task = task();
+        var material = text(task.id(), "검토 원문");
+        var file = deliverables.upload(member, teamId, new UploadDeliverableRequest(task.id(), "검토 파일", null), file("원본 파일"));
+        var accepted = reviews.request(member, task.id()).response();
+        assertThat(accepted.completedAt()).isNull();
+        assertThat(accepted.reviewedSources()).isEmpty();
+        time.set(START.plusSeconds(5));
+        worker.processOne();
+        var completed = reviews.get(member, task.id());
+        var completedAt = at("2026-10-03T21:00:05");
+        var sources = List.of(new ReviewedSource(material.id(), "결과", DeliverableType.TEXT, 0L),
+                new ReviewedSource(file.id(), "검토 파일", DeliverableType.FILE, 0L));
+        assertThat(completed.completedAt()).isEqualTo(completedAt);
+        assertThat(completed.reviewedSources()).containsExactlyElementsOf(sources);
+        time.set(START.plusSeconds(10));
+        deliverables.update(member, material.id(), update("{\"expectedVersion\":0,\"title\":\"바뀐 자료명\"}"), null);
+        assertThat(reviews.get(member, task.id()).isCurrent()).isTrue();
+        deliverables.update(member, material.id(), update("{\"expectedVersion\":1,\"text\":\"보완 원문\"}"), null);
+        deliverables.delete(member, file.id(), 0L);
+        var past = reviews.get(member, task.id());
+        assertThat(past.isCurrent()).isFalse();
+        assertThat(past.updatedAt()).isEqualTo(at("2026-10-03T21:00:10"));
+        assertThat(past.completedAt()).isEqualTo(completedAt);
+        assertThat(past.reviewedSources()).containsExactlyElementsOf(sources);
+        time.set(START.plusSeconds(60));
+        assertThat(reviews.request(member, task.id()).created()).isTrue();
+        worker.processOne();
+        var fresh = reviews.get(member, task.id());
+        assertThat(fresh.completedAt()).isEqualTo(at("2026-10-03T21:01:00"));
+        assertThat(fresh.reviewedSources()).containsExactly(new ReviewedSource(material.id(), "바뀐 자료명", DeliverableType.TEXT, 2L));
+    }
+
     @Test @DisplayName("담당자들의 동시 새 요청은 하나만 접수하며 같은 진행 상태를 공유한다")
     void concurrentRequests() throws Exception {
         var task = tasks.createTask(member, teamId, new CreateTaskRequest("공동 작업", "결과 작성", 1, (at("2026-10-10T09:00:00")).minusDays(1), at("2026-10-10T09:00:00"),
@@ -250,12 +285,14 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         try {
             var running = executor.submit(worker::processOne);
             assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
-            deliverables.update(member, material.id(), jsonMapper.readValue("{\"expectedVersion\":0,\"text\":\"보완 원문\"}", UpdateDeliverableRequest.class), null);
+            deliverables.update(member, material.id(), jsonMapper.readValue("{\"expectedVersion\":0,\"title\":\"수정된 자료명\",\"text\":\"보완 원문\"}", UpdateDeliverableRequest.class), null);
             assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_IN_PROGRESS");
             release.countDown(); running.get(10, TimeUnit.SECONDS);
             var result = reviews.get(member, task.id());
             assertThat(result.status()).isEqualTo(Status.COMPLETED);
             assertThat(result.isCurrent()).isFalse();
+            assertThat(result.reviewedSources()).containsExactly(new ReviewedSource(material.id(), "결과", DeliverableType.TEXT, 0L));
+            assertThat(result.completedAt()).isNotNull();
         } finally { release.countDown(); executor.shutdownNow(); }
     }
 
@@ -313,7 +350,8 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         assertThat(result.status()).isEqualTo(Status.FAILED);
         assertThat(result.failureCode()).isEqualTo(FailureCode.DOCUMENT_UNREADABLE);
         assertThat(result.failureDeliverableId()).isEqualTo(uploaded.id());
-        assertThat(result.summary()).isNull(); assertThat(result.strengths()).isEmpty(); assertThat(result.improvements()).isEmpty(); assertThat(result.limitations()).isEmpty();
+        assertThat(result.completedAt()).isNull(); assertThat(result.reviewedSources()).isEmpty();
+        assertThat(result.summary()).isNull(); assertThat(result.strengths()).isEmpty(); assertThat(result.findings()).isEmpty(); assertThat(result.limitations()).isEmpty();
         time.set(START.plusSeconds(59));
         assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_RATE_LIMITED");
         time.set(START.plusSeconds(60));
@@ -423,7 +461,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.failureDeliverableId").isEmpty())
                 .andExpect(jsonPath("$.summary").isEmpty())
                 .andExpect(jsonPath("$.strengths").isEmpty())
-                .andExpect(jsonPath("$.improvements").isEmpty())
+                .andExpect(jsonPath("$.findings").isEmpty())
                 .andExpect(jsonPath("$.limitations").isEmpty());
         assertThat(jdbc.queryForObject("SELECT status FROM task_ai_reviews WHERE task_id=?", String.class, task.id()))
                 .isEqualTo("FAILED");
