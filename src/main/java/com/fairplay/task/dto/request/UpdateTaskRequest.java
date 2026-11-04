@@ -51,6 +51,10 @@ public class UpdateTaskRequest {
     }
 
     public boolean changesDetails() {
-        return title != null || description != null || weight != null || startAt != null || dueAt != null || assignees != null;
+        return changesContent() || assignees != null;
+    }
+
+    public boolean changesContent() {
+        return title != null || description != null || weight != null || startAt != null || dueAt != null;
     }
 }

@@ -15,6 +15,11 @@ public record ReportSnapshot(LocalDateTime cutoffAt, Long midRoundId, Long final
         members = List.copyOf(members);
     }
 
+    public static BigInteger totalCompletedWorkUnits(List<CompletedTask> tasks) {
+        return tasks.stream().map(task -> BigInteger.valueOf(task.weight()).multiply(BigInteger.valueOf(100)))
+                .reduce(BigInteger.ZERO, BigInteger::add);
+    }
+
     public record CompletedTask(Long taskId, LocalDateTime completedAt, int weight, List<Assignment> assignments) {
         public CompletedTask { assignments = List.copyOf(assignments); }
     }

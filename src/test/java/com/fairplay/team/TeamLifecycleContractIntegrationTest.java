@@ -648,8 +648,8 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM file_cleanup_jobs", Integer.class)).isZero();
     }
 
-    @ParameterizedTest @EnumSource(TaskStatus.class)
-    @DisplayName("공용 자료가 있더라도 DONE을 포함한 담당 작업이 남으면 본인 탈퇴를 차단한다")
+    @ParameterizedTest @EnumSource(value = TaskStatus.class, names = "DONE", mode = EnumSource.Mode.EXCLUDE)
+    @DisplayName("미완료 담당 작업이 남아 있으면 인계 대상 없이 탈퇴할 수 없다")
     void assignedWorkStillBlocksSelfLeave(TaskStatus status) throws Exception {
         Fixture f = fixture();
         long taskId = createTask(f);

@@ -19,13 +19,12 @@ public class ReportCalculator {
     public record MemberInput(UUID userId, String name, BigInteger completedWorkUnits,
                               CriteriaTotals midCriteriaTotals, CriteriaTotals finalCriteriaTotals) { }
 
-    public boolean isCalculable(List<MemberInput> inputs, ReportWeights weights) {
-        return inputs.size() >= 2 && (totalWork(inputs).signum() > 0 || weights.taskPercent() == 0);
+    public boolean isCalculable(List<MemberInput> inputs, ReportWeights weights, BigInteger totalWork) {
+        return inputs.size() >= 2 && (totalWork.signum() > 0 || weights.taskPercent() == 0);
     }
 
-    public List<MemberResult> calculate(List<MemberInput> inputs, ReportWeights weights) {
-        if (!isCalculable(inputs, weights)) throw ReportException.uncalculable();
-        BigInteger totalWork = totalWork(inputs);
+    public List<MemberResult> calculate(List<MemberInput> inputs, ReportWeights weights, BigInteger totalWork) {
+        if (!isCalculable(inputs, weights, totalWork)) throw ReportException.uncalculable();
         int memberCount = inputs.size();
         return inputs.stream().sorted(Comparator.comparing(input -> input.userId().toString()))
                 .map(input -> calculateMember(input, memberCount, totalWork, weights)).toList();
@@ -66,9 +65,5 @@ public class ReportCalculator {
 
     private BigDecimal divide(BigInteger numerator, BigInteger denominator, int scale) {
         return new BigDecimal(numerator).divide(new BigDecimal(denominator), scale, RoundingMode.HALF_UP);
-    }
-
-    private BigInteger totalWork(List<MemberInput> inputs) {
-        return inputs.stream().map(MemberInput::completedWorkUnits).reduce(BigInteger.ZERO, BigInteger::add);
     }
 }
