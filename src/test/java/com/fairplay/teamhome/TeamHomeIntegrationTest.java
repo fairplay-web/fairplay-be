@@ -273,9 +273,9 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
     void isolatesPreferencesAndPreservesUnchangedFields() throws Exception {
         mvc.perform(get("/api/teams/{id}/home-preferences/me", teamId).with(as(member)))
                 .andExpect(jsonPath("$.widgets.length()").value(3))
-                .andExpect(jsonPath("$.widgets[0]").value("attention"))
-                .andExpect(jsonPath("$.widgets[1]").value("progress"))
-                .andExpect(jsonPath("$.widgets[2]").value("calendar"))
+                .andExpect(jsonPath("$.widgets[0]").value("calendar"))
+                .andExpect(jsonPath("$.widgets[1]").value("attention"))
+                .andExpect(jsonPath("$.widgets[2]").value("progress"))
                 .andExpect(jsonPath("$.memo").value(""));
         patchPreferences(member, "{\"widgets\":[]}").andExpect(status().isOk())
                 .andExpect(jsonPath("$.widgets").isEmpty()).andExpect(jsonPath("$.memo").value(""));
@@ -286,7 +286,7 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
         patchPreferences(member, "{\"widgets\":[\"memo\",\"calendar\"],\"memo\":\"\"}")
                 .andExpect(status().isOk()).andExpect(jsonPath("$.widgets[0]").value("memo"));
         long otherTeam = teams.createTeam(pendingAfterCancellation(), spaceId, "별도 팀").id();
-        assertThat(preferences.get(pending, otherTeam).widgets()).containsExactly("attention", "progress", "calendar");
+        assertThat(preferences.get(pending, otherTeam).widgets()).containsExactly("calendar", "attention", "progress");
     }
 
     @ParameterizedTest @ValueSource(strings = {"{}", "{\"memo\":null}", "{\"widgets\":null}",
