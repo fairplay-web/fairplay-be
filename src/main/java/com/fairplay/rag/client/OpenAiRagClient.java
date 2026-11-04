@@ -147,6 +147,24 @@ public class OpenAiRagClient {
         }
     }
 
+    public String rerank(String instructions, String schema, String body, Duration timeout) {
+        long started = System.nanoTime();
+        try {
+            var options = chatOptions(timeout).responseFormat(
+                    OpenAiChatModel.ResponseFormat.builder().jsonSchema(schema).strict(true).build());
+            var response = models().chat().prompt().system(instructions).options(options)
+                    .user(body).call().chatResponse();
+            String ranked = readCompletedAnswer(response);
+            log.info("RAG rerank inputTokens={} outputTokens={} elapsedMs={}",
+                    response.getMetadata().getUsage().getPromptTokens(),
+                    response.getMetadata().getUsage().getCompletionTokens(),
+                    (System.nanoTime() - started) / 1_000_000);
+            return ranked;
+        } catch (RuntimeException failure) {
+            throw classifyProviderFailure(failure);
+        }
+    }
+
     private String readCompletedAnswer(ChatResponse response) {
         if (response == null || response.getResults().size() != 1)
             throw RagProviderFailure.invalid();

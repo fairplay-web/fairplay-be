@@ -36,6 +36,7 @@ public class RagQuestionService {
     private final RagRequestLimiter limiter;
     private final OpenAiRagClient client;
     private final RagPrompt prompt;
+    private final RagReranker reranker;
     private final RagAnswerValidator validator;
     private final ThreadPoolTaskExecutor executor;
 
@@ -46,6 +47,7 @@ public class RagQuestionService {
             RagRequestLimiter limiter,
             OpenAiRagClient client,
             RagPrompt prompt,
+            RagReranker reranker,
             RagAnswerValidator validator,
             @Qualifier("ragQuestionExecutor") ThreadPoolTaskExecutor executor) {
         this.access = access;
@@ -54,6 +56,7 @@ public class RagQuestionService {
         this.limiter = limiter;
         this.client = client;
         this.prompt = prompt;
+        this.reranker = reranker;
         this.validator = validator;
         this.executor = executor;
     }
@@ -118,15 +121,23 @@ public class RagQuestionService {
                 remainingTimeout(deadline, QUESTION_TIMEOUT);
                 return RagQuestionResponse.unavailable(teamId, "NO_RELEVANT_SOURCES");
             }
-            var input = prompt.prepare(question, sourceGroups);
-            access.recheck(userId, teamId, input.sourcesById().values());
+            var rankingInput = reranker.prepare(question, sourceGroups);
+            var rankingSources = rankingInput.groups().values().stream()
+                    .flatMap(group -> group.sources().stream()).toList();
+            access.recheck(userId, teamId, rankingSources);
+            var rankedGroups = reranker.rank(rankingInput, remainingTimeout(deadline, RagReranker.TIMEOUT));
+            access.recheck(userId, teamId, rankingSources);
+            long rankedAt = System.nanoTime();
+            var input = prompt.prepare(question, rankedGroups);
+            access.recheck(userId, teamId, rankingSources);
             long inputGroupCount = input.sourcesById().values().stream()
                     .map(source -> source.content()).distinct().count();
             var sourceVersions = input.sourcesById().values().stream()
                     .map(source -> source.deliverableId() + ":" + source.deliverableVersion())
                     .distinct().toList();
-            log.info("RAG input teamId={} selectedGroups={} inputGroups={} inputSources={} sources={}",
-                    teamId, sourceGroups.size(), inputGroupCount, input.sourcesById().size(), sourceVersions);
+            log.info("RAG input teamId={} candidateGroups={} rerankGroups={} selectedGroups={} inputGroups={} inputSources={} sources={}",
+                    teamId, sourceGroups.size(), rankingInput.groups().size(), rankedGroups.size(),
+                    inputGroupCount, input.sourcesById().size(), sourceVersions);
             long generationStarted = System.nanoTime();
             String rawAnswer =
                     client.answer(
@@ -134,12 +145,12 @@ public class RagQuestionService {
                             remainingTimeout(deadline, OpenAiRagClient.GENERATION_TIMEOUT));
             long generatedAt = System.nanoTime();
             var answer = validator.validate(teamId, rawAnswer, input);
-            access.recheck(userId, teamId, input.sourcesById().values());
+            access.recheck(userId, teamId, rankingSources);
             remainingTimeout(deadline, QUESTION_TIMEOUT);
-            log.info("RAG answer teamId={} answerable={} references={} embeddingMs={} searchMs={} generationMs={} elapsedMs={} citationValidated=true",
+            log.info("RAG answer teamId={} answerable={} references={} embeddingMs={} searchMs={} rerankMs={} generationMs={} elapsedMs={} citationValidated=true",
                     teamId, answer.answerable(), answer.references().size(),
                     (embeddedAt - began) / 1_000_000, (searchedAt - embeddedAt) / 1_000_000,
-                    (generatedAt - generationStarted) / 1_000_000,
+                    (rankedAt - searchedAt) / 1_000_000, (generatedAt - generationStarted) / 1_000_000,
                     (System.nanoTime() - began) / 1_000_000);
             return answer;
         } catch (RagProviderFailure failure) {

@@ -14,7 +14,6 @@ import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.rag.client.OpenAiRagClient;
 import com.fairplay.rag.client.RagProviderFailure;
 import com.fairplay.rag.config.RagProperties;
-import com.fairplay.rag.config.RagProperties.SearchStrategy;
 import com.fairplay.rag.service.RagIndexService;
 import com.fairplay.rag.service.RagIndexWorker;
 import com.fairplay.rag.service.RagKeywordIndexService;
@@ -105,7 +104,6 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void prepare() {
         when(clock.instant()).thenAnswer(call -> instant.get());
         when(clock.getZone()).thenReturn(ZoneOffset.ofHours(9));
-        properties.setSearchStrategy(SearchStrategy.KEYWORD_FIRST);
         properties.setEnabled(true);
         properties.setOpenaiApiKey("test-key");
         manager = user();
@@ -127,6 +125,11 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         teams.apply(pending, teamId);
         when(client.embed(anyList(), any())).thenAnswer(call -> vectors(call.getArgument(0)));
         when(client.answer(anyString(), any())).thenReturn(ANSWER);
+        when(client.rerank(anyString(), anyString(), anyString(), any())).thenAnswer(call -> {
+            var groups = jsonMapper.readTree((String) call.getArgument(2)).path("groups");
+            var ids = groups.properties().stream().limit(5).map(Map.Entry::getKey).toList();
+            return jsonMapper.writeValueAsString(Map.of("groupIds", ids));
+        });
     }
 
     @Test
@@ -909,14 +912,15 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()));
     }
 
-    @Test
-    @DisplayName("MD 제목 경로에만 있는 한국어로 검색해도 실제 본문과 원래 줄 위치를 인용한다")
-    void koreanHeadingPathFindsBodyWithoutChangingCitation() throws Exception {
-        var source = deliverables.upload(leader, teamId,
+    @ParameterizedTest
+    @ValueSource(strings = {"TEXT", "MD"})
+    @DisplayName("TEXT와 MD의 뒤쪽 청크도 절 제목으로 검색하고 제목 경로와 원래 인용 위치를 제공한다")
+    void koreanHeadingPathFindsBodyWithoutChangingCitation(String format) throws Exception {
+        String body = "# 학생회관\n\n" + "가".repeat(1000) + "\n\n" + TEXT;
+        var source = format.equals("TEXT") ? text(body) : deliverables.upload(leader, teamId,
                 new UploadDeliverableRequest(null, "운영 안내", null),
                 new MockMultipartFile("file", "guide.md", "text/markdown",
-                        ("# 학생회관\n\n" + "가".repeat(1000) + "\n\n" + TEXT)
-                                .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                        body.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         doAnswer(call -> {
             List<String> texts = call.getArgument(0);
             return texts.stream().map(text -> vector(-1)).toList();
@@ -1070,49 +1074,64 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("키워드 근거 다섯 개를 확보하면 더 가까운 벡터 후보로 교체하지 않는다")
-    void fullKeywordSelectionIsNotReplaced() throws Exception {
-        // given
+    @DisplayName("두 경로의 후보에서 재순위화가 선택한 의미 근거로 답변한다")
+    void answerUsesRerankedEvidence() throws Exception {
         for (int index = 0; index < 6; index++) text("policy_code 정책 항목 " + index);
         doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
         ready();
-        text("별도의 의미 근거입니다.");
+        String evidence = "별도의 의미 근거입니다.";
+        text(evidence);
         doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
         ready();
-        doAnswer(call -> {
-            var sources = modelSources(call.getArgument(0));
-            assertThat(sources.size()).isEqualTo(5);
-            for (var source : sources.properties())
-                assertThat(source.getValue().path("content").asString()).startsWith("policy_code");
-            return UNKNOWN;
-        }).when(client).answer(anyString(), any());
-
-        // when / then
-        ask(member, "policy_code?").andExpect(status().isOk());
+        when(client.rerank(anyString(), anyString(), anyString(), any())).thenAnswer(call -> {
+            var body = jsonMapper.readTree((String) call.getArgument(2));
+            var candidates = new ArrayList<>(body.path("groups").properties());
+            assertThat(candidates).hasSize(7);
+            candidates.sort(Comparator.comparing(entry -> !entry.getValue().path("content").asString().equals(evidence)));
+            return jsonMapper.writeValueAsString(Map.of("groupIds",
+                    candidates.stream().limit(5).map(Map.Entry::getKey).toList()));
+        });
+        when(client.answer(anyString(), any())).thenReturn(groundedAnswer(evidence, evidence));
+        ask(member, "policy_code?").andExpect(status().isOk())
+                .andExpect(jsonPath("$.answer").value(evidence));
     }
 
-    @Test
-    @DisplayName("키워드 단독 설정에서는 의미 후보로 빈자리를 채우지 않으며 키워드가 없으면 생성하지 않는다")
-    void keywordOnlyDoesNotUseVectorVacancies() throws Exception {
-        // given
-        String content = "policy_code 자료입니다.";
-        text(content);
-        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+    @ParameterizedTest
+    @ValueSource(strings = {"{}", "{\"groupIds\":[]}", "{\"groupIds\":[\"missing\"]}",
+            "{\"groupIds\":[\"G1\",\"G1\"]}", "{\"groupIds\":[1]}",
+            "{\"groupIds\":[\"G1\"],\"extra\":true}"})
+    @DisplayName("잘못된 재순위화 응답은 근거 없음이나 다른 검색 결과로 대체하지 않는다")
+    void invalidRerankFailsQuestion(String response) throws Exception {
+        text(TEXT);
         ready();
-        text("별도의 의미 근거입니다.");
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
-        ready();
-        properties.setSearchStrategy(SearchStrategy.KEYWORD_ONLY);
-        doAnswer(call -> {
-            assertThat(modelSources(call.getArgument(0)).size()).isEqualTo(1);
-            return groundedAnswer(content, content);
-        }).when(client).answer(anyString(), any());
+        when(client.rerank(anyString(), anyString(), anyString(), any())).thenReturn(response);
+        ask(member).andExpect(status().isBadGateway())
+                .andExpect(jsonPath("$.code").value("RAG_INVALID_RESPONSE"));
+    }
 
-        // when / then
-        ask(member, "policy_code?").andExpect(status().isOk())
-                .andExpect(jsonPath("$.references.length()").value(1));
-        ask(member, "unknown_identifier?").andExpect(status().isOk())
-                .andExpect(jsonPath("$.reason").value("NO_RELEVANT_SOURCES"));
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("재순위화나 답변 생성 중 선택하지 않은 후보가 삭제되어도 응답하지 않는다")
+    void removedRerankCandidateStopsAnswer(boolean removeDuringRerank) throws Exception {
+        for (int index = 0; index < 6; index++) text("예산 자료 " + index);
+        String removedContent = "삭제될 별도 예산 자료입니다.";
+        var removed = text(removedContent);
+        ready();
+        when(client.rerank(anyString(), anyString(), anyString(), any())).thenAnswer(call -> {
+            var groups = jsonMapper.readTree((String) call.getArgument(2)).path("groups");
+            assertThat(groups.size()).isEqualTo(7);
+            if (removeDuringRerank) jdbcTemplate.update("DELETE FROM deliverables WHERE id=?", removed.id());
+            return jsonMapper.writeValueAsString(Map.of("groupIds",
+                    groups.properties().stream()
+                            .filter(entry -> !entry.getValue().path("content").asString().equals(removedContent))
+                            .limit(5).map(Map.Entry::getKey).toList()));
+        });
+        when(client.answer(anyString(), any())).thenAnswer(call -> {
+            jdbcTemplate.update("DELETE FROM deliverables WHERE id=?", removed.id());
+            return UNKNOWN;
+        });
+        ask(member).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("RAG_SOURCE_CHANGED"));
     }
 
     @Test
@@ -1750,15 +1769,15 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("제목 문법이 있는 TEXT도 원문을 인용하며 제목 경로는 빈 배열 계약을 유지한다")
-    void structuredTextKeepsPlainReferencePath() throws Exception {
+    @DisplayName("제목 문법이 있는 TEXT는 원문 인용과 절 제목 경로를 함께 제공한다")
+    void structuredTextProvidesHeadingPath() throws Exception {
         var source = text("# 정책\n\n문서 기준: v1\n\n## 예산\n\n" + TEXT + "\n\n## 취소\n\n취소는 하루 전입니다.");
         ready();
         answerUsingQuote(TEXT, ANSWER);
         ask(member)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
-                .andExpect(jsonPath("$.references[0].headingPath").isEmpty())
+                .andExpect(jsonPath("$.references[0].headingPath[0]").value("정책"))
                 .andExpect(jsonPath("$.references[0].quote").value(TEXT));
     }
 
