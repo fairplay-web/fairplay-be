@@ -11,6 +11,8 @@ import org.springframework.data.repository.query.Param;
 
 public interface TeamRepository extends JpaRepository<Team, Long> {
 
+    long countBySpaceId(Long spaceId);
+
     List<Team> findBySpaceIdOrderByCreatedAtDescIdDesc(Long spaceId);
     List<Team> findBySpaceIdOrderByIdAsc(Long spaceId);
 

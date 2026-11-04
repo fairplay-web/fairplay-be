@@ -209,6 +209,22 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
+    @DisplayName("팀 생성 기간 종료 후 스페이스의 마지막 팀을 삭제할 수 없다")
+    void lastTeamCannotBeDeletedOutsideBuildingPeriod() {
+        Fixture f = fixture();
+        var request = teamDeletions.createDeletionRequest(f.leader, f.team).response();
+        teamDeletions.updateDeletionConsent(f.leader, request.id(), true);
+        var consented = teamDeletions.updateDeletionConsent(f.member, request.id(), true);
+        LocalDateTime now = LocalDateTime.now(ZoneOffset.ofHours(9));
+        jdbc.update("UPDATE spaces SET team_building_opens_at=?, team_building_closes_at=? WHERE id=?",
+                now.minusDays(2), now.minusDays(1), f.space);
+
+        assertCode(() -> teamDeletions.createDeletionRequest(f.leader, f.team), "LAST_TEAM_DELETION_NOT_ALLOWED");
+        assertCode(() -> teamDeletions.deleteTeam(f.leader, f.team, request.id(), consented.version()),
+                "LAST_TEAM_DELETION_NOT_ALLOWED");
+    }
+
+    @Test
     void leaderSuccessionAndRegularMemberInputKeepRolesConsistent() {
         Fixture f = fixture();
         var common = deliverables.create(f.leader, f.team, new CreateDeliverableRequest(null, "리더의 공용 자료", null, "보존할 본문"));

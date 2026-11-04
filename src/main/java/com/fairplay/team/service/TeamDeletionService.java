@@ -11,6 +11,7 @@ import com.fairplay.deliverable.entity.Deliverable;
 import com.fairplay.deliverable.repository.DeliverableRepository;
 import com.fairplay.deliverable.storage.FileCleanupService;
 import com.fairplay.space.entity.Space;
+import com.fairplay.space.entity.TeamBuildingStatus;
 import com.fairplay.space.exception.SpaceException;
 import com.fairplay.space.repository.SpaceRepository;
 import com.fairplay.task.repository.TaskRepository;
@@ -66,7 +67,8 @@ public class TeamDeletionService {
         lifecycleGuard.lifecycle(teamId);
         Team team = teamRepository.findByIdForUpdate(teamId).orElseThrow(TeamException::teamNotFound);
         membershipAccess.requireTeamLeader(team, userId);
-        requireMembershipUnlocked(space);
+        space.requireMembershipUnlocked();
+        requireLastTeamDeletionAllowed(space);
         TeamDeletionRequest existing = deletionRequestRepository.findByTeamId(teamId).orElse(null);
         if (existing != null && existing.isCurrentFor(team.getMembershipVersion())) {
             return new DeletionRequestCreation(deletionResponse(existing, team, userId), false);
@@ -101,7 +103,7 @@ public class TeamDeletionService {
         TeamDeletionRequest request = deletionRequestRepository.findByIdForUpdate(requestId)
                 .orElseThrow(TeamException::deletionRequestNotFound);
         membershipAccess.requireApprovedTeamMember(team.getId(), userId);
-        if (agree) requireMembershipUnlocked(space);
+        if (agree) space.requireMembershipUnlocked();
         if (!request.isCancelled() && !request.isCurrentFor(team.getMembershipVersion())) {
             throw TeamException.deletionRequestInvalidated();
         }
@@ -126,7 +128,8 @@ public class TeamDeletionService {
         lifecycleGuard.lifecycle(teamId);
         Team team = teamRepository.findByIdForUpdate(teamId).orElseThrow(TeamException::teamNotFound);
         membershipAccess.requireTeamLeader(team, userId);
-        requireMembershipUnlocked(space);
+        space.requireMembershipUnlocked();
+        requireLastTeamDeletionAllowed(space);
         TeamDeletionRequest request = deletionRequestRepository.findByTeamId(teamId)
                 .orElseThrow(TeamException::deletionRequestNotFound);
         requireMatchingDeletionRequest(request, team, requestId, expectedVersion);
@@ -172,7 +175,7 @@ public class TeamDeletionService {
         boolean current = request.isCurrentFor(team.getMembershipVersion());
         TeamDeletionRequestStatus status = deletionStatus(request, current, consents);
         boolean canDelete = status == TeamDeletionRequestStatus.READY && team.getLeaderId().equals(callerId)
-                && getSpace(team.getSpaceId()).getMembershipLockedAt() == null;
+                && canDeleteFromSpace(getSpace(team.getSpaceId()));
         return new TeamDeletionRequestResponse(request.getId(), request.getTeamId(), status, request.getVersion(),
                 request.getRequestedBy(), request.getRequestedAt(), canDelete, request.getTaskCount(),
                 request.getDeliverableCount(), members, current);
@@ -195,8 +198,17 @@ public class TeamDeletionService {
         return teamMembershipRepository.findByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED);
     }
 
-    private void requireMembershipUnlocked(Space space) {
-        if (space.getMembershipLockedAt() != null) throw SpaceException.membershipLocked();
+    private void requireLastTeamDeletionAllowed(Space space) {
+        if (!lastTeamDeletionAllowed(space)) throw TeamException.lastTeamDeletionNotAllowed();
+    }
+
+    private boolean canDeleteFromSpace(Space space) {
+        return !space.isMembershipLocked() && lastTeamDeletionAllowed(space);
+    }
+
+    private boolean lastTeamDeletionAllowed(Space space) {
+        return space.teamBuildingStatus(LocalDateTime.now(clock)) == TeamBuildingStatus.OPEN
+                || teamRepository.countBySpaceId(space.getId()) > 1;
     }
 
     public record DeletionRequestCreation(TeamDeletionRequestResponse response, boolean created) { }

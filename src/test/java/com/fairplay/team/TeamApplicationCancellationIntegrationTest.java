@@ -237,8 +237,8 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
 
     @ParameterizedTest
     @ValueSource(strings = {"NOT_CONFIGURED", "SCHEDULED", "CLOSED"})
-    @DisplayName("팀빌딩 기간 미설정·시작 전·종료 후에도 취소할 수 있으나 재신청은 기존 기간 제한을 따른다")
-    void allowsCancellationOutsideBuildingPeriod(String periodStatus) throws Exception {
+    @DisplayName("팀 생성 기간 밖에서도 기존 팀에 재신청하고 승인할 수 있다")
+    void allowsJoiningOutsideBuildingPeriod(String periodStatus) throws Exception {
         LocalDateTime opensAt = periodStatus.equals("NOT_CONFIGURED") ? null
                 : periodStatus.equals("SCHEDULED") ? now().plusHours(1) : now().minusHours(2);
         LocalDateTime closesAt = periodStatus.equals("NOT_CONFIGURED") ? null
@@ -248,9 +248,11 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         cancel(applicant);
 
         assertThat(teams.getTeamDetail(applicant, teamId).myMembershipStatus()).isNull();
-        assertThat(teams.getTeamDetail(applicant, teamId).canApply()).isFalse();
-        String expectedCode = periodStatus.equals("NOT_CONFIGURED") ? "TEAM_BUILDING_NOT_CONFIGURED" : "TEAM_BUILDING_CLOSED";
-        assertThat(outcome(() -> teams.apply(applicant, teamId))).isEqualTo(expectedCode);
+        assertThat(teams.getTeamDetail(applicant, teamId).canApply()).isTrue();
+        var reapplied = teams.apply(applicant, teamId);
+        assertThat(teams.applicationResponse(leader, reapplied).canApprove()).isTrue();
+        assertThat(teams.decideApplication(leader, reapplied.getId(), TeamMembershipStatus.APPROVED).getStatus())
+                .isEqualTo(TeamMembershipStatus.APPROVED);
     }
 
     @Test
