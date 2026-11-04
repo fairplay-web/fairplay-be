@@ -328,18 +328,14 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("종료 후 대기 신청은 유지하며 거절 가능하고 연장 후 같은 행으로 재신청·승인할 수 있다")
-    void pendingRejectionReapplicationAndExtension() throws Exception {
+    @DisplayName("팀 생성 기간 종료 후에도 기존 팀의 대기 신청을 거절하고 재신청·승인할 수 있다")
+    void pendingRejectionAndReapplicationAfterBuildingPeriod() throws Exception {
         Fixture f = fixture();
         TeamMembership application = teams.apply(f.applicant(), f.team().id());
         setBuilding(f.space().getId(), "CLOSED");
         mvc.perform(get("/api/teams/" + f.team().id() + "/applications").with(as(f.leader())))
-                .andExpect(status().isOk()).andExpect(jsonPath("$[0].canApprove").value(false));
-        assertCode(() -> teams.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.APPROVED),
-                "TEAM_BUILDING_CLOSED");
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].canApprove").value(true));
         teams.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.REJECTED);
-        assertCode(() -> teams.apply(f.applicant(), f.team().id()), "TEAM_BUILDING_CLOSED");
-        spaces.updateTeamBuildingPeriod(f.manager(), f.space().getId(), NOW.minusHours(1), NOW.plusHours(2), 0L);
         jdbc.update("UPDATE team_memberships SET requested_at = ? WHERE id = ?", NOW.minusDays(1), application.getId());
         TeamMembership reapplied = teams.apply(f.applicant(), f.team().id());
         assertThat(reapplied.getId()).isEqualTo(application.getId());
@@ -472,8 +468,8 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("스페이스 잠금을 기다린 가입 승인은 변경된 마감 상태를 검사한다")
-    void approvalRechecksPeriodAfterLock() throws Exception {
+    @DisplayName("스페이스 잠금을 기다린 가입 승인은 평가 참여자 확정 이후 차단된다")
+    void approvalRechecksMembershipFreezeAfterLock() throws Exception {
         Fixture f = fixture();
         TeamMembership application = teams.apply(f.applicant(), f.team().id());
         var executor = Executors.newSingleThreadExecutor();
@@ -487,10 +483,10 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
                             TeamMembershipStatus.APPROVED));
                 });
                 await(entered);
-                setBuilding(f.space().getId(), "CLOSED");
+                setBuilding(f.space().getId(), "LOCKED");
                 return waiting;
             });
-            assertThat(future.get(10, TimeUnit.SECONDS)).isEqualTo("TEAM_BUILDING_CLOSED");
+            assertThat(future.get(10, TimeUnit.SECONDS)).isEqualTo("MEMBERSHIP_LOCKED");
             assertThat(jdbc.queryForObject("SELECT status FROM team_memberships WHERE id = ?",
                     String.class, application.getId())).isEqualTo("PENDING");
             assertThat(count("activity_logs")).isZero();
