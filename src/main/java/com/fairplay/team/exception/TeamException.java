@@ -74,6 +74,11 @@ public class TeamException extends ApiException {
         return new TeamException(HttpStatus.CONFLICT, "LAST_MEMBER_MUST_DELETE_TEAM", "마지막 팀원은 팀 삭제 절차를 사용해야 합니다.");
     }
 
+    public static TeamException invalidHandoffRecipient() {
+        return new TeamException(HttpStatus.BAD_REQUEST, "INVALID_HANDOFF_RECIPIENT",
+                "인계할 작업이 있을 때 같은 팀의 승인된 다른 팀원을 지정해야 합니다.");
+    }
+
     public static TeamException leaveHasDependencies() {
         return new TeamException(HttpStatus.CONFLICT, "TEAM_LEAVE_HAS_DEPENDENCIES", "담당 작업을 먼저 정리해야 합니다.");
     }

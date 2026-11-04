@@ -66,10 +66,18 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
 
     @Modifying(flushAutomatically = true)
     @Query(value = "UPDATE tasks SET version=version+1, updated_at=:updatedAt, last_activity_at=:lastActivityAt WHERE id=:taskId", nativeQuery = true)
-    int updateTaskVersionAndActivityForDeliverableChange(@Param("taskId") Long taskId,
+    int updateTaskVersionAndActivity(@Param("taskId") Long taskId,
             @Param("updatedAt") LocalDateTime updatedAt, @Param("lastActivityAt") LocalDateTime lastActivityAt);
 
     List<Task> findByTeamIdOrderByCreatedAtDescIdDesc(Long teamId);
+
+    @Query("""
+            select task from Task task where task.teamId = :teamId and exists (
+                select assignment.id from TaskAssignment assignment
+                where assignment.taskId = task.id and assignment.userId = :userId)
+            order by task.id
+            """)
+    List<Task> findAssignedInTeam(@Param("teamId") Long teamId, @Param("userId") UUID userId);
 
     @Query("select task from Task task where task.teamId = :teamId and task.status = com.fairplay.task.entity.TaskStatus.DONE and task.completedAt <= :cutoffAt order by task.id")
     List<Task> findCompletedForReport(@Param("teamId") Long teamId, @Param("cutoffAt") LocalDateTime cutoffAt);

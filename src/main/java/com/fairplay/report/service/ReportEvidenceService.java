@@ -110,7 +110,7 @@ public class ReportEvidenceService {
     }
 
     private WorkSummary buildWorkSummary(ReportSnapshot snapshot, MemberResult member) {
-        BigInteger teamUnits = snapshot.members().stream().map(MemberResult::completedWorkUnits).reduce(BigInteger.ZERO, BigInteger::add);
+        BigInteger teamUnits = ReportSnapshot.totalCompletedWorkUnits(snapshot.tasks());
         return new WorkSummary(workUnits(member.completedWorkUnits()), workUnits(teamUnits), member.details().taskRatioPercent(),
                 member.details().taskScore(), snapshot.weights().taskPercent(), member.details().taskWeightedScore());
     }

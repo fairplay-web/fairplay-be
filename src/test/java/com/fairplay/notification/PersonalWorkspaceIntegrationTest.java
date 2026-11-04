@@ -31,6 +31,7 @@ import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamDeletionService;
+import com.fairplay.team.service.TeamLeaveService;
 import com.fairplay.team.service.TeamService;
 import java.time.Clock;
 import java.time.Instant;
@@ -87,6 +88,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
     @Autowired EvaluationRoundService rounds;
     @Autowired PeerEvaluationService peers;
     @Autowired TeamDeletionService deletions;
+    @Autowired TeamLeaveService teamLeaves;
     @Autowired PlatformTransactionManager transactionManager;
     @MockitoBean Clock clock;
     UUID manager, leader, member, colleague, outsider;
@@ -252,7 +254,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
         tasks.updateTask(member, task.id(), update(Map.of("expectedVersion", task.version(), "status", "DONE")));
         worker.deliverPending();
         assertThat(notifications.unreadCount(colleague)).isEqualTo(1);
-        jdbc.update("DELETE FROM team_memberships WHERE team_id=? AND user_id=?", teamId, colleague);
+        teamLeaves.leaveTeam(colleague, teamId, null);
         assertThat(list(colleague)).hasSize(1).allSatisfy(item -> {
             assertThat(item.accessible()).isFalse();
             assertThat(item.message()).isNull();
@@ -260,7 +262,8 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
         });
         assertThat(notifications.unreadCount(colleague)).isZero();
         var current = tasks.getTask(member, task.id()).task();
-        var revising = tasks.updateTask(member, task.id(), update(Map.of("expectedVersion", current.version(), "status", "REVISING")));
+        var revising = tasks.updateTask(member, task.id(), update(Map.of("expectedVersion", current.version(), "status", "REVISING",
+                "assignees", List.of(Map.of("userId", member, "allocationPercent", 100)))));
         worker.deliverPending();
         assertThat(list(colleague)).hasSize(1);
         tasks.deleteTask(leader, task.id(), revising.version());

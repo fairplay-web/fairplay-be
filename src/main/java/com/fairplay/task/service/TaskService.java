@@ -166,8 +166,11 @@ public class TaskService {
         membershipAccess.requireApprovedTeamMember(task.getTeamId(), userId);
         evaluationWorkGuard.requireWorkOpen(task.getTeamId());
         List<TaskAssignment> previous = taskAssignments(taskId);
-        requireTaskUpdatePermission(userId, teamContext.team(), request, previous);
-        validateTaskUpdate(task, teamContext, request);
+        boolean revisingWithDepartedAssignees = task.getStatus() == TaskStatus.DONE
+                && request.getStatus() == TaskStatus.REVISING
+                && previous.stream().anyMatch(assignment -> !teamContext.approvedMemberIds().contains(assignment.getUserId()));
+        requireTaskUpdatePermission(userId, teamContext.team(), request, previous, revisingWithDepartedAssignees);
+        validateTaskUpdate(task, teamContext, request, revisingWithDepartedAssignees);
 
         Map<UUID, Integer> previousAllocation = allocationByUserId(previous);
         LocalDateTime previousDueAt = task.getDueAt();
@@ -196,23 +199,26 @@ public class TaskService {
     }
 
     private void requireTaskUpdatePermission(UUID userId, Team team, UpdateTaskRequest request,
-                                             List<TaskAssignment> previousAssignments) {
+                                             List<TaskAssignment> previousAssignments,
+                                             boolean revisingWithDepartedAssignees) {
         boolean isCurrentAssignee = assigneeIds(previousAssignments).contains(userId);
         if (request.changesDetails() && !isCurrentAssignee) requireTeamEditor(team, userId);
-        if (request.getStatus() != null && !isCurrentAssignee) throw ApiException.forbidden();
+        if (request.getStatus() != null && !isCurrentAssignee
+                && !(revisingWithDepartedAssignees && team.getLeaderId().equals(userId))) throw ApiException.forbidden();
     }
 
-    private void validateTaskUpdate(Task task, TeamContext teamContext, UpdateTaskRequest request) {
+    private void validateTaskUpdate(Task task, TeamContext teamContext, UpdateTaskRequest request,
+                                    boolean revisingWithDepartedAssignees) {
         requireVersion(task, request.getExpectedVersion());
         if (request.hasNoChanges()) throw TaskException.noChanges();
         lifecycleGuard.requireWorkUnlocked(task.getTeamId());
         if (teamContext.approvedMemberIds().size() < 2) throw TaskException.insufficientTeamMembers();
         if (request.getWeight() != null) validateWeight(request.getWeight());
-        validateStatusChange(task, request);
+        validateStatusChange(task, request, revisingWithDepartedAssignees);
         if (request.getAssignees() != null) validateAssignees(teamContext, request.getAssignees());
     }
 
-    private void validateStatusChange(Task task, UpdateTaskRequest request) {
+    private void validateStatusChange(Task task, UpdateTaskRequest request, boolean revisingWithDepartedAssignees) {
         TaskStatus target = request.getStatus();
         if (target == null) {
             requireMutable(task);
@@ -220,7 +226,12 @@ public class TaskService {
         }
         if (!task.getStatus().canChangeTo(target)) throw ApiException.invalidRequest();
         boolean completionOrRevision = target == TaskStatus.DONE || task.getStatus() == TaskStatus.DONE;
-        if (completionOrRevision && request.changesDetails()) throw ApiException.invalidRequest();
+        if (revisingWithDepartedAssignees) {
+            if (request.changesContent()) throw ApiException.invalidRequest();
+            if (request.getAssignees() == null) throw TaskException.invalidAssignees();
+        } else if (completionOrRevision && request.changesDetails()) {
+            throw ApiException.invalidRequest();
+        }
     }
 
     private void requireCompletionReady(Task task, List<TaskAssignment> assignments) {

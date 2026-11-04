@@ -304,7 +304,7 @@ public class DeliverableService {
         if (deliverableRepository.sumOriginalFileBytesByTeamId(teamId) - removedFileBytes + addedFileBytes > TEAM_MAX_BYTES) throw DeliverableException.quotaExceeded();
     }
     private void updateLinkedTaskAfterDeliverableChange(Task task, boolean hasActualChanges) {
-        if (task != null) taskRepository.updateTaskVersionAndActivityForDeliverableChange(task.getId(), now(), hasActualChanges ? now() : task.getLastActivityAt());
+        if (task != null) taskRepository.updateTaskVersionAndActivity(task.getId(), now(), hasActualChanges ? now() : task.getLastActivityAt());
     }
     private void invalidateCurrentReview(Task task) {
         if (task != null) aiReviewRepository.invalidateCurrentInput(task.getId(), now());

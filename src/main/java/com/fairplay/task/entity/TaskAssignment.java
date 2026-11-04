@@ -34,6 +34,8 @@ public class TaskAssignment {
 
     private LocalDateTime contributionUpdatedAt;
 
+    private LocalDateTime leftTeamAt;
+
     protected TaskAssignment() {
     }
 
@@ -41,6 +43,10 @@ public class TaskAssignment {
         this.taskId = taskId;
         this.userId = userId;
         this.allocationPercent = allocationPercent;
+    }
+
+    public void recordTeamDeparture(LocalDateTime now) {
+        this.leftTeamAt = now;
     }
 
     public void changeAllocation(int allocationPercent) {
