@@ -10,7 +10,6 @@ import com.fairplay.dashboard.dto.ManagerMemberOverview;
 import com.fairplay.dashboard.dto.ManagerTeamOverview;
 import com.fairplay.dashboard.service.ManagerDashboardService;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
-import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.evaluation.dto.PeerScores;
 import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
@@ -393,7 +392,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         addStoredDeliverable(fixture, done);
         addStoredDeliverable(fixture, done);
         deliverables.create(fixture.leader(), fixture.teamId(),
-                new CreateDeliverableRequest(null, "팀 공용 자료", null, DeliverableCategory.OTHER, "팀의 공용 자료입니다."));
+                new CreateDeliverableRequest(null, "팀 공용 자료", null, "팀의 공용 자료입니다."));
         UUID secondLeader = addSpaceUser(fixture.spaceId(), "다른 리더");
         long secondTeamId = teams.createTeam(secondLeader, fixture.spaceId(), "빈 팀").id();
         Fixture otherSpace = fixture();
@@ -669,8 +668,8 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
 
     private void addStoredDeliverable(Fixture fixture, long taskId) {
         // 잠긴 작업에 연결된 현재 자료를 준비한다. 등록 권한/전이는 산출물 API 계약 테스트가 담당한다.
-        jdbc.update("INSERT INTO deliverables(team_id,task_id,author_id,title,category,type,text,version,created_at,updated_at) VALUES(?,?,?,?,?,'TEXT',?,0,?,?)",
-                fixture.teamId(), taskId, fixture.member(), "결과 자료", "OTHER", "작업 결과를 기록한 자료입니다.", AS_OF, AS_OF);
+        jdbc.update("INSERT INTO deliverables(team_id,task_id,author_id,title,type,text,version,created_at,updated_at) VALUES(?,?,?,?,'TEXT',?,0,?,?)",
+                fixture.teamId(), taskId, fixture.member(), "결과 자료", "작업 결과를 기록한 자료입니다.", AS_OF, AS_OF);
     }
 
     private ManagerMemberOverview member(ManagerTeamOverview team, UUID userId) {

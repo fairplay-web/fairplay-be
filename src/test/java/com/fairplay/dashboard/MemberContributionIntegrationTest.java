@@ -5,7 +5,6 @@ import com.fairplay.auth.service.AuthService;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
 import com.fairplay.deliverable.dto.DeliverableResponse;
 import com.fairplay.deliverable.dto.UploadDeliverableRequest;
-import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
@@ -116,7 +115,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
         describe(fixture.colleague(), shared, OTHER_DESCRIPTION);
         DeliverableResponse text = text(fixture, shared);
         DeliverableResponse file = deliverables.upload(fixture.member(), fixture.teamId(),
-                new UploadDeliverableRequest(shared, "보고서 파일", null, DeliverableCategory.OTHER),
+                new UploadDeliverableRequest(shared, "보고서 파일", null),
                 new MockMultipartFile("file", "result.txt", "text/plain", ORIGINAL_TEXT.getBytes(StandardCharsets.UTF_8)));
         for (String taskStatus : List.of("IN_PROGRESS", "REVISING", "DONE")) {
             long taskId = createTask(fixture, Map.of(fixture.member(), 100));
@@ -124,7 +123,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
         }
         createTask(fixture, Map.of(fixture.colleague(), 100));
         deliverables.create(fixture.member(), fixture.teamId(),
-                new CreateDeliverableRequest(null, "연결되지 않은 자료", null, DeliverableCategory.OTHER, ORIGINAL_TEXT));
+                new CreateDeliverableRequest(null, "연결되지 않은 자료", null, ORIGINAL_TEXT));
         long version = tasks.getTask(fixture.member(), shared).task().version();
 
         // when
@@ -147,7 +146,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
         assertThat(sharedRow.get("deliverableSummary")).hasSize(2);
         assertThat(sharedRow.get("deliverableSummary")).extracting(row -> row.get("id").asLong()).containsExactly(text.id(), file.id());
         assertThat(sharedRow.get("deliverableSummary")).extracting(row -> row.get("type").asText()).containsExactly("TEXT", "FILE");
-        for (JsonNode summary : sharedRow.get("deliverableSummary")) assertFields(summary, "id", "title", "category", "type", "version");
+        for (JsonNode summary : sharedRow.get("deliverableSummary")) assertFields(summary, "id", "title", "type", "version");
         assertThat(sharedRow.get("deliverableSummary").get(0).get("title").asText()).isEqualTo(text.title());
         assertThat(sharedRow.get("deliverableSummary").get(1).get("version").asLong()).isEqualTo(file.version());
         for (JsonNode row : result) if (row.get("taskId").asLong() != shared) {
@@ -344,7 +343,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
     }
 
     private DeliverableResponse text(Fixture fixture, long taskId) {
-        return deliverables.create(fixture.member(), fixture.teamId(), new CreateDeliverableRequest(taskId, "보고서 본문", null, DeliverableCategory.OTHER, ORIGINAL_TEXT));
+        return deliverables.create(fixture.member(), fixture.teamId(), new CreateDeliverableRequest(taskId, "보고서 본문", null, ORIGINAL_TEXT));
     }
 
     private List<List<Map<String, Object>>> workData() {

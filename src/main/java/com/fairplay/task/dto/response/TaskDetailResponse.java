@@ -11,10 +11,10 @@ public record TaskDetailResponse(
         List<DeliverableSummary> deliverableSummary,
         List<TaskContribution> contributions
 ) {
-    public record DeliverableSummary(Long id, String title, String category, String type, Long version) {
+    public record DeliverableSummary(Long id, String title, String type, Long version) {
         public static DeliverableSummary from(Deliverable deliverable) {
             return new DeliverableSummary(deliverable.getId(), deliverable.getTitle(),
-                    deliverable.getCategory().name(), deliverable.getType().name(), deliverable.getVersion());
+                    deliverable.getType().name(), deliverable.getVersion());
         }
     }
 

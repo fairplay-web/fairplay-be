@@ -1,20 +1,19 @@
 package com.fairplay.deliverable.dto;
 
 import com.fairplay.deliverable.entity.Deliverable;
-import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.entity.DeliverableType;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
 public record DeliverableResponse(Long id, Long teamId, Long taskId, UUID authorId, String title,
-        String description, DeliverableCategory category, DeliverableType type, String text,
+        String description, DeliverableType type, String text,
         Long version, LocalDateTime createdAt, LocalDateTime updatedAt, FileMetadata file) {
     public record FileMetadata(String originalFilename, String contentType, Long sizeBytes, String downloadPath) {}
     public static DeliverableResponse from(Deliverable deliverable) {
         FileMetadata file = deliverable.getType() == DeliverableType.FILE ? new FileMetadata(deliverable.getOriginalFilename(),
                 deliverable.getContentType(), deliverable.getSizeBytes(), "/api/deliverables/" + deliverable.getId() + "/file") : null;
         return new DeliverableResponse(deliverable.getId(), deliverable.getTeamId(), deliverable.getTaskId(), deliverable.getAuthorId(), deliverable.getTitle(),
-                deliverable.getDescription(), deliverable.getCategory(), deliverable.getType(), deliverable.getText(), deliverable.getVersion(),
+                deliverable.getDescription(), deliverable.getType(), deliverable.getText(), deliverable.getVersion(),
                 deliverable.getCreatedAt(), deliverable.getUpdatedAt(), file);
     }
 }

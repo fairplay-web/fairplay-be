@@ -4,7 +4,6 @@ import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
-import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.space.entity.Space;
 import com.fairplay.space.entity.SpaceMemberRole;
@@ -294,7 +293,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         jdbc.update("UPDATE task_assignments SET contribution_description=?, contribution_updated_at=? WHERE task_id=? AND user_id=?",
                 "조사 내용을 분석하고 보고서로 정리했습니다.", LocalDateTime.now(clock), task.id(), f.member());
         var deliverable = deliverables.create(f.member(), f.team().id(), new CreateDeliverableRequest(
-                task.id(), "조사 보고서", "결과 요약", DeliverableCategory.OTHER, "조사 결과와 주요 발견입니다."));
+                task.id(), "조사 보고서", "결과 요약", "조사 결과와 주요 발견입니다."));
 
         mvc.perform(get("/api/teams/{teamId}/tasks", f.team().id()).with(as(f.manager())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(task.id()))

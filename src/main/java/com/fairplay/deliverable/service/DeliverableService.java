@@ -9,7 +9,6 @@ import com.fairplay.deliverable.dto.DeliverableSearchRequest;
 import com.fairplay.deliverable.dto.UpdateDeliverableRequest;
 import com.fairplay.deliverable.dto.UploadDeliverableRequest;
 import com.fairplay.deliverable.entity.Deliverable;
-import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.entity.DeliverableType;
 import com.fairplay.deliverable.exception.DeliverableException;
 import com.fairplay.deliverable.repository.DeliverableRepository;
@@ -118,7 +117,7 @@ public class DeliverableService {
             if (task != null) requireTaskDeliverableModificationPermission(task, currentUserId);
             lifecycleGuard.requireWorkUnlocked(teamId);
             Deliverable deliverable = deliverableRepository.saveAndFlush(new Deliverable(teamId, request.taskId(), currentUserId, request.title(),
-                    request.description(), request.category(), DeliverableType.TEXT, request.text(), null, now()));
+                    request.description(), DeliverableType.TEXT, request.text(), null, now()));
             ragIndexService.scheduleCurrentVersion(deliverable);
             updateLinkedTaskAfterDeliverableChange(task, true);
             invalidateCurrentReview(task);
@@ -143,7 +142,7 @@ public class DeliverableService {
                 requireAvailableTeamFileCapacity(teamId, 0L, preparedFile.sizeBytes());
                 fileCleanupService.claimPreparedFile(preparedFile.fileKey());
                 Deliverable deliverable = deliverableRepository.saveAndFlush(new Deliverable(teamId, request.taskId(), currentUserId,
-                        request.title(), request.description(), request.category(), DeliverableType.FILE, null, preparedFile, now()));
+                        request.title(), request.description(), DeliverableType.FILE, null, preparedFile, now()));
                 ragIndexService.scheduleCurrentVersion(deliverable);
                 updateLinkedTaskAfterDeliverableChange(task, true);
                 invalidateCurrentReview(task);
@@ -200,7 +199,7 @@ public class DeliverableService {
         }
         boolean hasReviewInputChanges = replacementFile != null || !Objects.equals(deliverable.getText(), proposedValues.text());
         boolean hasActualChanges = deliverable.revise(proposedValues.title(), proposedValues.description(),
-                proposedValues.category(), proposedValues.text(), replacementFile, now());
+                proposedValues.text(), replacementFile, now());
         deliverableRepository.flush();
         ragIndexService.scheduleCurrentVersion(deliverable);
         updateLinkedTaskAfterDeliverableChange(task, hasActualChanges);
@@ -316,12 +315,11 @@ public class DeliverableService {
         if (text == null || text.isBlank() || text.length() > 20000) throw DeliverableException.invalidRequest();
     }
 
-    private record DeliverableUpdateValues(String title, String description, DeliverableCategory category, String text) {
+    private record DeliverableUpdateValues(String title, String description, String text) {
         private static DeliverableUpdateValues from(Deliverable deliverable, UpdateDeliverableRequest request) {
             return new DeliverableUpdateValues(
                     request.getTitle() == null ? deliverable.getTitle() : request.getTitle(),
                     request.isDescriptionPresent() ? request.getDescription() : deliverable.getDescription(),
-                    request.getCategory() == null ? deliverable.getCategory() : request.getCategory(),
                     request.getText() == null ? deliverable.getText() : request.getText());
         }
     }

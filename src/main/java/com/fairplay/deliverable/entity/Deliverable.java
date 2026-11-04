@@ -25,8 +25,6 @@ public class Deliverable {
     @Column(nullable = false) private UUID authorId;
     @Column(nullable = false, length = 100) private String title;
     @Column(length = 2000) private String description;
-    @Enumerated(EnumType.STRING) @Column(nullable = false, length = 32)
-    private DeliverableCategory category;
     @Enumerated(EnumType.STRING) @Column(nullable = false, length = 16)
     private DeliverableType type;
     @Column(columnDefinition = "text") private String text;
@@ -41,21 +39,21 @@ public class Deliverable {
     protected Deliverable() {}
 
     public Deliverable(Long teamId, Long taskId, UUID authorId, String title, String description,
-                       DeliverableCategory category, DeliverableType type, String text,
+                       DeliverableType type, String text,
                        PreparedFile preparedFile, LocalDateTime now) {
         this.teamId = teamId; this.taskId = taskId; this.authorId = authorId;
-        this.title = title; this.description = description; this.category = category;
+        this.title = title; this.description = description;
         this.type = type; this.text = text;
         if (preparedFile != null) applyPreparedFileMetadata(preparedFile);
         this.version = 0L; this.createdAt = now; this.updatedAt = now;
     }
 
-    public boolean revise(String title, String description, DeliverableCategory category, String text,
+    public boolean revise(String title, String description, String text,
                           PreparedFile replacementFile, LocalDateTime now) {
         boolean hasActualChanges = !Objects.equals(this.title, title) || !Objects.equals(this.description, description)
-                || this.category != category || !Objects.equals(this.text, text)
+                || !Objects.equals(this.text, text)
                 || replacementFile != null;
-        this.title = title; this.description = description; this.category = category; this.text = text;
+        this.title = title; this.description = description; this.text = text;
         if (replacementFile != null) applyPreparedFileMetadata(replacementFile);
         this.version++; this.updatedAt = now;
         return hasActualChanges;

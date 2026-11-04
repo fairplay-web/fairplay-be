@@ -10,7 +10,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.deliverable.dto.*;
-import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.rag.client.OpenAiRagClient;
 import com.fairplay.rag.client.RagProviderFailure;
@@ -238,7 +237,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         deliverables.upload(
                 leader,
                 teamId,
-                new UploadDeliverableRequest(null, "PDF", null, DeliverableCategory.OTHER),
+                new UploadDeliverableRequest(null, "PDF", null),
                 new MockMultipartFile(
                         "file", "note.pdf", "application/pdf", "%PDF-1.4\n%%EOF".getBytes()));
         worker.processOne();
@@ -259,7 +258,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 deliverables.upload(
                         leader,
                         teamId,
-                        new UploadDeliverableRequest(null, "회의록", null, DeliverableCategory.OTHER),
+                        new UploadDeliverableRequest(null, "회의록", null),
                         new MockMultipartFile(
                                 "file",
                                 "note.md",
@@ -655,7 +654,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 deliverables.upload(
                         leader,
                         teamId,
-                        new UploadDeliverableRequest(null, "긴 문서", null, DeliverableCategory.OTHER),
+                        new UploadDeliverableRequest(null, "긴 문서", null),
                         new MockMultipartFile(
                                 "file",
                                 "large.txt",
@@ -748,7 +747,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                     otherLeader,
                     otherTeam,
                     new CreateDeliverableRequest(
-                            null, "다른 팀 비공개 자료", null, DeliverableCategory.OTHER, TEXT));
+                            null, "다른 팀 비공개 자료", null, TEXT));
         var own = text(TEXT);
         ready();
         doAnswer(
@@ -864,7 +863,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void matchingTitleKeepsItsDocumentWithinSourceLimit() throws Exception {
         for (int index = 0; index < 7; index++) text(TEXT);
         var source = deliverables.create(leader, teamId, new CreateDeliverableRequest(
-                null, "학생회관", null, DeliverableCategory.OTHER, TEXT));
+                null, "학생회관", null, TEXT));
         ready();
         when(client.answer(anyString(), any())).thenAnswer(call -> {
             JsonNode input = jsonMapper.readTree((String) call.getArgument(0));
@@ -919,7 +918,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void koreanHeadingPathFindsBodyWithoutChangingCitation(String format) throws Exception {
         String body = "# 학생회관\n\n" + "가".repeat(1000) + "\n\n" + TEXT;
         var source = format.equals("TEXT") ? text(body) : deliverables.upload(leader, teamId,
-                new UploadDeliverableRequest(null, "운영 안내", null, DeliverableCategory.OTHER),
+                new UploadDeliverableRequest(null, "운영 안내", null),
                 new MockMultipartFile("file", "guide.md", "text/markdown",
                         body.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         doAnswer(call -> {
@@ -957,7 +956,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         String shared = "접수는 담당자에게 문의합니다.";
         for (String title : List.of("환불", "일정", "환불", "환불", "환불", "환불"))
             deliverables.create(leader, teamId, new CreateDeliverableRequest(
-                    null, title, null, DeliverableCategory.OTHER, shared));
+                    null, title, null, shared));
         String content = "환불 일정은 월요일입니다.";
         var source = text(content);
         doAnswer(call -> {
@@ -1149,7 +1148,6 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                             null,
                             "비공개",
                             null,
-                            DeliverableCategory.OTHER,
                             "room_code 비공개 " + index));
         String content = "room_code 는 A101입니다.";
         var own = text(content);
@@ -1449,10 +1447,10 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void repeatedLocationsPreserveOtherDocument(boolean keywordOnly) throws Exception {
         String section = "## 예산\n\nrefund_policy " + TEXT;
         var repeated = deliverables.create(leader, teamId, new CreateDeliverableRequest(
-                null, "프로젝트 A", null, DeliverableCategory.OTHER,
+                null, "프로젝트 A", null,
                 String.join("\n\n", Collections.nCopies(6, section))));
         var other = deliverables.create(leader, teamId, new CreateDeliverableRequest(
-                null, "프로젝트 B", null, DeliverableCategory.OTHER, section));
+                null, "프로젝트 B", null, section));
         if (keywordOnly)
             doAnswer(call -> {
                 List<String> texts = call.getArgument(0);
@@ -1498,7 +1496,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
             int documentCount = group == 0 ? 1 : 5;
             for (int document = 0; document < documentCount; document++) {
                 deliverables.create(leader, teamId, new CreateDeliverableRequest(
-                        null, "그룹 " + group + " 문서 " + document, null, DeliverableCategory.OTHER,
+                        null, "그룹 " + group + " 문서 " + document, null,
                         document == 0 ? String.join("\n\n", Collections.nCopies(6, section)) : section));
             }
         }
@@ -1538,7 +1536,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
             String content = "본문" + group + "가".repeat(697);
             for (int copy = 0; copy < 8; copy++) {
                 deliverables.create(leader, teamId, new CreateDeliverableRequest(null,
-                        "제".repeat(100), null, DeliverableCategory.OTHER, content));
+                        "제".repeat(100), null, content));
             }
         }
         ready();
@@ -1567,7 +1565,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
 
     private DeliverableResponse uploadBudget(String title) {
         return deliverables.upload(leader, teamId,
-                new UploadDeliverableRequest(null, title, null, DeliverableCategory.OTHER),
+                new UploadDeliverableRequest(null, title, null),
                 new MockMultipartFile("file", "budget.md", "text/markdown",
                         ("# " + title + "\n\n## 서문\n\n서문 " + title + "\n\n## 예산\n\n" + TEXT)
                                 .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
@@ -1608,7 +1606,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         deliverables.upload(
                 leader,
                 teamId,
-                new UploadDeliverableRequest(null, "큰 제목 경로", null, DeliverableCategory.OTHER),
+                new UploadDeliverableRequest(null, "큰 제목 경로", null),
                 new MockMultipartFile(
                         "file",
                         "heading.md",
@@ -1644,7 +1642,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         deliverables.upload(
                 leader,
                 teamId,
-                new UploadDeliverableRequest(null, "제목 문맥", null, DeliverableCategory.OTHER),
+                new UploadDeliverableRequest(null, "제목 문맥", null),
                 new MockMultipartFile(
                         "file",
                         "setext.md",
@@ -1683,7 +1681,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                         leader,
                         teamId,
                         new UploadDeliverableRequest(
-                                null, "기록 정책", null, DeliverableCategory.OTHER),
+                                null, "기록 정책", null),
                         new MockMultipartFile(
                                 "file",
                                 "policy.md",
@@ -1792,7 +1790,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         deliverables.upload(
                 leader,
                 teamId,
-                new UploadDeliverableRequest(null, "많은 절", null, DeliverableCategory.OTHER),
+                new UploadDeliverableRequest(null, "많은 절", null),
                 new MockMultipartFile(
                         "file",
                         "sections.md",
@@ -1813,7 +1811,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 leader,
                 teamId,
                 new CreateDeliverableRequest(
-                        null, "팀 자료", null, DeliverableCategory.OTHER, content));
+                        null, "팀 자료", null, content));
     }
 
     private JsonNode modelSources(String body) {

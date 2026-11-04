@@ -8,7 +8,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
-import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.rag.service.RagIndexWorker;
 import com.fairplay.space.entity.SpaceMemberRole;
@@ -199,7 +198,7 @@ class RagHttpProviderIntegrationTest extends PostgresIntegrationTest {
                         leader,
                         teamId,
                         new CreateDeliverableRequest(
-                                null, "행사 예산 정책", null, DeliverableCategory.OTHER, CONTENT));
+                                null, "행사 예산 정책", null, CONTENT));
         assertThat(worker.processOne()).isTrue();
         assertThat(embeddingInputs)
                 .anySatisfy(input -> assertThat(input).contains("행사 예산 정책", CONTENT));

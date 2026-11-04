@@ -41,7 +41,7 @@ public class MemberContributionService {
                 .findLinkedDeliverables(teamId, tasks.stream().map(AssignedTask::getTaskId).toList()).stream()
                 .collect(Collectors.groupingBy(LinkedDeliverable::getTaskId,
                         Collectors.mapping(deliverable -> new DeliverableSummary(deliverable.getId(), deliverable.getTitle(),
-                                deliverable.getCategory().name(), deliverable.getType().name(), deliverable.getVersion()), Collectors.toList())));
+                                deliverable.getType().name(), deliverable.getVersion()), Collectors.toList())));
         return tasks.stream().map(task -> new MemberTaskContributionResponse(task.getTaskId(), task.getTitle(),
                 task.getStatus(), task.getWeight(), task.getStartAt(), task.getDueAt(), task.getAllocationPercent(), task.getContributionDescription(),
                 task.getContributionUpdatedAt(), task.getTaskVersion(), summariesByTaskId.getOrDefault(task.getTaskId(), List.of())))

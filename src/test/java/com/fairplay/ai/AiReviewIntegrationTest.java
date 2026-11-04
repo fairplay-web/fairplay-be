@@ -13,7 +13,6 @@ import com.fairplay.auth.oauth.GoogleOAuthClient;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.dto.*;
-import com.fairplay.deliverable.entity.DeliverableCategory;
 import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.deliverable.storage.LocalFileStore;
 import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
@@ -305,7 +304,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("파일 원본을 읽지 못하면 해당 산출물 ID를 안내하고 실패의 빈 값 계약을 지킨다")
     void unreadableSourceAndRetryBoundary() {
         TaskResponse task = task();
-        var uploaded = deliverables.upload(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null, DeliverableCategory.OTHER), file("자료"));
+        var uploaded = deliverables.upload(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null), file("자료"));
         String key = jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, uploaded.id());
         files.delete(key);
         reviews.request(member, task.id());
@@ -325,7 +324,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     void validatesInputAndFreezes() {
         TaskResponse task = task();
         assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_INPUT_REQUIRED");
-        deliverables.create(member, teamId, new CreateDeliverableRequest(null, "공용", null, DeliverableCategory.OTHER, "연결 안 됨"));
+        deliverables.create(member, teamId, new CreateDeliverableRequest(null, "공용", null, "연결 안 됨"));
         assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_INPUT_REQUIRED");
         var material = text(task.id(), "1234567890");
         properties.setMaxInputBytes(9);
@@ -339,7 +338,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         time.set(START.plusSeconds(60));
         assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_INPUT_TOO_LARGE");
         properties.setMaxDeliverables(10);
-        deliverables.upload(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null, DeliverableCategory.OTHER), file("원본"));
+        deliverables.upload(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null), file("원본"));
         properties.setSupportedExtensions(java.util.Set.of());
         assertCode(() -> reviews.request(member, task.id()), "UNSUPPORTED_REVIEW_FORMAT");
         properties.setEnabled(false);
@@ -521,7 +520,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         assertThat(deliverables.list(member, teamId, task.id(), 0, 20).get(0).text()).isEqualTo("자료");
         deliverables.delete(member, material.id(), 0L);
         assertThat(reviews.get(member, task.id()).isCurrent()).isFalse();
-        var uploaded = deliverables.upload(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null, DeliverableCategory.OTHER), file("원본"));
+        var uploaded = deliverables.upload(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null), file("원본"));
         time.set(START.plusSeconds(60)); reviews.request(member, task.id()); worker.processOne();
         assertThat(reviews.get(member, task.id()).isCurrent()).isTrue();
         deliverables.update(member, uploaded.id(), update("{\"expectedVersion\":0}"), file("원본"));
@@ -544,7 +543,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         return tasks.createTask(member, teamId, new CreateTaskRequest("작업", "자료를 정리합니다", 1, (at("2026-10-10T09:00:00")).minusDays(1), at("2026-10-10T09:00:00"), List.of(new TaskAssigneeRequest(member, 100))));
     }
     private TaskResponse current(Long id) { return tasks.getTask(member, id).task(); }
-    private DeliverableResponse text(Long taskId, String value) { return deliverables.create(member, teamId, new CreateDeliverableRequest(taskId, "결과", null, DeliverableCategory.OTHER, value)); }
+    private DeliverableResponse text(Long taskId, String value) { return deliverables.create(member, teamId, new CreateDeliverableRequest(taskId, "결과", null, value)); }
     private String path(Long id) { return "/api/tasks/" + id + "/ai-review"; }
     private URI uri(String path) { return URI.create("http://localhost:" + port + path); }
     private LocalDateTime at(String value) { return LocalDateTime.parse(value); }
