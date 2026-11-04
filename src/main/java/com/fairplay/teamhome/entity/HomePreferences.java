@@ -17,7 +17,7 @@ import org.hibernate.type.SqlTypes;
 @Entity
 @Table(name = "home_preferences")
 public class HomePreferences {
-    public static final List<String> DEFAULT_WIDGETS = List.of("calendar", "progress", "contribution");
+    public static final List<String> DEFAULT_WIDGETS = List.of("calendar", "attention", "progress");
     private static final Set<String> WIDGET_IDS = Set.of("calendar", "progress", "contribution", "attention",
             "upcoming", "mywork", "evaluation", "report", "members", "memo", "status");
 
