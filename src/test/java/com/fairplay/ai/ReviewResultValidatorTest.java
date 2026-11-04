@@ -29,10 +29,9 @@ class ReviewResultValidatorTest {
         assertThat(result.feedback().reviewedSources()).containsExactly(new ReviewedSource(1L, "설문 결과", DeliverableType.TEXT, 2L));
     }
 
-    @Test @DisplayName("문제·선택 제안·질문은 모델이 선택한 순서를 유지하며 제안·질문의 자료 근거는 비어도 된다")
+    @Test @DisplayName("문제와 선택 제안은 모델이 선택한 순서를 유지하며 제안의 자료 근거는 비어도 된다")
     void preservesFindingTypesAndImportanceOrder() throws Exception {
         var findings = List.of(
-                new Finding(FindingType.QUESTION, "대상 확인", "대상에 따라 해석이 달라집니다.", "어떤 집단의 응답인가요?", null, List.of()),
                 new Finding(FindingType.ISSUE, "문항별 집계 누락", "설명에서 요구한 집계를 확인할 수 없습니다.", "문항별 집계를 추가해주세요.", "문항별 집계", List.of()),
                 new Finding(FindingType.SUGGESTION, "해석 범위 보완", "대표성을 이해하는 데 도움이 됩니다.", "가능하면 응답자 특성을 덧붙여 보세요.", null, List.of()));
         assertThat(validate(completed(findings), textInput).feedback().findings()).containsExactlyElementsOf(findings);
@@ -101,15 +100,15 @@ class ReviewResultValidatorTest {
 
     @Test @DisplayName("잘못된 JSON·추가 객체·누락 배열·빈 필수 문구·미정의 유형·서버 메타데이터 출력을 거절한다")
     void rejectsInvalidResponseShapes() throws Exception {
-        String valid = jsonMapper.writeValueAsString(completed(List.of(new Finding(FindingType.QUESTION, "제목", "설명", "질문", null, List.of()))));
+        String valid = jsonMapper.writeValueAsString(completed(List.of(new Finding(FindingType.SUGGESTION, "제목", "설명", "개선 방법", null, List.of()))));
         for (String invalid : List.of("[]", valid + " {}", valid.replace("\"strengths\":[]", "\"strengths\":null"),
                 valid.replace("\"status\":\"COMPLETED\"", "\"status\":\"PENDING\""),
-                valid.replace("\"type\":\"QUESTION\"", "\"type\":\"UNKNOWN\""),
-                valid.replace("\"type\":\"QUESTION\"", "\"type\":2"),
+                valid.replace("\"type\":\"SUGGESTION\"", "\"type\":\"QUESTION\""),
+                valid.replace("\"type\":\"SUGGESTION\"", "\"type\":2"),
                 valid.replace("\"title\":\"제목\"", "\"title\":\" \""),
                 valid.replace("\"title\":\"제목\"", "\"title\":42"),
                 valid.replace("\"description\":\"설명\"", "\"description\":null"),
-                valid.replace("\"action\":\"질문\"", "\"action\":\"\""),
+                valid.replace("\"action\":\"개선 방법\"", "\"action\":\"\""),
                 valid.replace("\"references\":[]", "\"references\":null"),
                 valid.replace("\"summary\":", "\"reviewedSources\":[],\"summary\":"),
                 valid.replace("\"summary\":", "\"completedAt\":\"2026-01-01T00:00:00\",\"summary\":"))) {

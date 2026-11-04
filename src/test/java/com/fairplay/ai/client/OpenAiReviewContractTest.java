@@ -78,7 +78,7 @@ class OpenAiReviewContractTest {
         assertThat(findingsSchema.get("required")).extracting(JsonNode::asText)
                 .containsExactlyInAnyOrder("type", "title", "description", "action", "requirementQuote", "references");
         assertThat(findingsSchema.at("/properties/type/enum")).extracting(JsonNode::asText)
-                .containsExactly("ISSUE", "SUGGESTION", "QUESTION");
+                .containsExactly("ISSUE", "SUGGESTION");
         assertThat(jsonMapper.readTree(request.at("/input/0/content/0/text").asText()).get("task").properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder("title", "description");
         List<JsonNode> files = new ArrayList<>();
         for (JsonNode content : request.at("/input/0/content")) if (content.path("type").asText().equals("input_file")) files.add(content);

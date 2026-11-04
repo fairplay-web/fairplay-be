@@ -15,6 +15,7 @@ SET result_json = jsonb_build_object(
             'references', item->'references'
         ) ORDER BY ordinal)
         FROM jsonb_array_elements(review.result_json->'improvements') WITH ORDINALITY AS items(item, ordinal)
+        WHERE item->>'type' IN ('ISSUE', 'SUGGESTION')
     ), '[]'::jsonb),
     'limitations', review.result_json->'limitations',
     'reviewedSources', '[]'::jsonb

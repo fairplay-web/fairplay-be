@@ -97,8 +97,7 @@
             "type": "string",
             "enum": [
               "ISSUE",
-              "SUGGESTION",
-              "QUESTION"
+              "SUGGESTION"
             ]
           },
           "title": {

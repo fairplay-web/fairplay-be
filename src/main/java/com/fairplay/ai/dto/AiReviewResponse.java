@@ -13,7 +13,7 @@ public record AiReviewResponse(Long id, Long taskId, Status status, boolean isCu
         REVIEW_INPUT_CHANGED, REVIEW_NOT_EXECUTABLE, UNSUPPORTED_REVIEW_FORMAT, DOCUMENT_UNREADABLE,
         UPSTREAM_UNAVAILABLE, REVIEW_TIMEOUT, INVALID_REVIEW_RESPONSE, REVIEW_INTERRUPTED
     }
-    public enum FindingType { ISSUE, SUGGESTION, QUESTION }
+    public enum FindingType { ISSUE, SUGGESTION }
     public record Strength(String message, List<Reference> references) {}
     public record Finding(FindingType type, String title, String description, String action,
                           String requirementQuote, List<Reference> references) {}
