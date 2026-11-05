@@ -33,6 +33,7 @@ import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -237,7 +238,14 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.requiresNextLeader").value(false))
                 .andExpect(jsonPath("$.eligibleMembers[0].userId").value(f.leader.toString()))
-                .andExpect(jsonPath("$.handoffTasks[0].id").value(taskId));
+                .andExpect(jsonPath("$.eligibleMembers[0].openTaskCount").value(0))
+                .andExpect(jsonPath("$.handoffTasks[0].id").value(taskId))
+                .andExpect(result -> {
+                    var payload = jsonMapper.readTree(result.getResponse().getContentAsByteArray());
+                    assertThat(LocalDateTime.parse(payload.path("handoffTasks").get(0).path("dueAt").asText()))
+                            .isEqualTo(tasks.getTask(f.member, taskId).task().dueAt());
+                })
+                .andExpect(jsonPath("$.handoffTasks[0].allocationPercent").value(100));
         mvc.perform(delete(path).param("handoffToUserId", f.member.toString()).with(as(f.member)).with(csrf()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_HANDOFF_RECIPIENT"));
@@ -255,6 +263,38 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                 .satisfies(summary -> assertThat(summary.id()).isEqualTo(material.id()));
         assertThat(teams.getTeamDetail(f.leader, f.team).approvedMemberCount()).isEqualTo(1);
         mvc.perform(get(path + "/leave-preview").with(as(f.member))).andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("탈퇴 시 두 작업을 서로 다른 팀원에게 인계하고 오래된 계획은 전부 거부한다")
+    void distributesHandoffsAndRejectsStalePlan() throws Exception {
+        Fixture f = fixture();
+        UUID colleague = user();
+        spaceMembers.save(new SpaceMembership(f.space, colleague, SpaceMemberRole.USER));
+        approveMember(f, colleague);
+        long first = createTask(f);
+        long second = createTask(f);
+        var firstTask = tasks.getTask(f.member, first).task();
+        var secondTask = tasks.getTask(f.member, second).task();
+        String path = "/api/teams/" + f.team + "/members/me/leave";
+
+        var firstHandoff = Map.of("taskId", first, "recipientId", f.leader, "expectedVersion", firstTask.version());
+        var staleHandoff = Map.of("taskId", second, "recipientId", colleague, "expectedVersion", secondTask.version() + 1);
+        mvc.perform(post(path).with(as(f.member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(jsonMapper.writeValueAsString(Map.of("handoffs", List.of(firstHandoff, staleHandoff)))))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TEAM_LEAVE_HANDOFF_CHANGED"));
+        assertThat(tasks.getTask(f.member, first).task().assignees()).singleElement()
+                .satisfies(assignment -> assertThat(assignment.userId()).isEqualTo(f.member));
+
+        var secondHandoff = Map.of("taskId", second, "recipientId", colleague, "expectedVersion", secondTask.version());
+        mvc.perform(post(path).with(as(f.member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(jsonMapper.writeValueAsString(Map.of("handoffs", List.of(firstHandoff, secondHandoff)))))
+                .andExpect(status().isNoContent());
+        assertThat(tasks.getTask(f.leader, first).task().assignees()).singleElement()
+                .satisfies(assignment -> assertThat(assignment.userId()).isEqualTo(f.leader));
+        assertThat(tasks.getTask(colleague, second).task().assignees()).singleElement()
+                .satisfies(assignment -> assertThat(assignment.userId()).isEqualTo(colleague));
+        assertThat(teams.getTeamDetail(f.leader, f.team).approvedMemberCount()).isEqualTo(2);
     }
 
     @Test

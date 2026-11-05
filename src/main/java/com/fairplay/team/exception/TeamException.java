@@ -79,6 +79,11 @@ public class TeamException extends ApiException {
                 "인계할 작업이 있을 때 같은 팀의 승인된 다른 팀원을 지정해야 합니다.");
     }
 
+    public static TeamException handoffTasksChanged() {
+        return new TeamException(HttpStatus.CONFLICT, "TEAM_LEAVE_HANDOFF_CHANGED",
+                "담당 작업이 변경되었습니다. 탈퇴 영향을 다시 확인해주세요.");
+    }
+
     public static TeamException leaveHasDependencies() {
         return new TeamException(HttpStatus.CONFLICT, "TEAM_LEAVE_HAS_DEPENDENCIES", "담당 작업을 먼저 정리해야 합니다.");
     }
