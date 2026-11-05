@@ -11,9 +11,13 @@ import com.fairplay.task.entity.TaskAssignment;
 import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.repository.TaskAssignmentRepository;
 import com.fairplay.task.repository.TaskRepository;
+import com.fairplay.task.repository.TaskRepository.MemberOpenTaskCount;
+import com.fairplay.team.dto.request.TeamLeaveRequest;
+import com.fairplay.team.dto.request.TeamLeaveRequest.Handoff;
 import com.fairplay.team.dto.response.TeamLeavePreviewResponse;
 import com.fairplay.team.dto.response.TeamLeavePreviewResponse.BlockReason;
 import com.fairplay.team.dto.response.TeamLeavePreviewResponse.HandoffTask;
+import com.fairplay.team.dto.response.TeamLeavePreviewResponse.EligibleMember;
 import com.fairplay.team.dto.response.TeamMemberResponse;
 import com.fairplay.space.entity.Space;
 import com.fairplay.space.exception.SpaceException;
@@ -61,17 +65,23 @@ public class TeamLeaveService {
         Space space = spaceRepository.findById(team.getSpaceId()).orElseThrow(SpaceException::spaceNotFound);
         List<TeamMembership> remaining = approvedMemberships(teamId).stream()
                 .filter(member -> !member.getUserId().equals(userId)).toList();
-        List<Task> assigned = taskRepository.findAssignedInTeam(teamId, userId);
+        var assigned = taskRepository.findAssignedForHandoff(teamId, userId);
         List<HandoffTask> handoffTasks = assigned.stream().filter(task -> task.getStatus() != TaskStatus.DONE)
-                .map(task -> new HandoffTask(task.getId(), task.getTitle(), task.getStatus())).toList();
+                .map(task -> new HandoffTask(task.getId(), task.getTitle(), task.getStatus(), task.getDueAt(),
+                        task.getAllocationPercent(), task.getVersion())).toList();
         int completedCount = assigned.size() - handoffTasks.size();
         BlockReason blockReason = null;
         if (space.isMembershipLocked()) blockReason = BlockReason.MEMBERSHIP_LOCKED;
         else if (remaining.isEmpty()) blockReason = BlockReason.LAST_MEMBER_MUST_DELETE_TEAM;
         Map<UUID, String> names = userRepository.findAllById(remaining.stream().map(TeamMembership::getUserId).toList())
                 .stream().collect(Collectors.toMap(User::getId, User::getName));
-        List<TeamMemberResponse> eligibleMembers = remaining.stream()
-                .map(member -> TeamMemberResponse.from(team, member, names.get(member.getUserId()))).toList();
+        Map<UUID, Long> openTaskCounts = taskRepository.countOpenTasksByAssignee(teamId).stream()
+                .collect(Collectors.toMap(MemberOpenTaskCount::getUserId, MemberOpenTaskCount::getOpenTaskCount));
+        List<EligibleMember> eligibleMembers = remaining.stream().map(membership -> {
+            var member = TeamMemberResponse.from(team, membership, names.get(membership.getUserId()));
+            return new EligibleMember(member.userId(), member.name(), member.role(),
+                    openTaskCounts.getOrDefault(member.userId(), 0L));
+        }).toList();
         return new TeamLeavePreviewResponse(blockReason, team.getLeaderId().equals(userId),
                 eligibleMembers, handoffTasks, completedCount);
     }
@@ -81,6 +91,14 @@ public class TeamLeaveService {
     }
 
     public void leaveTeam(UUID userId, Long teamId, UUID nextLeaderId, UUID handoffToUserId) {
+        leave(userId, teamId, nextLeaderId, handoffToUserId, null);
+    }
+
+    public void leaveWithHandoffs(UUID userId, Long teamId, TeamLeaveRequest request) {
+        leave(userId, teamId, request.nextLeaderId(), null, request.handoffs());
+    }
+
+    private void leave(UUID userId, Long teamId, UUID nextLeaderId, UUID bulkRecipient, List<Handoff> handoffs) {
         Space space = lockTeamSpace(teamId);
         lifecycleGuard.lifecycle(teamId);
         Team team = teamRepository.findByIdForUpdate(teamId).orElseThrow(TeamException::teamNotFound);
@@ -92,7 +110,9 @@ public class TeamLeaveService {
 
         List<Task> assigned = taskRepository.findAssignedInTeam(teamId, userId);
         List<Task> handoffTasks = assigned.stream().filter(task -> task.getStatus() != TaskStatus.DONE).toList();
-        requireHandoffRecipient(userId, handoffToUserId, approvedMembers, handoffTasks);
+        Map<Long, UUID> recipients = handoffs == null
+                ? bulkRecipients(userId, bulkRecipient, approvedMembers, handoffTasks)
+                : taskRecipients(userId, approvedMembers, handoffTasks, handoffs);
         LocalDateTime now = LocalDateTime.now(clock);
         List<AssignmentAtLeave> assignmentsAtLeave = new ArrayList<>();
         for (Task task : assigned) {
@@ -102,7 +122,7 @@ public class TeamLeaveService {
                 completed.recordTeamDeparture(now);
                 assignmentsAtLeave.add(assignmentAtLeave(task, completed, null));
             } else {
-                assignmentsAtLeave.add(handoff(task, userId, handoffToUserId, now));
+                assignmentsAtLeave.add(handoff(task, userId, recipients.get(task.getId()), now));
             }
         }
 
@@ -115,13 +135,37 @@ public class TeamLeaveService {
                 Map.of("teamId", teamId, "leaderId", team.getLeaderId()), now);
     }
 
-    private void requireHandoffRecipient(UUID userId, UUID recipientId, List<TeamMembership> approvedMembers,
-                                         List<Task> assigned) {
+    private Map<Long, UUID> bulkRecipients(UUID userId, UUID recipientId, List<TeamMembership> approvedMembers,
+                                           List<Task> assigned) {
         if (assigned.isEmpty()) {
             if (recipientId != null) throw TeamException.invalidHandoffRecipient();
-            return;
+            return Map.of();
         }
         if (recipientId == null) throw TeamException.leaveHasDependencies();
+        requireEligibleRecipient(userId, recipientId, approvedMembers);
+        return assigned.stream().collect(Collectors.toMap(Task::getId, task -> recipientId));
+    }
+
+    private Map<Long, UUID> taskRecipients(UUID userId, List<TeamMembership> approvedMembers,
+                                           List<Task> assigned, List<Handoff> handoffs) {
+        Map<Long, Handoff> handoffsByTask = new HashMap<>();
+        for (Handoff handoff : handoffs) {
+            if (handoffsByTask.putIfAbsent(handoff.taskId(), handoff) != null) throw ApiException.invalidRequest();
+        }
+        if (handoffsByTask.size() != assigned.size()) throw TeamException.handoffTasksChanged();
+        Map<Long, UUID> recipients = new HashMap<>();
+        for (Task task : assigned) {
+            Handoff handoff = handoffsByTask.get(task.getId());
+            if (handoff == null || !task.getVersion().equals(handoff.expectedVersion())) {
+                throw TeamException.handoffTasksChanged();
+            }
+            requireEligibleRecipient(userId, handoff.recipientId(), approvedMembers);
+            recipients.put(task.getId(), handoff.recipientId());
+        }
+        return recipients;
+    }
+
+    private void requireEligibleRecipient(UUID userId, UUID recipientId, List<TeamMembership> approvedMembers) {
         if (userId.equals(recipientId) || approvedMembers.stream().noneMatch(member -> member.getUserId().equals(recipientId))) {
             throw TeamException.invalidHandoffRecipient();
         }

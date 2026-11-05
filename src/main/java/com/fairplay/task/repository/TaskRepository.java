@@ -1,6 +1,7 @@
 package com.fairplay.task.repository;
 
 import com.fairplay.task.entity.Task;
+import com.fairplay.task.entity.TaskStatus;
 import jakarta.persistence.LockModeType;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -78,6 +79,37 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
             order by task.id
             """)
     List<Task> findAssignedInTeam(@Param("teamId") Long teamId, @Param("userId") UUID userId);
+
+    interface AssignedTaskForHandoff {
+        Long getId();
+        String getTitle();
+        TaskStatus getStatus();
+        LocalDateTime getDueAt();
+        int getAllocationPercent();
+        Long getVersion();
+    }
+
+    @Query("""
+            select task.id as id, task.title as title, task.status as status, task.dueAt as dueAt,
+                   assignment.allocationPercent as allocationPercent, task.version as version
+            from Task task join TaskAssignment assignment on assignment.taskId = task.id
+            where task.teamId = :teamId and assignment.userId = :userId
+            order by task.id
+            """)
+    List<AssignedTaskForHandoff> findAssignedForHandoff(@Param("teamId") Long teamId, @Param("userId") UUID userId);
+
+    interface MemberOpenTaskCount {
+        UUID getUserId();
+        long getOpenTaskCount();
+    }
+
+    @Query("""
+            select assignment.userId as userId, count(task.id) as openTaskCount
+            from Task task join TaskAssignment assignment on assignment.taskId = task.id
+            where task.teamId = :teamId and task.status <> com.fairplay.task.entity.TaskStatus.DONE
+            group by assignment.userId
+            """)
+    List<MemberOpenTaskCount> countOpenTasksByAssignee(@Param("teamId") Long teamId);
 
     @Query("select task from Task task where task.teamId = :teamId and task.status = com.fairplay.task.entity.TaskStatus.DONE and task.completedAt <= :cutoffAt order by task.id")
     List<Task> findCompletedForReport(@Param("teamId") Long teamId, @Param("cutoffAt") LocalDateTime cutoffAt);
