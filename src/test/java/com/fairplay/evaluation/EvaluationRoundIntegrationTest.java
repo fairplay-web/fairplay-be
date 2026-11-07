@@ -52,6 +52,8 @@ import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -331,12 +333,107 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         MidFeedbackResponse ownFeedback = midFeedback.getFeedback(fixture.member(), fixture.team().id());
         MidFeedbackResponse managerFeedback = midFeedback.getFeedback(fixture.manager(), fixture.team().id());
 
+        assertThat(ownFeedback.workSnapshotAt()).isEqualTo(mid.closesAt());
         assertThat(ownFeedback.members()).hasSize(1);
+        assertThat(ownFeedback.members().getFirst().workSummary().completedWorkSharePercent()).isNull();
         assertThat(ownFeedback.members().get(0).userId()).isEqualTo(fixture.member());
         assertThat(ownFeedback.members().get(0).receivedEvaluationCount()).isEqualTo(1);
         assertThat(ownFeedback.members().get(0).averageScores().taskExecution()).isEqualByComparingTo("2.00");
         assertThat(ownFeedback.members().get(0).improvementGuidance()).hasSize(1);
         assertThat(managerFeedback.members()).extracting("userId").containsExactlyInAnyOrder(fixture.leader(), fixture.member());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("MID 작업 현황은 자동 마감과 첫 조회 모두에서 마감 전 이력을 고정한다")
+    void freezesMidWorkAtDeadline(boolean schedulerFirst) {
+        Fixture fixture = fixture();
+        EvaluationRoundResponse mid = openMidRound(fixture);
+        long teamId = fixture.team().id();
+        LocalDateTime overdueAt = mid.closesAt().minusMinutes(5);
+        List<TaskAssigneeRequest> shared = List.of(new TaskAssigneeRequest(fixture.member(), 25),
+                new TaskAssigneeRequest(fixture.leader(), 75));
+        long done = tasks.createTask(fixture.leader(), teamId,
+                new CreateTaskRequest("완료", "설명", 8, now(), overdueAt, shared)).id();
+        long late = tasks.createTask(fixture.leader(), teamId,
+                new CreateTaskRequest("늦은 완료", "설명", 3, now(), overdueAt,
+                        List.of(new TaskAssigneeRequest(fixture.member(), 100)))).id();
+        var deleted = tasks.createTask(fixture.leader(), teamId,
+                new CreateTaskRequest("삭제 예정", "설명", 1, now(), overdueAt,
+                        List.of(new TaskAssigneeRequest(fixture.member(), 100))));
+        for (long taskId : List.of(done, late)) {
+            deliverables.create(fixture.member(), teamId, new CreateDeliverableRequest(taskId, "산출물", null, "본문"));
+            setTaskStatus(fixture.member(), taskId, TaskStatus.IN_PROGRESS);
+            tasks.updateContribution(fixture.member(), taskId,
+                    contributionUpdate(tasks.getTask(fixture.member(), taskId).task().version()));
+        }
+        tasks.updateContribution(fixture.leader(), done,
+                contributionUpdate(tasks.getTask(fixture.leader(), done).task().version()));
+        setTaskStatus(fixture.member(), done, TaskStatus.DONE);
+        submitMidPair(fixture, mid);
+
+        testClock.set(mid.closesAt().plusMinutes(1));
+        setTaskStatus(fixture.member(), late, TaskStatus.DONE);
+        tasks.deleteTask(fixture.leader(), deleted.id(), deleted.version());
+        setTaskStatus(fixture.member(), done, TaskStatus.REVISING);
+        tasks.updateTask(fixture.leader(), done, new UpdateTaskRequest(
+                tasks.getTask(fixture.leader(), done).task().version(), null, null, 1, null,
+                mid.closesAt().plusDays(1), null, List.of(new TaskAssigneeRequest(fixture.leader(), 100))));
+        tasks.createTask(fixture.leader(), teamId,
+                new CreateTaskRequest("마감 뒤 신규", "설명", 1, now(), now().plusDays(1),
+                        List.of(new TaskAssigneeRequest(fixture.member(), 100))));
+
+        if (schedulerFirst) processSchedulesAndGetRound(fixture.manager(), mid.id());
+        MidFeedbackResponse first = midFeedback.getFeedback(fixture.member(), teamId);
+        assertThat(first.asOf()).isAfter(mid.closesAt());
+        assertThat(first.workSnapshotAt()).isEqualTo(mid.closesAt());
+        assertThat(first.members()).singleElement().satisfies(member -> {
+            assertThat(member.userId()).isEqualTo(fixture.member());
+            var summary = member.workSummary();
+            assertThat(summary.completedTaskCount()).isEqualTo(1);
+            assertThat(summary.inProgressTaskCount()).isEqualTo(1);
+            assertThat(summary.overdueTaskCount()).isEqualTo(2);
+            assertThat(summary.completedWorkSharePercent()).isEqualByComparingTo("25");
+        });
+
+        processSchedulesAndGetRound(fixture.manager(), mid.id());
+        var manager = midFeedback.getFeedback(fixture.manager(), teamId);
+        assertThat(manager.members()).hasSize(2).contains(first.members().getFirst());
+        assertThat(manager.members()).filteredOn(member -> member.userId().equals(fixture.leader()))
+                .singleElement().satisfies(member ->
+                        assertThat(member.workSummary().completedWorkSharePercent()).isEqualByComparingTo("75"));
+    }
+
+    @Test
+    @DisplayName("마감 작업 이력이 없는 기존 MID는 동료 평가를 제공하고 작업 현황만 비운다")
+    void returnsPeerFeedbackForLegacyRoundWithoutWorkHistory() throws Exception {
+        Fixture fixture = fixture();
+        EvaluationRoundResponse mid = openMidRound(fixture);
+        submitMidPair(fixture, mid);
+        jdbc.update("UPDATE evaluation_rounds SET work_history_available = FALSE WHERE id = ?", mid.id());
+        closeRound(mid);
+
+        var response = mvc.perform(get("/api/teams/{teamId}/mid-feedback", fixture.team().id())
+                        .with(authenticated(fixture.member())))
+                .andExpect(status().isOk()).andReturn().getResponse();
+        var feedback = jsonMapper.readTree(response.getContentAsByteArray());
+        assertThat(feedback.path("workSnapshotAt").isNull()).isTrue();
+        assertThat(feedback.path("members").size()).isEqualTo(1);
+        assertThat(feedback.path("members").get(0).path("workSummary").isNull()).isTrue();
+        assertThat(feedback.path("members").get(0).path("receivedEvaluationCount").asInt()).isEqualTo(1);
+    }
+
+    private void setTaskStatus(UUID userId, long taskId, TaskStatus status) {
+        tasks.updateTask(userId, taskId, new UpdateTaskRequest(tasks.getTask(userId, taskId).task().version(),
+                null, null, null, null, null, status, null));
+    }
+
+    private void submitMidPair(Fixture fixture, EvaluationRoundResponse mid) {
+        var response = new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null);
+        peerEvaluations.saveResponse(fixture.leader(), mid.id(), fixture.member(), response);
+        peerEvaluations.submit(fixture.leader(), mid.id());
+        peerEvaluations.saveResponse(fixture.member(), mid.id(), fixture.leader(), response);
+        peerEvaluations.submit(fixture.member(), mid.id());
     }
 
     @Test

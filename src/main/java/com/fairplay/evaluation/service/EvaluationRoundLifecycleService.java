@@ -8,6 +8,8 @@ import com.fairplay.evaluation.entity.EvaluationRoundStatus;
 import com.fairplay.evaluation.entity.EvaluationRoundType;
 import com.fairplay.evaluation.repository.EvaluationRoundParticipantRepository;
 import com.fairplay.evaluation.repository.EvaluationRoundRepository;
+import com.fairplay.evaluation.repository.MidFeedbackWorkSnapshotRepository;
+import com.fairplay.team.service.TeamLifecycleGuard;
 import com.fairplay.notification.NotificationEvents;
 import com.fairplay.space.entity.Space;
 import com.fairplay.team.entity.TeamMembershipStatus;
@@ -34,10 +36,24 @@ public class EvaluationRoundLifecycleService {
     private final ActivityLogService activities;
     private final NotificationEvents notifications;
     private final Clock clock;
+    private final TeamLifecycleGuard teamGuard;
+    private final MidFeedbackWorkSnapshotRepository workSnapshots;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void closeExpiredRound(long roundId) {
-        rounds.findByIdForUpdate(roundId).ifPresent(round -> round.closeIfExpired(LocalDateTime.now(clock)));
+        rounds.findByIdForUpdate(roundId).ifPresent(round -> closeLockedRound(round, LocalDateTime.now(clock)));
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void closeLockedRound(EvaluationRound round, LocalDateTime asOf) {
+        if (!round.closeIfExpired(asOf) || round.getType() != EvaluationRoundType.MID
+                || !round.isWorkHistoryAvailable()) return;
+        List<Long> teamIds = participants.findByRoundIdOrderByUserIdAsc(round.getId()).stream()
+                .map(EvaluationRoundParticipant::getTeamId).distinct().sorted().toList();
+        // 마감 전에 쓰기를 시작한 트랜잭션까지 커밋한 뒤 이력을 읽는다.
+        teamIds.forEach(teamGuard::lifecycle);
+        teamIds.forEach(teamId -> workSnapshots.saveTeam(round.getId(), teamId, round.getClosesAt()));
+        round.recordWorkSnapshot();
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)

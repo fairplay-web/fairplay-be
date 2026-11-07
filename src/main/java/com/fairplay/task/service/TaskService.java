@@ -27,6 +27,7 @@ import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.exception.TaskException;
 import com.fairplay.task.repository.TaskAssignmentRepository;
 import com.fairplay.task.repository.TaskRepository;
+import com.fairplay.task.repository.TaskWorkHistoryRepository;
 import com.fairplay.team.entity.Team;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
@@ -61,6 +62,7 @@ public class TaskService {
     private final MembershipAccess membershipAccess;
     private final TaskRepository taskRepository;
     private final TaskAssignmentRepository taskAssignmentRepository;
+    private final TaskWorkHistoryRepository workHistory;
     private final TeamMembershipRepository teamMembershipRepository;
     private final TeamRepository teamRepository;
     private final SpaceMembershipRepository spaceMembershipRepository;
@@ -132,10 +134,13 @@ public class TaskService {
         validateWeight(request.weight());
         validateSchedule(request.startAt(), request.dueAt());
         validateAssignees(teamContext, request.assignees());
+        LocalDateTime now = LocalDateTime.now(clock);
         Task task = taskRepository.save(new Task(teamId, request.title(), request.description(), request.weight(),
-                request.startAt(), request.dueAt(), LocalDateTime.now(clock)));
+                request.startAt(), request.dueAt(), now));
         List<TaskAssignment> saved = saveAssignments(task.getId(), request.assignees());
-        notifications.taskChanged(userId, teamId, task.getId(), Map.of(), allocationByUserId(saved), false);
+        Map<UUID, Integer> allocations = allocationByUserId(saved);
+        workHistory.record(task, allocations, now);
+        notifications.taskChanged(userId, teamId, task.getId(), Map.of(), allocations, false);
         return buildTaskResponse(task, saved, userId, teamContext);
     }
 
@@ -190,6 +195,10 @@ public class TaskService {
         List<TaskAssignment> current = request.getAssignees() == null ? previous : replaceAssignments(taskId, request.getAssignees());
         if (hasReviewInputChanges) aiReviewRepository.invalidateCurrentInput(taskId, now);
         Task updated = getExistingTask(taskId);
+        if (previousStatus != updated.getStatus() || !previousDueAt.equals(updated.getDueAt())
+                || task.getWeight() != updated.getWeight() || !previousAllocation.equals(proposedAllocationByUserId)) {
+            workHistory.record(updated, proposedAllocationByUserId, now);
+        }
         recordChanges(userId, "TASK_UPDATED", taskId, before, taskSnapshot(updated, current), now);
         notifications.taskChanged(userId, task.getTeamId(), taskId, previousAllocation, proposedAllocationByUserId,
                 !previousDueAt.equals(updated.getDueAt()));
@@ -261,6 +270,7 @@ public class TaskService {
         requireVersion(task, expectedVersion);
         requireMutable(task);
         lifecycleGuard.requireWorkUnlocked(task.getTeamId());
+        workHistory.recordDeletion(task, LocalDateTime.now(clock));
         notifications.cancelTask(taskId);
         deliverableService.deleteForTask(task);
         taskRepository.delete(task);

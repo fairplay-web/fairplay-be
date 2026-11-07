@@ -40,6 +40,9 @@ public class EvaluationRound {
     private LocalDateTime openedAt;
     @Column(name = "reminder_schedule_id", nullable = false)
     private UUID reminderScheduleId = UUID.randomUUID();
+    @Column(nullable = false)
+    private boolean workHistoryAvailable = true;
+    private LocalDateTime workSnapshotAt;
     @Version
     private Long version;
 
@@ -87,6 +90,10 @@ public class EvaluationRound {
         return true;
     }
 
+    public void recordWorkSnapshot() {
+        workSnapshotAt = closesAt;
+    }
+
     public EvaluationRoundStatus statusAt(LocalDateTime asOf) {
         if (status == EvaluationRoundStatus.OPEN && !asOf.isBefore(closesAt)) {
             return EvaluationRoundStatus.CLOSED;
@@ -95,8 +102,7 @@ public class EvaluationRound {
     }
 
     public void requireOpenBeforeClosingTime(LocalDateTime now) {
-        closeIfExpired(now);
-        if (status != EvaluationRoundStatus.OPEN) throw EvaluationException.roundClosed();
+        if (statusAt(now) != EvaluationRoundStatus.OPEN) throw EvaluationException.roundClosed();
     }
 
     private void requireStatus(EvaluationRoundStatus expectedStatus) {

@@ -11,6 +11,7 @@ import com.fairplay.task.entity.TaskAssignment;
 import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.repository.TaskAssignmentRepository;
 import com.fairplay.task.repository.TaskRepository;
+import com.fairplay.task.repository.TaskWorkHistoryRepository;
 import com.fairplay.task.repository.TaskRepository.MemberOpenTaskCount;
 import com.fairplay.team.dto.request.TeamLeaveRequest;
 import com.fairplay.team.dto.request.TeamLeaveRequest.Handoff;
@@ -50,6 +51,7 @@ public class TeamLeaveService {
     private final TeamMembershipRepository teamMembershipRepository;
     private final TaskRepository taskRepository;
     private final TaskAssignmentRepository taskAssignmentRepository;
+    private final TaskWorkHistoryRepository workHistory;
     private final UserRepository userRepository;
     private final NotificationEvents notifications;
     private final TeamLifecycleGuard lifecycleGuard;
@@ -186,6 +188,7 @@ public class TeamLeaveService {
         else recipient.changeAllocation(recipientAllocation);
         taskAssignmentRepository.delete(departing);
         taskRepository.updateTaskVersionAndActivity(task.getId(), now, now);
+        workHistory.record(task, after, now);
         notifications.taskChanged(userId, task.getTeamId(), task.getId(), before, after, false);
         return assignmentAtLeave(task, departing, recipientId);
     }
