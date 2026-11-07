@@ -6,6 +6,7 @@ import com.fairplay.common.api.ApiException;
 import com.fairplay.evaluation.dto.PeerScores;
 import com.fairplay.evaluation.dto.response.MidFeedbackMember;
 import com.fairplay.evaluation.dto.response.MidFeedbackResponse;
+import com.fairplay.evaluation.dto.response.MidFeedbackWorkSummary;
 import com.fairplay.evaluation.dto.response.PeerScoreAverages;
 import com.fairplay.evaluation.entity.EvaluationRound;
 import com.fairplay.evaluation.entity.EvaluationRoundParticipant;
@@ -16,6 +17,7 @@ import com.fairplay.evaluation.exception.EvaluationException;
 import com.fairplay.evaluation.repository.EvaluationRoundParticipantRepository;
 import com.fairplay.evaluation.repository.EvaluationRoundRepository;
 import com.fairplay.evaluation.repository.PeerEvaluationRepository;
+import com.fairplay.evaluation.repository.MidFeedbackWorkSnapshotRepository;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.team.entity.Team;
@@ -49,6 +51,8 @@ public class MidFeedbackService {
     private final PeerEvaluationRepository peerEvaluationRepository;
     private final UserRepository userRepository;
     private final Clock clock;
+    private final EvaluationRoundLifecycleService lifecycle;
+    private final MidFeedbackWorkSnapshotRepository workSnapshots;
 
     public MidFeedbackResponse getFeedback(UUID userId, Long teamId) {
         Team team = teamRepository.findById(teamId).orElseThrow(TeamException::teamNotFound);
@@ -59,14 +63,16 @@ public class MidFeedbackService {
         EvaluationRound mid = roundRepository.findBySpaceIdAndTypeForUpdate(team.getSpaceId(), EvaluationRoundType.MID)
                 .orElseThrow(EvaluationException::roundNotFound);
         LocalDateTime asOf = LocalDateTime.now(clock);
-        mid.closeIfExpired(asOf);
+        lifecycle.closeLockedRound(mid, asOf);
         if (mid.getStatus() != EvaluationRoundStatus.CLOSED) throw EvaluationException.midFeedbackNotReady();
 
         List<EvaluationRoundParticipant> participants = participantRepository
                 .findByRoundIdAndTeamIdOrderByUserIdAsc(mid.getId(), teamId);
         requireFeedbackParticipants(userId, isManager, participants);
-        List<MidFeedbackMember> members = loadFeedbackMembers(mid.getId(), teamId, userId, isManager, participants);
-        return new MidFeedbackResponse(mid.getId(), teamId, asOf, members);
+        Map<UUID, MidFeedbackWorkSummary> summaries = mid.getWorkSnapshotAt() == null
+                ? Map.of() : workSnapshots.findTeam(mid.getId(), teamId);
+        List<MidFeedbackMember> members = loadFeedbackMembers(mid.getId(), teamId, userId, isManager, participants, summaries);
+        return new MidFeedbackResponse(mid.getId(), teamId, asOf, mid.getWorkSnapshotAt(), members);
     }
 
     private void requireFeedbackAccess(UUID userId, Long teamId, boolean isManager) {
@@ -87,7 +93,8 @@ public class MidFeedbackService {
     }
 
     private List<MidFeedbackMember> loadFeedbackMembers(Long roundId, Long teamId, UUID userId, boolean isManager,
-                                                        List<EvaluationRoundParticipant> participants) {
+                                                        List<EvaluationRoundParticipant> participants,
+                                                        Map<UUID, MidFeedbackWorkSummary> summaries) {
         Map<UUID, String> namesByUserId = userRepository.findAllById(participants.stream()
                         .map(EvaluationRoundParticipant::getUserId).toList()).stream()
                 .collect(Collectors.toMap(User::getId, User::getName));
@@ -97,12 +104,12 @@ public class MidFeedbackService {
         return participants.stream()
                 .filter(participant -> isManager || participant.getUserId().equals(userId))
                 .map(participant -> feedbackMember(participant, namesByUserId.get(participant.getUserId()),
-                        evaluationsByTarget.getOrDefault(participant.getUserId(), List.of())))
+                        evaluationsByTarget.getOrDefault(participant.getUserId(), List.of()), summaries.get(participant.getUserId())))
                 .toList();
     }
 
     private MidFeedbackMember feedbackMember(EvaluationRoundParticipant participant, String name,
-                                             List<PeerEvaluation> evaluations) {
+                                             List<PeerEvaluation> evaluations, MidFeedbackWorkSummary workSummary) {
         ScoreTotals totals = evaluations.stream().map(evaluation -> PeerScores.from(evaluation.getScores()))
                 .collect(ScoreTotals::new, ScoreTotals::add, ScoreTotals::combine);
         int evaluationCount = evaluations.size();
@@ -110,7 +117,7 @@ public class MidFeedbackService {
                 totals.averageTaskExecution(evaluationCount), totals.averageResponsibility(evaluationCount),
                 totals.averageCollaboration(evaluationCount), totals.averageCommunication(evaluationCount));
         return new MidFeedbackMember(participant.getUserId(), name, evaluationCount,
-                averages, totals.improvementGuidance(evaluationCount));
+                averages, totals.improvementGuidance(evaluationCount), workSummary);
     }
 
     private static class ScoreTotals {
