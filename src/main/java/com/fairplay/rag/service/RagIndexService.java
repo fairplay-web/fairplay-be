@@ -10,7 +10,7 @@ import com.fairplay.rag.entity.RagDocumentIndex.FailureCode;
 import com.fairplay.rag.entity.RagDocumentIndex.Status;
 import com.fairplay.rag.repository.RagChunkRepository;
 import com.fairplay.rag.repository.RagIndexRepository;
-import com.fairplay.rag.service.RagDocumentReader.Chunk;
+import com.fairplay.rag.service.RagDocumentReader.Document;
 
 import lombok.RequiredArgsConstructor;
 
@@ -45,7 +45,7 @@ public class RagIndexService {
                                                 now));
         index.schedule(source.getVersion(), RagDocumentReader.supports(source), now);
         indexes.saveAndFlush(index);
-        chunks.deleteByDeliverableId(source.getId());
+        chunks.deleteIndexedContent(source.getId());
     }
 
     @Transactional
@@ -71,7 +71,7 @@ public class RagIndexService {
 
     @Transactional
     public void publishCurrentVersion(
-            Execution execution, List<Chunk> currentChunks, List<float[]> embeddings,
+            Execution execution, Document document, List<float[]> embeddings,
             List<RagKeywordTokens> keywordTokens) {
         // 원본 쓰기와 같은 순서로 잠근다. 모델 호출 중에는 이 잠금을 유지하지 않는다.
         var source = deliverables.findByIdForUpdate(execution.deliverableId()).orElse(null);
@@ -83,9 +83,10 @@ public class RagIndexService {
             index.fail(FailureCode.INDEX_TIMEOUT, false, Duration.ZERO, now());
             return;
         }
-        chunks.deleteByDeliverableId(execution.deliverableId());
+        chunks.deleteIndexedContent(execution.deliverableId());
         chunks.saveVersionChunks(
-                execution.deliverableId(), execution.sourceVersion(), currentChunks, embeddings, keywordTokens);
+                execution.deliverableId(), execution.sourceVersion(), document.chunks(), embeddings, keywordTokens);
+        chunks.savePdfPages(execution.deliverableId(), execution.sourceVersion(), document.pages());
         index.complete(now());
     }
 

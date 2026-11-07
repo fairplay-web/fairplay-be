@@ -8,4 +8,5 @@ public record RagSourceResponse(
         long deliverableVersion,
         String title,
         DeliverableType type,
-        String content) {}
+        String content,
+        Integer pageNumber) {}

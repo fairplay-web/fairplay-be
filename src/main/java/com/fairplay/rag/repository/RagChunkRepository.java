@@ -9,6 +9,7 @@ import com.fairplay.rag.dto.RagSource;
 import com.fairplay.rag.entity.RagDocumentIndex.FailureCode;
 import com.fairplay.rag.entity.RagDocumentIndex.Status;
 import com.fairplay.rag.service.RagDocumentReader.Chunk;
+import com.fairplay.rag.service.RagDocumentReader.PageText;
 import com.fairplay.rag.service.RagKoreanKeywords;
 import com.pgvector.PGvector;
 
@@ -24,6 +25,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 @Repository
@@ -35,7 +37,7 @@ public class RagChunkRepository {
     private static final double MAX_COSINE_DISTANCE = 0.7;
     private static final String CURRENT_INDEX_STATUS =
             """
-            CASE WHEN d.type<>'TEXT' AND lower(d.original_filename) !~ '[.](txt|md)$' THEN 'UNSUPPORTED'
+            CASE WHEN d.type<>'TEXT' AND lower(d.original_filename) !~ '[.](txt|md|pdf)$' THEN 'UNSUPPORTED'
                  WHEN i.source_version=d.version THEN i.status ELSE 'PREPARING' END
             """;
     private static final String TEAM_DELIVERABLES_JOIN =
@@ -48,8 +50,29 @@ public class RagChunkRepository {
     private final JsonMapper jsonMapper;
     private final RagKoreanKeywords koreanKeywords;
 
-    public void deleteByDeliverableId(long deliverableId) {
+    public void deleteIndexedContent(long deliverableId) {
         jdbcTemplate.update("DELETE FROM rag_chunks WHERE deliverable_id=?", deliverableId);
+        jdbcTemplate.update("DELETE FROM rag_pdf_pages WHERE deliverable_id=?", deliverableId);
+    }
+
+    public void savePdfPages(long deliverableId, long sourceVersion, List<PageText> pages) {
+        if (pages.isEmpty()) return;
+        jdbcTemplate.batchUpdate("""
+                INSERT INTO rag_pdf_pages (deliverable_id, source_version, page_number, content)
+                VALUES (?, ?, ?, ?)
+                """, pages.stream().map(page ->
+                new Object[]{deliverableId, sourceVersion, page.number(), page.content()}).toList());
+    }
+
+    public Optional<PageText> findPdfPage(long deliverableId, long sourceVersion, Integer pageNumber) {
+        return jdbcTemplate.query("""
+                SELECT page_number, content
+                FROM rag_pdf_pages
+                WHERE deliverable_id = ? AND source_version = ?
+                  AND page_number = COALESCE(?, page_number)
+                ORDER BY page_number LIMIT 1
+                """, (row, rowNumber) -> new PageText(row.getInt("page_number"), row.getString("content")),
+                deliverableId, sourceVersion, pageNumber).stream().findFirst();
     }
 
     public void saveVersionChunks(
@@ -60,9 +83,9 @@ public class RagChunkRepository {
             jdbcTemplate.update(
                     """
                     INSERT INTO rag_chunks
-                        (deliverable_id,source_version,ordinal,content,heading_path,start_line,end_line,embedding,
+                        (deliverable_id,source_version,ordinal,content,heading_path,start_line,end_line,page_number,embedding,
                          korean_body_tokens,korean_context_tokens,keyword_rule_version)
-                    VALUES(?,?,?,?,?::jsonb,?,?,?::public.vector,
+                    VALUES(?,?,?,?,?::jsonb,?,?,?,?::public.vector,
                            ARRAY(SELECT jsonb_array_elements_text(?::jsonb)),
                            ARRAY(SELECT jsonb_array_elements_text(?::jsonb)),?)
                     """,
@@ -73,6 +96,7 @@ public class RagChunkRepository {
                     jsonMapper.writeValueAsString(chunk.headingPath()),
                     chunk.startLine(),
                     chunk.endLine(),
+                    chunk.pageNumber(),
                     new PGvector(embeddings.get(chunkIndex)).toString(),
                     jsonMapper.writeValueAsString(keywordTokens.get(chunkIndex).body()),
                     jsonMapper.writeValueAsString(keywordTokens.get(chunkIndex).context()),
@@ -140,7 +164,7 @@ public class RagChunkRepository {
                         ), eligible AS MATERIALIZED (
                             SELECT c.id AS chunk_id,d.id AS deliverable_id,d.version AS source_version,
                                    d.title,d.type,c.content,c.heading_path::text AS heading_path,
-                                   c.start_line,c.end_line,c.ordinal,
+                                   c.start_line,c.end_line,c.page_number,c.ordinal,
                                    c.korean_body_tokens || c.korean_context_tokens AS korean_tokens,
                                    c.keyword_rule_version,
                                    c.embedding OPERATOR(public.<=>) q.embedding AS distance
@@ -227,7 +251,8 @@ public class RagChunkRepository {
                                                                 row.getString("heading_path"),
                                                                 String[].class)),
                                                 row.getInt("start_line"),
-                                                row.getInt("end_line")),
+                                                row.getInt("end_line"),
+                                                row.getObject("page_number", Integer.class)),
                                         row.getLong("source_count")),
                         queryVector,
                         keywordPatterns,

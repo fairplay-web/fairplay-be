@@ -114,7 +114,8 @@ public class RagIndexWorker {
     }
 
     private void indexCurrentVersion(Execution execution) {
-        List<Chunk> chunks = reader.read(execution.source());
+        var document = reader.read(execution.source());
+        List<Chunk> chunks = document.chunks();
         var embeddings = new ArrayList<float[]>();
         int nextChunkIndex = 0;
         while (nextChunkIndex < chunks.size()) {
@@ -142,7 +143,7 @@ public class RagIndexWorker {
             indexes.fail(execution, FailureCode.INDEX_INTERRUPTED, false, Duration.ZERO);
             return;
         }
-        indexes.publishCurrentVersion(execution, chunks, embeddings, keywordTokens);
+        indexes.publishCurrentVersion(execution, document, embeddings, keywordTokens);
     }
 
     private List<String> nextEmbeddingBatch(String title, List<Chunk> chunks, int startIndex) {

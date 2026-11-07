@@ -36,29 +36,43 @@ public class RagDocumentReader {
     private static final Pattern SETEXT_UNDERLINE = Pattern.compile(" {0,3}(=+|-+)\\s*");
     private static final Pattern CODE_FENCE = Pattern.compile("^ {0,3}(`{3,}|~{3,})(.*)$");
     private final LocalFileStore files;
+    private final RagPdfReader pdfs;
 
     public static boolean supports(Deliverable source) {
         if (source.getType() == DeliverableType.TEXT) return true;
         String filename = source.getOriginalFilename().toLowerCase(Locale.ROOT);
-        return filename.endsWith(".txt") || filename.endsWith(".md");
+        return filename.endsWith(".txt") || filename.endsWith(".md") || filename.endsWith(".pdf");
     }
 
-    public List<Chunk> read(Deliverable source) {
+    public Document read(Deliverable source) {
+        if (isPdf(source)) return readPdf(source);
         String text = readNormalizedText(source);
         boolean markdown =
                 source.getType() == DeliverableType.FILE
                         && source.getOriginalFilename().toLowerCase(Locale.ROOT).endsWith(".md");
         List<Chunk> chunks = split(text, markdown || source.getType() == DeliverableType.TEXT);
-        if (markdown || source.getType() == DeliverableType.TEXT) return chunks;
-        return chunks.stream()
-                .map(
-                        chunk ->
-                                new Chunk(
-                                        chunk.content(),
-                                        List.of(),
-                                        chunk.startLine(),
-                                        chunk.endLine()))
-                .toList();
+        return new Document(chunks, List.of());
+    }
+
+    private Document readPdf(Deliverable source) {
+        var pages = new ArrayList<PageText>();
+        List<Chunk> chunks = new ArrayList<>();
+        for (var page : pdfs.readPages(source.getFileKey(), MAX_DOCUMENT_CHARACTERS)) {
+            String content = normalizeText(page.content());
+            validateText(content);
+            pages.add(new PageText(page.number(), content));
+            for (Chunk chunk : split(content, false)) {
+                if (chunks.size() >= MAX_DOCUMENT_CHUNKS)
+                    throw new DocumentFailure(FailureCode.DOCUMENT_LIMIT_EXCEEDED);
+                chunks.add(new Chunk(chunk.content(), List.of(), chunk.startLine(), chunk.endLine(), page.number()));
+            }
+        }
+        return new Document(List.copyOf(chunks), List.copyOf(pages));
+    }
+
+    public static boolean isPdf(Deliverable source) {
+        return source.getType() == DeliverableType.FILE
+                && source.getOriginalFilename().toLowerCase(Locale.ROOT).endsWith(".pdf");
     }
 
     public String readNormalizedText(Deliverable source) {
@@ -268,7 +282,7 @@ public class RagDocumentReader {
                 if (chunks.size() >= MAX_DOCUMENT_CHUNKS)
                     throw new DocumentFailure(FailureCode.DOCUMENT_LIMIT_EXCEEDED);
                 chunks.add(new Chunk(text.substring(rangeStart, rangeEnd), chunkHeadingPath,
-                        lineAt(rangeStart), lineAt(rangeEnd - 1)));
+                        lineAt(rangeStart), lineAt(rangeEnd - 1), null));
                 if (rangeEnd == endOffset) break;
                 int overlap = Math.min(MAX_OVERLAP_CHARACTERS, (rangeEnd - rangeStart) / 2);
                 rangeStart = structural ? rangeEnd - overlap
@@ -320,7 +334,11 @@ public class RagDocumentReader {
         }
     }
 
-    public record Chunk(String content, List<String> headingPath, int startLine, int endLine) {}
+    public record Chunk(String content, List<String> headingPath, int startLine, int endLine, Integer pageNumber) {}
+
+    public record PageText(int number, String content) {}
+
+    public record Document(List<Chunk> chunks, List<PageText> pages) {}
 
     public static class DocumentFailure extends RuntimeException {
         private final FailureCode code;
