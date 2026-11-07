@@ -18,7 +18,7 @@ public class RagException extends ApiException {
         return new RagException(
                 HttpStatus.UNSUPPORTED_MEDIA_TYPE,
                 "RAG_SOURCE_UNSUPPORTED",
-                "원문 조회는 TEXT·TXT·MD·PDF 자료를 지원합니다.");
+                "원문 조회는 TEXT·TXT·MD·PDF·DOCX 자료를 지원합니다.");
     }
 
     public static RagException sourcePageNotFound() {

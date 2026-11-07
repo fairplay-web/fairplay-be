@@ -266,7 +266,7 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
     @Test
     @DisplayName("미지원 파일은 텍스트 원문으로 제공하지 않는다")
     void unsupportedSource() throws Exception {
-        var source = upload("note.docx", "PK\u0003\u0004");
+        var source = upload("note.pptx", "PK\u0003\u0004");
         read(leader, source.id(), 0)
                 .andExpect(status().isUnsupportedMediaType())
                 .andExpect(jsonPath("$.code").value("RAG_SOURCE_UNSUPPORTED"));

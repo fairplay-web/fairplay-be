@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -37,21 +38,24 @@ public class RagDocumentReader {
     private static final Pattern CODE_FENCE = Pattern.compile("^ {0,3}(`{3,}|~{3,})(.*)$");
     private final LocalFileStore files;
     private final RagPdfReader pdfs;
+    private final RagDocxReader wordDocuments;
 
     public static boolean supports(Deliverable source) {
         if (source.getType() == DeliverableType.TEXT) return true;
         String filename = source.getOriginalFilename().toLowerCase(Locale.ROOT);
-        return filename.endsWith(".txt") || filename.endsWith(".md") || filename.endsWith(".pdf");
+        return filename.endsWith(".txt") || filename.endsWith(".md") || filename.endsWith(".pdf")
+                || filename.endsWith(".docx");
     }
 
     public Document read(Deliverable source) {
         if (isPdf(source)) return readPdf(source);
+        if (isDocx(source)) return readDocx(source);
         String text = readNormalizedText(source);
         boolean markdown =
                 source.getType() == DeliverableType.FILE
                         && source.getOriginalFilename().toLowerCase(Locale.ROOT).endsWith(".md");
         List<Chunk> chunks = split(text, markdown || source.getType() == DeliverableType.TEXT);
-        return new Document(chunks, List.of());
+        return new Document(chunks, List.of(), null);
     }
 
     private Document readPdf(Deliverable source) {
@@ -67,12 +71,25 @@ public class RagDocumentReader {
                 chunks.add(new Chunk(chunk.content(), List.of(), chunk.startLine(), chunk.endLine(), page.number()));
             }
         }
-        return new Document(List.copyOf(chunks), List.copyOf(pages));
+        return new Document(List.copyOf(chunks), List.copyOf(pages), null);
+    }
+
+    private Document readDocx(Deliverable source) {
+        var document = wordDocuments.read(source.getFileKey(), MAX_DOCUMENT_CHARACTERS);
+        String content = normalizeText(document.content());
+        validateText(content);
+        List<Chunk> chunks = split(content, false, document.headings());
+        return new Document(chunks, List.of(), content);
     }
 
     public static boolean isPdf(Deliverable source) {
         return source.getType() == DeliverableType.FILE
                 && source.getOriginalFilename().toLowerCase(Locale.ROOT).endsWith(".pdf");
+    }
+
+    public static boolean isDocx(Deliverable source) {
+        return source.getType() == DeliverableType.FILE
+                && source.getOriginalFilename().toLowerCase(Locale.ROOT).endsWith(".docx");
     }
 
     public String readNormalizedText(Deliverable source) {
@@ -123,21 +140,25 @@ public class RagDocumentReader {
     }
 
     private List<Chunk> split(String text, boolean recognizeMarkdownStructure) {
+        return split(text, recognizeMarkdownStructure, Map.of());
+    }
+
+    private List<Chunk> split(String text, boolean recognizeMarkdownStructure,
+                              Map<Integer, Heading> documentHeadings) {
         String[] lines = text.split("\n", -1);
         var accumulator = new ChunkAccumulator(text, lines);
         String activeFence = null;
         int blockStart = -1;
         for (int lineIndex = 0; lineIndex < lines.length; lineIndex++) {
             String line = lines[lineIndex];
-            if (recognizeMarkdownStructure && activeFence == null) {
-                Heading heading = parseHeading(lines, lineIndex);
-                if (heading != null) {
-                    accumulator.appendBlock(blockStart, lineIndex - 1, false);
-                    blockStart = -1;
-                    accumulator.startHeading(heading, lineIndex);
-                    lineIndex += heading.lineCount() - 1;
-                    continue;
-                }
+            Heading heading = recognizeMarkdownStructure && activeFence == null
+                    ? parseHeading(lines, lineIndex) : documentHeadings.get(lineIndex);
+            if (heading != null) {
+                accumulator.appendBlock(blockStart, lineIndex - 1, false);
+                blockStart = -1;
+                accumulator.startHeading(heading, lineIndex);
+                lineIndex += heading.lineCount() - 1;
+                continue;
             }
             Matcher fenceLine = CODE_FENCE.matcher(line);
             if (recognizeMarkdownStructure && fenceLine.matches()) {
@@ -189,7 +210,7 @@ public class RagDocumentReader {
         return closesFence ? null : activeFence;
     }
 
-    private record Heading(int level, String title, int lineCount) {}
+    record Heading(int level, String title, int lineCount) {}
 
     private static class ChunkAccumulator {
         private final String text;
@@ -338,7 +359,7 @@ public class RagDocumentReader {
 
     public record PageText(int number, String content) {}
 
-    public record Document(List<Chunk> chunks, List<PageText> pages) {}
+    public record Document(List<Chunk> chunks, List<PageText> pages, String docxText) {}
 
     public static class DocumentFailure extends RuntimeException {
         private final FailureCode code;

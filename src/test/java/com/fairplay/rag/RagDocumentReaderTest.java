@@ -6,6 +6,7 @@ import com.fairplay.deliverable.entity.Deliverable;
 import com.fairplay.deliverable.entity.DeliverableType;
 import com.fairplay.deliverable.storage.LocalFileStore;
 import com.fairplay.rag.service.RagDocumentReader;
+import com.fairplay.rag.service.RagDocxReader;
 import com.fairplay.rag.service.RagPdfReader;
 
 import org.junit.jupiter.api.DisplayName;
@@ -27,7 +28,7 @@ class RagDocumentReaderTest {
                 + "확인값🔎".repeat(140);
         String text = firstSection + "\n\n# 별개 정책\n\n다른 절은 겹치지 않습니다.";
         var files = new LocalFileStore(storageRoot.toString());
-        var reader = new RagDocumentReader(files, new RagPdfReader(files));
+        var reader = new RagDocumentReader(files, new RagPdfReader(files), new RagDocxReader(files));
         var source = new Deliverable(1L, null, UUID.randomUUID(), "관찰", null, DeliverableType.TEXT, text, null, LocalDateTime.now());
 
         // when
@@ -112,7 +113,7 @@ class RagDocumentReaderTest {
 
     private java.util.List<RagDocumentReader.Chunk> readText(String text) {
         var files = new LocalFileStore(storageRoot.toString());
-        var reader = new RagDocumentReader(files, new RagPdfReader(files));
+        var reader = new RagDocumentReader(files, new RagPdfReader(files), new RagDocxReader(files));
         return reader.read(new Deliverable(1L, null, UUID.randomUUID(), "자료", null,
                 DeliverableType.TEXT, text, null, LocalDateTime.now())).chunks();
     }

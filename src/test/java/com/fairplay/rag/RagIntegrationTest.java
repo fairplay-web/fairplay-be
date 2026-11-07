@@ -35,6 +35,7 @@ import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
 import org.apache.pdfbox.pdmodel.font.PDType1Font;
 import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
+import org.apache.poi.xwpf.usermodel.XWPFDocument;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -243,9 +244,9 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         deliverables.upload(
                 leader,
                 teamId,
-                new UploadDeliverableRequest(null, "Word", null),
+                new UploadDeliverableRequest(null, "PowerPoint", null),
                 new MockMultipartFile(
-                        "file", "note.docx", "application/octet-stream", new byte[]{'P', 'K', 3, 4}));
+                        "file", "note.pptx", "application/octet-stream", new byte[]{'P', 'K', 3, 4}));
         worker.processOne();
         mvc.perform(get(statusPath()).with(as(member)).param("size", "1"))
                 .andExpect(status().isOk())
@@ -321,6 +322,59 @@ class RagIntegrationTest extends PostgresIntegrationTest {
             return deliverables.upload(leader, teamId, new UploadDeliverableRequest(null, "PDF 자료", null),
                     new MockMultipartFile("file", "notes.PDF", "application/pdf", bytes.toByteArray()));
         }
+    }
+
+    @Test
+    @DisplayName("Word 제목·본문·표를 검색하고 같은 버전의 줄 범위로 인용을 확인한다")
+    void citesDocxHeadingAndTable() throws Exception {
+        String quote = "장소 | 학생회관 301호";
+        DeliverableResponse source;
+        try (var document = new XWPFDocument(); var bytes = new ByteArrayOutputStream()) {
+            var heading = document.createParagraph();
+            heading.setStyle("Heading1");
+            heading.createRun().setText("행사 운영");
+            document.createParagraph().createRun().setText("오리엔테이션은 오후에 진행합니다.");
+            var table = document.createTable(1, 2);
+            table.getRow(0).getCell(0).setText("장소");
+            table.getRow(0).getCell(1).setText("학생회관 301호");
+            document.write(bytes);
+            source = deliverables.upload(leader, teamId, new UploadDeliverableRequest(null, "운영 계획", null),
+                    new MockMultipartFile("file", "plan.DOCX", "application/octet-stream", bytes.toByteArray()));
+        }
+
+        ready();
+        answerUsingQuote(quote, groundedAnswer(quote, "행사 장소는 학생회관 301호입니다."));
+        ask(member, "행사 장소는 어디인가요?")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
+                .andExpect(jsonPath("$.references[0].headingPath[0]").value("행사 운영"))
+                .andExpect(jsonPath("$.references[0].startLine").value(1))
+                .andExpect(jsonPath("$.references[0].endLine").value(5))
+                .andExpect(jsonPath("$.references[0].pageNumber").isEmpty())
+                .andExpect(jsonPath("$.references[0].quote").value(quote));
+        String sourcePath = "/api/teams/" + teamId + "/rag/sources/" + source.id();
+        mvc.perform(get(sourcePath).with(as(member)).param("expectedVersion", "0"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").value("행사 운영\n\n오리엔테이션은 오후에 진행합니다.\n\n" + quote))
+                .andExpect(jsonPath("$.pageNumber").isEmpty());
+        mvc.perform(get(sourcePath).with(as(member)).param("expectedVersion", "0").param("pageNumber", "1"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(get(sourcePath).with(as(member)).param("expectedVersion", "1"))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    @DisplayName("손상된 DOCX는 검색 준비만 실패하고 팀 자료에서 다운로드할 수 있다")
+    void invalidDocxRemainsDownloadable() throws Exception {
+        var source = deliverables.upload(leader, teamId, new UploadDeliverableRequest(null, "Word 자료", null),
+                new MockMultipartFile("file", "invalid.docx", "application/octet-stream", new byte[]{'P', 'K', 3, 4}));
+        worker.processOne();
+        mvc.perform(get(statusPath()).with(as(member)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].status").value("FAILED"))
+                .andExpect(jsonPath("$.items[0].failureCode").value("INVALID_TEXT"));
+        mvc.perform(get("/api/deliverables/" + source.id() + "/file").with(as(member)))
+                .andExpect(status().isOk());
     }
 
     @Test

@@ -87,6 +87,8 @@ public class RagIndexService {
         chunks.saveVersionChunks(
                 execution.deliverableId(), execution.sourceVersion(), document.chunks(), embeddings, keywordTokens);
         chunks.savePdfPages(execution.deliverableId(), execution.sourceVersion(), document.pages());
+        if (document.docxText() != null)
+            chunks.saveDocxText(execution.deliverableId(), execution.sourceVersion(), document.docxText());
         index.complete(now());
     }
 
