@@ -45,7 +45,10 @@ public class RagSourceService {
                 responsePage = page.number();
             } else {
                 if (pageNumber != null) throw ApiException.invalidRequest();
-                content = reader.readNormalizedText(source);
+                content = RagDocumentReader.isDocx(source)
+                        ? chunks.findDocxText(deliverableId, expectedVersion)
+                                .orElseThrow(() -> RagException.sourceUnreadable(null))
+                        : reader.readNormalizedText(source);
             }
         } catch (DocumentFailure failure) {
             access.recheckSource(userId, teamId, deliverableId, expectedVersion);

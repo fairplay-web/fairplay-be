@@ -37,7 +37,7 @@ public class RagChunkRepository {
     private static final double MAX_COSINE_DISTANCE = 0.7;
     private static final String CURRENT_INDEX_STATUS =
             """
-            CASE WHEN d.type<>'TEXT' AND lower(d.original_filename) !~ '[.](txt|md|pdf)$' THEN 'UNSUPPORTED'
+            CASE WHEN d.type<>'TEXT' AND lower(d.original_filename) !~ '[.](txt|md|pdf|docx)$' THEN 'UNSUPPORTED'
                  WHEN i.source_version=d.version THEN i.status ELSE 'PREPARING' END
             """;
     private static final String TEAM_DELIVERABLES_JOIN =
@@ -53,6 +53,19 @@ public class RagChunkRepository {
     public void deleteIndexedContent(long deliverableId) {
         jdbcTemplate.update("DELETE FROM rag_chunks WHERE deliverable_id=?", deliverableId);
         jdbcTemplate.update("DELETE FROM rag_pdf_pages WHERE deliverable_id=?", deliverableId);
+        jdbcTemplate.update("DELETE FROM rag_docx_texts WHERE deliverable_id=?", deliverableId);
+    }
+
+    public void saveDocxText(long deliverableId, long sourceVersion, String content) {
+        jdbcTemplate.update("""
+                INSERT INTO rag_docx_texts (deliverable_id, source_version, content) VALUES (?, ?, ?)
+                """, deliverableId, sourceVersion, content);
+    }
+
+    public Optional<String> findDocxText(long deliverableId, long sourceVersion) {
+        return jdbcTemplate.query("""
+                SELECT content FROM rag_docx_texts WHERE deliverable_id = ? AND source_version = ?
+                """, (row, rowNumber) -> row.getString("content"), deliverableId, sourceVersion).stream().findFirst();
     }
 
     public void savePdfPages(long deliverableId, long sourceVersion, List<PageText> pages) {
