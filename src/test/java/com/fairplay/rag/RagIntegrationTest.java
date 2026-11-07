@@ -30,6 +30,11 @@ import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamDeletionService;
 import com.fairplay.team.service.TeamService;
 
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.font.PDType1Font;
+import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -54,6 +59,7 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
+import java.io.ByteArrayOutputStream;
 import java.nio.file.Path;
 import java.time.*;
 import java.util.*;
@@ -237,9 +243,9 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         deliverables.upload(
                 leader,
                 teamId,
-                new UploadDeliverableRequest(null, "PDF", null),
+                new UploadDeliverableRequest(null, "Word", null),
                 new MockMultipartFile(
-                        "file", "note.pdf", "application/pdf", "%PDF-1.4\n%%EOF".getBytes()));
+                        "file", "note.docx", "application/octet-stream", new byte[]{'P', 'K', 3, 4}));
         worker.processOne();
         mvc.perform(get(statusPath()).with(as(member)).param("size", "1"))
                 .andExpect(status().isOk())
@@ -249,6 +255,72 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.totalElements").value(3))
                 .andExpect(jsonPath("$.items.length()").value(1))
                 .andExpect(jsonPath("$.items[0].status").value("UNSUPPORTED"));
+    }
+
+    @Test
+    @DisplayName("PDF 인용은 빈 페이지를 건너뛴 실제 페이지와 해당 버전의 추출 텍스트를 제공한다")
+    void citesPdfPage() throws Exception {
+        String quote = "The event budget is 300 dollars.";
+        var source = uploadPdf("", quote);
+        ready();
+        answerUsingQuote(quote, groundedAnswer(quote, "행사 예산은 300달러입니다."));
+
+        mvc.perform(post(questionPath()).with(as(member)).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"question\":\"행사 예산은 얼마야?\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
+                .andExpect(jsonPath("$.references[0].pageNumber").value(2))
+                .andExpect(jsonPath("$.references[0].startLine").value(1))
+                .andExpect(jsonPath("$.references[0].quote").value(quote));
+
+        String sourcePath = "/api/teams/" + teamId + "/rag/sources/" + source.id();
+        mvc.perform(get(sourcePath).with(as(member)).param("expectedVersion", "0").param("pageNumber", "2"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.pageNumber").value(2))
+                .andExpect(jsonPath("$.content").value(quote));
+        mvc.perform(get(sourcePath).with(as(member)).param("expectedVersion", "0"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.pageNumber").value(2));
+        mvc.perform(get(sourcePath).with(as(member)).param("expectedVersion", "0").param("pageNumber", "1"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("RAG_SOURCE_PAGE_NOT_FOUND"));
+        mvc.perform(get(sourcePath).with(as(member)).param("expectedVersion", "1").param("pageNumber", "2"))
+                .andExpect(status().isConflict());
+    }
+
+    @Test
+    @DisplayName("텍스트가 없는 PDF는 검색 준비에 실패하고 원본 파일은 다운로드할 수 있다")
+    void keepsPdfOriginalWhenNoTextCanBeIndexed() throws Exception {
+        var source = uploadPdf("");
+        worker.processOne();
+        mvc.perform(get(statusPath()).with(as(member)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].status").value("FAILED"))
+                .andExpect(jsonPath("$.items[0].failureCode").value("EMPTY_TEXT"));
+        mvc.perform(get("/api/deliverables/" + source.id() + "/file").with(as(member)))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("application/pdf"));
+    }
+
+    private DeliverableResponse uploadPdf(String... pageContents) throws Exception {
+        try (var document = new PDDocument(); var bytes = new ByteArrayOutputStream()) {
+            for (String content : pageContents) {
+                var page = new PDPage();
+                document.addPage(page);
+                if (content.isEmpty()) continue;
+                try (var stream = new PDPageContentStream(document, page)) {
+                    stream.beginText();
+                    stream.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), 12);
+                    stream.newLineAtOffset(20, 700);
+                    stream.showText(content);
+                    stream.endText();
+                }
+            }
+            document.save(bytes);
+            return deliverables.upload(leader, teamId, new UploadDeliverableRequest(null, "PDF 자료", null),
+                    new MockMultipartFile("file", "notes.PDF", "application/pdf", bytes.toByteArray()));
+        }
     }
 
     @Test

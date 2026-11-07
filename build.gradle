@@ -37,6 +37,7 @@ dependencies {
     implementation 'com.pgvector:pgvector:0.1.6'
     implementation 'com.knuddels:jtokkit:1.1.0'
     implementation 'org.apache.lucene:lucene-analysis-nori:10.5.2'
+    implementation 'org.apache.pdfbox:pdfbox:3.0.8'
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     implementation 'org.springframework.boot:spring-boot-starter-restclient'
     implementation 'org.springframework.boot:spring-boot-starter-validation'

@@ -30,5 +30,6 @@ public record RagQuestionResponse(
             List<String> headingPath,
             int startLine,
             int endLine,
-            String quote) {}
+            String quote,
+            Integer pageNumber) {}
 }

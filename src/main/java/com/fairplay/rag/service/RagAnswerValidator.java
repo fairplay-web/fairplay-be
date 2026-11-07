@@ -154,7 +154,8 @@ public class RagAnswerValidator {
                 source.headingPath(),
                 source.startLine(),
                 source.endLine(),
-                reference.quote());
+                reference.quote(),
+                source.pageNumber());
     }
 
     private boolean validText(String value, int maxCharacters) {

@@ -38,8 +38,9 @@ public class RagController {
             Principal principal,
             @Positive @PathVariable long teamId,
             @Positive @PathVariable long deliverableId,
-            @PositiveOrZero @RequestParam long expectedVersion) {
-        return sources.getSource(CurrentUser.id(principal), teamId, deliverableId, expectedVersion);
+            @PositiveOrZero @RequestParam long expectedVersion,
+            @Positive @RequestParam(required = false) Integer pageNumber) {
+        return sources.getSource(CurrentUser.id(principal), teamId, deliverableId, expectedVersion, pageNumber);
     }
 
     @PostMapping(value = "/questions", consumes = "application/json")

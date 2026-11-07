@@ -18,14 +18,19 @@ public class RagException extends ApiException {
         return new RagException(
                 HttpStatus.UNSUPPORTED_MEDIA_TYPE,
                 "RAG_SOURCE_UNSUPPORTED",
-                "원문 조회는 TEXT·TXT·MD 자료만 지원합니다.");
+                "원문 조회는 TEXT·TXT·MD·PDF 자료를 지원합니다.");
+    }
+
+    public static RagException sourcePageNotFound() {
+        return new RagException(HttpStatus.NOT_FOUND, "RAG_SOURCE_PAGE_NOT_FOUND",
+                "요청한 PDF 페이지에서 추출한 텍스트를 찾을 수 없습니다.");
     }
 
     public static RagException sourceTooLarge() {
         return new RagException(
                 HttpStatus.CONTENT_TOO_LARGE,
                 "RAG_SOURCE_TOO_LARGE",
-                "원문은 100,000자 및 UTF-8 1 MiB 이하여야 합니다.");
+                "자료의 크기, 페이지 수 또는 텍스트 길이가 처리 한도를 넘었습니다.");
     }
 
     public static RagException sourceUnreadable(Throwable cause) {

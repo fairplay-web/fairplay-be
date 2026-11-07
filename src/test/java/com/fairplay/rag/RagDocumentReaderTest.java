@@ -6,6 +6,7 @@ import com.fairplay.deliverable.entity.Deliverable;
 import com.fairplay.deliverable.entity.DeliverableType;
 import com.fairplay.deliverable.storage.LocalFileStore;
 import com.fairplay.rag.service.RagDocumentReader;
+import com.fairplay.rag.service.RagPdfReader;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -25,11 +26,12 @@ class RagDocumentReaderTest {
         String firstSection = "# 관찰 기록\n\n" + "관찰값🌱".repeat(160) + "\n\n"
                 + "확인값🔎".repeat(140);
         String text = firstSection + "\n\n# 별개 정책\n\n다른 절은 겹치지 않습니다.";
-        var reader = new RagDocumentReader(new LocalFileStore(storageRoot.toString()));
+        var files = new LocalFileStore(storageRoot.toString());
+        var reader = new RagDocumentReader(files, new RagPdfReader(files));
         var source = new Deliverable(1L, null, UUID.randomUUID(), "관찰", null, DeliverableType.TEXT, text, null, LocalDateTime.now());
 
         // when
-        var chunks = reader.read(source);
+        var chunks = reader.read(source).chunks();
 
         // then
         int previousEnd = 0;
@@ -109,9 +111,10 @@ class RagDocumentReaderTest {
     }
 
     private java.util.List<RagDocumentReader.Chunk> readText(String text) {
-        var reader = new RagDocumentReader(new LocalFileStore(storageRoot.toString()));
+        var files = new LocalFileStore(storageRoot.toString());
+        var reader = new RagDocumentReader(files, new RagPdfReader(files));
         return reader.read(new Deliverable(1L, null, UUID.randomUUID(), "자료", null,
-                DeliverableType.TEXT, text, null, LocalDateTime.now()));
+                DeliverableType.TEXT, text, null, LocalDateTime.now())).chunks();
     }
 
     private void assertOriginalCoverage(String text, java.util.List<RagDocumentReader.Chunk> chunks) {

@@ -141,7 +141,8 @@ public class RagPrompt {
                                 source.type(),
                                 source.headingPath(),
                                 source.startLine(),
-                                source.endLine()));
+                                source.endLine(),
+                                source.pageNumber()));
             }
         }
         String body =
@@ -169,7 +170,8 @@ public class RagPrompt {
             DeliverableType type,
             List<String> headingPath,
             int startLine,
-            int endLine) {}
+            int endLine,
+            Integer pageNumber) {}
 
     public record Input(
             String body, Map<String, RagSource> sourcesById, Set<String> truncatedSourceIds) {

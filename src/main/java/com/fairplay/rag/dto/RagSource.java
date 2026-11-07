@@ -12,4 +12,5 @@ public record RagSource(
         String content,
         List<String> headingPath,
         int startLine,
-        int endLine) {}
+        int endLine,
+        Integer pageNumber) {}
