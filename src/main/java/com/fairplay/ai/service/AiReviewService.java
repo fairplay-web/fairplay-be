@@ -49,9 +49,6 @@ public class AiReviewService {
             return new Submission(response(existing), false);
         }
         if (existing != null && existing.isActive()) throw AiReviewException.inProgress();
-        if (existing != null && now.isBefore(existing.getCreatedAt().plus(properties.getNewRunInterval()))) {
-            throw AiReviewException.rateLimited();
-        }
         inputService.validateSubmission(taskId);
         if (existing != null) {
             reviewRepository.delete(existing);
