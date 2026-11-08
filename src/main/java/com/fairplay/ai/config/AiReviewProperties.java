@@ -19,7 +19,6 @@ public class AiReviewProperties {
     private long maxInputBytes = 10485760;
     private Duration requestTimeout = Duration.ofSeconds(60);
     private Duration executionTimeout = Duration.ofSeconds(180);
-    private Duration newRunInterval = Duration.ofSeconds(60);
     private String openaiApiKey = "";
     private int maxOutputTokens = 8192;
 
@@ -33,8 +32,7 @@ public class AiReviewProperties {
         if (model == null || model.isBlank() || !allowed.containsAll(supportedExtensions)
                 || maxDeliverables < 1 || maxInputBytes < 1 || maxOutputTokens < 1
                 || requestTimeout == null || requestTimeout.isNegative() || requestTimeout.isZero()
-                || executionTimeout == null || executionTimeout.compareTo(requestTimeout) < 0
-                || newRunInterval == null || newRunInterval.isNegative() || newRunInterval.isZero()) {
+                || executionTimeout == null || executionTimeout.compareTo(requestTimeout) < 0) {
             throw new IllegalStateException("AI 검토 모델·입력·시간 설정을 확인해주세요.");
         }
         if (enabled && (openaiApiKey == null || openaiApiKey.isBlank())) {

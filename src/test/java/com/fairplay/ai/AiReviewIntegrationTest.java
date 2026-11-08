@@ -218,9 +218,10 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         assertThat(reviews.get(member, task.id()).isCurrent()).isFalse();
         tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), task.title(), null, null, null, null, null, null));
         assertThat(reviews.get(member, task.id()).isCurrent()).isFalse();
-        assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_RATE_LIMITED");
-        time.set(START.plusSeconds(60));
-        assertThat(reviews.request(member, task.id()).response().id()).isNotEqualTo(submitted.response().id());
+        mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("PENDING"));
+        assertThat(reviews.get(member, task.id()).id()).isNotEqualTo(submitted.response().id());
     }
 
     @Test @DisplayName("완료 시각과 검토 당시 자료 정보는 자료명 변경·본문 수정·삭제 후에도 유지된다")
@@ -338,8 +339,8 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         } finally { release.countDown(); executor.shutdownNow(); }
     }
 
-    @Test @DisplayName("파일 원본을 읽지 못하면 해당 산출물 ID를 안내하고 실패의 빈 값 계약을 지킨다")
-    void unreadableSourceAndRetryBoundary() {
+    @Test @DisplayName("파일 읽기 실패의 대상과 빈 값을 안내하고 새 검토를 바로 접수한다")
+    void unreadableSourceAndRetry() throws Exception {
         TaskResponse task = task();
         var uploaded = deliverables.upload(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null), file("자료"));
         String key = jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, uploaded.id());
@@ -352,10 +353,9 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         assertThat(result.failureDeliverableId()).isEqualTo(uploaded.id());
         assertThat(result.completedAt()).isNull(); assertThat(result.reviewedSources()).isEmpty();
         assertThat(result.summary()).isNull(); assertThat(result.strengths()).isEmpty(); assertThat(result.findings()).isEmpty(); assertThat(result.limitations()).isEmpty();
-        time.set(START.plusSeconds(59));
-        assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_RATE_LIMITED");
-        time.set(START.plusSeconds(60));
-        assertThat(reviews.request(member, task.id()).created()).isTrue();
+        mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.status").value("PENDING"));
     }
 
     @Test @DisplayName("접수 전 입력 검사는 연결 자료 전체의 개수·용량·활성 형식을 확인한다")
