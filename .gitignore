@@ -46,6 +46,15 @@ Thumbs.db
 
 .env
 
-docs/
+# Local research and evaluation artifacts
+/docs/*
+!/docs/ai-review.md
+!/docs/api.md
+!/docs/architecture.md
+!/docs/auth.md
+!/docs/domain.md
+!/docs/operations.md
+!/docs/rag.md
+!/docs/testing.md
 # Private local deliverable storage
 /var/
