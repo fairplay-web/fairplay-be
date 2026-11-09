@@ -45,7 +45,7 @@ flowchart TD
 
 기본 `RAG_ENABLED=false`에서는 유료 질문·인덱싱을 실행하지 않습니다. `OPENAI_API_KEY`에 Embeddings와 Chat Completions 쓰기 권한을 부여하고 `RAG_ENABLED=true`로 시작하면 기존 지원 자료와 신규 자료의 검색 준비를 진행합니다. 인덱싱 실패는 기존 원본 저장·조회에 영향을 주지 않습니다. 운영 배포와 활성화는 별도 작업입니다.
 
-**V35 마이그레이션 전 준비:** PostgreSQL 서버에 해당 버전용 pgvector를 설치하고, 데이터베이스 관리 권한으로 아래 확장을 `public` 스키마에 준비합니다. 일반 애플리케이션 계정이 확장을 설치할 수 있다고 가정하지 않습니다. 비활성 설정도 DB 마이그레이션을 생략하지 않습니다.
+**빈 DB 초기화 전 준비:** PostgreSQL 서버에 해당 버전용 pgvector를 설치하고, 데이터베이스 관리 권한으로 아래 확장을 `public` 스키마에 준비합니다. RAG를 비활성화한 환경에도 검색 테이블을 생성합니다.
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
