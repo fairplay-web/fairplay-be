@@ -1,0 +1,301 @@
+# API와 프론트엔드 연동 계약
+
+[README로 돌아가기](../README.md)
+
+## 인증 API
+
+로그인 방식과 세션 설정은 [인증과 세션](auth.md)에 정리합니다.
+
+### `GET /api/auth/csrf`
+
+비로그인 상태에서도 호출할 수 있습니다. 세션 쿠키와 CSRF 토큰을 발급하며 응답은 캐시하지 않습니다.
+
+```json
+{
+  "headerName": "X-CSRF-TOKEN",
+  "token": "csrf-token"
+}
+```
+
+로그인·로그아웃 요청에 반환된 이름의 헤더로 토큰을 전송합니다.
+**로그인 성공 후에는 기존 토큰이 폐기되므로 다시 발급받아야 합니다.** 로그아웃 후 다음 로그인 전에도 새로 발급받습니다.
+
+### `POST /api/auth/google`
+
+`Content-Type: application/json`, 세션 쿠키 및 CSRF 헤더가 필요합니다.
+
+```json
+{ "code": "google-authorization-code" }
+```
+
+성공 시 `200 OK`와 새 세션 쿠키를 반환합니다. 아래 사용자 응답은 `/api/me`와 동일합니다.
+
+```json
+{
+  "id": "c28f30ac-4372-4c40-967c-5363b48f57a9",
+  "email": "user@example.com",
+  "name": "사용자"
+}
+```
+
+### `POST /api/auth/logout`
+
+세션 쿠키 및 CSRF 헤더를 전송합니다. 성공 시 본문 없는 `204 No Content`를 반환하고 쿠키를 제거합니다.
+이미 비로그인 상태여도 `/api/auth/csrf`에서 받은 유효한 토큰을 보내면 `204`를 반환합니다.
+
+### `GET /api/me`
+
+세션 쿠키를 전송하면 사용자 정보를 반환합니다. 로그인하지 않았거나 세션이 만료되면 `401`을 반환합니다.
+
+### 오류 응답
+
+```json
+{ "code": "UNAUTHORIZED", "message": "로그인이 필요합니다." }
+```
+
+| HTTP 상태 | 코드 | 의미 |
+| --- | --- | --- |
+| 400 | `INVALID_REQUEST` | 누락·빈 코드 또는 잘못된 JSON |
+| 401 | `UNAUTHORIZED` | 비로그인·세션 만료·삭제된 사용자 |
+| 401 | `GOOGLE_AUTH_FAILED` | 유효하지 않은 코드 또는 Google ID 토큰 |
+| 403 | `INVALID_CSRF_TOKEN` | CSRF 토큰 누락·불일치 |
+| 403 | `FORBIDDEN` | 접근 권한 없음 |
+| 502 | `GOOGLE_UPSTREAM_ERROR` | Google 연동 설정 또는 응답 오류 |
+| 503 | `GOOGLE_UNAVAILABLE` | Google 통신 장애·요청 제한·검증 키 조회 실패 |
+
+CORS 단계에서 거절된 요청은 브라우저에 응답 본문이 노출되지 않을 수 있습니다.
+인증 코드·토큰·비밀키는 로그에 기록하지 마세요.
+
+## 프론트엔드 연동 예제
+
+Google 클라이언트 라이브러리 `https://accounts.google.com/gsi/client`를 로드한 후 실행합니다.
+모든 API 요청에 `credentials: 'include'`를 지정해야 쿠키가 전달됩니다.
+
+```javascript
+const API = 'http://localhost:8080/api';
+let csrf;
+
+async function api(path, options = {}) {
+  const response = await fetch(`${API}${path}`, { ...options, credentials: 'include' });
+  if (!response.ok) throw new Error(`API 요청 실패: ${response.status}`);
+  return response.status === 204 ? undefined : response.json();
+}
+
+async function refreshCsrf() {
+  csrf = await api('/auth/csrf');
+}
+
+const client = google.accounts.oauth2.initCodeClient({
+  client_id: 'YOUR_GOOGLE_CLIENT_ID',
+  scope: 'openid email profile',
+  ux_mode: 'popup',
+  callback: async (result) => {
+    if (!result.code) return;
+    try {
+      await refreshCsrf();
+      const user = await api('/auth/google', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', [csrf.headerName]: csrf.token },
+        body: JSON.stringify({ code: result.code }),
+      });
+      await refreshCsrf(); // 로그인으로 기존 CSRF 토큰이 폐기됨
+      // user로 로그인 화면 상태 갱신
+    } catch (error) {
+      // 사용자에게 로그인 재시도 안내. 이미 사용한 코드를 자동 재전송하지 않음.
+    }
+  },
+});
+
+// 로그인 버튼의 클릭 핸들러에서 호출: client.requestCode()
+
+async function logout() {
+  await refreshCsrf();
+  await api('/auth/logout', { method: 'POST', headers: { [csrf.headerName]: csrf.token } });
+  csrf = undefined;
+}
+
+async function loadMe() {
+  return api('/me');
+}
+```
+
+## 공통 API 계약 — 1단계
+
+개발 기준은 [Notion API 명세서](https://app.notion.com/p/3e221f76795a81c28eaac92a0350cee6)와
+[공통 DTO·JSON 계약](https://app.notion.com/p/3ee21f76795a8112a656f7e5f258c315)입니다.
+이번 단계는 기존 인증·스페이스·팀·작업 API의 기반 정비이며, 목표 DTO 전체 구현과 구분합니다.
+
+- 성공 응답은 객체 또는 배열 자체이며, 204 응답에는 본문이 없습니다.
+- 오류는 `code`/`message` 객체입니다. 잘못된 JSON·DTO·경로 ID는 400 `INVALID_REQUEST`,
+  소속·역할 권한 부족은 403 `FORBIDDEN`, 없는 리소스는 404, 중복 가입·처리 충돌은 409입니다.
+- 스페이스 MANAGER 권한과 승인된 팀원·팀리더 권한은 각각 해당 멤버십으로 확인합니다.
+  스페이스 관리자라는 이유만으로 팀 작업 권한을 받지 않습니다.
+- 모든 업무 일시는 한국 시간(KST)의 `LocalDateTime`을 사용합니다. 요청·응답은
+  `2026-10-03T09:00:00`처럼 Z/오프셋 없는 ISO 8601 문자열입니다. 날짜 전용 값은 `LocalDate`입니다.
+  Z/오프셋을 포함한 일시, 숫자 타임스탬프는400 `INVALID_REQUEST`이며 nullable 필드는 JSON null을 유지합니다.
+- 서버 시계와 PostgreSQL 연결은 `Asia/Seoul`, 업무 DB 컬럼은 `timestamp without time zone`입니다.
+  JVM/브라우저 기본 시간대와 무관하게 한국 시간으로 처리합니다. 프론트는 입력 시각을 그대로 전송하고
+  마감 비교 등 epoch가 필요한 경계에서만 한국 일시로 해석합니다.
+- V34는 기존 절대 시각 컬럼과 리포트 스냅샷을 같은 순간의 한국 일시로 변환합니다.
+  종일 일정은 선택 날짜를 보존하고 시간 일정의 다중 날짜·주간 요일·반복 종료일을 새 기준에 맞춥니다.
+  epoch 기반 세션 시각과 외부 인증 토큰의 절대 시각은 바꾸지 않습니다.
+  API 형식이 변경되므로 백엔드·프론트 배포를 함께 맞춰야 합니다.
+- 허용 Origin에서 GET·POST·PATCH·PUT·DELETE·OPTIONS를 사용할 수 있습니다. PUT·DELETE도 동일한 세션·CSRF 규칙을 적용합니다.
+- 작업 PATCH에서 생략한 필드는 유지하고, 입력한 제목·설명은 빈 문자열을 허용하지 않습니다.
+  담당자 교체는 유지자의 수행 설명을 보존하고 신규 담당자는 초기화하며 제외자는 제거합니다. 하나의 트랜잭션으로 처리합니다.
+
+스페이스·팀 계약은 다음 절에, 작업 완료와 재수정 규칙은 [작업 도메인](domain.md#작업-완료와-재수정)에 정리합니다.
+작업·산출물·개인 수행 설명과 평가 회차의 구성 동결을 연동합니다.
+PUT·DELETE의 CORS 허용이 해당 업무 API 구현을 의미하지는 않습니다.
+
+통합 테스트는 각 테스트 전후에 테스트 DB의 스페이스·팀·작업·사용자·세션 데이터를 정리합니다.
+신규 DB와 기존 V33 DB에서 V34 적용, 한국 일시·null·스냅샷·종일 날짜 보존을 별도로 확인합니다.
+
+## 스페이스·팀 계약 — 2단계
+
+신규 경로는 다음과 같습니다. 읽기 요청은 사용자 세션, 기간 변경은 해당 MANAGER의 세션과 CSRF 토큰이 필요합니다.
+
+| 경로 | 권한 |
+| --- | --- |
+| `GET /api/spaces/{spaceId}` | 스페이스 회원 |
+| `PATCH /api/spaces/{spaceId}/team-building-period` | 스페이스 MANAGER |
+| `GET /api/teams/{teamId}` | 해당 스페이스 회원 |
+| `GET /api/teams/{teamId}/members` | 해당 팀 APPROVED 또는 스페이스 MANAGER |
+| `GET /api/teams/{teamId}/applications?status=PENDING` | 해당 팀리더, PENDING/APPROVED/REJECTED 필터 |
+
+- 스페이스 생성 요청·응답과 DB의 `status=PUBLIC/PRIVATE`를 제거했습니다.
+  생성 요청에는 팀빌딩 기간을 받지 않으며, 생성 직후 기간은 null이고 상태는 `NOT_CONFIGURED`입니다.
+  생성 후 MANAGER가 원하는 때 기간 설정 API로 `teamBuildingOpensAt`/`teamBuildingClosesAt`을 지정합니다.
+  프로젝트 시작 전 팀빌딩도 허용합니다. 응답에는 기간 상태·가입 잠금 시각·버전·생성/수정 시각이 포함됩니다.
+- 내 스페이스 목록은 이름·설명·기간·역할·가입 시각을 포함하며 joinedAt DESC, spaceId DESC로 정렬합니다.
+  팀 목록은 createdAt DESC, id DESC, 신청 목록은 requestedAt DESC, id DESC입니다.
+- 팀빌딩은 시작 시각 포함·종료 시각 제외입니다. 미설정은 `TEAM_BUILDING_NOT_CONFIGURED`,
+  시작 전/종료 후는 `TEAM_BUILDING_CLOSED`, 잠금 상태는 `MEMBERSHIP_LOCKED`(각 409)입니다.
+  이 기간은 신규 팀 생성에 적용합니다. 기존 팀의 신청·승인은 중간 평가 대상 확정과 함께 기록되는
+  `membershipLockedAt`까지 가능합니다. 신청 취소와 거절은 구성 잠금 이후에도 가능합니다.
+  생성·신청·승인은 스페이스 행 잠금 아래 권한과 한 팀 소속·한 대기 신청 조건을 다시 확인합니다.
+- 신규 팀을 만들 수 없는 기간에는 스페이스의 마지막 팀 삭제 요청과 최종 삭제가
+  `409 LAST_TEAM_DELETION_NOT_ALLOWED`로 제한됩니다.
+  REJECTED 재신청은 같은 행을 PENDING으로 바꾸고 requestedAt을 갱신하며 decidedAt을 비웁니다.
+- 기간 변경은 required `expectedVersion`(0 이상), 시작 < 종료, 종료 > 현재를 검사합니다.
+  nullable 기간 제거는 제공하지 않습니다. 버전과 updatedAt 변경 및 감사 기록을 같은 트랜잭션으로 저장합니다.
+- 코드 발급·재발급·조회는 `{spaceId,code,createdAt,expiresAt}`로 통일했습니다.
+  가입은 **200 SpaceResponse**를 반환하며 생성·상세·팀빌딩 기간 변경과 동일한 13개 필드를 사용합니다.
+  응답의 `id`는 스페이스 ID, `myRole`은 가입자의 역할입니다. `joinedAt`은 내 스페이스 목록에서 제공합니다.
+  입력은 대문자 16진수 8자리이며 공백 제거·자동 대문자 변환을 하지 않습니다.
+- 스페이스당 현재 코드 하나를 DB 제약으로 보장합니다. 발급·재발급·철회·가입은 같은 스페이스 잠금으로 처리하고,
+  가입은 잠금을 얻은 뒤 코드를 다시 조회합니다. 전역 코드 충돌은 트랜잭션을 중단하지 않는 INSERT로 재생성합니다.
+  철회는 완전삭제·반복 204이며 철회 이력과 코드 원문 감사 기록을 남기지 않습니다.
+- 팀 상세의 canApply/canCreateTask와 신청 목록의 canApprove는 화면 안내입니다. 변경 API에서 권한·기간·소속을 다시 검사합니다.
+  팀원·신청 목록에는 이메일·Google subject를 포함하지 않습니다. MANAGER가 팀리더의 신청 목록·승인 권한을 대신 받지 않습니다.
+- 승인된 팀원은 `GET /api/teams/{teamId}/members/me/leave-preview`에서 탈퇴 제한 사유,
+  후임 리더 필요 여부, 인계 후보, 미완료 담당 작업, 완료 담당 작업 수를 조회할 수 있습니다.
+  `DELETE /api/teams/{teamId}/members/me`는 리더에게 `nextLeaderId`, 미완료 작업이 있는 경우
+  `handoffToUserId`를 쿼리로 받습니다. 미완료 작업 전부를 선택한 승인 팀원에게 인계하고,
+  이미 공동 담당자라면 기존 배분에 이관분을 합산합니다. 산출물과 작성자 기록은 유지합니다.
+  팀 구성 잠금과 마지막 팀원 제약을 실행 시 다시 확인합니다. 완료 작업의 담당·배분·수행 설명은
+  유지하며 탈퇴 당시 담당 기록을 감사 로그에 저장합니다. 탈퇴자가 포함된 완료 작업을 수정 중으로
+  전환할 때는 리더나 현재 담당자가 승인된 팀원 배분(`assignees`)을 함께 보내야 합니다.
+  리포트는 중간 평가 확정 멤버만 채점하고 팀 수행량에는 완료 작업 전체의 배분을 포함합니다.
+- 감사 로그는 기간 변경·팀 신청 결정의 변경 필드와 식별자만 저장합니다. 기록 실패 시 업무 변경도 롤백합니다.
+  회차/리포트 감사 기록과 180일 자동 정리는 운영 구현 단계에 남아 있습니다. 작업 감사는 아래 3단계에 구현했습니다.
+
+### 기존 데이터 이전과 후속 연동
+
+V8은 기존 팀·회원·신청을 유지하고 기존 스페이스의 팀빌딩 기간은 미설정으로 둡니다.
+기존 팀도 신규 가입을 받으려면 MANAGER가 먼저 기간을 설정해야 합니다.
+생성 시각은 생성자의 가입 시각 → 최초 회원 가입 시각 → 마이그레이션 시각 순으로 보정하며
+과거의 정확한 수정 시각은 없으므로 updatedAt은 보정된 createdAt으로 시작합니다.
+기존 스페이스에 여러 코드가 있으면 createdAt DESC, id DESC의 최신 하나만 남기고 나머지를 완전삭제합니다.
+
+첫 MID OPEN의 membershipLockedAt 설정·space version 증가·최소 2명 검증 및
+DRAFT MID 일정과 팀빌딩 기간의 충돌 검사는 **평가 회차 도메인 구현 단계**에 연결합니다.
+현재는 저장된 membershipLockedAt에 따른 변경 차단까지 구현했습니다.
+작업 완료·재수정은 아래 작업 도메인 계약을 따릅니다.
+외부 ERD 변경·운영 DB 이전·EC2 배포는 이번 작업에 포함하지 않습니다.
+
+### 검증
+
+Docker 없이 별도 로컬 PostgreSQL에서 전체 테스트와 bootJar를 실행합니다.
+SpaceTeamBuildingIntegrationTest는 고정 시각의 기간 경계·권한·재신청·감사 롤백·동시 발급/가입/승인을 검증합니다.
+SpaceTeamHttpIntegrationTest는 실제 HTTP 서버에서 쿠키·CSRF·PostgreSQL 세션을 이용한
+스페이스 생성·참여 → 팀 신청·승인 → 신규 조회·기간 변경 → 코드 철회·로그아웃 흐름을 확인합니다.
+Google 응답은 테스트에서 대체하며 실제 계정 로그인과 운영 배포 성공을 의미하지 않습니다.
+
+## 팀 홈 본인 작업 현황
+
+`GET /api/teams/{teamId}/my-work-summary`는 현재 APPROVED 팀원에게 팀 전체 진행률과 본인의 담당·완료 비중, 담당분 완료율, 수행 지연 건수를 반환합니다. 로그인 세션으로 본인을 식별하며 GET에는 CSRF 헤더가 필요하지 않습니다. 리더도 본인 지표만 조회하고 MANAGER 역할만으로는 접근할 수 없습니다.
+
+기존 작업·담당 배분에서 가중치를 작업당 한 번 합산하며 DONE만 완료로 집계합니다. 본인 수행 지연은 `dueAt < asOf`인 TODO/IN_PROGRESS/REVISING을 포함합니다. 팀 작업이 없으면 네 비율은 null이며, 팀 작업은 있지만 본인 담당이 없으면 담당·완료 비중은 0이고 담당분 완료율은 null입니다. 완료·가중치·배분이 바뀌면 현재 지표도 달라집니다.
+
+팀 존재·승인 소속과 집계는 하나의 읽기 스냅샷에서 확인합니다. 집계 저장 테이블·내용 사본·쓰기/행 잠금과 조회에 따른 활동 갱신은 추가하지 않습니다. 1인 팀·팀빌딩 종료·구성 고정·팀 삭제 동결 중에도 현재 승인 팀원의 조회를 허용합니다. 응답 11필드와 오류·산식은 [팀 홈 API 명세](https://app.notion.com/p/3ef21f76795a81bb8a44c21cb86ddf16)를 따릅니다. 관리자 대시보드와 프론트 화면 연동은 별도 구현입니다.
+
+## 관리자 대시보드
+
+`GET /api/spaces/{spaceId}/manager-dashboard`는 해당 스페이스 MANAGER가 팀 구성·작업 진행·산출물·평가 제출 현황을 확인하는 조회 API입니다. 세션 인증을 사용하며 GET에는 CSRF 헤더가 필요하지 않습니다. 변경 권한을 추가하지 않으므로 팀 가입 결정·작업 수정·완료는 기존 팀 권한을 따릅니다.
+
+`teamId`를 생략하면 팀별 요약을 ID 오름차순으로 반환하고 `members` 필드를 생략합니다. 같은 스페이스의 팀을 지정하면 해당 팀과 현재 APPROVED 전원의 수행 집계를 반환합니다. 팀 필터를 적용해도 전체 팀 수·미소속 USER 수는 유지합니다. 미소속 수에는 PENDING 신청자를 포함하고 MANAGER는 제외합니다. 대기 신청은 팀빌딩 종료 후 남은 PENDING도 포함합니다.
+
+팀 진행률은 팀 홈과 같은 DONE 가중치/전체 가중치이며 작업이 없으면 null입니다. 팀·개인 지연은 TODO/IN_PROGRESS/REVISING에서 집계합니다. 상태별 수에는 revisingTaskCount를 제공하며 활동 정체는 IN_PROGRESS/REVISING의 마지막 활동이 48시간 이상 지난 경우입니다. `hasMinimumMembers`는 승인 인원2명 이상만 나타내며 동결·마감·개별 작업 권한을 대신하지 않습니다. 모든 집계는 하나의 읽기 스냅샷에서 계산하며 조회로 활동이나 회차 상태를 변경하지 않습니다.
+
+평가 제출 집계는 PR #70의 고정 참여자와 최종 제출 시각을 사용합니다. 저장 상태가 OPEN이고 대시보드 asOf가 closesAt 이상이면 응답에는 CLOSED를 표시하며, DRAFT와 저장 상태·버전은 변경하지 않습니다. DRAFT는 세 제출 건수0·평가 예정, OPEN/CLOSED는 최종 제출한 사람 수를 계산하며 임시 응답·대상별 응답 수를 포함하지 않습니다. 평가 원문·평가자·개별 점수를 노출하지 않습니다. 각 팀의 `reportId`·`reportStatus`를 실제 리포트에 연결합니다. 미생성은 두 필드 모두 null, 생성된 리포트는 실제 ID와 UNPUBLISHED/PUBLISHED를 반환합니다. 전체·팀 선택 조회에 같은 계약을 적용하고 리포트 내용은 기존 상세 API에서 조회합니다. 관리자 팀원별 작업 상세는 전용 수행 조회 API에서 제공하며 프론트 화면·운영 배포는 별도입니다. 필드·오류·산식은 [관리자 대시보드 명세](https://app.notion.com/p/3e921f76795a811ea9cec865bcb53cb7)를 따릅니다.
+
+`GET /api/teams/{teamId}/tasks`와 `GET /api/tasks/{taskId}`는 해당 팀의 승인된 팀원과 해당 스페이스 MANAGER가 조회할 수 있습니다. 작업 수정·완료 권한은 [작업 도메인](domain.md#작업-완료와-재수정)을 따릅니다.
+
+`GET /api/teams/{teamId}/members/{userId}/contributions`는 같은 스페이스 MANAGER에게 현재 APPROVED 팀원의 담당 작업·본인 배분/수행 설명·작업 버전·연결 산출물 요약을 제공합니다. 담당 작업이 없으면 빈 배열이며 작업과 자료는 같은 DB 읽기 스냅샷에서 조회합니다. 이 응답은 선택한 팀원의 수행 설명만 포함합니다. 산출물 원본은 조회·다운로드 API의 권한을 따릅니다. 상세 계약은 [관리자 팀원별 수행 작업 조회 명세](https://app.notion.com/p/3ef21f76795a81379b97cb4561af1187)를 따릅니다.
+
+## 관리자 팀별 동료 평가 상세 조회
+
+`GET /api/evaluation-rounds/{roundId}/teams/{teamId}/responses`는 해당 스페이스 MANAGER에게 마감된 MID/FINAL의 최종 제출 평가 원문을 제공합니다. 팀 전원 제출이나 리포트 생성·공개를 요구하지 않으며, 고정 참여자 기준 제출 의무·제출·미제출 인원과 평가자별 대상 응답을 구분합니다. 임시 저장은 제외하고 조회 시점의 이름·네 점수·사유·최종 제출 시각을 반환합니다.
+
+DB에 저장된 CLOSED만 허용하고 DRAFT/OPEN은 `409 ROUND_NOT_CLOSED`로 응답합니다. 화면의 마감 표시만으로 조회하지 않으며 GET이 회차를 마감하거나 감사 기록·평가 원문 사본을 추가하지 않습니다. 일반 팀원에게는 원문을 제공하지 않고 대시보드·중간 피드백·리포트의 기존 공개 범위를 유지합니다. 필드·오류·정렬 계약은 [관리자 팀별 동료 평가 상세 명세](https://app.notion.com/p/3f921f76795a8175958bf3ff71a13fd7)를 따릅니다.
+
+## 팀·평가 응답 계약
+
+- 팀원 역할은 `role: LEADER / MEMBER` 하나로 표현합니다. 팀 상세의 leaderId와 일치합니다.
+- 팀 삭제 요청 응답은 `id`, `teamId`, `status`, `version`, `requestedBy`, `requestedAt`, `canDelete`, `taskCount`, `deliverableCount`, `members`, `workFrozen`입니다. 동의 대상 수와 동의 수, 본인 동의 여부는 같은 응답의 `members[].decision`에서 계산합니다. `canDelete`는 호출자의 리더 권한과 구성 동결까지 서버가 판단합니다.
+- `GET /api/teams/{teamId}/mid-feedback`는 중간 평가가 마감되고 해당 팀의 고정 평가 대상자가 모두 최종 제출하면 `roundId`, `teamId`, `asOf`, `workSnapshotAt`, `members`를 반환합니다. `asOf`는 조회 시각이고 `workSnapshotAt`은 작업 현황의 기준인 중간 평가 마감 시각(`closesAt`)입니다. 일반 팀원은 본인 결과만, 해당 스페이스 MANAGER는 팀의 고정 평가 대상자 결과를 조회합니다.
+- `members[].workSummary`에는 마감 당시의 완료·진행 중(수정 중 포함)·마감 지연 건수와 팀 완료 작업량 대비 본인의 완료 작업량 비율을 담습니다. 완료 작업량에는 담당 배분을 반영하며 팀 전체 완료 작업량이 0이면 비율은 `null`입니다. 당시 작업 현황을 복원할 수 없는 기존 회차는 동료 평가 결과를 반환하고 `workSnapshotAt`과 `workSummary`를 `null`로 반환합니다. 회차 버전은 일정 수정에 사용합니다.
+
+## 개인 알림함과 통합 내 할 일
+
+입력·응답·권한의 개발 기준은 [개인 알림·통합 내 할 일 계약](https://app.notion.com/p/4062567033ac814fbfc8c29f620e85ea)과 연결된 상세 API입니다. 작업·평가 통합 화면은 [통합 조회 명세](https://app.notion.com/p/4062567033ac812a9e06d56cd995025c)의 `/api/me/todos`를 사용합니다.
+
+| API | 용도 |
+| --- | --- |
+| `GET /api/me/tasks?page=0&size=20` | 전체 스페이스의 본인 담당 미완료 작업 |
+| `GET /api/me/todos?page=0&size=20` | 전체 스페이스의 본인 미완료 작업·미제출 MID/FINAL 동료평가 통합 조회 |
+| `GET /api/me/notifications?filter=ALL&size=20` | 본인 알림함·커서 페이지 |
+| `GET /api/me/notifications/unread-count` | 현재 접근 가능한 미읽음 수 |
+| `PATCH /api/me/notifications/{id}/read` | 본인 알림 최초 읽음 |
+| `POST /api/me/notifications/read-all` | 요청 스냅샷의 본인 미읽음 전체 읽음 |
+
+모두 사용자 세션이 필요하고 읽음 변경에는 같은 세션의 CSRF 토큰이 필요합니다. 조회 대상은 세션 사용자로 고정합니다. 알림을 읽어도 작업 완료·평가 제출·가입 승인·팀 삭제 동의는 처리하지 않습니다.
+
+작업 전용 `/api/me/tasks`는 현재 스페이스와 APPROVED 팀 소속, 본인 담당 배분이 모두 유효한 `TODO/IN_PROGRESS/REVISING`만 `dueAt ASC,taskId ASC`로 반환합니다. DONE은 제외합니다. 시작일 전·기한 경과·FINAL 마감·팀 삭제 동결·최소 인원 미달인 미완료 작업도 표시하고 `workRestrictionReasons`로 업무 제한을 안내합니다. 실제 완료·수정은 기존 작업 상세 API의 권한·버전·조건을 다시 검사합니다. 목록은 DTO 배열 자체이며 빈 결과는 `[]`입니다. 완료 탭·summary·상태/날짜별 필터는 제공하지 않습니다.
+
+통합 화면은 `/api/me/todos` 응답의 `items`에서 `type`으로 작업과 동료평가를 구분하고 `(type,id)`를 항목 키로 사용합니다. `totalCount`는 페이지 크기와 관계없는 동일 조건의 전체 작업·미제출 평가 수입니다. 기존 배열 응답을 사용하는 프론트는 `response.items`와 `response.totalCount`로 변경해야 합니다. 빈 페이지에서도 `totalCount`는 실제 전체 수를 유지하며 목록과 같은 시점으로 계산합니다. 기존 `/api/me/tasks`는 작업 전용 호환 경로로 유지합니다. 평가는 최종 제출하거나 마감되면 목록에서 빠지며 임시 저장·알림 읽음은 완료로 처리하지 않습니다. 기존 평가 작성 화면으로 이동해 제출합니다. 이 조회 확장에 새 마이그레이션이나 필수 환경 변수는 없습니다.
+
+알림 목록은 `{items,nextCursor}` 객체 자체를 반환합니다. `filter=ALL/UNREAD`, `accessibleOnly=true/false`, `size=1~100`을 지원하며 다음 페이지는 반환된 커서를 그대로 사용합니다. 헤더의 최근5개는 `filter=ALL&accessibleOnly=true&size=5`로 조회합니다. 접근 불가 기록은 전체 목록에 일반 안내/null로 가리고 안 읽음·헤더·카운트에서 제외합니다. 개별 읽음 반복은 최초 `readAt`을 유지하고, 모두 읽음 중 새로 커밋된 알림은 미읽음으로 남습니다.
+
+업무 전이와 당시 수신자는 같은 DB 트랜잭션의 개인 알림 아웃박스에 저장합니다. 기본1초 주기의 전달 워커가 재시도하며 사건·수신자 유일성으로 중복을 방지합니다. 실패한 전달은30초 후 재시도합니다. 작업 배정·마감/배분 변경·담당 제외·완료/재수정·댓글 최초 작성·실제 평가 OPEN·최초 리포트 공개·팀 가입 승인/반려를 연결합니다. 자기 행동·동일 값 저장·댓글 수정에는 새 알림을 만들지 않습니다.
+
+평가 마감 임박 워커는 기본30초마다 실제 OPEN·본인 미제출·남은 시간24시간 이내를 확인합니다. 마감 일정 변경마다 내부 식별자를 바꾸며 전달 직전에도 최신 일정·최종 제출·기한을 재검사합니다. 알림을 조회해서 회차가 개방/마감되거나 예약 알림이 생성되지는 않습니다. 과거 알림은 원본 데이터/권한을 복원하지 않으며 댓글·평가·산출물 원문을 복제하지 않습니다.
+
+V40은 개인 알림·아웃박스·공유 커서 서명 키와 평가 회차의 리마인더 일정 식별자를 추가합니다. 서명 키는 DB에 한 번 생성해 인스턴스/재시작 사이에 공유하므로 신규 필수 환경 변수는 없습니다. 배포 시 기존 Flyway 파일을 수정하지 않고 V40 적용과 Hibernate 검증을 확인합니다. 아웃박스·커서 키는 DB 백업 범위에 포함합니다. Spring 설정 `app.notifications.delivery-delay`/`app.notifications.reminder-delay`로 워커 간격을 조정할 수 있습니다. 초기 알림 자동 만료·이메일·웹 푸시는 제공하지 않습니다.
+
+관련 계약 검증은 별도 로컬 PostgreSQL 테스트 DB에서 실행합니다. 운영/개발 원본 DB를 지정하지 않습니다.
+
+```powershell
+./gradlew.bat test --tests com.fairplay.notification.PersonalWorkspaceIntegrationTest --tests com.fairplay.report.ReportIntegrationTest bootJar
+```
+
+## 공지사항 전체 개수·문서 첨부
+
+개발 기준은 [공지사항 도메인 계약](https://app.notion.com/p/4092567033ac81e9b645c359e2dd2078)과 연결된 API 상세입니다. `GET /api/spaces/{spaceId}/announcements`는 `{items,totalCount}`를 반환하므로 기존 배열 파싱을 `response.items`로 변경하고 전체 개수는 `response.totalCount`를 사용해야 합니다. 공지 응답에는 `attachments` 배열이 포함됩니다.
+
+기존 JSON API로 공지를 생성한 뒤 `/api/spaces/{spaceId}/announcements/{announcementId}/attachments`에 `metadata` JSON(`expectedVersion`)과 `file` 한 개를 multipart로 업로드합니다. 관리자는 파일을 추가·삭제하고 스페이스 회원은 `/{attachmentId}/file`에서 다운로드합니다. 첨부 변경도 공지 버전을 증가시키므로 응답의 최신 버전을 다음 수정·삭제에 사용하세요.
+
+문서 형식·파일 크기 검사는 산출물과 같고 공지당 최대10개입니다. 기존 `app.deliverables.storage-root` 비공개 원본 디렉터리와 파일 정리 워커를 공유하며, 새 필수 환경 변수는 없습니다. 공지 첨부는 팀 산출물·팀 원본 용량·AI/RAG 입력에 포함되지 않습니다.
+
+V43은 첨부 테이블과 삭제 시 파일 정리 큐를 등록하는 트리거를 추가합니다. 배포 시 V43 적용·Hibernate validate와 기존 DB/원본 백업을 확인하세요. 첨부·공지·부모 스페이스의 참조 제거가 커밋된 뒤 원본을 정리하며, 재시도 큐는 DB 백업 범위에 포함됩니다. 공유 워커는 산출물과 공지 첨부의 현재 참조를 모두 보호합니다.
