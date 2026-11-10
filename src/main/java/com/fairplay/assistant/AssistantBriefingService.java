@@ -2,7 +2,7 @@ package com.fairplay.assistant;
 
 import com.fairplay.assistant.AssistantContext.Scope;
 import com.fairplay.assistant.AssistantContext.View;
-import com.fairplay.assistant.AssistantBriefingRepository.Window;
+import com.fairplay.assistant.AssistantBriefingRepository.BriefingWindow;
 import com.fairplay.assistant.AssistantBriefingResponse.Acknowledged;
 import com.fairplay.assistant.AssistantBriefingResponse.Attention;
 import com.fairplay.assistant.AssistantBriefingResponse.Changes;
@@ -25,22 +25,22 @@ public class AssistantBriefingService {
     private static final int PREVIEW_SIZE = 5;
 
     private final AssistantAccess access;
-    private final AssistantBriefingRepository repository;
-    private final AssistantWorkRepository work;
+    private final AssistantBriefingRepository briefingRepository;
+    private final AssistantWorkRepository workRepository;
     private final AssistantChangeRepository changeRepository;
-    private final AssistantBriefingCursor cursors;
+    private final AssistantBriefingCursor briefingCursor;
     private final Clock clock;
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
     public AssistantBriefingResponse briefing(UUID userId, long spaceId, View view, Scope scope, Long teamId) {
-        var context = access.resolve(userId, spaceId, view, scope, teamId);
+        var context = access.resolveAuthorizedContext(userId, spaceId, view, scope, teamId);
         LocalDateTime asOf = LocalDateTime.now(clock);
-        var checkpoint = repository.findCheckpoint(context);
+        var checkpoint = briefingRepository.findAcknowledgementCheckpoint(context);
         boolean isFirstVisit = checkpoint == null;
-        var window = new Window(UUID.randomUUID(), context, isFirstVisit ? 0 : checkpoint.position(),
-                repository.latestPublishedPosition(), isFirstVisit ? asOf.minusDays(FIRST_VISIT_DAYS) : null,
+        var window = new BriefingWindow(UUID.randomUUID(), context, isFirstVisit ? 0 : checkpoint.position(),
+                briefingRepository.latestPublishedPosition(), isFirstVisit ? asOf.minusDays(FIRST_VISIT_DAYS) : null,
                 asOf, asOf.plusMinutes(TOKEN_VALIDITY_MINUTES));
-        repository.save(window);
+        briefingRepository.save(window);
 
         Attention attention = findAttention(context, asOf);
         long badgeCount = badgeCount(context, asOf, attention);
@@ -53,12 +53,12 @@ public class AssistantBriefingService {
         if (context.view() == View.MEMBER && context.teamId() == null) {
             return new Attention(0, 0, List.of(), 0);
         }
-        var counts = work.countDeadlines(context, asOf);
+        var counts = workRepository.countDeadlines(context, asOf);
         if (context.view() == View.MANAGER) {
             return new Attention(counts.overdueTasks(), counts.dueSoonTasks(), List.of(), counts.overdueTeams());
         }
         return new Attention(counts.overdueTasks(), counts.dueSoonTasks(),
-                repository.pendingEvaluations(context, asOf), 0);
+                briefingRepository.pendingEvaluations(context, asOf), 0);
     }
 
     private long badgeCount(AssistantContext context, LocalDateTime asOf, Attention attention) {
@@ -69,43 +69,43 @@ public class AssistantBriefingService {
             return attention.overdueTaskCount() + attention.dueSoonTaskCount() + pendingEvaluations;
         }
         var myContext = new AssistantContext(context.userId(), context.spaceId(), View.MEMBER, Scope.MY, context.teamId());
-        var myCounts = work.countDeadlines(myContext, asOf);
+        var myCounts = workRepository.countDeadlines(myContext, asOf);
         return myCounts.overdueTasks() + myCounts.dueSoonTasks() + pendingEvaluations;
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Changes changes(UUID userId, long spaceId, UUID token, String cursor, int size) {
         if (size < 1 || size > 100) throw ApiException.invalidRequest();
-        return readChanges(requireWindow(userId, spaceId, token), cursor, size);
+        return readChanges(requireValidBriefingWindow(userId, spaceId, token), cursor, size);
     }
 
     @Transactional
     public Acknowledged acknowledge(UUID userId, long spaceId, UUID token) {
-        var window = requireWindow(userId, spaceId, token);
-        var saved = repository.acknowledge(window);
+        var window = requireValidBriefingWindow(userId, spaceId, token);
+        var saved = briefingRepository.acknowledge(window);
         var context = window.context();
         return new Acknowledged(saved.acknowledgedAt(), context.view(), context.changeScope(), context.teamId());
     }
 
-    private Changes readChanges(Window window, String cursor, int size) {
-        Long beforePosition = cursors.decode(window.token(), cursor);
+    private Changes readChanges(BriefingWindow window, String cursor, int size) {
+        Long beforePosition = briefingCursor.decode(window.token(), cursor);
         if (beforePosition != null && (beforePosition <= window.afterPosition() || beforePosition > window.throughPosition())) {
             throw ApiException.invalidRequest();
         }
         var page = changeRepository.findPage(window, beforePosition, size);
         return new Changes(page.items(), page.totalCount(), page.nextPosition() == null ? null
-                : cursors.encode(window.token(), page.nextPosition()));
+                : briefingCursor.encode(window.token(), page.nextPosition()));
     }
 
-    private Window requireWindow(UUID userId, long spaceId, UUID token) {
-        var window = repository.findWindow(token);
+    private BriefingWindow requireValidBriefingWindow(UUID userId, long spaceId, UUID token) {
+        var window = briefingRepository.findBriefingWindow(token);
         var expected = window.context();
         if (!expected.userId().equals(userId)) throw ApiException.forbidden();
         if (expected.spaceId() != spaceId) throw AssistantException.scopeMismatch();
         if (!LocalDateTime.now(clock).isBefore(window.expiresAt())) throw AssistantException.expired();
         AssistantContext current;
         try {
-            current = access.resolve(userId, spaceId, expected.view(), expected.scope(), expected.teamId());
+            current = access.resolveAuthorizedContext(userId, spaceId, expected.view(), expected.scope(), expected.teamId());
         } catch (ApiException failure) {
             if (failure.getStatus() == HttpStatus.BAD_REQUEST) throw AssistantException.scopeMismatch();
             throw failure;

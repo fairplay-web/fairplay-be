@@ -18,15 +18,15 @@ import org.springframework.stereotype.Repository;
 public class AssistantBriefingRepository {
     private final NamedParameterJdbcTemplate jdbc;
 
-    public record Checkpoint(long position, LocalDateTime acknowledgedAt) {}
-    public record Window(UUID token, AssistantContext context, long afterPosition, long throughPosition,
+    public record AcknowledgementCheckpoint(long position, LocalDateTime acknowledgedAt) {}
+    public record BriefingWindow(UUID token, AssistantContext context, long afterPosition, long throughPosition,
                          LocalDateTime firstVisitSince, LocalDateTime asOf, LocalDateTime expiresAt) {}
 
-    public Checkpoint findCheckpoint(AssistantContext context) {
+    public AcknowledgementCheckpoint findAcknowledgementCheckpoint(AssistantContext context) {
         return jdbc.query("""
                 SELECT position,acknowledged_at FROM assistant_acknowledgements
                 WHERE user_id=:userId AND space_id=:spaceId AND view=:view AND team_key=:teamKey
-                """, contextParameters(context), (row, index) -> new Checkpoint(row.getLong(1),
+                """, contextParameters(context), (row, index) -> new AcknowledgementCheckpoint(row.getLong(1),
                 row.getObject(2, LocalDateTime.class))).stream().findFirst().orElse(null);
     }
 
@@ -34,7 +34,7 @@ public class AssistantBriefingRepository {
         return jdbc.queryForObject("SELECT COALESCE(MAX(position),0) FROM assistant_events", Map.of(), Long.class);
     }
 
-    public void save(Window window) {
+    public void save(BriefingWindow window) {
         jdbc.update("""
                 INSERT INTO assistant_briefings(token,user_id,space_id,view,scope,team_id,from_position,
                     through_position,since_at,as_of,expires_at)
@@ -43,16 +43,16 @@ public class AssistantBriefingRepository {
                 .addValue("asOf", window.asOf()).addValue("expires", window.expiresAt()));
     }
 
-    public Window findWindow(UUID token) {
+    public BriefingWindow findBriefingWindow(UUID token) {
         return jdbc.query("SELECT * FROM assistant_briefings WHERE token=:token", Map.of("token", token),
-                (row, index) -> new Window(token, new AssistantContext(row.getObject("user_id", UUID.class),
+                (row, index) -> new BriefingWindow(token, new AssistantContext(row.getObject("user_id", UUID.class),
                         row.getLong("space_id"), View.valueOf(row.getString("view")), Scope.valueOf(row.getString("scope")),
                         row.getObject("team_id", Long.class)), row.getLong("from_position"), row.getLong("through_position"),
                         row.getObject("since_at", LocalDateTime.class), row.getObject("as_of", LocalDateTime.class),
                         row.getObject("expires_at", LocalDateTime.class))).stream().findFirst().orElseThrow(AssistantException::expired);
     }
 
-    public Checkpoint acknowledge(Window window) {
+    public AcknowledgementCheckpoint acknowledge(BriefingWindow window) {
         return jdbc.queryForObject("""
                 INSERT INTO assistant_acknowledgements(user_id,space_id,view,team_key,position,acknowledged_at)
                 VALUES (:userId,:spaceId,:view,:teamKey,:through,:asOf)
@@ -61,7 +61,7 @@ public class AssistantBriefingRepository {
                       acknowledged_at=GREATEST(assistant_acknowledgements.acknowledged_at,excluded.acknowledged_at)
                 RETURNING position, acknowledged_at
                 """, windowParameters(window).addValue("asOf", window.asOf()),
-                (row, rowNumber) -> new Checkpoint(row.getLong("position"),
+                (row, rowNumber) -> new AcknowledgementCheckpoint(row.getLong("position"),
                         row.getObject("acknowledged_at", LocalDateTime.class)));
     }
 
@@ -85,7 +85,7 @@ public class AssistantBriefingRepository {
                 .addValue("teamKey", context.teamId() == null ? 0 : context.teamId());
     }
 
-    private MapSqlParameterSource windowParameters(Window window) {
+    private MapSqlParameterSource windowParameters(BriefingWindow window) {
         return contextParameters(window.context()).addValue("token", window.token()).addValue("from", window.afterPosition())
                 .addValue("through", window.throughPosition())
                 .addValue("since", window.firstVisitSince(), Types.TIMESTAMP);

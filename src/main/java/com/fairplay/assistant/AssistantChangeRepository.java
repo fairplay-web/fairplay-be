@@ -1,6 +1,6 @@
 package com.fairplay.assistant;
 
-import com.fairplay.assistant.AssistantBriefingRepository.Window;
+import com.fairplay.assistant.AssistantBriefingRepository.BriefingWindow;
 import com.fairplay.assistant.AssistantBriefingResponse.Actor;
 import com.fairplay.assistant.AssistantBriefingResponse.Change;
 import com.fairplay.assistant.AssistantContext.Scope;
@@ -58,7 +58,7 @@ class AssistantChangeRepository {
 
     private final NamedParameterJdbcTemplate jdbc;
 
-    ChangePage findPage(Window window, Long beforePosition, int pageSize) {
+    ChangePage findPage(BriefingWindow window, Long beforePosition, int pageSize) {
         AssistantContext context = window.context();
         boolean includeComments = context.view() == View.MEMBER;
         var parameters = new MapSqlParameterSource()
