@@ -230,6 +230,10 @@ Google 응답은 테스트에서 대체하며 실제 계정 로그인과 운영 
 
 팀 존재·승인 소속과 집계는 하나의 읽기 스냅샷에서 확인합니다. 집계 저장 테이블·내용 사본·쓰기/행 잠금과 조회에 따른 활동 갱신은 추가하지 않습니다. 1인 팀·팀빌딩 종료·구성 고정·팀 삭제 동결 중에도 현재 승인 팀원의 조회를 허용합니다. 응답 11필드와 오류·산식은 [팀 홈 API 명세](https://app.notion.com/p/3ef21f76795a81bb8a44c21cb86ddf16)를 따릅니다. 관리자 대시보드와 프론트 화면 연동은 별도 구현입니다.
 
+## Assistant 자료 검색
+
+후속 질문과 답변 부분별 출처, 관리자 원문 접근은 [자료 검색 API 계약](assistant-rag.md)을 따릅니다.
+
 ## 관리자 대시보드
 
 `GET /api/spaces/{spaceId}/manager-dashboard`는 해당 스페이스 MANAGER가 팀 구성·작업 진행·산출물·평가 제출 현황을 확인하는 조회 API입니다. 세션 인증을 사용하며 GET에는 CSRF 헤더가 필요하지 않습니다. 변경 권한을 추가하지 않으므로 팀 가입 결정·작업 수정·완료는 기존 팀 권한을 따릅니다.
@@ -299,14 +303,3 @@ V40은 개인 알림·아웃박스·공유 커서 서명 키와 평가 회차의
 문서 형식·파일 크기 검사는 산출물과 같고 공지당 최대10개입니다. 기존 `app.deliverables.storage-root` 비공개 원본 디렉터리와 파일 정리 워커를 공유하며, 새 필수 환경 변수는 없습니다. 공지 첨부는 팀 산출물·팀 원본 용량·AI/RAG 입력에 포함되지 않습니다.
 
 V43은 첨부 테이블과 삭제 시 파일 정리 큐를 등록하는 트리거를 추가합니다. 배포 시 V43 적용·Hibernate validate와 기존 DB/원본 백업을 확인하세요. 첨부·공지·부모 스페이스의 참조 제거가 커밋된 뒤 원본을 정리하며, 재시도 큐는 DB 백업 범위에 포함됩니다. 공유 워커는 산출물과 공지 첨부의 현재 참조를 모두 보호합니다.
-
-
-### Assistant 자료 검색과 후속 질문
-
-`POST /api/teams/{teamId}/rag/questions`는 승인 팀원 및 해당 스페이스 관리자에게 허용한다. 관리자는 팀 하나를 선택한다. `question`은 최대 1,000자이고 `history`는 선택이다. history는 USER/ASSISTANT 교대 순서의 최대 6개 메시지로 마지막은 ASSISTANT이며 본문 합계는 6,000자 이하이다. 확인 질문도 history에 보낸다. 대화는 맥락 해석에만 사용하며 질문마다 현재 자료를 다시 검색한다.
-
-응답은 `teamId, answerable, reason, clarification, parts, references, limitations`이다. `parts[].text`와 `parts[].referenceIds`를 함께 제공한다. references의 `id`는 응답 내 유일하며 각 부분의 근거 ID와 일치한다. 질문 대상이 불명확하면 reason=CLARIFICATION_REQUIRED 및 clarification을 반환하고 parts/references는 비운다. 근거 없음은 NO_EVIDENCE, 준비 자료 없음은 NO_READY_SOURCES다.
-
-출처는 `id, deliverableId, deliverableVersion, title, type, format, sourceUrl, originalUrl, headingPath, startLine, endLine, pageNumber, quote`다. format은 TEXT/TXT/MD/PDF/DOCX다. sourceUrl과 파일의 originalUrl은 expectedVersion을 포함한다. 추출 원문과 파일에서 버전이 다르면 409 RAG_SOURCE_CHANGED다. PDF는 페이지별 줄, DOCX는 전체 추출문 줄 기준이다. 원본 사본은 저장하지 않는다.
-
-관리자 읽기는 질문·준비 상태·추출문·자료 상세·원본 다운로드까지 허용하고 댓글과 자료 수정 권한은 확장하지 않는다. 전체 45초 제한에 맥락 해석도 포함한다. 기존 사용자별 동시 1건/60초 5건, 인스턴스 동시 2건 제한을 유지한다.

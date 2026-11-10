@@ -57,4 +57,4 @@ CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
 일반 테스트는 외부 모델을 호출하지 않습니다. 별도 소규모 연결 검증은 `./gradlew verifySpringAi`, 명시적 유료 실호출은 `./gradlew verifySpringAiLive`이며 [검증 도구 안내](../verification/spring-ai/README.md)를 따릅니다. 이 도구의 과거 연결 확인과 실제 서비스 API 계약 테스트를 구분합니다.
 
 
-후속 대화와 출처 DTO는 [Assistant API 계약](api.md#assistant-자료-검색과-후속-질문)을 따릅니다. 클라이언트 대화는 검색 맥락이며 권한이나 답변 근거가 아닙니다. 모든 질문에서 현재 자료를 재검색하고, 관리자에게도 원문과 원본 파일의 권한·expectedVersion을 검사합니다. 자료 상세 `GET /api/deliverables/{deliverableId}`와 원본 파일은 선택적으로 expectedVersion을 받습니다. 자료가 바뀌면 409 RAG_SOURCE_CHANGED이며, 현재 자료 보기는 버전을 다시 조회한 후 엽니다. 관리자 댓글 및 수정 권한은 확장하지 않습니다.
+후속 대화와 출처 DTO는 [Assistant API 계약](assistant-rag.md)을 따릅니다. 클라이언트 대화는 검색 맥락이며 권한이나 답변 근거가 아닙니다. 모든 질문에서 현재 자료를 재검색하고, 관리자에게도 원문과 원본 파일의 권한·expectedVersion을 검사합니다. 자료 상세 `GET /api/deliverables/{deliverableId}`와 원본 파일은 선택적으로 expectedVersion을 받습니다. 자료가 바뀌면 409 RAG_SOURCE_CHANGED이며, 현재 자료 보기는 버전을 다시 조회한 후 엽니다. 관리자 댓글 및 수정 권한은 확장하지 않습니다.
