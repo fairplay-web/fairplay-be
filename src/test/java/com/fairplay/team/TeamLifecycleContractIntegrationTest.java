@@ -792,7 +792,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     private long createTask(Fixture f) {
-        return tasks.createTask(f.member, f.team, new CreateTaskRequest("작업", "설명", 3,
+        return tasks.createTask(f.member, f.team, new CreateTaskRequest("작업", "설명", 90,
                 (LocalDateTime.now(ZoneOffset.ofHours(9)).plusDays(5)).minusDays(1),
                 LocalDateTime.now(ZoneOffset.ofHours(9)).plusDays(5), List.of(new TaskAssigneeRequest(f.member, 100)))).id();
     }

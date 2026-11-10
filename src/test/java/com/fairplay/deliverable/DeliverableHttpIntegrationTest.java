@@ -58,7 +58,7 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
     void fullFlow() throws Exception {
         var f = fixture(); var member = f.member; var leader = f.leader;
         String task = member.json("POST", "/api/teams/"+f.team+"/tasks", """
-                {"title":"작업","description":"설명","weight":3,"startAt":"2026-09-01T09:00:00","dueAt":"2026-10-10T09:00:00",
+                {"title":"작업","description":"설명","estimatedMinutes":90,"startAt":"2026-09-01T09:00:00","dueAt":"2026-10-10T09:00:00",
                  "assignees":[{"userId":"%s","allocationPercent":100}]}
                 """.formatted(f.memberId, f.leaderId), 201).get("id").asText();
         String text = member.json("POST", "/api/teams/"+f.team+"/deliverables", """

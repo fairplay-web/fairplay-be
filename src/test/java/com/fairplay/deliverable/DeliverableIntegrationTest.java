@@ -682,7 +682,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     }
     private LocalDateTime at(String value) { return LocalDateTime.parse(value); }
     private TaskResponse task(UUID... users) {
-        return tasks.createTask(f.leader, f.team, new CreateTaskRequest("작업", "설명", 3, (at("2026-10-10T09:00:00")).minusDays(1), at("2026-10-10T09:00:00"),
+        return tasks.createTask(f.leader, f.team, new CreateTaskRequest("작업", "설명", 90, (at("2026-10-10T09:00:00")).minusDays(1), at("2026-10-10T09:00:00"),
                 java.util.stream.IntStream.range(0, users.length).mapToObj(i -> new TaskAssigneeRequest(users[i], 100/users.length)).toList()));
     }
     private DeliverableResponse create(UUID user, Long taskId, String title, String content) { return service.create(user, f.team,

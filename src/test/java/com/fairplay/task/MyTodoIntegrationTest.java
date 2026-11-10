@@ -390,7 +390,7 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
     }
 
     private long task(Fixture target, String title, LocalDateTime dueAt) {
-        return tasks.createTask(leader, target.teamId(), new CreateTaskRequest(title, "설명", 1,
+        return tasks.createTask(leader, target.teamId(), new CreateTaskRequest(title, "설명", 30,
                 dueAt.minusDays(1), dueAt, List.of(new TaskAssigneeRequest(member, 100)))).id();
     }
 

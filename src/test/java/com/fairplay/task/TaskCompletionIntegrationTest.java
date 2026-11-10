@@ -303,7 +303,7 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
         return current(task.id());
     }
     private TaskResponse create(UUID... assignees) {
-        return tasks.createTask(member, teamId, new CreateTaskRequest("결과 정리", "작업 내용을 보고서로 정리합니다.", 3,
+        return tasks.createTask(member, teamId, new CreateTaskRequest("결과 정리", "작업 내용을 보고서로 정리합니다.", 90,
                 now(), now().plusDays(1), java.util.Arrays.stream(assignees)
                         .map(id -> new TaskAssigneeRequest(id, 100 / assignees.length)).toList()));
     }

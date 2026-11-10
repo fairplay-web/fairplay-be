@@ -77,7 +77,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                         .content("""
                                 {
                                   "expectedVersion": 0,
-                                  "weight": 5,
+                                  "estimatedMinutes": 150,
                                   "status": "IN_PROGRESS",
                                   "assignees": [{"userId": "%s", "allocationPercent": 100}]
                                 }
@@ -115,8 +115,8 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("작업 생성은 허용 가중치와 총배분 100을 검증한다")
-    void taskCreationValidatesWeightAndAssigneeAllocation() throws Exception {
+    @DisplayName("작업 생성은 30분 단위 예상 시간과 총배분 100을 검증한다")
+    void taskCreationValidatesEstimatedMinutesAndAssigneeAllocation() throws Exception {
         TeamFixture fixture = createTeamFixture();
 
         mvc.perform(post("/api/teams/{teamId}/tasks", fixture.team().id())
@@ -126,14 +126,14 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                                 {
                                   "title": "API 구현",
                                   "description": "작업 API 구현",
-                                  "weight": 4,
+                                  "estimatedMinutes": 45,
                                   "startAt": "2026-09-01T09:00:00",
                                   "dueAt": "2026-10-01T18:00:00",
                                   "assignees": [{"userId": "%s", "allocationPercent": 100}]
                                 }
                                 """.formatted(fixture.memberId(), fixture.leaderId())))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("INVALID_TASK_WEIGHT"));
+                .andExpect(jsonPath("$.code").value("INVALID_TASK_ESTIMATED_MINUTES"));
 
         mvc.perform(post("/api/teams/{teamId}/tasks", fixture.team().id())
                         .with(authenticated(fixture.leaderId())).with(csrf())
@@ -260,7 +260,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                 {
                   "title": "작업 API 구현",
                   "description": "팀 작업 API를 구현합니다.",
-                  "weight": 3,
+                  "estimatedMinutes": 90,
                   "startAt":"2026-09-01T09:00:00","dueAt": "2026-10-01T18:00:00",
                   "assignees": [%s]}
                 """.formatted(assignees, otherMember);

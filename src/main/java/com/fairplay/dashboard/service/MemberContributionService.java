@@ -6,6 +6,7 @@ import com.fairplay.dashboard.repository.MemberContributionRepository;
 import com.fairplay.dashboard.repository.MemberContributionRepository.AssignedTask;
 import com.fairplay.dashboard.repository.MemberContributionRepository.LinkedDeliverable;
 import com.fairplay.task.dto.response.TaskDetailResponse.DeliverableSummary;
+import com.fairplay.task.entity.Task;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.exception.TeamException;
 import com.fairplay.team.repository.TeamMembershipRepository;
@@ -43,7 +44,8 @@ public class MemberContributionService {
                         Collectors.mapping(deliverable -> new DeliverableSummary(deliverable.getId(), deliverable.getTitle(),
                                 deliverable.getType().name(), deliverable.getVersion()), Collectors.toList())));
         return tasks.stream().map(task -> new MemberTaskContributionResponse(task.getTaskId(), task.getTitle(),
-                task.getStatus(), task.getWeight(), task.getStartAt(), task.getDueAt(), task.getAllocationPercent(), task.getContributionDescription(),
+                task.getStatus(), task.getWeight(), Task.estimatedMinutesFromWeight(task.getWeight()),
+                task.getStartAt(), task.getDueAt(), task.getAllocationPercent(), task.getContributionDescription(),
                 task.getContributionUpdatedAt(), task.getTaskVersion(), summariesByTaskId.getOrDefault(task.getTaskId(), List.of())))
                 .toList();
     }

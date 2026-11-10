@@ -534,7 +534,7 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
     }
 
     private long createTask(UUID assignee) {
-        return tasks.createTask(leader, teamId, new CreateTaskRequest("담당 작업", "수행 설명", 1,
+        return tasks.createTask(leader, teamId, new CreateTaskRequest("담당 작업", "수행 설명", 30,
                 NOW.minusDays(1), NOW.plusDays(1), List.of(new TaskAssigneeRequest(assignee, 100)))).id();
     }
 

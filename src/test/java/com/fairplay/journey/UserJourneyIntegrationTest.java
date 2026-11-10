@@ -348,7 +348,7 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
                 : List.of(Map.of("userId", firstAssignee.id, "allocationPercent", 60),
                         Map.of("userId", otherAssignees[0].id, "allocationPercent", 40));
         return Map.of("title", "설문 결과 보고서 작성", "description", "설문 응답을 집계하고 주요 발견과 개선안을 보고서로 정리합니다.",
-                "weight", 5, "startAt", koreanTime(START.plusSeconds(300)), "dueAt", koreanTime(START.plusSeconds(1800)), "assignees", assignees);
+                "estimatedMinutes", 150, "startAt", koreanTime(START.plusSeconds(300)), "dueAt", koreanTime(START.plusSeconds(1800)), "assignees", assignees);
     }
 
     private Map<String, Object> completionBody(Actor user, long taskId) throws Exception {

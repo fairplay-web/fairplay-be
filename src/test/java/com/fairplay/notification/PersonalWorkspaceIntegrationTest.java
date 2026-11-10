@@ -555,7 +555,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
         return tasks.createTask(leader,teamId,request(title,assignments,dueAt));
     }
     private CreateTaskRequest request(String title,Map<UUID,Integer> assignments,LocalDateTime dueAt) {
-        return new CreateTaskRequest(title,"업무 계약 검증",3,dueAt.minusDays(1),dueAt,
+        return new CreateTaskRequest(title,"업무 계약 검증",90,dueAt.minusDays(1),dueAt,
                 assignments.entrySet().stream().map(entry->new TaskAssigneeRequest(entry.getKey(),entry.getValue())).toList());
     }
     private UpdateTaskRequest update(Map<String,Object> fields) { return json.readValue(json.writeValueAsString(fields),UpdateTaskRequest.class); }

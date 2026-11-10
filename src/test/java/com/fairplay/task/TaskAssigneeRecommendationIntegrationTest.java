@@ -179,7 +179,7 @@ class TaskAssigneeRecommendationIntegrationTest extends PostgresIntegrationTest 
                 .isEqualTo(read(recommend(members.getFirst(), "1").andExpect(status().isOk())));
         assertThat(tasks.count()).isZero();
         assertThat(assignments.count()).isZero();
-        String body = mapper.writeValueAsString(Map.of("title", "추천 후 직접 조정", "description", "설명", "weight", 3,
+        String body = mapper.writeValueAsString(Map.of("title", "추천 후 직접 조정", "description", "설명", "estimatedMinutes", 90,
                 "startAt", LocalDateTime.now(clock).plusDays(1), "dueAt", LocalDateTime.now(clock).plusDays(2),
                 "assignees", List.of(Map.of("userId", members.get(1), "allocationPercent", 100))));
         mvc.perform(post("/api/teams/{id}/tasks", teamId).with(as(members.getFirst())).with(csrf())

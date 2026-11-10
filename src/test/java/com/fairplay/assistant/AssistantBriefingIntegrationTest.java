@@ -291,7 +291,7 @@ class AssistantBriefingIntegrationTest extends PostgresIntegrationTest {
     }
 
     private long createTask(String title) {
-        return taskService.createTask(leader, teamId, new CreateTaskRequest(title, "수행할 내용", 1, NOW, NOW.plusDays(2),
+        return taskService.createTask(leader, teamId, new CreateTaskRequest(title, "수행할 내용", 30, NOW, NOW.plusDays(2),
                 List.of(new TaskAssigneeRequest(leader,100)))).id();
     }
 

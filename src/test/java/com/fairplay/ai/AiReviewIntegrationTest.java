@@ -208,7 +208,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         assertThat(reviews.request(member, task.id()).response().id()).isEqualTo(submitted.response().id());
         var same = jsonMapper.readValue("{\"expectedVersion\":0,\"title\":\"메타데이터 변경\"}", UpdateDeliverableRequest.class);
         deliverables.update(member, material.id(), same, null);
-        tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, 5,
+        tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, 150,
                 at("2026-10-08T09:00:00"), null, null, null));
         tasks.updateContribution(member, task.id(), contribution(current(task.id()).version()));
         assertThat(reviews.get(member, task.id()).isCurrent()).isTrue();
@@ -260,7 +260,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
 
     @Test @DisplayName("담당자들의 동시 새 요청은 하나만 접수하며 같은 진행 상태를 공유한다")
     void concurrentRequests() throws Exception {
-        var task = tasks.createTask(member, teamId, new CreateTaskRequest("공동 작업", "결과 작성", 1, (at("2026-10-10T09:00:00")).minusDays(1), at("2026-10-10T09:00:00"),
+        var task = tasks.createTask(member, teamId, new CreateTaskRequest("공동 작업", "결과 작성", 30, (at("2026-10-10T09:00:00")).minusDays(1), at("2026-10-10T09:00:00"),
                 List.of(new TaskAssigneeRequest(member, 50), new TaskAssigneeRequest(colleague, 50))));
         text(task.id(), "자료");
         var executor = Executors.newFixedThreadPool(2);
@@ -578,7 +578,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         return processSchedulesAndGetRound(manager, finalRound.id());
     }
     private TaskResponse task() {
-        return tasks.createTask(member, teamId, new CreateTaskRequest("작업", "자료를 정리합니다", 1, (at("2026-10-10T09:00:00")).minusDays(1), at("2026-10-10T09:00:00"), List.of(new TaskAssigneeRequest(member, 100))));
+        return tasks.createTask(member, teamId, new CreateTaskRequest("작업", "자료를 정리합니다", 30, (at("2026-10-10T09:00:00")).minusDays(1), at("2026-10-10T09:00:00"), List.of(new TaskAssigneeRequest(member, 100))));
     }
     private TaskResponse current(Long id) { return tasks.getTask(member, id).task(); }
     private DeliverableResponse text(Long taskId, String value) { return deliverables.create(member, teamId, new CreateDeliverableRequest(taskId, "결과", null, value)); }

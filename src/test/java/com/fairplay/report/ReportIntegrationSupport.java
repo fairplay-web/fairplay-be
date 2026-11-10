@@ -118,7 +118,7 @@ abstract class ReportIntegrationSupport extends PostgresIntegrationTest {
 
     ReadyTask readyTask(Fixture fixture, int weight, Map<UUID, Integer> allocation) {
         UUID assignee = allocation.keySet().iterator().next();
-        var task = tasks.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("결과 작성", "결과를 정리합니다.", weight,
+        var task = tasks.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("결과 작성", "결과를 정리합니다.", weight * 30,
                 NOW.plusDays(4), NOW.plusDays(5), allocation.entrySet().stream()
                         .map(entry -> new TaskAssigneeRequest(entry.getKey(), entry.getValue())).toList()));
         deliverables.create(assignee, fixture.teamId(), new CreateDeliverableRequest(task.id(), "산출물", null, "완료 산출물 본문"));
