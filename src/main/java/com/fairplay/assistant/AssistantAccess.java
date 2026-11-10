@@ -23,7 +23,8 @@ public class AssistantAccess {
     private final TeamRepository teams;
     private final TeamMembershipRepository teamMembers;
 
-    public AssistantContext resolve(UUID userId, long spaceId, View requestedView, Scope requestedScope, Long requestedTeamId) {
+    public AssistantContext resolveAuthorizedContext(UUID userId, long spaceId, View requestedView,
+                                                      Scope requestedScope, Long requestedTeamId) {
         if (!spaces.existsById(spaceId)) throw SpaceException.spaceNotFound();
         var membership = spaceMembers.findBySpaceIdAndUserId(spaceId, userId).orElseThrow(ApiException::forbidden);
         boolean isManager = membership.getRole() == SpaceMemberRole.MANAGER;

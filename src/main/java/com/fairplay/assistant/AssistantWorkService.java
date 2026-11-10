@@ -31,7 +31,7 @@ public class AssistantWorkService {
 
     public AssistantWorkResponse tasks(UUID userId, long spaceId, View view, Scope requestedScope, Long teamId,
                                        Filter filter, UUID assigneeId, int page, int size) {
-        var context = access.resolve(userId, spaceId, view, requestedScope, teamId);
+        var context = access.resolveAuthorizedContext(userId, spaceId, view, requestedScope, teamId);
         if (filter == null || page < 0 || size < 1 || size > 100) throw ApiException.invalidRequest();
         if (context.view() == View.MEMBER && requestedScope == Scope.SPACE) throw ApiException.invalidRequest();
         validateAssignee(context, assigneeId);
@@ -44,7 +44,7 @@ public class AssistantWorkService {
     }
 
     public Workloads workloads(UUID userId, long spaceId, View view, long teamId) {
-        access.resolve(userId, spaceId, view, Scope.TEAM, teamId);
+        access.resolveAuthorizedContext(userId, spaceId, view, Scope.TEAM, teamId);
         var workloads = repository.findMemberWorkloads(teamId);
         BigDecimal teamRemainingWorkload = workloads.stream()
                 .map(MemberWorkload::remainingWorkload).reduce(BigDecimal.ZERO, BigDecimal::add);
