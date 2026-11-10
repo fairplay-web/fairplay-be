@@ -143,8 +143,7 @@ public class TaskService {
         Map<UUID, Integer> allocations = allocationByUserId(saved);
         workHistory.record(task, allocations, now);
         notifications.taskChanged(userId, teamId, task.getId(), Map.of(), allocations, false);
-        assistantEvents.teamChange(userId, teamId, "TASK", task.getId(), task.getTitle(),
-                "CREATED", null, null, null, now);
+        assistantEvents.recordTaskCreated(userId, task);
         return buildTaskResponse(task, saved, userId, teamContext);
     }
 
@@ -206,10 +205,7 @@ public class TaskService {
         recordChanges(userId, "TASK_UPDATED", taskId, before, taskSnapshot(updated, current), now);
         notifications.taskChanged(userId, task.getTeamId(), taskId, previousAllocation, proposedAllocationByUserId,
                 !previousDueAt.equals(updated.getDueAt()));
-        if (previousStatus != updated.getStatus()) {
-            assistantEvents.teamChange(userId, task.getTeamId(), "TASK", taskId, updated.getTitle(),
-                    "STATUS_CHANGED", previousStatus.name(), updated.getStatus().name(), null, now);
-        }
+        assistantEvents.recordTaskStatusChanged(userId, updated, previousStatus, now);
         notifications.taskStatusChanged(userId, task.getTeamId(), taskId, previousStatus, updated.getStatus(),
                 proposedAllocationByUserId.keySet());
         return buildTaskResponse(updated, current, userId, teamContext);

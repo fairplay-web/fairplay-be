@@ -65,7 +65,7 @@ public class AnnouncementService {
         Announcement announcement = announcementRepository.saveAndFlush(new Announcement(spaceId, userId, request, now));
         activityLogs.record(userId, "ANNOUNCEMENT_CREATED", "ANNOUNCEMENT", announcement.getId(), Map.of(),
                 auditSnapshot(announcement), now);
-        assistantEvents.announcement(userId, spaceId, announcement.getId(), announcement.getTitle(), "CREATED", now);
+        assistantEvents.recordAnnouncementCreated(userId, announcement, now);
         return response(announcement);
     }
 
@@ -82,7 +82,7 @@ public class AnnouncementService {
         announcementRepository.flush();
         activityLogs.record(userId, "ANNOUNCEMENT_UPDATED", "ANNOUNCEMENT", announcement.getId(), before,
                 auditSnapshot(announcement), now);
-        if (changed) assistantEvents.announcement(userId, spaceId, announcement.getId(), announcement.getTitle(), "UPDATED", now);
+        if (changed) assistantEvents.recordAnnouncementUpdated(userId, announcement, now);
         return response(announcement);
     }
 

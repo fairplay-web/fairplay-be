@@ -2,14 +2,24 @@ package com.fairplay.assistant;
 
 import com.fairplay.assistant.AssistantContext.Scope;
 import com.fairplay.assistant.AssistantContext.View;
-import com.fairplay.assistant.AssistantBriefingResponse.*;
+import com.fairplay.assistant.AssistantBriefingResponse.Acknowledged;
+import com.fairplay.assistant.AssistantBriefingResponse.Changes;
 import com.fairplay.auth.security.CurrentUser;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.*;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import java.security.Principal;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequiredArgsConstructor

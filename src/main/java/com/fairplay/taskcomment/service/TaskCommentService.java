@@ -55,8 +55,7 @@ public class TaskCommentService {
         lifecycleGuard.requireWorkUnlocked(task.getTeamId());
         TaskComment comment = taskCommentRepository.saveAndFlush(new TaskComment(taskId, userId, content, now()));
         notifications.commentCreated(userId, task.getTeamId(), taskId, comment.getId());
-        assistantEvents.teamChange(userId, task.getTeamId(), "TASK", taskId, task.getTitle(), "COMMENT_ADDED",
-                null, null, comment.getId(), comment.getCreatedAt());
+        assistantEvents.recordCommentAdded(task, comment);
         return TaskCommentResponse.from(comment, authorName(userId));
     }
 

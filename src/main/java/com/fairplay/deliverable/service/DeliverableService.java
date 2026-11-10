@@ -124,8 +124,7 @@ public class DeliverableService {
             ragIndexService.scheduleCurrentVersion(deliverable);
             updateLinkedTaskAfterDeliverableChange(task, true);
             invalidateCurrentReview(task);
-            assistantEvents.teamChange(currentUserId, teamId, "DELIVERABLE", deliverable.getId(), deliverable.getTitle(),
-                    "CREATED", null, null, null, deliverable.getCreatedAt());
+            assistantEvents.recordDeliverableCreated(currentUserId, deliverable);
             return DeliverableResponse.from(deliverable);
         });
     }
@@ -151,8 +150,7 @@ public class DeliverableService {
                 ragIndexService.scheduleCurrentVersion(deliverable);
                 updateLinkedTaskAfterDeliverableChange(task, true);
                 invalidateCurrentReview(task);
-                assistantEvents.teamChange(currentUserId, teamId, "DELIVERABLE", deliverable.getId(), deliverable.getTitle(),
-                        "CREATED", null, null, null, deliverable.getCreatedAt());
+                assistantEvents.recordDeliverableCreated(currentUserId, deliverable);
                 return DeliverableResponse.from(deliverable);
             });
         } catch (RuntimeException exception) {
@@ -211,8 +209,7 @@ public class DeliverableService {
         ragIndexService.scheduleCurrentVersion(deliverable);
         updateLinkedTaskAfterDeliverableChange(task, hasActualChanges);
         if (hasReviewInputChanges) invalidateCurrentReview(task);
-        if (hasActualChanges) assistantEvents.teamChange(currentUserId, deliverable.getTeamId(), "DELIVERABLE", deliverableId,
-                deliverable.getTitle(), "UPDATED", null, null, null, deliverable.getUpdatedAt());
+        if (hasActualChanges) assistantEvents.recordDeliverableUpdated(currentUserId, deliverable);
         return DeliverableResponse.from(deliverable);
     }
 

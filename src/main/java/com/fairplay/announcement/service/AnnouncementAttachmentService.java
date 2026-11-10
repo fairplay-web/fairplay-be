@@ -112,7 +112,7 @@ public class AnnouncementAttachmentService {
     private void record(UUID userId, String action, Announcement announcement, Long attachmentId, LocalDateTime now) {
         activityLogs.record(userId, action, "ANNOUNCEMENT", announcement.getId(), Map.of(),
                 Map.of("fields", List.of("attachments"), "version", announcement.getVersion(), "attachmentId", attachmentId), now);
-        assistantEvents.announcement(userId, announcement.getSpaceId(), announcement.getId(), announcement.getTitle(), "UPDATED", now);
+        assistantEvents.recordAnnouncementUpdated(userId, announcement, now);
     }
 
     public record Download(InputStream stream, String filename, String contentType, long sizeBytes) { }

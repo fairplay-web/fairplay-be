@@ -78,7 +78,6 @@ class AssistantBriefingIntegrationTest extends PostgresIntegrationTest {
     @Autowired TaskCommentService comments;
     @Autowired DeliverableService deliverables;
     @Autowired AnnouncementService announcements;
-    @Autowired AssistantEvents events;
     @Autowired AssistantEventPublisher publisher;
     @Autowired PlatformTransactionManager transactionManager;
     UUID manager, leader, colleague, unassigned;
@@ -185,17 +184,18 @@ class AssistantBriefingIntegrationTest extends PostgresIntegrationTest {
 
     @Test @DisplayName("발생 시각이 과거인 늦은 커밋은 앞선 확인 기준에 삼켜지지 않고 다음 브리핑에 나타난다")
     void lateCommitIsNotSkipped() throws Exception {
-        long id = task("늦은 작업", "TODO", NOW.plusDays(2), 1, Map.of(leader,100));
+        advance(-3600);
         var recorded = new CountDownLatch(1);
         var commit = new CountDownLatch(1);
         try (var executor = Executors.newSingleThreadExecutor()) {
-            var pending = executor.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(tx -> {
-                events.teamChange(leader, teamId, "TASK", id, "늦은 작업", "CREATED", null, null, null, NOW.minusHours(1));
+            var pending = executor.submit(() -> new TransactionTemplate(transactionManager).executeWithoutResult(transaction -> {
+                createTask("늦은 작업");
                 recorded.countDown();
                 try { if (!commit.await(10, TimeUnit.SECONDS)) throw new AssertionError("커밋 대기 시간 초과"); }
                 catch (InterruptedException failure) { throw new IllegalStateException(failure); }
             }));
             assertThat(recorded.await(5, TimeUnit.SECONDS)).isTrue();
+            advance(0);
             createdTask();
             publisher.publishCommittedEvents();
             var before = briefing(leader);
@@ -211,9 +211,12 @@ class AssistantBriefingIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("첫 방문은 7일이고 팀 미소속은 공지만 보며 토큰은 사용자·스페이스·만료에 연결한다")
     void firstVisitUnassignedAndTokenContracts() throws Exception {
         createdTask();
-        var notice = announcements.create(manager, spaceId, json.treeToValue(json.readTree("{\"title\":\"새 공지\",\"content\":\"안내\"}"), CreateAnnouncementRequest.class));
-        new TransactionTemplate(transactionManager).executeWithoutResult(tx ->
-                events.announcement(manager, spaceId, notice.id(), "오래된 공지", "UPDATED", NOW.minusDays(8)));
+        advance(-8 * 24 * 60 * 60);
+        announcements.create(manager, spaceId, json.readValue(
+                "{\"title\":\"오래된 공지\",\"content\":\"안내\"}", CreateAnnouncementRequest.class));
+        advance(0);
+        announcements.create(manager, spaceId, json.readValue(
+                "{\"title\":\"새 공지\",\"content\":\"안내\"}", CreateAnnouncementRequest.class));
         publisher.publishCommittedEvents();
         var first = briefing(unassigned);
         assertThat(first.path("scope").asString()).isEqualTo("SPACE");
@@ -274,7 +277,7 @@ class AssistantBriefingIntegrationTest extends PostgresIntegrationTest {
         publisher.publishCommittedEvents();
         acknowledge(leader, briefing(leader).path("briefingToken").asString());
         new TransactionTemplate(transactionManager).executeWithoutResult(transaction -> {
-            events.teamChange(colleague, teamId, "TASK", id, "롤백 대상", "STATUS_CHANGED", "TODO", "IN_PROGRESS", null, NOW);
+            taskService.updateTask(leader, id, new UpdateTaskRequest(0L, null, null, null, null, null, TaskStatus.IN_PROGRESS, null));
             transaction.setRollbackOnly();
         });
         var comment = comments.create(colleague, id, new CreateTaskCommentRequest("삭제 예정"));
@@ -284,7 +287,11 @@ class AssistantBriefingIntegrationTest extends PostgresIntegrationTest {
     }
 
     private long createdTask() {
-        return taskService.createTask(leader, teamId, new CreateTaskRequest("생성 작업", "수행할 내용", 1, NOW, NOW.plusDays(2),
+        return createTask("생성 작업");
+    }
+
+    private long createTask(String title) {
+        return taskService.createTask(leader, teamId, new CreateTaskRequest(title, "수행할 내용", 1, NOW, NOW.plusDays(2),
                 List.of(new TaskAssigneeRequest(leader,100)))).id();
     }
 
