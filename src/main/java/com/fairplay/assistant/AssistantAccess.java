@@ -26,31 +26,39 @@ public class AssistantAccess {
     public AssistantContext resolve(UUID userId, long spaceId, View requestedView, Scope requestedScope, Long requestedTeamId) {
         if (!spaces.existsById(spaceId)) throw SpaceException.spaceNotFound();
         var membership = spaceMembers.findBySpaceIdAndUserId(spaceId, userId).orElseThrow(ApiException::forbidden);
-        boolean manager = membership.getRole() == SpaceMemberRole.MANAGER;
-        View view = requestedView == null ? (manager ? View.MANAGER : View.MEMBER) : requestedView;
-        if (view == View.MANAGER && !manager) throw ApiException.forbidden();
+        boolean isManager = membership.getRole() == SpaceMemberRole.MANAGER;
+        View view = requestedView == null ? (isManager ? View.MANAGER : View.MEMBER) : requestedView;
+        if (view == View.MANAGER && !isManager) throw ApiException.forbidden();
+        validateRequestedTeam(spaceId, requestedTeamId);
+        if (view == View.MANAGER) {
+            Scope scope = requestedScope == null ? Scope.SPACE : requestedScope;
+            validateManagerScope(scope, requestedTeamId);
+            return new AssistantContext(userId, spaceId, view, scope, requestedTeamId);
+        }
+
         Long ownTeamId = teamMembers.findBySpaceIdAndUserIdOrderByTeamIdAsc(spaceId, userId).stream()
                 .filter(member -> member.getStatus() == TeamMembershipStatus.APPROVED)
-                .map(member -> member.getTeamId()).findFirst().orElse(null);
-        Scope scope = requestedScope == null
-                ? (view == View.MANAGER || ownTeamId == null ? Scope.SPACE : Scope.MY) : requestedScope;
-        Long teamId = requestedTeamId;
-        if (teamId != null) {
-            var team = teams.findById(teamId).orElseThrow(TeamException::teamNotFound);
-            if (!team.getSpaceId().equals(spaceId)) throw ApiException.forbidden();
+                .map(member -> member.getTeamId())
+                .findFirst().orElse(null);
+        if (requestedTeamId != null && !requestedTeamId.equals(ownTeamId)) throw ApiException.forbidden();
+
+        Scope scope = requestedScope;
+        if (scope == null) scope = ownTeamId == null ? Scope.SPACE : Scope.MY;
+        if (scope == Scope.SPACE && ownTeamId != null) throw ApiException.invalidRequest();
+        if (scope == Scope.TEAM && ownTeamId == null) throw ApiException.forbidden();
+        return new AssistantContext(userId, spaceId, view, scope, ownTeamId);
+    }
+
+    private void validateRequestedTeam(long spaceId, Long requestedTeamId) {
+        if (requestedTeamId == null) return;
+        var team = teams.findById(requestedTeamId).orElseThrow(TeamException::teamNotFound);
+        if (!team.getSpaceId().equals(spaceId)) throw ApiException.forbidden();
+    }
+
+    private void validateManagerScope(Scope scope, Long requestedTeamId) {
+        if (scope == Scope.MY || (scope == Scope.SPACE && requestedTeamId != null)
+                || (scope == Scope.TEAM && requestedTeamId == null)) {
+            throw ApiException.invalidRequest();
         }
-        if (view == View.MANAGER) {
-            if (scope == Scope.MY || (scope == Scope.SPACE && teamId != null)
-                    || (scope == Scope.TEAM && teamId == null)) throw ApiException.invalidRequest();
-        } else {
-            if (teamId != null && !teamId.equals(ownTeamId)) throw ApiException.forbidden();
-            if (scope == Scope.SPACE) {
-                if (ownTeamId != null || teamId != null) throw ApiException.invalidRequest();
-            } else {
-                teamId = ownTeamId;
-                if (scope == Scope.TEAM && teamId == null) throw ApiException.forbidden();
-            }
-        }
-        return new AssistantContext(userId, spaceId, view, scope, teamId);
     }
 }
