@@ -20,8 +20,6 @@ import com.fairplay.deliverable.storage.PreparedFile;
 import com.fairplay.evaluation.service.EvaluationWorkGuard;
 import com.fairplay.rag.service.RagIndexService;
 import com.fairplay.rag.exception.RagException;
-import com.fairplay.space.entity.SpaceMemberRole;
-import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.task.entity.Task;
 import com.fairplay.task.exception.TaskException;
 import com.fairplay.task.repository.TaskAssignmentRepository;
@@ -54,7 +52,6 @@ public class DeliverableService {
     private final TeamRepository teamRepository;
     private final TaskAssignmentRepository taskAssignmentRepository;
     private final MembershipAccess membershipAccess;
-    private final SpaceMembershipRepository spaceMembershipRepository;
     private final FilePreparationService filePreparationService;
     private final FileCleanupService fileCleanupService;
     private final LocalFileStore localFileStore;
@@ -67,7 +64,7 @@ public class DeliverableService {
     private final RagIndexService ragIndexService;
 
     public DeliverableService(DeliverableRepository deliverableRepository, TaskRepository taskRepository, TeamRepository teamRepository,
-            TaskAssignmentRepository taskAssignmentRepository, MembershipAccess membershipAccess, SpaceMembershipRepository spaceMembershipRepository,
+            TaskAssignmentRepository taskAssignmentRepository, MembershipAccess membershipAccess,
             FilePreparationService filePreparationService, FileCleanupService fileCleanupService, LocalFileStore localFileStore, Clock clock,
             PlatformTransactionManager transactionManager, TeamMembershipRepository teamMembershipRepository,
             TeamLifecycleGuard lifecycleGuard, TaskAiReviewRepository aiReviewRepository,
@@ -77,7 +74,6 @@ public class DeliverableService {
         this.teamRepository = teamRepository;
         this.taskAssignmentRepository = taskAssignmentRepository;
         this.membershipAccess = membershipAccess;
-        this.spaceMembershipRepository = spaceMembershipRepository;
         this.filePreparationService = filePreparationService;
         this.fileCleanupService = fileCleanupService;
         this.localFileStore = localFileStore;
@@ -99,7 +95,7 @@ public class DeliverableService {
     public List<DeliverableResponse> list(UUID currentUserId, Long teamId, Long taskId, int page, int size,
             DeliverableSearchRequest search) {
         Team team = getExistingTeam(teamId);
-        requireDeliverableReadPermission(currentUserId, team);
+        membershipAccess.requireTeamReadAccess(team, currentUserId);
         if (taskId != null) requireSameTeam(taskRepository.findById(taskId).orElseThrow(TaskException::notFound), teamId);
         if (taskId != null && search.isUnlinkedOnly()) throw DeliverableException.invalidRequest();
         var deliverablePage = deliverableRepository.findAll(DeliverableSearchSpecification.matching(teamId, taskId, search),
@@ -109,10 +105,7 @@ public class DeliverableService {
 
     @Transactional(readOnly = true)
     public DeliverableResponse get(UUID currentUserId, Long deliverableId, Long expectedVersion) {
-        Deliverable deliverable = deliverableRepository.findById(deliverableId).orElseThrow(DeliverableException::notFound);
-        requireDeliverableReadPermission(currentUserId, getExistingTeam(deliverable.getTeamId()));
-        if (expectedVersion != null && !deliverable.getVersion().equals(expectedVersion)) throw RagException.sourceChanged();
-        return DeliverableResponse.from(deliverable);
+        return DeliverableResponse.from(findReadableDeliverable(currentUserId, deliverableId, expectedVersion));
     }
 
     public DeliverableResponse create(UUID currentUserId, Long teamId, CreateDeliverableRequest request) {
@@ -266,14 +259,20 @@ public class DeliverableService {
 
     @Transactional(readOnly = true)
     public Download download(UUID currentUserId, Long deliverableId, Long expectedVersion) {
-        Deliverable deliverable = deliverableRepository.findById(deliverableId).orElseThrow(DeliverableException::notFound);
-        requireDeliverableReadPermission(currentUserId, getExistingTeam(deliverable.getTeamId()));
-        if (expectedVersion != null && !expectedVersion.equals(deliverable.getVersion())) {
-            throw RagException.sourceChanged();
-        }
+        Deliverable deliverable = findReadableDeliverable(currentUserId, deliverableId, expectedVersion);
         if (deliverable.getType() != DeliverableType.FILE) throw DeliverableException.invalidType();
         return new Download(localFileStore.open(deliverable.getFileKey()), deliverable.getOriginalFilename(), deliverable.getContentType(), deliverable.getSizeBytes());
     }
+    private Deliverable findReadableDeliverable(UUID currentUserId, Long deliverableId, Long expectedVersion) {
+        Deliverable deliverable = deliverableRepository.findById(deliverableId)
+                .orElseThrow(DeliverableException::notFound);
+        membershipAccess.requireTeamReadAccess(getExistingTeam(deliverable.getTeamId()), currentUserId);
+        if (expectedVersion != null && !expectedVersion.equals(deliverable.getVersion())) {
+            throw RagException.sourceChanged();
+        }
+        return deliverable;
+    }
+
     public record Download(InputStream stream, String filename, String contentType, long sizeBytes) {}
 
     private void requireDeliverableUpdatePermission(UUID currentUserId, Deliverable deliverable, Task task) {
@@ -288,10 +287,6 @@ public class DeliverableService {
         if (task != null) {
             requireTaskAssigneeWithEditableState(task, currentUserId);
         }
-    }
-    private void requireDeliverableReadPermission(UUID currentUserId, Team team) {
-        if (spaceMembershipRepository.existsBySpaceIdAndUserIdAndRole(team.getSpaceId(), currentUserId, SpaceMemberRole.MANAGER)) return;
-        membershipAccess.requireApprovedTeamMember(team.getId(), currentUserId);
     }
     private Task lockTask(Long taskId, Long teamId) {
         if (taskId == null) return null;

@@ -176,7 +176,10 @@ public class RagChunkRepository {
                                    ?::jsonb AS korean_terms,?::integer AS keyword_rule_version
                         ), eligible AS MATERIALIZED (
                             SELECT c.id AS chunk_id,d.id AS deliverable_id,d.version AS source_version,
-                                   d.title,d.type,c.content,c.heading_path::text AS heading_path,
+                                   d.title,d.type,
+                                   CASE WHEN d.type='TEXT' THEN 'TEXT'
+                                        ELSE upper(regexp_replace(d.original_filename, '^.*[.]', '')) END AS source_format,
+                                   c.content,c.heading_path::text AS heading_path,
                                    c.start_line,c.end_line,c.page_number,c.ordinal,
                                    c.korean_body_tokens || c.korean_context_tokens AS korean_tokens,
                                    c.keyword_rule_version,
@@ -260,6 +263,7 @@ public class RagChunkRepository {
                                                 row.getLong("source_version"),
                                                 row.getString("title"),
                                                 DeliverableType.valueOf(row.getString("type")),
+                                                row.getString("source_format"),
                                                 row.getString("content"),
                                                 List.of(
                                                         jsonMapper.readValue(

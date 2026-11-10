@@ -14,10 +14,5 @@ public record RagQuestionResponse(long teamId, boolean answerable, String reason
     public record Part(String text, List<String> referenceIds) {}
     public record Reference(String id, long deliverableId, long deliverableVersion, String title,
                             DeliverableType type, String format, String sourceUrl, String originalUrl,
-                            List<String> headingPath, int startLine, int endLine, Integer pageNumber, String quote) {
-        public Reference withFormat(String format) {
-            return new Reference(id, deliverableId, deliverableVersion, title, type, format, sourceUrl, originalUrl,
-                    headingPath, startLine, endLine, pageNumber, quote);
-        }
-    }
+                            List<String> headingPath, int startLine, int endLine, Integer pageNumber, String quote) {}
 }

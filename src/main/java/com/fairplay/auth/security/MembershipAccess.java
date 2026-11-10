@@ -34,6 +34,12 @@ public class MembershipAccess {
         }
     }
 
+    public void requireTeamReadAccess(Team team, UUID userId) {
+        if (spaceMembershipRepository.existsBySpaceIdAndUserIdAndRole(
+                team.getSpaceId(), userId, SpaceMemberRole.MANAGER)) return;
+        requireApprovedTeamMember(team.getId(), userId);
+    }
+
     public void requireTeamLeader(Team team, UUID userId) {
         requireApprovedTeamMember(team.getId(), userId);
         if (!team.getLeaderId().equals(userId)) {

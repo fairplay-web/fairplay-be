@@ -6,8 +6,6 @@ import com.fairplay.rag.dto.RagSource;
 import com.fairplay.rag.exception.RagException;
 import com.fairplay.team.exception.TeamException;
 import com.fairplay.team.repository.TeamRepository;
-import com.fairplay.space.entity.SpaceMemberRole;
-import com.fairplay.space.repository.SpaceMembershipRepository;
 
 import lombok.RequiredArgsConstructor;
 
@@ -24,14 +22,11 @@ public class RagAccess {
     private final TeamRepository teams;
     private final MembershipAccess membershipAccess;
     private final DeliverableRepository deliverables;
-    private final SpaceMembershipRepository spaceMembers;
 
     @Transactional(readOnly = true)
     public void requireReadAccess(UUID userId, long teamId) {
         var team = teams.findById(teamId).orElseThrow(TeamException::teamNotFound);
-        if (!spaceMembers.existsBySpaceIdAndUserIdAndRole(team.getSpaceId(), userId, SpaceMemberRole.MANAGER)) {
-            membershipAccess.requireApprovedTeamMember(teamId, userId);
-        }
+        membershipAccess.requireTeamReadAccess(team, userId);
     }
 
     @Transactional(readOnly = true)

@@ -150,10 +150,7 @@ public class OpenAiRagClient {
     public String rerank(String instructions, String schema, String body, Duration timeout) {
         long started = System.nanoTime();
         try {
-            var options = chatOptions(timeout).responseFormat(
-                    OpenAiChatModel.ResponseFormat.builder().jsonSchema(schema).strict(true).build());
-            var response = models().chat().prompt().system(instructions).options(options)
-                    .user(body).call().chatResponse();
+            var response = requestStructuredChat(instructions, schema, body, timeout);
             String ranked = readCompletedAnswer(response);
             log.info("RAG rerank inputTokens={} outputTokens={} elapsedMs={}",
                     response.getMetadata().getUsage().getPromptTokens(),
@@ -167,13 +164,16 @@ public class OpenAiRagClient {
 
     public String contextualize(String instructions, String schema, String body, Duration timeout) {
         try {
-            var options = chatOptions(timeout).responseFormat(
-                    OpenAiChatModel.ResponseFormat.builder().jsonSchema(schema).strict(true).build());
-            return readCompletedAnswer(models().chat().prompt().system(instructions).options(options)
-                    .user(body).call().chatResponse());
+            return readCompletedAnswer(requestStructuredChat(instructions, schema, body, timeout));
         } catch (RuntimeException failure) {
             throw classifyProviderFailure(failure);
         }
+    }
+
+    private ChatResponse requestStructuredChat(String instructions, String schema, String body, Duration timeout) {
+        var responseFormat = OpenAiChatModel.ResponseFormat.builder().jsonSchema(schema).strict(true).build();
+        var options = chatOptions(timeout).responseFormat(responseFormat);
+        return models().chat().prompt().system(instructions).options(options).user(body).call().chatResponse();
     }
 
     private String readCompletedAnswer(ChatResponse response) {
