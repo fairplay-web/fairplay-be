@@ -98,26 +98,11 @@ class AssistantWorkIntegrationTest extends PostgresIntegrationTest {
         assertThat(all.path("items").get(0).path("taskId").asLong()).isEqualTo(far);
     }
 
-    @Test @DisplayName("작업량은 현재 승인 팀원과 미완료 배분만 합산하고 작업이 없으면 비율은 null이다")
-    void workloadSharesAndEmptyValues() throws Exception {
-        var empty = read(request(leader, "workloads").param("teamId", "" + teamId));
-        assertThat(empty.path("teamRemainingWorkload").decimalValue()).isZero();
-        assertThat(empty.path("members").get(0).path("remainingPercent").isNull()).isTrue();
-        task("공동", "TODO", NOW.plusDays(5), 8, Map.of(leader, 25, colleague, 75));
-        task("완료", "DONE", NOW, 8, Map.of(leader, 100));
-        var result = read(request(manager, "workloads").param("teamId", "" + teamId));
-        assertThat(result.path("teamRemainingWorkload").decimalValue()).isEqualByComparingTo("8");
-        assertThat(result.path("members").get(0).path("userId").asText()).isEqualTo(colleague.toString());
-        assertThat(result.path("members").get(0).path("remainingPercent").decimalValue()).isEqualByComparingTo("75");
-        assertThat(result.path("members").get(1).path("remainingWorkload").decimalValue()).isEqualByComparingTo("2");
-    }
-
     @Test @DisplayName("팀 미소속 참여자의 내 작업은 빈 응답이고 관리자 관점과 다른 팀은 권한으로 제한한다")
     void rolesAndUnassignedMembers() throws Exception {
         assertThat(read(request(unassigned, "tasks").param("filter", "INCOMPLETE")).path("totalCount").asLong()).isZero();
         mvc.perform(request(leader, "tasks").param("view", "MANAGER").param("filter", "INCOMPLETE"))
                 .andExpect(status().isForbidden());
-        mvc.perform(request(unassigned, "workloads").param("teamId", "" + teamId)).andExpect(status().isForbidden());
         var second = teams.createTeam(manager, spaceId, "둘째 팀");
         mvc.perform(request(leader, "tasks").param("teamId", second.id().toString()).param("filter", "INCOMPLETE"))
                 .andExpect(status().isForbidden());

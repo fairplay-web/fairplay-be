@@ -300,12 +300,9 @@ V40은 개인 알림·아웃박스·공유 커서 서명 키와 평가 회차의
 
 V43은 첨부 테이블과 삭제 시 파일 정리 큐를 등록하는 트리거를 추가합니다. 배포 시 V43 적용·Hibernate validate와 기존 DB/원본 백업을 확인하세요. 첨부·공지·부모 스페이스의 참조 제거가 커밋된 뒤 원본을 정리하며, 재시도 큐는 DB 백업 범위에 포함됩니다. 공유 워커는 산출물과 공지 첨부의 현재 참조를 모두 보호합니다.
 
-## Assistant 작업 조회와 남은 작업량
+## Assistant 작업 조회
 
 GET `/api/spaces/{spaceId}/assistant/tasks`는 MEMBER의 MY/TEAM 또는 MANAGER의 SPACE/TEAM 범위를 사용합니다. 관리자 겸 팀원은 view=MEMBER로 팀원 관점을 선택합니다. filter는 OVERDUE, DUE_SOON, INCOMPLETE이며 마감 오름차순·작업 ID 순으로 조회합니다. TEAM의 assigneeId는 승인된 팀원만 지정합니다. page=0, size=20(최대100)이며 totalCount와 items를 반환합니다. 업무 마감과 최소 인원 제한은 읽기를 막지 않고 workRestrictionReasons로 안내합니다. 팀 미소속 MEMBER의 MY는 빈 목록입니다.
-
-GET `/api/spaces/{spaceId}/assistant/workloads?teamId=...`는 승인 팀원 또는 해당 스페이스 관리자가 미완료 작업 가중치×배분율의 합계를 확인합니다. 작업량 내림차순·사용자 ID 순으로 정렬하고 비율은 소수 둘째 자리 HALF_UP입니다. 팀 전체 남은 작업량이0이면 비율은 null입니다. 개인 평가 점수는 포함하지 않습니다.
-
 
 ## Assistant 변경 브리핑
 
