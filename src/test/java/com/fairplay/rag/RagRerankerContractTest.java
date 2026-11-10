@@ -32,7 +32,7 @@ class RagRerankerContractTest {
             var sources = new ArrayList<RagSource>();
             for (int document = 0; document < 5; document++)
                 sources.add(new RagSource(index * 5L + document, 2, "제목".repeat(50),
-                        DeliverableType.FILE, "MD", content, List.of("제목 경로".repeat(40)), 1, 3, null));
+                        DeliverableType.FILE, content, List.of("제목 경로".repeat(40)), 1, 3, null));
             candidates.add(new RagContentGroup(content, sources, 6));
         }
         var input = reranker.prepare("질문", candidates);

@@ -417,8 +417,6 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
                         })
                 .when(client)
                 .answer(anyString(), any());
-        when(client.contextualize(anyString(), anyString(), anyString(), any()))
-                .thenReturn("{\"question\":\"예산?\",\"clarification\":null}");
         var answer =
                 mvc.perform(
                                 post("/api/teams/" + teamId + "/rag/questions")

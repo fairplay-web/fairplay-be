@@ -9,7 +9,6 @@ public record RagSource(
         long deliverableVersion,
         String title,
         DeliverableType type,
-        String format,
         String content,
         List<String> headingPath,
         int startLine,
