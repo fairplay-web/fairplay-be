@@ -2000,7 +2000,8 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @Test
     @DisplayName("이전 대화는 교대 순서와 쌍·길이를 검사하고 클라이언트가 보낸 근거도 다시 검증한다")
     void historyInputContract() throws Exception {
-        for (Object history : List.of(List.of(Map.of("role", "USER", "content", "질문")),
+        for (Object history : List.of("잘못된 배열", List.of(Map.of("role", "USER", "content", 123), Map.of("role", "ASSISTANT", "content", "답변")),
+                List.of(Map.of("role", "USER", "content", "질문")),
                 List.of(Map.of("role", "ASSISTANT", "content", "답변"), Map.of("role", "USER", "content", "질문")),
                 List.of(Map.of("role", "USER", "content", "가".repeat(6000)), Map.of("role", "ASSISTANT", "content", "답변")))) {
             mvc.perform(post(questionPath()).with(as(member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
@@ -2016,6 +2017,19 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                         .content(jsonMapper.writeValueAsString(Map.of("question", "얼마야?", "history", List.of(
                                 Map.of("role", "USER", "content", "예산"), Map.of("role", "ASSISTANT", "content", "예산 100억"))))))
                 .andExpect(status().isBadGateway()).andExpect(jsonPath("$.code").value("RAG_INVALID_RESPONSE"));
+    }
+
+    @Test
+    @DisplayName("대상 확인 응답의 자료형·단일 결과·JSON 형식을 만족하지 못하면 잘못된 모델 응답으로 안내한다")
+    void invalidClarificationResponseContract() throws Exception {
+        text(TEXT);
+        ready();
+        for (String response : List.of("{\"question\":123,\"clarification\":null}",
+                "{\"question\":\"예산\",\"clarification\":\"어떤 예산?\"}",
+                "{\"question\":\"예산\",\"clarification\":null} {}")) {
+            when(client.contextualize(anyString(), anyString(), anyString(), any())).thenReturn(response);
+            ask(member).andExpect(status().isBadGateway()).andExpect(jsonPath("$.code").value("RAG_INVALID_RESPONSE"));
+        }
     }
 
     private DeliverableResponse text(String content) {

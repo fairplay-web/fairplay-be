@@ -6,15 +6,19 @@ import com.fairplay.rag.exception.RagException;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
-import lombok.RequiredArgsConstructor;
+import tools.jackson.databind.DeserializationFeature;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
 @Component
-@RequiredArgsConstructor
 public class RagConversation {
     private final OpenAiRagClient client;
     private final JsonMapper json;
+    public RagConversation(OpenAiRagClient client, JsonMapper json) {
+        this.client = client;
+        this.json = json.rebuild().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
+    }
+
     public record Resolution(String question, String clarification) {}
 
     public Resolution resolve(String question, List<Message> history, Duration timeout) {

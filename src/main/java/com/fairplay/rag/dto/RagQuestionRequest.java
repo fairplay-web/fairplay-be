@@ -7,6 +7,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.util.List;
+import java.util.ArrayList;
 import jakarta.validation.constraints.Size;
 
 import lombok.Getter;
@@ -32,17 +33,25 @@ public class RagQuestionRequest {
     public record Message(@NotNull Role role, @NotBlank @Size(max = 6000) String content) {}
 
     @JsonSetter("history")
-    public void setHistory(List<Message> history) {
-        if (history == null || history.size() > 6) throw ApiException.invalidRequest();
+    public void setHistory(JsonNode history) {
+        if (history == null || !history.isArray() || history.size() > 6 || history.size() % 2 != 0) {
+            throw ApiException.invalidRequest();
+        }
+        var messages = new ArrayList<Message>();
         int characters = 0;
         for (int index = 0; index < history.size(); index++) {
-            Message message = history.get(index);
-            if (message == null || message.content() == null
-                    || message.role() != (index % 2 == 0 ? Role.USER : Role.ASSISTANT)) throw ApiException.invalidRequest();
-            characters += message.content().length();
+            JsonNode message = history.get(index);
+            if (!message.isObject() || !message.path("role").isString() || !message.path("content").isString()) {
+                throw ApiException.invalidRequest();
+            }
+            Role expectedRole = index % 2 == 0 ? Role.USER : Role.ASSISTANT;
+            if (!message.path("role").asString().equals(expectedRole.name())) throw ApiException.invalidRequest();
+            String content = message.path("content").asString();
+            characters += content.length();
+            if (content.isBlank() || characters > 6000) throw ApiException.invalidRequest();
+            messages.add(new Message(expectedRole, content));
         }
-        if (history.size() % 2 != 0 || characters > 6000) throw ApiException.invalidRequest();
-        this.history = List.copyOf(history);
+        this.history = List.copyOf(messages);
     }
 
     @JsonSetter("question")
