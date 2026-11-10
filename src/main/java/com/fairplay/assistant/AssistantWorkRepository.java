@@ -5,7 +5,6 @@ import com.fairplay.assistant.AssistantWorkResponse.Assignee;
 import com.fairplay.assistant.AssistantWorkResponse.Filter;
 import com.fairplay.assistant.AssistantWorkResponse.Item;
 import com.fairplay.task.entity.TaskStatus;
-import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
@@ -58,21 +57,6 @@ public class AssistantWorkRepository {
         return new AssistantWorkResponse(asOf, context.view(), context.scope(), context.teamId(), totalCount, items);
     }
 
-    public List<MemberWorkload> findMemberWorkloads(long teamId) {
-        return jdbc.query("""
-                SELECT member.user_id, person.name,
-                  COALESCE(SUM(task.weight * assignment.allocation_percent / 100.0),0) AS workload,
-                  COUNT(task.id) AS task_count
-                FROM team_memberships member JOIN users person ON person.id=member.user_id
-                LEFT JOIN task_assignments assignment ON assignment.user_id=member.user_id
-                    AND assignment.task_id IN (SELECT id FROM tasks WHERE team_id=:teamId AND status<>'DONE')
-                LEFT JOIN tasks task ON task.id=assignment.task_id
-                WHERE member.team_id=:teamId AND member.status='APPROVED'
-                GROUP BY member.user_id, person.name ORDER BY workload DESC, member.user_id
-                """, Map.of("teamId", teamId), (row, index) -> new MemberWorkload(row.getObject("user_id", UUID.class),
-                row.getString("name"), row.getBigDecimal("workload"), row.getLong("task_count")));
-    }
-
     private String deadlinePredicate(Filter filter) {
         return switch (filter) {
             case OVERDUE -> " AND task.due_at < :asOf";
@@ -110,8 +94,6 @@ public class AssistantWorkRepository {
         return new TaskRow(row.getLong("id"), row.getLong("team_id"), row.getString("team_name"), row.getString("title"),
                 TaskStatus.valueOf(row.getString("status")), row.getObject("due_at", LocalDateTime.class), List.copyOf(reasons));
     }
-
-    record MemberWorkload(UUID userId, String name, BigDecimal remainingWorkload, long incompleteTaskCount) {}
 
     private record TaskRow(long taskId, long teamId, String teamName, String title, TaskStatus status,
                            LocalDateTime dueAt, List<String> workRestrictionReasons) {
