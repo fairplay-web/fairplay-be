@@ -6,6 +6,8 @@ import com.fairplay.rag.dto.RagSource;
 import com.fairplay.rag.exception.RagException;
 import com.fairplay.team.exception.TeamException;
 import com.fairplay.team.repository.TeamRepository;
+import com.fairplay.space.entity.SpaceMemberRole;
+import com.fairplay.space.repository.SpaceMembershipRepository;
 
 import lombok.RequiredArgsConstructor;
 
@@ -22,16 +24,19 @@ public class RagAccess {
     private final TeamRepository teams;
     private final MembershipAccess membershipAccess;
     private final DeliverableRepository deliverables;
+    private final SpaceMembershipRepository spaceMembers;
 
     @Transactional(readOnly = true)
-    public void requireApprovedTeamMember(UUID userId, long teamId) {
-        if (!teams.existsById(teamId)) throw TeamException.teamNotFound();
-        membershipAccess.requireApprovedTeamMember(teamId, userId);
+    public void requireReadAccess(UUID userId, long teamId) {
+        var team = teams.findById(teamId).orElseThrow(TeamException::teamNotFound);
+        if (!spaceMembers.existsBySpaceIdAndUserIdAndRole(team.getSpaceId(), userId, SpaceMemberRole.MANAGER)) {
+            membershipAccess.requireApprovedTeamMember(teamId, userId);
+        }
     }
 
     @Transactional(readOnly = true)
     public void recheck(UUID userId, long teamId, Collection<RagSource> sources) {
-        requireApprovedTeamMember(userId, teamId);
+        requireReadAccess(userId, teamId);
         var sourceIds = sources.stream().map(RagSource::deliverableId).distinct().toList();
         var originals =
                 deliverables.findSourceVersionsByIdIn(sourceIds).stream()
@@ -48,7 +53,7 @@ public class RagAccess {
 
     @Transactional(readOnly = true)
     public void recheckSource(UUID userId, long teamId, long deliverableId, long expectedVersion) {
-        requireApprovedTeamMember(userId, teamId);
+        requireReadAccess(userId, teamId);
         requireCurrentSource(teamId, deliverableId, expectedVersion);
     }
 

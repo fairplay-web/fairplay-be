@@ -47,30 +47,28 @@ public class RagAnswerValidator {
         ModelAnswer answer = parseAnswer(json);
         validateAnswerRules(answer);
         var referencesByQuote = new LinkedHashMap<ModelReference, Reference>();
-        var answerParts = new ArrayList<String>();
+        var parts = new ArrayList<RagQuestionResponse.Part>();
+        boolean truncated = false;
+        int length = 0;
         for (AnswerPart part : answer.answers()) {
-            answerParts.add(part.answer());
-            for (Reference reference :
-                    validateReferences(teamId, part.references(), input.sourcesById())) {
-                referencesByQuote.putIfAbsent(
-                        new ModelReference(reference.sourceId(), reference.quote()), reference);
+            length += part.answer().length() + (parts.isEmpty() ? 0 : 2);
+            var ids = new ArrayList<String>();
+            validateReferences(part.references(), input.sourcesById());
+            for (ModelReference reference : part.references()) {
+                RagSource source = input.sourcesById().get(reference.sourceId());
+                truncated |= input.truncatedSourceIds().contains(reference.sourceId());
+                Reference validated = referencesByQuote.computeIfAbsent(reference,
+                        key -> toReference(teamId, key, source, "ref-" + (referencesByQuote.size() + 1)));
+                ids.add(validated.id());
             }
+            parts.add(new RagQuestionResponse.Part(part.answer(), List.copyOf(ids)));
         }
-        require(referencesByQuote.size() <= MAX_REFERENCES);
-        if (answerParts.isEmpty()) return RagQuestionResponse.unavailable(teamId, "NO_EVIDENCE");
-        String combinedAnswer = String.join("\n\n", answerParts);
-        require(validText(combinedAnswer, MAX_ANSWER_CHARACTERS));
-        List<Reference> references = List.copyOf(referencesByQuote.values());
+        require(length <= MAX_ANSWER_CHARACTERS && referencesByQuote.size() <= MAX_REFERENCES);
+        if (parts.isEmpty()) return RagQuestionResponse.unavailable(teamId, "NO_EVIDENCE");
         var limitations = new ArrayList<>(answer.unanswered());
-        if (references.stream()
-                        .anyMatch(
-                                reference ->
-                                        input.truncatedSourceIds().contains(reference.sourceId()))
-                && !limitations.contains(PARTIAL_SOURCE_LIST)) {
-            limitations.addFirst(PARTIAL_SOURCE_LIST);
-        }
-        return new RagQuestionResponse(
-                teamId, true, null, combinedAnswer, references, List.copyOf(limitations));
+        if (truncated && !limitations.contains(PARTIAL_SOURCE_LIST)) limitations.addFirst(PARTIAL_SOURCE_LIST);
+        return new RagQuestionResponse(teamId, true, null, null, List.copyOf(parts),
+                List.copyOf(referencesByQuote.values()), List.copyOf(limitations));
     }
 
     private ModelAnswer parseAnswer(String json) {
@@ -122,9 +120,8 @@ public class RagAnswerValidator {
                             && part.references().size() <= MAX_REFERENCES);
     }
 
-    private List<Reference> validateReferences(
-            long teamId, List<ModelReference> modelReferences, Map<String, RagSource> sourcesById) {
-        var references = new ArrayList<Reference>();
+    private void validateReferences(
+            List<ModelReference> modelReferences, Map<String, RagSource> sourcesById) {
         var seen = new HashSet<ModelReference>();
         for (ModelReference reference : modelReferences) {
             require(
@@ -134,28 +131,18 @@ public class RagAnswerValidator {
                             && seen.add(reference));
             RagSource source = sourcesById.get(reference.sourceId());
             require(source != null && source.content().contains(reference.quote()));
-            references.add(toReference(teamId, reference, source));
         }
-        return List.copyOf(references);
     }
 
-    private Reference toReference(long teamId, ModelReference reference, RagSource source) {
-        String sourceUrl =
-                source.type() == DeliverableType.FILE
-                        ? "/api/deliverables/" + source.deliverableId() + "/file"
-                        : "/api/teams/" + teamId + "/deliverables";
-        return new Reference(
-                reference.sourceId(),
-                source.deliverableId(),
-                source.deliverableVersion(),
-                source.title(),
-                source.type(),
-                sourceUrl,
-                source.headingPath(),
-                source.startLine(),
-                source.endLine(),
-                reference.quote(),
-                source.pageNumber());
+    private Reference toReference(long teamId, ModelReference reference, RagSource source, String id) {
+        String sourceUrl = "/api/teams/" + teamId + "/rag/sources/" + source.deliverableId()
+                + "?expectedVersion=" + source.deliverableVersion();
+        if (source.pageNumber() != null) sourceUrl += "&pageNumber=" + source.pageNumber();
+        String originalUrl = source.type() == DeliverableType.FILE
+                ? "/api/deliverables/" + source.deliverableId() + "/file?expectedVersion=" + source.deliverableVersion() : null;
+        return new Reference(id, source.deliverableId(), source.deliverableVersion(), source.title(), source.type(),
+                source.type() == DeliverableType.TEXT ? "TEXT" : null, sourceUrl, originalUrl,
+                source.headingPath(), source.startLine(), source.endLine(), source.pageNumber(), reference.quote());
     }
 
     private boolean validText(String value, int maxCharacters) {

@@ -7,6 +7,9 @@ import com.fairplay.rag.client.RagProviderFailure;
 import com.fairplay.rag.config.RagProperties;
 import com.fairplay.rag.dto.RagIndexStatusResponse;
 import com.fairplay.rag.dto.RagQuestionResponse;
+import com.fairplay.rag.dto.RagQuestionRequest.Message;
+import com.fairplay.deliverable.repository.DeliverableRepository;
+import com.fairplay.deliverable.entity.DeliverableType;
 import com.fairplay.rag.exception.RagException;
 import com.fairplay.rag.repository.RagChunkRepository;
 
@@ -22,6 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import java.util.Locale;
+import java.util.stream.Collectors;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
@@ -31,6 +36,8 @@ import java.util.concurrent.TimeoutException;
 public class RagQuestionService {
     private static final Logger log = LoggerFactory.getLogger(RagQuestionService.class);
     private final RagAccess access;
+    private final RagConversation conversation;
+    private final DeliverableRepository deliverables;
     private final RagProperties properties;
     private final RagChunkRepository chunks;
     private final RagRequestLimiter limiter;
@@ -42,6 +49,8 @@ public class RagQuestionService {
 
     public RagQuestionService(
             RagAccess access,
+            RagConversation conversation,
+            DeliverableRepository deliverables,
             RagProperties properties,
             RagChunkRepository chunks,
             RagRequestLimiter limiter,
@@ -51,6 +60,8 @@ public class RagQuestionService {
             RagAnswerValidator validator,
             @Qualifier("ragQuestionExecutor") ThreadPoolTaskExecutor executor) {
         this.access = access;
+        this.conversation = conversation;
+        this.deliverables = deliverables;
         this.properties = properties;
         this.chunks = chunks;
         this.limiter = limiter;
@@ -62,11 +73,15 @@ public class RagQuestionService {
     }
 
     public RagQuestionResponse answer(UUID userId, long teamId, String question) {
+        return answer(userId, teamId, question, List.of());
+    }
+
+    public RagQuestionResponse answer(UUID userId, long teamId, String question, List<Message> history) {
         long deadline = System.nanoTime() + QUESTION_TIMEOUT.toNanos();
-        access.requireApprovedTeamMember(userId, teamId);
+        access.requireReadAccess(userId, teamId);
         if (!properties.isAvailable()) throw RagException.unavailable();
         if (chunks.countReadyByTeamId(teamId) == 0) {
-            access.requireApprovedTeamMember(userId, teamId);
+            access.requireReadAccess(userId, teamId);
             remainingTimeout(deadline, QUESTION_TIMEOUT);
             return RagQuestionResponse.unavailable(teamId, "NO_READY_SOURCES");
         }
@@ -74,7 +89,7 @@ public class RagQuestionService {
             Future<RagQuestionResponse> response;
             try {
                 response =
-                        executor.submit(() -> execute(userId, teamId, question, deadline, lease));
+                        executor.submit(() -> execute(userId, teamId, question, history, deadline, lease));
             } catch (TaskRejectedException busy) {
                 throw RagException.busy();
             }
@@ -102,12 +117,20 @@ public class RagQuestionService {
             UUID userId,
             long teamId,
             String question,
+            List<Message> history,
             long deadline,
             RagRequestLimiter.Lease lease) {
         try {
-            access.requireApprovedTeamMember(userId, teamId);
+            access.requireReadAccess(userId, teamId);
             long began = System.nanoTime();
             lease.markExternalCallStarted();
+            var resolution = conversation.resolve(question, history, remainingTimeout(deadline, Duration.ofSeconds(10)));
+            access.requireReadAccess(userId, teamId);
+            if (resolution.clarification() != null) {
+                remainingTimeout(deadline, QUESTION_TIMEOUT);
+                return RagQuestionResponse.clarify(teamId, resolution.clarification());
+            }
+            question = resolution.question();
             float[] questionEmbedding =
                     client.embed(
                                     List.of(question),
@@ -117,9 +140,9 @@ public class RagQuestionService {
             var sourceGroups = chunks.searchCurrentSources(teamId, userId, question, questionEmbedding);
             long searchedAt = System.nanoTime();
             if (sourceGroups.isEmpty()) {
-                access.requireApprovedTeamMember(userId, teamId);
+                access.requireReadAccess(userId, teamId);
                 remainingTimeout(deadline, QUESTION_TIMEOUT);
-                return RagQuestionResponse.unavailable(teamId, "NO_RELEVANT_SOURCES");
+                return RagQuestionResponse.unavailable(teamId, "NO_EVIDENCE");
             }
             var rankingInput = reranker.prepare(question, sourceGroups);
             var rankingSources = rankingInput.groups().values().stream()
@@ -144,7 +167,20 @@ public class RagQuestionService {
                             input.body(),
                             remainingTimeout(deadline, OpenAiRagClient.GENERATION_TIMEOUT));
             long generatedAt = System.nanoTime();
-            var answer = validator.validate(teamId, rawAnswer, input);
+            var validated = validator.validate(teamId, rawAnswer, input);
+            var originals = deliverables.findAllById(validated.references().stream()
+                    .map(RagQuestionResponse.Reference::deliverableId).distinct().toList()).stream()
+                    .collect(Collectors.toMap(source -> source.getId(), source -> source));
+            var references = validated.references().stream().map(reference -> {
+                var source = originals.get(reference.deliverableId());
+                if (source == null || source.getVersion() != reference.deliverableVersion()) throw RagException.sourceChanged();
+                String filename = source.getOriginalFilename();
+                String format = source.getType() == DeliverableType.TEXT ? "TEXT"
+                        : filename.substring(filename.lastIndexOf('.') + 1).toUpperCase(Locale.ROOT);
+                return reference.withFormat(format);
+            }).toList();
+            var answer = new RagQuestionResponse(teamId, validated.answerable(), validated.reason(), null,
+                    validated.parts(), references, validated.limitations());
             access.recheck(userId, teamId, rankingSources);
             remainingTimeout(deadline, QUESTION_TIMEOUT);
             log.info("RAG answer teamId={} answerable={} references={} embeddingMs={} searchMs={} rerankMs={} generationMs={} elapsedMs={} citationValidated=true",
@@ -171,7 +207,7 @@ public class RagQuestionService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public RagIndexStatusResponse status(UUID userId, long teamId, int page, int size) {
-        access.requireApprovedTeamMember(userId, teamId);
+        access.requireReadAccess(userId, teamId);
         return chunks.summarizeIndexStatus(teamId, properties.isAvailable(), page, size);
     }
 }

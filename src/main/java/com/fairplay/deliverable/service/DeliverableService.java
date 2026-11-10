@@ -19,6 +19,7 @@ import com.fairplay.deliverable.storage.LocalFileStore;
 import com.fairplay.deliverable.storage.PreparedFile;
 import com.fairplay.evaluation.service.EvaluationWorkGuard;
 import com.fairplay.rag.service.RagIndexService;
+import com.fairplay.rag.exception.RagException;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.task.entity.Task;
@@ -104,6 +105,14 @@ public class DeliverableService {
         var deliverablePage = deliverableRepository.findAll(DeliverableSearchSpecification.matching(teamId, taskId, search),
                 PageRequest.of(page, size, search.sortOrder()));
         return deliverablePage.stream().map(DeliverableResponse::from).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public DeliverableResponse get(UUID currentUserId, Long deliverableId, Long expectedVersion) {
+        Deliverable deliverable = deliverableRepository.findById(deliverableId).orElseThrow(DeliverableException::notFound);
+        requireDeliverableReadPermission(currentUserId, getExistingTeam(deliverable.getTeamId()));
+        if (expectedVersion != null && !deliverable.getVersion().equals(expectedVersion)) throw RagException.sourceChanged();
+        return DeliverableResponse.from(deliverable);
     }
 
     public DeliverableResponse create(UUID currentUserId, Long teamId, CreateDeliverableRequest request) {
@@ -252,8 +261,16 @@ public class DeliverableService {
 
     @Transactional(readOnly = true)
     public Download download(UUID currentUserId, Long deliverableId) {
+        return download(currentUserId, deliverableId, null);
+    }
+
+    @Transactional(readOnly = true)
+    public Download download(UUID currentUserId, Long deliverableId, Long expectedVersion) {
         Deliverable deliverable = deliverableRepository.findById(deliverableId).orElseThrow(DeliverableException::notFound);
         requireDeliverableReadPermission(currentUserId, getExistingTeam(deliverable.getTeamId()));
+        if (expectedVersion != null && !expectedVersion.equals(deliverable.getVersion())) {
+            throw RagException.sourceChanged();
+        }
         if (deliverable.getType() != DeliverableType.FILE) throw DeliverableException.invalidType();
         return new Download(localFileStore.open(deliverable.getFileKey()), deliverable.getOriginalFilename(), deliverable.getContentType(), deliverable.getSizeBytes());
     }

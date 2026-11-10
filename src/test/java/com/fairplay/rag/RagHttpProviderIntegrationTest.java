@@ -114,6 +114,12 @@ class RagHttpProviderIntegrationTest extends PostgresIntegrationTest {
                                         body.path("groups").properties().stream().limit(5)
                                                 .map(Map.Entry::getKey).toList()));
                             }
+                            if (body.has("history")) {
+                                var resolution = new java.util.HashMap<String, Object>();
+                                resolution.put("question", body.path("question").asString());
+                                resolution.put("clarification", null);
+                                output = jsonMapper.writeValueAsString(resolution);
+                            }
                             response =
                                     Map.of(
                                             "id",

@@ -165,6 +165,17 @@ public class OpenAiRagClient {
         }
     }
 
+    public String contextualize(String instructions, String schema, String body, Duration timeout) {
+        try {
+            var options = chatOptions(timeout).responseFormat(
+                    OpenAiChatModel.ResponseFormat.builder().jsonSchema(schema).strict(true).build());
+            return readCompletedAnswer(models().chat().prompt().system(instructions).options(options)
+                    .user(body).call().chatResponse());
+        } catch (RuntimeException failure) {
+            throw classifyProviderFailure(failure);
+        }
+    }
+
     private String readCompletedAnswer(ChatResponse response) {
         if (response == null || response.getResults().size() != 1)
             throw RagProviderFailure.invalid();

@@ -48,7 +48,7 @@ public class RagController {
             Principal principal,
             @Positive @PathVariable long teamId,
             @Valid @RequestBody RagQuestionRequest request) {
-        return service.answer(CurrentUser.id(principal), teamId, request.getQuestion());
+        return service.answer(CurrentUser.id(principal), teamId, request.getQuestion(), request.getHistory());
     }
 
     @GetMapping("/index-status")

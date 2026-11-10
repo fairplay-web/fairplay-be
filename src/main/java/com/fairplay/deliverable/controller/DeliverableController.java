@@ -84,9 +84,16 @@ public class DeliverableController {
         return ResponseEntity.noContent().build();
     }
 
+    @GetMapping("/deliverables/{deliverableId}")
+    public DeliverableResponse get(Principal principal, @Positive @PathVariable Long deliverableId,
+            @PositiveOrZero @RequestParam(required = false) Long expectedVersion) {
+        return deliverableService.get(CurrentUser.id(principal), deliverableId, expectedVersion);
+    }
+
     @GetMapping("/deliverables/{deliverableId}/file")
-    public ResponseEntity<InputStreamResource> download(Principal principal, @Positive @PathVariable Long deliverableId) {
-        var download = deliverableService.download(CurrentUser.id(principal), deliverableId);
+    public ResponseEntity<InputStreamResource> download(Principal principal, @Positive @PathVariable Long deliverableId,
+            @PositiveOrZero @RequestParam(required = false) Long expectedVersion) {
+        var download = deliverableService.download(CurrentUser.id(principal), deliverableId, expectedVersion);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType(download.contentType())).contentLength(download.sizeBytes())
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(download.filename(), StandardCharsets.UTF_8).build().toString())
                 .header("X-Content-Type-Options", "nosniff").header(HttpHeaders.CACHE_CONTROL, "private, no-store")

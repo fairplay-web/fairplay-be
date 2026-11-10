@@ -132,6 +132,12 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         teams.apply(pending, teamId);
         when(client.embed(anyList(), any())).thenAnswer(call -> vectors(call.getArgument(0)));
         when(client.answer(anyString(), any())).thenReturn(ANSWER);
+        when(client.contextualize(anyString(), anyString(), anyString(), any())).thenAnswer(call -> {
+            var resolved = new HashMap<String, Object>();
+            resolved.put("question", jsonMapper.readTree((String) call.getArgument(2)).path("question").asString());
+            resolved.put("clarification", null);
+            return jsonMapper.writeValueAsString(resolved);
+        });
         when(client.rerank(anyString(), anyString(), anyString(), any())).thenAnswer(call -> {
             var groups = jsonMapper.readTree((String) call.getArgument(2)).path("groups");
             var ids = groups.properties().stream().limit(5).map(Map.Entry::getKey).toList();
@@ -156,9 +162,9 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("현재 승인 팀원만 질문과 준비 상태를 조회하며 MANAGER 단독 권한은 없다")
+    @DisplayName("승인 팀원과 스페이스 관리자만 질문과 준비 상태를 조회한다")
     void permissionsAndHttpInputs() throws Exception {
-        for (UUID id : List.of(manager, pending, user())) {
+        for (UUID id : List.of(pending, user())) {
             ask(id).andExpect(status().isForbidden());
             mvc.perform(get(statusPath()).with(as(id))).andExpect(status().isForbidden());
         }
@@ -463,7 +469,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         when(client.embed(anyList(), any())).thenReturn(List.of(vector(-1)));
         ask(leader, "주차 요금은?")
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.reason").value("NO_RELEVANT_SOURCES"));
+                .andExpect(jsonPath("$.reason").value("NO_EVIDENCE"));
     }
 
     @Test
@@ -500,7 +506,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.answerable").value(true))
                 .andExpect(jsonPath("$.reason").isEmpty())
-                .andExpect(jsonPath("$.answer").value(documentedStatus))
+                .andExpect(jsonPath("$.parts[0].text").value(documentedStatus))
                 .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
                 .andExpect(jsonPath("$.references[0].quote").value(documentedStatus))
                 .andExpect(jsonPath("$.limitations").isEmpty());
@@ -518,7 +524,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         ask(member, "행사 예산과 담당자를 알려줘")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.answerable").value(true))
-                .andExpect(jsonPath("$.answer").value("행사 예산은 30만 원이고 담당자는 아직 미정입니다."))
+                .andExpect(jsonPath("$.parts[0].text").value("행사 예산은 30만 원이고 담당자는 아직 미정입니다."))
                 .andExpect(jsonPath("$.references.length()").value(1))
                 .andExpect(jsonPath("$.limitations").isEmpty());
     }
@@ -536,7 +542,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.answerable").value(true))
                 .andExpect(jsonPath("$.reason").isEmpty())
-                .andExpect(jsonPath("$.answer").value(TEXT))
+                .andExpect(jsonPath("$.parts[0].text").value(TEXT))
                 .andExpect(jsonPath("$.references.length()").value(1))
                 .andExpect(jsonPath("$.limitations[0]").value("다른 팀의 예산이 없어 두 팀을 비교할 수 없습니다."));
     }
@@ -567,7 +573,8 @@ class RagIntegrationTest extends PostgresIntegrationTest {
 
         ask(member, "예산 금액과 적용 범위를 알려 줘")
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.answer").value("전체 예산은 30만 원입니다.\n\n이 금액은 행사 전체 예산입니다."))
+                .andExpect(jsonPath("$.parts[0].text").value("전체 예산은 30만 원입니다."))
+                .andExpect(jsonPath("$.parts[1].text").value("이 금액은 행사 전체 예산입니다."))
                 .andExpect(jsonPath("$.references.length()").value(1))
                 .andExpect(jsonPath("$.limitations").isEmpty());
     }
@@ -630,7 +637,8 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                             .andReturn()
                             .getResponse()
                             .getContentAsString();
-            assertThat(jsonMapper.readTree(body).path("answer").asString()).hasSize(4000);
+            var parts = jsonMapper.readTree(body).path("parts");
+            assertThat(parts.get(0).path("text").asString().length() + 2 + parts.get(1).path("text").asString().length()).isEqualTo(4000);
         } else {
             ask(member)
                     .andExpect(status().isBadGateway())
@@ -923,7 +931,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         }
         ask(member, "cancellation_reason_unknown 길이는?")
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.reason").value("NO_RELEVANT_SOURCES"));
+                .andExpect(jsonPath("$.reason").value("NO_EVIDENCE"));
     }
 
     @Test
@@ -1018,7 +1026,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         ready();
         doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
         ask(member, "전시관?").andExpect(status().isOk())
-                .andExpect(jsonPath("$.reason").value("NO_RELEVANT_SOURCES"));
+                .andExpect(jsonPath("$.reason").value("NO_EVIDENCE"));
     }
 
     @Test
@@ -1119,7 +1127,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
         ask(member)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.reason").value("NO_RELEVANT_SOURCES"));
+                .andExpect(jsonPath("$.reason").value("NO_EVIDENCE"));
         doThrow(new AssertionError("토큰 재구축에 외부 호출은 필요하지 않음")).when(client).embed(anyList(), any());
         keywordIndex.rebuildBatch();
         assertThat(jdbcTemplate.queryForList(query, source.id())).isEqualTo(original);
@@ -1219,7 +1227,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         });
         when(client.answer(anyString(), any())).thenReturn(groundedAnswer(evidence, evidence));
         ask(member, "policy_code?").andExpect(status().isOk())
-                .andExpect(jsonPath("$.answer").value(evidence));
+                .andExpect(jsonPath("$.parts[0].text").value(evidence));
     }
 
     @ParameterizedTest
@@ -1930,6 +1938,84 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         ask(member)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reason").value("NO_READY_SOURCES"));
+    }
+
+    @Test
+    @DisplayName("확인 질문과 현재 답변을 연결해 자료를 다시 검색하고 대화 내용은 인용 근거로 사용하지 않는다")
+    void clarificationAndFollowUpContract() throws Exception {
+        text(TEXT);
+        ready();
+        when(client.contextualize(anyString(), anyString(), anyString(), any()))
+                .thenReturn("{\"question\":null,\"clarification\":\"가입 권한과 자료 접근 권한 중 어떤 내용인가요?\"}");
+        ask(member, "권한 관련 내용을 정리해줘")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reason").value("CLARIFICATION_REQUIRED"))
+                .andExpect(jsonPath("$.clarification").isNotEmpty())
+                .andExpect(jsonPath("$.parts").isEmpty())
+                .andExpect(jsonPath("$.references").isEmpty());
+        when(client.contextualize(anyString(), anyString(), anyString(), any())).thenAnswer(call -> {
+            var context = jsonMapper.readTree((String) call.getArgument(2));
+            assertThat(context.path("question").asString()).isEqualTo("자료 접근 권한");
+            assertThat(context.path("history").get(0).path("content").asString()).isEqualTo("권한 관련 내용을 정리해줘");
+            return "{\"question\":\"자료 접근 권한을 정리해줘\",\"clarification\":null}";
+        });
+        mvc.perform(post(questionPath()).with(as(member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(jsonMapper.writeValueAsString(Map.of("question", "자료 접근 권한", "history", List.of(
+                                Map.of("role", "USER", "content", "권한 관련 내용을 정리해줘"),
+                                Map.of("role", "ASSISTANT", "content", "가입 권한과 자료 접근 권한 중 어떤 내용인가요?"))))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.parts[0].referenceIds[0]").value("ref-1"))
+                .andExpect(jsonPath("$.references[0].id").value("ref-1"));
+    }
+
+    @Test
+    @DisplayName("자료 관리자에게 검색부터 원본 다운로드까지 허용하고 변경된 버전과 댓글은 차단한다")
+    void managerSourceAccessAndVersionContract() throws Exception {
+        var source = deliverables.upload(leader, teamId, new UploadDeliverableRequest(null, "예산 파일", null),
+                new MockMultipartFile("file", "budget.txt", "text/plain", TEXT.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        ready();
+        var body = ask(manager).andExpect(status().isOk())
+                .andExpect(jsonPath("$.references[0].format").value("TXT"))
+                .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
+                .andReturn().getResponse().getContentAsString();
+        var reference = jsonMapper.readTree(body).path("references").get(0);
+        mvc.perform(get(reference.path("sourceUrl").asString()).with(as(manager))).andExpect(status().isOk());
+        mvc.perform(get(reference.path("originalUrl").asString()).with(as(manager))).andExpect(status().isOk());
+        mvc.perform(get(statusPath()).with(as(manager))).andExpect(status().isOk());
+        mvc.perform(get("/api/deliverables/{id}", source.id()).with(as(manager))).andExpect(status().isOk());
+        var task = jdbcTemplate.queryForObject("""
+                INSERT INTO tasks(team_id,title,description,weight,start_at,due_at,status,created_at,updated_at,last_activity_at)
+                VALUES (?,'권한 확인','권한 확인',1,?,?,'TODO',?,?,?) RETURNING id
+                """, Long.class, teamId, now(), now().plusDays(1), now(), now(), now());
+        mvc.perform(get("/api/tasks/{id}/comments", task).with(as(manager))).andExpect(status().isForbidden());
+        jdbcTemplate.update("UPDATE deliverables SET version=version+1 WHERE id=?", source.id());
+        mvc.perform(get(reference.path("originalUrl").asString()).with(as(manager)))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("RAG_SOURCE_CHANGED"));
+        mvc.perform(get(reference.path("sourceUrl").asString()).with(as(manager)))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("RAG_SOURCE_CHANGED"));
+        spaceMembers.delete(spaceMembers.findBySpaceIdAndUserId(spaceId, manager).orElseThrow());
+        ask(manager).andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("이전 대화는 교대 순서와 쌍·길이를 검사하고 클라이언트가 보낸 근거도 다시 검증한다")
+    void historyInputContract() throws Exception {
+        for (Object history : List.of(List.of(Map.of("role", "USER", "content", "질문")),
+                List.of(Map.of("role", "ASSISTANT", "content", "답변"), Map.of("role", "USER", "content", "질문")),
+                List.of(Map.of("role", "USER", "content", "가".repeat(6000)), Map.of("role", "ASSISTANT", "content", "답변")))) {
+            mvc.perform(post(questionPath()).with(as(member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                            .content(jsonMapper.writeValueAsString(Map.of("question", "예산", "history", history))))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        }
+        text(TEXT);
+        ready();
+        when(client.contextualize(anyString(), anyString(), anyString(), any()))
+                .thenReturn("{\"question\":\"예산은?\",\"clarification\":null}");
+        when(client.answer(anyString(), any())).thenReturn(groundedAnswer("예산 100억", "예산 100억"));
+        mvc.perform(post(questionPath()).with(as(member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(jsonMapper.writeValueAsString(Map.of("question", "얼마야?", "history", List.of(
+                                Map.of("role", "USER", "content", "예산"), Map.of("role", "ASSISTANT", "content", "예산 100억"))))))
+                .andExpect(status().isBadGateway()).andExpect(jsonPath("$.code").value("RAG_INVALID_RESPONSE"));
     }
 
     private DeliverableResponse text(String content) {

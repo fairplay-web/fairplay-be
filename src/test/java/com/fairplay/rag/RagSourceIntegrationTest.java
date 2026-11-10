@@ -175,13 +175,13 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("세션과 현재 승인 팀원만 원문을 조회하며 관리자는 팀원일 때만 허용한다")
+    @DisplayName("현재 승인 팀원과 스페이스 관리자가 원문을 조회한다")
     void sourcePermissions() throws Exception {
         var source = text("원문");
         mvc.perform(get(path(source.id())).param("expectedVersion", "0"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
-        for (UUID id : List.of(manager, pending, user()))
+        for (UUID id : List.of(pending, user()))
             read(id, source.id(), 0)
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.code").value("FORBIDDEN"));
@@ -417,6 +417,8 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
                         })
                 .when(client)
                 .answer(anyString(), any());
+        when(client.contextualize(anyString(), anyString(), anyString(), any()))
+                .thenReturn("{\"question\":\"예산?\",\"clarification\":null}");
         var answer =
                 mvc.perform(
                                 post("/api/teams/" + teamId + "/rag/questions")
