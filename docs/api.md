@@ -299,3 +299,7 @@ V40은 개인 알림·아웃박스·공유 커서 서명 키와 평가 회차의
 문서 형식·파일 크기 검사는 산출물과 같고 공지당 최대10개입니다. 기존 `app.deliverables.storage-root` 비공개 원본 디렉터리와 파일 정리 워커를 공유하며, 새 필수 환경 변수는 없습니다. 공지 첨부는 팀 산출물·팀 원본 용량·AI/RAG 입력에 포함되지 않습니다.
 
 V43은 첨부 테이블과 삭제 시 파일 정리 큐를 등록하는 트리거를 추가합니다. 배포 시 V43 적용·Hibernate validate와 기존 DB/원본 백업을 확인하세요. 첨부·공지·부모 스페이스의 참조 제거가 커밋된 뒤 원본을 정리하며, 재시도 큐는 DB 백업 범위에 포함됩니다. 공유 워커는 산출물과 공지 첨부의 현재 참조를 모두 보호합니다.
+
+## Assistant 작업 조회
+
+GET `/api/spaces/{spaceId}/assistant/tasks`는 MEMBER의 MY/TEAM 또는 MANAGER의 SPACE/TEAM 범위를 사용합니다. 관리자 겸 팀원은 view=MEMBER로 팀원 관점을 선택합니다. filter는 OVERDUE, DUE_SOON, INCOMPLETE이며 마감 오름차순·작업 ID 순으로 조회합니다. TEAM의 assigneeId는 승인된 팀원만 지정합니다. page=0, size=20(최대100)이며 totalCount와 items를 반환합니다. 업무 마감과 최소 인원 제한은 읽기를 막지 않고 workRestrictionReasons로 안내합니다. 팀 미소속 MEMBER의 MY는 빈 목록입니다.
