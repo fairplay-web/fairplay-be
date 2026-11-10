@@ -1,5 +1,6 @@
 package com.fairplay.task.service;
 
+import com.fairplay.assistant.AssistantEvents;
 import com.fairplay.activity.service.ActivityLogService;
 import com.fairplay.notification.NotificationEvents;
 import com.fairplay.ai.repository.TaskAiReviewRepository;
@@ -74,6 +75,7 @@ public class TaskService {
     private final TaskAiReviewRepository aiReviewRepository;
     private final EvaluationWorkGuard evaluationWorkGuard;
     private final NotificationEvents notifications;
+    private final AssistantEvents assistantEvents;
 
     @Transactional(readOnly = true)
     public List<TaskResponse> getTasks(UUID userId, Long teamId) {
@@ -141,6 +143,7 @@ public class TaskService {
         Map<UUID, Integer> allocations = allocationByUserId(saved);
         workHistory.record(task, allocations, now);
         notifications.taskChanged(userId, teamId, task.getId(), Map.of(), allocations, false);
+        assistantEvents.recordTaskCreated(userId, task);
         return buildTaskResponse(task, saved, userId, teamContext);
     }
 
@@ -202,6 +205,7 @@ public class TaskService {
         recordChanges(userId, "TASK_UPDATED", taskId, before, taskSnapshot(updated, current), now);
         notifications.taskChanged(userId, task.getTeamId(), taskId, previousAllocation, proposedAllocationByUserId,
                 !previousDueAt.equals(updated.getDueAt()));
+        assistantEvents.recordTaskStatusChanged(userId, updated, previousStatus, now);
         notifications.taskStatusChanged(userId, task.getTeamId(), taskId, previousStatus, updated.getStatus(),
                 proposedAllocationByUserId.keySet());
         return buildTaskResponse(updated, current, userId, teamContext);

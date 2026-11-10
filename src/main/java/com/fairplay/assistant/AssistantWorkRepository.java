@@ -24,6 +24,9 @@ import org.springframework.stereotype.Repository;
 public class AssistantWorkRepository {
     private final NamedParameterJdbcTemplate jdbc;
 
+    private static final String OVERDUE = "task.due_at < :asOf";
+    private static final String DUE_SOON = "task.due_at >= :asOf AND task.due_at <= :until";
+
     private static final String INCOMPLETE_TASKS = """
             FROM tasks task JOIN teams team ON team.id=task.team_id
             WHERE team.space_id=:spaceId AND task.status IN ('TODO','IN_PROGRESS','REVISING')
@@ -57,10 +60,22 @@ public class AssistantWorkRepository {
         return new AssistantWorkResponse(asOf, context.view(), context.scope(), context.teamId(), totalCount, items);
     }
 
+    DeadlineCounts countDeadlines(AssistantContext context, LocalDateTime asOf) {
+        return jdbc.queryForObject("""
+                SELECT COUNT(*) FILTER (WHERE %s) AS overdue_tasks,
+                       COUNT(*) FILTER (WHERE %s) AS due_soon_tasks,
+                       COUNT(DISTINCT task.team_id) FILTER (WHERE %s) AS overdue_teams
+                """.formatted(OVERDUE, DUE_SOON, OVERDUE) + INCOMPLETE_TASKS,
+                taskParameters(context, null, asOf), (row, rowNumber) -> new DeadlineCounts(
+                        row.getLong("overdue_tasks"), row.getLong("due_soon_tasks"), row.getLong("overdue_teams")));
+    }
+
+    record DeadlineCounts(long overdueTasks, long dueSoonTasks, long overdueTeams) {}
+
     private String deadlinePredicate(Filter filter) {
         return switch (filter) {
-            case OVERDUE -> " AND task.due_at < :asOf";
-            case DUE_SOON -> " AND task.due_at >= :asOf AND task.due_at <= :until";
+            case OVERDUE -> " AND " + OVERDUE;
+            case DUE_SOON -> " AND " + DUE_SOON;
             case INCOMPLETE -> "";
         };
     }

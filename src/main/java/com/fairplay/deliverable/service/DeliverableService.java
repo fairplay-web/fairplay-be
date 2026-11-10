@@ -1,5 +1,6 @@
 package com.fairplay.deliverable.service;
 
+import com.fairplay.assistant.AssistantEvents;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.ai.repository.TaskAiReviewRepository;
 import com.fairplay.common.api.ApiException;
@@ -48,6 +49,7 @@ import org.springframework.web.multipart.MultipartFile;
 public class DeliverableService {
     public static final long TEAM_MAX_BYTES = 1073741824L;
     private final DeliverableRepository deliverableRepository;
+    private final AssistantEvents assistantEvents;
     private final TaskRepository taskRepository;
     private final TeamRepository teamRepository;
     private final TaskAssignmentRepository taskAssignmentRepository;
@@ -68,7 +70,7 @@ public class DeliverableService {
             FilePreparationService filePreparationService, FileCleanupService fileCleanupService, LocalFileStore localFileStore, Clock clock,
             PlatformTransactionManager transactionManager, TeamMembershipRepository teamMembershipRepository,
             TeamLifecycleGuard lifecycleGuard, TaskAiReviewRepository aiReviewRepository,
-            EvaluationWorkGuard evaluationWorkGuard, RagIndexService ragIndexService) {
+            EvaluationWorkGuard evaluationWorkGuard, RagIndexService ragIndexService, AssistantEvents assistantEvents) {
         this.deliverableRepository = deliverableRepository;
         this.taskRepository = taskRepository;
         this.teamRepository = teamRepository;
@@ -84,6 +86,7 @@ public class DeliverableService {
         this.aiReviewRepository = aiReviewRepository;
         this.evaluationWorkGuard = evaluationWorkGuard;
         this.ragIndexService = ragIndexService;
+        this.assistantEvents = assistantEvents;
     }
 
     @Transactional(readOnly = true)
@@ -123,6 +126,7 @@ public class DeliverableService {
             ragIndexService.scheduleCurrentVersion(deliverable);
             updateLinkedTaskAfterDeliverableChange(task, true);
             invalidateCurrentReview(task);
+            assistantEvents.recordDeliverableCreated(currentUserId, deliverable);
             return DeliverableResponse.from(deliverable);
         });
     }
@@ -148,6 +152,7 @@ public class DeliverableService {
                 ragIndexService.scheduleCurrentVersion(deliverable);
                 updateLinkedTaskAfterDeliverableChange(task, true);
                 invalidateCurrentReview(task);
+                assistantEvents.recordDeliverableCreated(currentUserId, deliverable);
                 return DeliverableResponse.from(deliverable);
             });
         } catch (RuntimeException exception) {
@@ -206,6 +211,7 @@ public class DeliverableService {
         ragIndexService.scheduleCurrentVersion(deliverable);
         updateLinkedTaskAfterDeliverableChange(task, hasActualChanges);
         if (hasReviewInputChanges) invalidateCurrentReview(task);
+        if (hasActualChanges) assistantEvents.recordDeliverableUpdated(currentUserId, deliverable);
         return DeliverableResponse.from(deliverable);
     }
 
