@@ -187,8 +187,10 @@ public class RagChunkRepository {
                                 AND i.source_version=d.version AND i.status='READY'
                             CROSS JOIN search_input q
                             WHERE d.team_id=?
-                              AND EXISTS (SELECT 1 FROM team_memberships m
+                              AND (EXISTS (SELECT 1 FROM team_memberships m
                                           WHERE m.team_id=d.team_id AND m.user_id=? AND m.status='APPROVED')
+                                   OR EXISTS (SELECT 1 FROM teams t JOIN space_memberships m ON m.space_id=t.space_id
+                                              WHERE t.id=d.team_id AND m.user_id=? AND m.role='MANAGER'))
                         ), source_matches AS MATERIALIZED (
                             SELECT e.*,matches.korean_term_count FROM eligible e
                             CROSS JOIN LATERAL (
@@ -272,6 +274,7 @@ public class RagChunkRepository {
                         koreanTerms,
                         RagKoreanKeywords.RULE_VERSION,
                         teamId,
+                        userId,
                         userId,
                         MAX_COSINE_DISTANCE,
                         MAX_SEARCH_CANDIDATES,

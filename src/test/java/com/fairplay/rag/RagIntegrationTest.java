@@ -156,9 +156,9 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    @DisplayName("현재 승인 팀원만 질문과 준비 상태를 조회하며 MANAGER 단독 권한은 없다")
+    @DisplayName("승인 팀원과 스페이스 관리자만 질문과 준비 상태를 조회한다")
     void permissionsAndHttpInputs() throws Exception {
-        for (UUID id : List.of(manager, pending, user())) {
+        for (UUID id : List.of(pending, user())) {
             ask(id).andExpect(status().isForbidden());
             mvc.perform(get(statusPath()).with(as(id))).andExpect(status().isForbidden());
         }
@@ -1930,6 +1930,39 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         ask(member)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reason").value("NO_READY_SOURCES"));
+    }
+
+    @Test
+    @DisplayName("자료 관리자에게 검색부터 원본 다운로드까지 허용하고 변경된 버전과 댓글은 차단한다")
+    void managerSourceAccessAndVersionContract() throws Exception {
+        var source = deliverables.upload(leader, teamId, new UploadDeliverableRequest(null, "예산 파일", null),
+                new MockMultipartFile("file", "budget.txt", "text/plain", TEXT.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        ready();
+        var body = ask(manager).andExpect(status().isOk())
+                .andExpect(jsonPath("$.answer").value(TEXT))
+                .andExpect(jsonPath("$.references[0].sourceId").value("S1"))
+                .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
+                .andReturn().getResponse().getContentAsString();
+        var reference = jsonMapper.readTree(body).path("references").get(0);
+        String citedVersion = reference.path("deliverableVersion").asString();
+        String originalPath = reference.path("sourceUrl").asString();
+        String sourcePath = "/api/teams/" + teamId + "/rag/sources/" + source.id();
+        mvc.perform(get(sourcePath).param("expectedVersion", citedVersion).with(as(manager))).andExpect(status().isOk());
+        mvc.perform(get(originalPath).param("expectedVersion", citedVersion).with(as(manager))).andExpect(status().isOk());
+        mvc.perform(get(statusPath()).with(as(manager))).andExpect(status().isOk());
+        mvc.perform(get("/api/deliverables/{id}", source.id()).with(as(manager))).andExpect(status().isOk());
+        var task = jdbcTemplate.queryForObject("""
+                INSERT INTO tasks(team_id,title,description,weight,start_at,due_at,status,created_at,updated_at,last_activity_at)
+                VALUES (?,'권한 확인','권한 확인',1,?,?,'TODO',?,?,?) RETURNING id
+                """, Long.class, teamId, now(), now().plusDays(1), now(), now(), now());
+        mvc.perform(get("/api/tasks/{id}/comments", task).with(as(manager))).andExpect(status().isForbidden());
+        jdbcTemplate.update("UPDATE deliverables SET version=version+1 WHERE id=?", source.id());
+        mvc.perform(get(originalPath).param("expectedVersion", citedVersion).with(as(manager)))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("RAG_SOURCE_CHANGED"));
+        mvc.perform(get(sourcePath).param("expectedVersion", citedVersion).with(as(manager)))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("RAG_SOURCE_CHANGED"));
+        spaceMembers.delete(spaceMembers.findBySpaceIdAndUserId(spaceId, manager).orElseThrow());
+        ask(manager).andExpect(status().isForbidden());
     }
 
     private DeliverableResponse text(String content) {

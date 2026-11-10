@@ -24,14 +24,14 @@ public class RagAccess {
     private final DeliverableRepository deliverables;
 
     @Transactional(readOnly = true)
-    public void requireApprovedTeamMember(UUID userId, long teamId) {
-        if (!teams.existsById(teamId)) throw TeamException.teamNotFound();
-        membershipAccess.requireApprovedTeamMember(teamId, userId);
+    public void requireReadAccess(UUID userId, long teamId) {
+        var team = teams.findById(teamId).orElseThrow(TeamException::teamNotFound);
+        membershipAccess.requireTeamReadAccess(team, userId);
     }
 
     @Transactional(readOnly = true)
     public void recheck(UUID userId, long teamId, Collection<RagSource> sources) {
-        requireApprovedTeamMember(userId, teamId);
+        requireReadAccess(userId, teamId);
         var sourceIds = sources.stream().map(RagSource::deliverableId).distinct().toList();
         var originals =
                 deliverables.findSourceVersionsByIdIn(sourceIds).stream()
@@ -48,7 +48,7 @@ public class RagAccess {
 
     @Transactional(readOnly = true)
     public void recheckSource(UUID userId, long teamId, long deliverableId, long expectedVersion) {
-        requireApprovedTeamMember(userId, teamId);
+        requireReadAccess(userId, teamId);
         requireCurrentSource(teamId, deliverableId, expectedVersion);
     }
 

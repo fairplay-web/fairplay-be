@@ -24,7 +24,7 @@ public class RagSourceService {
 
     public RagSourceResponse getSource(
             UUID userId, long teamId, long deliverableId, long expectedVersion, Integer pageNumber) {
-        access.requireApprovedTeamMember(userId, teamId);
+        access.requireReadAccess(userId, teamId);
         var source =
                 deliverables
                         .findById(deliverableId)

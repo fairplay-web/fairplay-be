@@ -63,10 +63,10 @@ public class RagQuestionService {
 
     public RagQuestionResponse answer(UUID userId, long teamId, String question) {
         long deadline = System.nanoTime() + QUESTION_TIMEOUT.toNanos();
-        access.requireApprovedTeamMember(userId, teamId);
+        access.requireReadAccess(userId, teamId);
         if (!properties.isAvailable()) throw RagException.unavailable();
         if (chunks.countReadyByTeamId(teamId) == 0) {
-            access.requireApprovedTeamMember(userId, teamId);
+            access.requireReadAccess(userId, teamId);
             remainingTimeout(deadline, QUESTION_TIMEOUT);
             return RagQuestionResponse.unavailable(teamId, "NO_READY_SOURCES");
         }
@@ -105,7 +105,7 @@ public class RagQuestionService {
             long deadline,
             RagRequestLimiter.Lease lease) {
         try {
-            access.requireApprovedTeamMember(userId, teamId);
+            access.requireReadAccess(userId, teamId);
             long began = System.nanoTime();
             lease.markExternalCallStarted();
             float[] questionEmbedding =
@@ -117,7 +117,7 @@ public class RagQuestionService {
             var sourceGroups = chunks.searchCurrentSources(teamId, userId, question, questionEmbedding);
             long searchedAt = System.nanoTime();
             if (sourceGroups.isEmpty()) {
-                access.requireApprovedTeamMember(userId, teamId);
+                access.requireReadAccess(userId, teamId);
                 remainingTimeout(deadline, QUESTION_TIMEOUT);
                 return RagQuestionResponse.unavailable(teamId, "NO_RELEVANT_SOURCES");
             }
@@ -171,7 +171,7 @@ public class RagQuestionService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public RagIndexStatusResponse status(UUID userId, long teamId, int page, int size) {
-        access.requireApprovedTeamMember(userId, teamId);
+        access.requireReadAccess(userId, teamId);
         return chunks.summarizeIndexStatus(teamId, properties.isAvailable(), page, size);
     }
 }
