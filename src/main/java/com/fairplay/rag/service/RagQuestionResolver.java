@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
 @Component
-public class RagConversation {
+public class RagQuestionResolver {
     private static final int MAX_RESOLVED_TEXT_LENGTH = 1000;
     private static final String RESOLUTION_INSTRUCTIONS = """
             팀 자료 검색의 현재 질문을 독립적으로 검색 가능한 질문으로 바꾸세요.
@@ -31,18 +31,18 @@ public class RagConversation {
     private final OpenAiRagClient client;
     private final JsonMapper jsonMapper;
 
-    public RagConversation(OpenAiRagClient client, JsonMapper jsonMapper) {
+    public RagQuestionResolver(OpenAiRagClient client, JsonMapper jsonMapper) {
         this.client = client;
         this.jsonMapper = jsonMapper.rebuild().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
     }
 
-    public Resolution resolve(String question, List<Message> history, Duration timeout) {
+    public QuestionResolution interpretQuestion(String question, List<Message> history, Duration timeout) {
         String input = jsonMapper.writeValueAsString(Map.of("question", question, "history", history));
         String response = client.contextualize(RESOLUTION_INSTRUCTIONS, RESOLUTION_SCHEMA, input, timeout);
-        return readResolution(response);
+        return readQuestionResolution(response);
     }
 
-    private Resolution readResolution(String response) {
+    private QuestionResolution readQuestionResolution(String response) {
         JsonNode result;
         try {
             result = jsonMapper.readTree(response);
@@ -56,10 +56,10 @@ public class RagConversation {
         JsonNode searchQuestion = result.get("question");
         JsonNode clarification = result.get("clarification");
         if (clarification.isNull() && isValidText(searchQuestion)) {
-            return new Resolution(searchQuestion.asString(), null);
+            return new QuestionResolution(searchQuestion.asString(), null);
         }
         if (searchQuestion.isNull() && isValidText(clarification)) {
-            return new Resolution(null, clarification.asString());
+            return new QuestionResolution(null, clarification.asString());
         }
         throw RagException.invalidResponse();
     }
@@ -70,5 +70,5 @@ public class RagConversation {
         return !text.isBlank() && text.length() <= MAX_RESOLVED_TEXT_LENGTH;
     }
 
-    public record Resolution(String searchQuestion, String clarification) {}
+    public record QuestionResolution(String searchQuestion, String clarification) {}
 }

@@ -33,7 +33,7 @@ public class RagQuestionService {
     private static final Duration CONTEXT_TIMEOUT = Duration.ofSeconds(10);
     private static final Logger log = LoggerFactory.getLogger(RagQuestionService.class);
     private final RagAccess access;
-    private final RagConversation conversation;
+    private final RagQuestionResolver questionResolver;
     private final RagProperties properties;
     private final RagChunkRepository chunks;
     private final RagRequestLimiter limiter;
@@ -45,7 +45,7 @@ public class RagQuestionService {
 
     public RagQuestionService(
             RagAccess access,
-            RagConversation conversation,
+            RagQuestionResolver questionResolver,
             RagProperties properties,
             RagChunkRepository chunks,
             RagRequestLimiter limiter,
@@ -55,7 +55,7 @@ public class RagQuestionService {
             RagAnswerValidator validator,
             @Qualifier("ragQuestionExecutor") ThreadPoolTaskExecutor executor) {
         this.access = access;
-        this.conversation = conversation;
+        this.questionResolver = questionResolver;
         this.properties = properties;
         this.chunks = chunks;
         this.limiter = limiter;
@@ -118,7 +118,7 @@ public class RagQuestionService {
             access.requireReadAccess(userId, teamId);
             long began = System.nanoTime();
             lease.markExternalCallStarted();
-            var resolution = conversation.resolve(question, history, remainingTimeout(deadline, CONTEXT_TIMEOUT));
+            var resolution = questionResolver.interpretQuestion(question, history, remainingTimeout(deadline, CONTEXT_TIMEOUT));
             access.requireReadAccess(userId, teamId);
             if (resolution.clarification() != null) {
                 remainingTimeout(deadline, QUESTION_TIMEOUT);
