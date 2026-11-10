@@ -305,3 +305,18 @@ V43은 첨부 테이블과 삭제 시 파일 정리 큐를 등록하는 트리�
 GET `/api/spaces/{spaceId}/assistant/tasks`는 MEMBER의 MY/TEAM 또는 MANAGER의 SPACE/TEAM 범위를 사용합니다. 관리자 겸 팀원은 view=MEMBER로 팀원 관점을 선택합니다. filter는 OVERDUE, DUE_SOON, INCOMPLETE이며 마감 오름차순·작업 ID 순으로 조회합니다. TEAM의 assigneeId는 승인된 팀원만 지정합니다. page=0, size=20(최대100)이며 totalCount와 items를 반환합니다. 업무 마감과 최소 인원 제한은 읽기를 막지 않고 workRestrictionReasons로 안내합니다. 팀 미소속 MEMBER의 MY는 빈 목록입니다.
 
 GET `/api/spaces/{spaceId}/assistant/workloads?teamId=...`는 승인 팀원 또는 해당 스페이스 관리자가 미완료 작업 가중치×배분율의 합계를 확인합니다. 작업량 내림차순·사용자 ID 순으로 정렬하고 비율은 소수 둘째 자리 HALF_UP입니다. 팀 전체 남은 작업량이0이면 비율은 null입니다. 개인 평가 점수는 포함하지 않습니다.
+
+
+## Assistant 변경 브리핑
+
+`GET /api/spaces/{spaceId}/assistant/briefing`은 view(MEMBER/MANAGER), scope(MY/TEAM/SPACE), 선택 팀을 받는다. 승인 팀원 기본값은 MEMBER+MY, 관리자는 MANAGER+SPACE, 팀 미소속은 MEMBER+SPACE다. MY와 TEAM은 팀 전체 변경과 공지를 함께 보며 작업 집계만 다르다. 관리자 댓글은 집계 전에 제외한다.
+
+응답은 spaceId/view/scope/teamId/asOf/badgeCount/attention/changes/briefingToken/lastAcknowledgedAt/isFirstVisit다. attention은 overdueTaskCount/dueSoonTaskCount/pendingEvaluations/overdueTeamCount다. MEMBER 배지는 본인 지연+본인 24시간 임박+본인 24시간 내 마감 미제출 평가 수다. MANAGER 배지는 지연 작업이 있는 팀 수다. 평가에는 roundId/roundType/spaceId/teamId/teamName/closesAt을 포함하며 마감된 OPEN은 제외한다.
+
+`GET /api/spaces/{spaceId}/assistant/changes?briefingToken=...&cursor=...&size=20`은 같은 구간의 전체 변경을 items/totalCount/nextCursor로 반환한다. size=1–100이다. 대상별 targetType/targetId/teamId/teamName/title/changeTypes/actors/fromStatus/toStatus/lastChangedAt을 반환하고 MEMBER에게만 newCommentCount를 제공한다. 생성·상태·댓글·자료 수정·공지 변경을 묶으며 삭제·접근 불가 대상은 제외한다. 허용된 이벤트의 마지막 공개 순서로 정렬한다.
+
+`POST /api/spaces/{spaceId}/assistant/acknowledgements`에 briefingToken을 보내면 구간 전체를 확인한다. 응답은 acknowledgedThroughAt/view/scope/teamId다. MY/TEAM은 TEAM으로 정규화해 확인 기록을 공유하고 MEMBER/MANAGER 및 관리자 전체/개별 팀은 분리한다. 첫 방문은 최근 7일, 이후는 이전 확인 다음부터다. 기준은 후퇴하지 않고 반복 요청은 현재 최신 기준을 반환한다. 지연 작업·미제출 평가는 확인 후에도 남는다.
+
+토큰은 사용자·스페이스·관점·팀·공개 구간에 연결하며 15분간 유효하다. 현재 권한을 매번 확인한다. 만료는 410 ASSISTANT_BRIEFING_EXPIRED, 범위 불일치는 409 ASSISTANT_BRIEFING_SCOPE_MISMATCH, 다른 토큰의 커서는 400이다. 공개 구간 이후 변경은 다음 브리핑으로 남으며 늦은 커밋도 공개 순서로 구분한다. 새 공개 이벤트는 기존 토큰의 페이지 내용·순서를 바꾸지 않으며 삭제는 반영한다. KST LocalDateTime을 사용한다.
+
+업무 이벤트는 원래 변경과 같은 트랜잭션에 기록하며 발행 워커가 커밋된 이벤트를 기본 1초마다 최대 500개씩 공개한다. 공개 전 이벤트는 다음 브리핑에서 조회될 수 있다. 새 환경 변수는 필요하지 않으며 DB 마이그레이션 V37이 필요하다. 기존 과거 감사 기록은 이벤트로 변환하지 않는다.

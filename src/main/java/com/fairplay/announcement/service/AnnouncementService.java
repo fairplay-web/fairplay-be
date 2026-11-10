@@ -1,5 +1,6 @@
 package com.fairplay.announcement.service;
 
+import com.fairplay.assistant.AssistantEvents;
 import com.fairplay.activity.service.ActivityLogService;
 import com.fairplay.announcement.dto.request.CreateAnnouncementRequest;
 import com.fairplay.announcement.dto.request.UpdateAnnouncementRequest;
@@ -40,6 +41,7 @@ public class AnnouncementService {
     private final UserRepository userRepository;
     private final MembershipAccess membershipAccess;
     private final ActivityLogService activityLogs;
+    private final AssistantEvents assistantEvents;
     private final Clock clock;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -63,6 +65,7 @@ public class AnnouncementService {
         Announcement announcement = announcementRepository.saveAndFlush(new Announcement(spaceId, userId, request, now));
         activityLogs.record(userId, "ANNOUNCEMENT_CREATED", "ANNOUNCEMENT", announcement.getId(), Map.of(),
                 auditSnapshot(announcement), now);
+        assistantEvents.announcement(userId, spaceId, announcement.getId(), announcement.getTitle(), "CREATED", now);
         return response(announcement);
     }
 
@@ -73,10 +76,13 @@ public class AnnouncementService {
         requireVersion(announcement, request.expectedVersion());
         Map<String, Object> before = auditSnapshot(announcement);
         LocalDateTime now = LocalDateTime.now(clock);
+        boolean changed = !announcement.getTitle().equals(request.title().strip())
+                || !announcement.getContent().equals(request.content().strip()) || announcement.isPinned() != request.pinned();
         announcement.revise(request, now);
         announcementRepository.flush();
         activityLogs.record(userId, "ANNOUNCEMENT_UPDATED", "ANNOUNCEMENT", announcement.getId(), before,
                 auditSnapshot(announcement), now);
+        if (changed) assistantEvents.announcement(userId, spaceId, announcement.getId(), announcement.getTitle(), "UPDATED", now);
         return response(announcement);
     }
 

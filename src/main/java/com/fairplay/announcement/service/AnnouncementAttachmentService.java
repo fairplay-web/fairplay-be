@@ -1,6 +1,7 @@
 package com.fairplay.announcement.service;
 
 import com.fairplay.activity.service.ActivityLogService;
+import com.fairplay.assistant.AssistantEvents;
 import com.fairplay.announcement.dto.response.AnnouncementResponse;
 import com.fairplay.announcement.entity.Announcement;
 import com.fairplay.announcement.entity.AnnouncementAttachment;
@@ -35,6 +36,7 @@ public class AnnouncementAttachmentService {
     private final FileCleanupService fileCleanup;
     private final LocalFileStore fileStore;
     private final ActivityLogService activityLogs;
+    private final AssistantEvents assistantEvents;
     private final PlatformTransactionManager transactions;
     private final Clock clock;
 
@@ -110,6 +112,7 @@ public class AnnouncementAttachmentService {
     private void record(UUID userId, String action, Announcement announcement, Long attachmentId, LocalDateTime now) {
         activityLogs.record(userId, action, "ANNOUNCEMENT", announcement.getId(), Map.of(),
                 Map.of("fields", List.of("attachments"), "version", announcement.getVersion(), "attachmentId", attachmentId), now);
+        assistantEvents.announcement(userId, announcement.getSpaceId(), announcement.getId(), announcement.getTitle(), "UPDATED", now);
     }
 
     public record Download(InputStream stream, String filename, String contentType, long sizeBytes) { }

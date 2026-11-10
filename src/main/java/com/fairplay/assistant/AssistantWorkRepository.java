@@ -66,6 +66,20 @@ public class AssistantWorkRepository {
         return new AssistantWorkResponse(asOf, context.view(), context.scope(), context.teamId(), total, items);
     }
 
+    public long count(AssistantContext context, Filter filter, LocalDateTime asOf) {
+        if (context.view() == View.MEMBER && context.teamId() == null) return 0;
+        String predicate = filter == Filter.OVERDUE ? " AND task.due_at<:asOf"
+                : " AND task.due_at>=:asOf AND task.due_at<=:until";
+        return jdbc.queryForObject("SELECT COUNT(*) " + CURRENT_WORK + predicate,
+                parameters(context, asOf).addValue("assigneeId", context.scope() == Scope.MY ? context.userId() : null,
+                        java.sql.Types.OTHER), Long.class);
+    }
+
+    public long overdueTeams(AssistantContext context, LocalDateTime asOf) {
+        return jdbc.queryForObject("SELECT COUNT(DISTINCT task.team_id) " + CURRENT_WORK + " AND task.due_at<:asOf",
+                parameters(context, asOf).addValue("assigneeId", null, java.sql.Types.OTHER), Long.class);
+    }
+
     public List<Member> workloads(long teamId) {
         return jdbc.query("""
                 SELECT member.user_id, person.name,
