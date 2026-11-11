@@ -1,6 +1,6 @@
 package com.fairplay.taskcomment.service;
 
-import com.fairplay.assistant.AssistantEvents;
+import com.fairplay.briefing.service.BriefingEvents;
 import com.fairplay.auth.entity.User;
 import com.fairplay.auth.repository.UserRepository;
 import com.fairplay.auth.security.MembershipAccess;
@@ -38,7 +38,7 @@ public class TaskCommentService {
     private final TeamLifecycleGuard lifecycleGuard;
     private final Clock clock;
     private final NotificationEvents notifications;
-    private final AssistantEvents assistantEvents;
+    private final BriefingEvents briefingEvents;
 
     @Transactional(readOnly = true)
     public List<TaskCommentResponse> getComments(UUID userId, Long taskId, int page, int size) {
@@ -55,7 +55,7 @@ public class TaskCommentService {
         lifecycleGuard.requireWorkUnlocked(task.getTeamId());
         TaskComment comment = taskCommentRepository.saveAndFlush(new TaskComment(taskId, userId, content, now()));
         notifications.commentCreated(userId, task.getTeamId(), taskId, comment.getId());
-        assistantEvents.recordCommentAdded(task, comment);
+        briefingEvents.recordCommentAdded(task, comment);
         return TaskCommentResponse.from(comment, authorName(userId));
     }
 
