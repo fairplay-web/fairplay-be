@@ -159,7 +159,12 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
         assertThat(highlight.path("description").asString()).contains("17시간");
         assertThat(result.path("highlights").get(1).path("type").asString())
                 .isEqualTo("TASK_COMPLETED");
-        assertThat(result.path("items").toString()).contains("댓글 2건");
+        assertThat(result.path("headline").asString()).isEqualTo("새로운 변경이 4건 있어요.");
+        assertThat(highlight.path("title").asString()).isEqualTo("발표 자료");
+        assertThat(highlight.path("changeDescription").asString()).isEqualTo("작업이 수정 중으로 변경됐어요.");
+        assertThat(highlight.path("description").asString()).contains("마감 11/11 06:00 → 11/11 05:00", "새 댓글 1건");
+        assertThat(result.path("items").toString()).contains("댓글 2건이 추가됐어요.");
+        assertThat(result.path("highlights").get(1).path("description").isNull()).isTrue();
         assertThat(result.toString()).doesNotContain("비공개 댓글 원문입니다");
         acknowledge(leader, result.path("ackToken").asString());
         assertThat(briefing(leader).path("hasUpdates").asBoolean()).isFalse();

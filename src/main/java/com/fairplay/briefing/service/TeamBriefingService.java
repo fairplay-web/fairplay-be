@@ -58,7 +58,7 @@ public class TeamBriefingService {
                             asOf.plusMinutes(TOKEN_VALIDITY_MINUTES)));
         }
         String headline =
-                items.isEmpty() ? "새로운 변경 사항이 없어요." : "팀에 중요한 변화가 " + highlights.size() + "가지 있어요.";
+                items.isEmpty() ? "새로운 변경 사항이 없어요." : "새로운 변경이 " + items.size() + "건 있어요.";
         return new TeamBriefingResponse(
                 teamId,
                 asOf,

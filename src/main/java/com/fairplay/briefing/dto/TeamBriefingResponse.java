@@ -26,6 +26,7 @@ public record TeamBriefingResponse(
             String type,
             Priority priority,
             String title,
+            String changeDescription,
             String description,
             String targetType,
             long targetId,
