@@ -1,6 +1,7 @@
 package com.fairplay.team.service;
 
 import com.fairplay.activity.service.ActivityLogService;
+import com.fairplay.briefing.service.BriefingEvents;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.auth.entity.User;
@@ -52,6 +53,7 @@ public class TeamLeaveService {
     private final TaskRepository taskRepository;
     private final TaskAssignmentRepository taskAssignmentRepository;
     private final TaskWorkHistoryRepository workHistory;
+    private final BriefingEvents briefingEvents;
     private final UserRepository userRepository;
     private final NotificationEvents notifications;
     private final TeamLifecycleGuard lifecycleGuard;
@@ -190,6 +192,7 @@ public class TeamLeaveService {
         taskRepository.updateTaskVersionAndActivity(task.getId(), now, now);
         workHistory.record(task, after, now);
         notifications.taskChanged(userId, task.getTeamId(), task.getId(), before, after, false);
+        briefingEvents.recordTaskAssigneesChanged(userId, task, before, after, now);
         return assignmentAtLeave(task, departing, recipientId);
     }
 

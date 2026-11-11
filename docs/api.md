@@ -333,20 +333,69 @@ V40은 개인 알림·아웃박스·공유 커서 서명 키와 평가 회차의
 
 V43은 첨부 테이블과 삭제 시 파일 정리 큐를 등록하는 트리거를 추가합니다. 배포 시 V43 적용·Hibernate validate와 기존 DB/원본 백업을 확인하세요. 첨부·공지·부모 스페이스의 참조 제거가 커밋된 뒤 원본을 정리하며, 재시도 큐는 DB 백업 범위에 포함됩니다. 공유 워커는 산출물과 공지 첨부의 현재 참조를 모두 보호합니다.
 
-## Assistant 작업 조회
+## 팀 홈 브리핑
 
-GET `/api/spaces/{spaceId}/assistant/tasks`는 MEMBER의 MY/TEAM 또는 MANAGER의 SPACE/TEAM 범위를 사용합니다. 관리자 겸 팀원은 view=MEMBER로 팀원 관점을 선택합니다. filter는 OVERDUE, DUE_SOON, INCOMPLETE이며 마감 오름차순·작업 ID 순으로 조회합니다. TEAM의 assigneeId는 승인된 팀원만 지정합니다. page=0, size=20(최대100)이며 totalCount와 items를 반환합니다. 업무 마감과 최소 인원 제한은 읽기를 막지 않고 workRestrictionReasons로 안내합니다. 팀 미소속 MEMBER의 MY는 빈 목록입니다.
+팀 홈의 **지난 방문 이후** 카드는 생성형 AI 없이 작업·댓글·자료 변경을 규칙으로 요약합니다. 기존 Assistant API는 제거하며 기존 팀 홈 위젯과 독립적인 자료 검색 API는 유지합니다.
 
-## Assistant 변경 브리핑
+| API | 요청 | 응답 |
+| --- | --- | --- |
+| `GET /api/teams/{teamId}/briefing` | 별도 쿼리 없음 | `TeamBriefingResponse` |
+| `POST /api/teams/{teamId}/briefing/acknowledge` | `{"ackToken":"조회 응답의 UUID"}` | `204 No Content` |
 
-`GET /api/spaces/{spaceId}/assistant/briefing`은 view(MEMBER/MANAGER), scope(MY/TEAM/SPACE), 선택 팀을 받는다. 승인 팀원 기본값은 MEMBER+MY, 관리자는 MANAGER+SPACE, 팀 미소속은 MEMBER+SPACE다. MY와 TEAM은 팀 전체 변경과 공지를 함께 보며 작업 집계만 다르다. 관리자 댓글은 집계 전에 제외한다.
+현재 APPROVED 팀원만 조회·확인할 수 있습니다. MANAGER 역할만으로는 접근할 수 없으며, 관리자도 실제 팀원인 경우 팀원 권한으로 이용합니다. 인증에는 세션을, POST에는 CSRF를 사용합니다. 댓글 원문과 작성자 정보는 반환하지 않습니다.
 
-응답은 spaceId/view/scope/teamId/asOf/badgeCount/attention/changes/briefingToken/lastAcknowledgedAt/isFirstVisit다. attention은 overdueTaskCount/dueSoonTaskCount/pendingEvaluations/overdueTeamCount다. MEMBER 배지는 본인 지연+본인 24시간 임박+본인 24시간 내 마감 미제출 평가 수다. MANAGER 배지는 지연 작업이 있는 팀 수다. 평가에는 roundId/roundType/spaceId/teamId/teamName/closesAt을 포함하며 마감된 OPEN은 제외한다.
+### 조회 응답
 
-`GET /api/spaces/{spaceId}/assistant/changes?briefingToken=...&cursor=...&size=20`은 같은 구간의 전체 변경을 items/totalCount/nextCursor로 반환한다. size=1–100이다. 대상별 targetType/targetId/teamId/teamName/title/changeTypes/actors/fromStatus/toStatus/lastChangedAt을 반환하고 MEMBER에게만 newCommentCount를 제공한다. 생성·상태·댓글·자료 수정·공지 변경을 묶으며 삭제·접근 불가 대상은 제외한다. 허용된 이벤트의 마지막 공개 순서로 정렬한다.
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| teamId | long | 조회한 팀 ID |
+| asOf | LocalDateTime | 현재 상태·남은 시간 계산 및 확인 기준 시각 |
+| hasUpdates | boolean | 표시할 미확인 변경이 있는지 |
+| lastReadAt | LocalDateTime 또는 null | 사용자·팀별 마지막 확인 시각. 최초 방문은 null |
+| headline | string | 중요 변경 수를 포함한 규칙 기반 안내 |
+| totalEventCount | int | 같은 대상을 묶은 **표시 항목 수**. 원본 이벤트 개수가 아님 |
+| highlights | Item[] | 중요도순 최대 2개. items에 포함된 동일 항목 |
+| items | Item[] | 중요도순 전체 표시 항목. 추가 페이지 호출 없음 |
+| additionalCount | int | items 중 highlights를 제외한 개수 |
+| ackToken | UUID 또는 null | 조회한 공개 구간을 확인하는 서버 토큰. 표시할 변경이 없으면 null |
 
-`POST /api/spaces/{spaceId}/assistant/acknowledgements`에 briefingToken을 보내면 구간 전체를 확인한다. 응답은 acknowledgedThroughAt/view/scope/teamId다. MY/TEAM은 TEAM으로 정규화해 확인 기록을 공유하고 MEMBER/MANAGER 및 관리자 전체/개별 팀은 분리한다. 첫 방문은 최근 7일, 이후는 이전 확인 다음부터다. 기준은 후퇴하지 않고 반복 요청은 현재 최신 기준을 반환한다. 지연 작업·미제출 평가는 확인 후에도 남는다.
+| Item 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| id | string | 대상별 안정적인 식별자. 예: task-42 |
+| type | string | 대표 변경 유형. 아래 규칙 참고 |
+| priority | ATTENTION 또는 NORMAL | 시각적 주의 표시 |
+| title | string | 현재 작업·자료명과 변경 내용을 조합한 문장 |
+| description | string | 현재 마감 시간, 함께 변경된 정보 등 보충 설명 |
+| targetType | TASK 또는 DELIVERABLE | 이동할 원본 종류 |
+| targetId | long | 원본 ID |
+| status | TaskStatus 또는 null | 조회 시점의 작업 상태. 자료는 null |
+| dueAt | LocalDateTime 또는 null | 조회 시점의 작업 마감. 자료는 null |
+| occurredAt | LocalDateTime | 묶음 중 마지막 공개 이벤트의 발생 시각 |
 
-토큰은 사용자·스페이스·관점·팀·공개 구간에 연결하며 15분간 유효하다. 현재 권한을 매번 확인한다. 만료는 410 ASSISTANT_BRIEFING_EXPIRED, 범위 불일치는 409 ASSISTANT_BRIEFING_SCOPE_MISMATCH, 다른 토큰의 커서는 400이다. 공개 구간 이후 변경은 다음 브리핑으로 남으며 늦은 커밋도 공개 순서로 구분한다. 새 공개 이벤트는 기존 토큰의 페이지 내용·순서를 바꾸지 않으며 삭제는 반영한다. KST LocalDateTime을 사용한다.
+최초 방문은 최근 7일 이내 이벤트를 보여주며, 이후에는 마지막 확인 공개 순서 다음부터 조회합니다. 같은 작업의 상태·마감·담당 배분·댓글 변경은 한 항목으로 통합하고 자료는 자료별로 묶습니다. 삭제된 작업·자료·댓글은 제외합니다. 변경이 없으면 items/highlights는 빈 배열이고 카드도 표시하지 않습니다. 모든 시각은 기존 KST LocalDateTime 계약을 따릅니다.
 
-업무 이벤트는 원래 변경과 같은 트랜잭션에 기록하며 발행 워커가 커밋된 이벤트를 기본 1초마다 최대 500개씩 공개한다. 공개 전 이벤트는 다음 브리핑에서 조회될 수 있다. 새 환경 변수는 필요하지 않으며 DB 마이그레이션 V37이 필요하다. 기존 과거 감사 기록은 이벤트로 변환하지 않는다.
+중요도는 다음 순서이며 같은 중요도에서는 마지막 공개 순서가 큰 항목을 우선합니다.
+
+1. 수정 중으로 전환된 작업이 현재 24시간 이내 마감: TASK_REVISING_DUE_SOON
+2. 새 지연: TASK_BECAME_OVERDUE. 완료 작업·변경된 과거 마감·확인한 지연은 제외
+3. 현재 24시간 내 마감 작업의 마감 또는 담당 정보 변경
+4. 마감 변경 또는 본인에게 새로 배정된 작업
+5. 현재 완료 상태이고 미확인 완료 이벤트가 있는 작업
+6. 일반 상태·담당 정보·댓글·자료 변경
+
+기본 유형은 TASK_CREATED, TASK_COMPLETED, TASK_REVISING, TASK_STATUS_CHANGED, TASK_DUE_CHANGED, TASK_ASSIGNEES_CHANGED, TASK_COMMENT_CREATED, DELIVERABLE_CREATED, DELIVERABLE_UPDATED입니다. 담당 정보 변경에는 배분율 변경도 포함합니다. 실제 업무 변경과 이벤트 저장은 같은 트랜잭션이며, 작업 인계도 담당 변경으로 기록합니다. 서버가 커밋된 이벤트에 공개 순서를 부여하고 새 지연은 작업·마감 조합당 한 번 기록합니다. 기본 공개 주기는 1초이므로 변경 직후에는 짧은 반영 지연이 있을 수 있습니다.
+
+### 확인과 오류
+
+토큰은 사용자·팀·조회한 공개 순서 상한을 서버에서 연결하며 15분간 유효합니다. 조회 이후 새로 공개된 이벤트나 늦게 커밋된 이벤트는 확인 처리하지 않습니다. 같은 유효 토큰을 반복해 보내도 204이며, 예전 토큰을 나중에 보내도 확인 기준과 lastReadAt은 후퇴하지 않습니다. 펼침·원본 이동은 확인 처리하지 않으며 **확인했어요** 버튼만 조회 구간 전체를 확인합니다. 확인 저장 실패 시 카드와 미확인 상태를 유지하고, 토큰 만료는 다시 조회하도록 안내합니다.
+
+| 상태 | 코드 | 조건 |
+| --- | --- | --- |
+| 400 | INVALID_REQUEST | 양수가 아닌 팀 ID, 누락·잘못된 UUID 토큰 |
+| 401 | UNAUTHORIZED | 인증되지 않음 |
+| 403 | FORBIDDEN | 현재 팀원이 아니거나 타인의 토큰 사용 |
+| 404 | TEAM_NOT_FOUND | 팀 없음 |
+| 409 | TEAM_BRIEFING_SCOPE_MISMATCH | 다른 팀에 발급된 본인 토큰 사용 |
+| 410 | TEAM_BRIEFING_EXPIRED | 유효 기간이 지났거나 존재하지 않는 토큰 |
+
+브리핑 조회 실패는 다른 팀 홈 위젯 이용을 막지 않습니다. 프론트는 작업 상세 경로와 팀 자료의 `?deliverableId=` 직접 열기를 사용하며 자료가 삭제되면 상세 조회 오류를 안내합니다.

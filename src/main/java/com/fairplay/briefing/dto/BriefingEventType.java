@@ -1,0 +1,14 @@
+package com.fairplay.briefing.dto;
+
+public enum BriefingEventType {
+    TASK_CREATED,
+    TASK_COMPLETED,
+    TASK_REVISING,
+    TASK_STATUS_CHANGED,
+    TASK_DUE_CHANGED,
+    TASK_ASSIGNEES_CHANGED,
+    TASK_COMMENT_CREATED,
+    TASK_BECAME_OVERDUE,
+    DELIVERABLE_CREATED,
+    DELIVERABLE_UPDATED
+}
