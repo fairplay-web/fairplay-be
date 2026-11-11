@@ -354,12 +354,12 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         List<TaskAssigneeRequest> shared = List.of(new TaskAssigneeRequest(fixture.member(), 25),
                 new TaskAssigneeRequest(fixture.leader(), 75));
         long done = tasks.createTask(fixture.leader(), teamId,
-                new CreateTaskRequest("완료", "설명", 8, now(), overdueAt, shared)).id();
+                new CreateTaskRequest("완료", "설명", 240, now(), overdueAt, shared)).id();
         long late = tasks.createTask(fixture.leader(), teamId,
-                new CreateTaskRequest("늦은 완료", "설명", 3, now(), overdueAt,
+                new CreateTaskRequest("늦은 완료", "설명", 90, now(), overdueAt,
                         List.of(new TaskAssigneeRequest(fixture.member(), 100)))).id();
         var deleted = tasks.createTask(fixture.leader(), teamId,
-                new CreateTaskRequest("삭제 예정", "설명", 1, now(), overdueAt,
+                new CreateTaskRequest("삭제 예정", "설명", 30, now(), overdueAt,
                         List.of(new TaskAssigneeRequest(fixture.member(), 100))));
         for (long taskId : List.of(done, late)) {
             deliverables.create(fixture.member(), teamId, new CreateDeliverableRequest(taskId, "산출물", null, "본문"));
@@ -377,10 +377,10 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         tasks.deleteTask(fixture.leader(), deleted.id(), deleted.version());
         setTaskStatus(fixture.member(), done, TaskStatus.REVISING);
         tasks.updateTask(fixture.leader(), done, new UpdateTaskRequest(
-                tasks.getTask(fixture.leader(), done).task().version(), null, null, 1, null,
+                tasks.getTask(fixture.leader(), done).task().version(), null, null, 30, null,
                 mid.closesAt().plusDays(1), null, List.of(new TaskAssigneeRequest(fixture.leader(), 100))));
         tasks.createTask(fixture.leader(), teamId,
-                new CreateTaskRequest("마감 뒤 신규", "설명", 1, now(), now().plusDays(1),
+                new CreateTaskRequest("마감 뒤 신규", "설명", 30, now(), now().plusDays(1),
                         List.of(new TaskAssigneeRequest(fixture.member(), 100))));
 
         if (schedulerFirst) processSchedulesAndGetRound(fixture.manager(), mid.id());
@@ -455,7 +455,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     void blocksWorkWritesAfterFinalDeadlineWhileKeepingReadsAvailable() {
         Fixture fixture = fixture();
         TaskResponse task = tasks.createTask(fixture.leader(), fixture.team().id(), new CreateTaskRequest(
-                "작업", "설명", 3, (NOW.plusDays(1)).minusDays(1), NOW.plusDays(1), List.of(new TaskAssigneeRequest(fixture.leader(), 100))));
+                "작업", "설명", 90, (NOW.plusDays(1)).minusDays(1), NOW.plusDays(1), List.of(new TaskAssigneeRequest(fixture.leader(), 100))));
         DeliverableResponse unlinked = deliverables.create(fixture.leader(), fixture.team().id(),
                 new CreateDeliverableRequest(null, "공통 산출물", null, "공통 산출물 본문"));
         deliverables.create(fixture.leader(), fixture.team().id(),
@@ -472,7 +472,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
                 new UpdateTaskRequest(0L, "수정", null, null, null, null, null, null))))
                 .isEqualTo("TASK_WORK_CLOSED");
         assertThat(apiCode(() -> tasks.createTask(fixture.leader(), fixture.team().id(), new CreateTaskRequest(
-                "새 작업", "설명", 3, (NOW.plusDays(1)).minusDays(1), NOW.plusDays(1), List.of(new TaskAssigneeRequest(fixture.leader(), 100))))))
+                "새 작업", "설명", 90, (NOW.plusDays(1)).minusDays(1), NOW.plusDays(1), List.of(new TaskAssigneeRequest(fixture.leader(), 100))))))
                 .isEqualTo("TASK_WORK_CLOSED");
         assertThat(apiCode(() -> tasks.updateContribution(fixture.leader(), task.id(), contributionUpdate(task.version()))))
                 .isEqualTo("TASK_WORK_CLOSED");

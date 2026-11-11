@@ -58,8 +58,6 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional
 public class TaskService {
-    private static final Set<Integer> ALLOWED_WEIGHTS = Set.of(1, 2, 3, 5, 8);
-
     private final MembershipAccess membershipAccess;
     private final TaskRepository taskRepository;
     private final TaskAssignmentRepository taskAssignmentRepository;
@@ -133,11 +131,11 @@ public class TaskService {
         lifecycleGuard.work(teamId);
         TeamContext teamContext = loadTeamContext(teamId);
         requireTaskCreationAllowed(userId, teamId, teamContext);
-        validateWeight(request.weight());
+        int weight = Task.calculateWeightFromEstimatedMinutes(request.estimatedMinutes());
         validateSchedule(request.startAt(), request.dueAt());
         validateAssignees(teamContext, request.assignees());
         LocalDateTime now = LocalDateTime.now(clock);
-        Task task = taskRepository.save(new Task(teamId, request.title(), request.description(), request.weight(),
+        Task task = taskRepository.save(new Task(teamId, request.title(), request.description(), weight,
                 request.startAt(), request.dueAt(), now));
         List<TaskAssignment> saved = saveAssignments(task.getId(), request.assignees());
         Map<UUID, Integer> allocations = allocationByUserId(saved);
@@ -226,7 +224,6 @@ public class TaskService {
         if (request.hasNoChanges()) throw TaskException.noChanges();
         lifecycleGuard.requireWorkUnlocked(task.getTeamId());
         if (teamContext.approvedMemberIds().size() < 2) throw TaskException.insufficientTeamMembers();
-        if (request.getWeight() != null) validateWeight(request.getWeight());
         validateStatusChange(task, request, revisingWithDepartedAssignees);
         if (request.getAssignees() != null) validateAssignees(teamContext, request.getAssignees());
     }
@@ -325,10 +322,6 @@ public class TaskService {
         if (!task.getStatus().isEditable()) throw TaskException.locked();
     }
 
-    private void validateWeight(int weight) {
-        if (!ALLOWED_WEIGHTS.contains(weight)) throw TaskException.invalidWeight();
-    }
-
     private void validateAssignees(TeamContext teamContext, List<TaskAssigneeRequest> requested) {
         Set<UUID> uniqueAssigneeIds = new HashSet<>();
         int totalAllocationPercent = 0;
@@ -383,6 +376,7 @@ public class TaskService {
         result.put("title", task.getTitle());
         result.put("description", task.getDescription());
         result.put("weight", task.getWeight());
+        result.put("estimatedMinutes", task.getEstimatedMinutes());
         result.put("dueAt", task.getDueAt());
         result.put("startAt", task.getStartAt());
         result.put("status", task.getStatus());
@@ -422,7 +416,8 @@ public class TaskService {
             return new TaskUpdateValues(
                     request.getTitle() == null ? task.getTitle() : request.getTitle(),
                     request.getDescription() == null ? task.getDescription() : request.getDescription(),
-                    request.getWeight() == null ? task.getWeight() : request.getWeight(),
+                    request.getEstimatedMinutes() == null ? task.getWeight()
+                            : Task.calculateWeightFromEstimatedMinutes(request.getEstimatedMinutes()),
                     request.getStartAt() == null ? task.getStartAt() : request.getStartAt(),
                     request.getDueAt() == null ? task.getDueAt() : request.getDueAt(),
                     request.getStatus() == null ? task.getStatus() : request.getStatus());

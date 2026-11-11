@@ -342,7 +342,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         ReadyTask exact = completeTask(fixture, 1, Map.of(fixture.members().get(1), 100));
         ReadyTask after = completeTask(fixture, 8, Map.of(fixture.members().get(2), 100));
         readyTask(fixture, 8, Map.of(fixture.members().get(2), 100));
-        tasks.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("미착수", "설명", 8, (NOW.plusDays(5)).minusDays(1), NOW.plusDays(5),
+        tasks.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("미착수", "설명", 240, (NOW.plusDays(5)).minusDays(1), NOW.plusDays(5),
                 List.of(new TaskAssigneeRequest(fixture.members().get(2), 100))));
         EvaluationRounds evaluation = finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
         jdbc.update("UPDATE tasks SET completed_at=? WHERE id=?", evaluation.finalRound().closesAt().minusSeconds(1), before.taskId());
@@ -412,7 +412,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         changeStatus(first, pending.taskId(), TaskStatus.DONE);
         changeStatus(first, pending.taskId(), TaskStatus.REVISING);
         tasks.updateTask(first, pending.taskId(), new UpdateTaskRequest(tasks.getTask(first, pending.taskId()).task().version(),
-                null, null, 3, null, null, null, null));
+                null, null, 90, null, null, null, null));
         changeStatus(first, pending.taskId(), TaskStatus.DONE);
         completeTask(fixture, 1, Map.of(second, 100));
         finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));

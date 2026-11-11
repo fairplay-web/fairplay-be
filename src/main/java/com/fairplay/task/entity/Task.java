@@ -1,5 +1,6 @@
 package com.fairplay.task.entity;
 
+import com.fairplay.task.exception.TaskException;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -16,6 +17,7 @@ import lombok.Getter;
 @Entity
 @Table(name = "tasks")
 public class Task {
+    private static final int MINUTES_PER_WEIGHT_UNIT = 30;
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -58,6 +60,22 @@ public class Task {
 
     @Column(name = "completed_at")
     private LocalDateTime completedAt;
+
+    public static int calculateWeightFromEstimatedMinutes(Integer estimatedMinutes) {
+        if (estimatedMinutes == null || estimatedMinutes < MINUTES_PER_WEIGHT_UNIT
+                || estimatedMinutes % MINUTES_PER_WEIGHT_UNIT != 0) {
+            throw TaskException.invalidEstimatedMinutes();
+        }
+        return estimatedMinutes / MINUTES_PER_WEIGHT_UNIT;
+    }
+
+    public static int estimatedMinutesFromWeight(int weight) {
+        return Math.multiplyExact(weight, MINUTES_PER_WEIGHT_UNIT);
+    }
+
+    public int getEstimatedMinutes() {
+        return estimatedMinutesFromWeight(weight);
+    }
 
     protected Task() {
     }

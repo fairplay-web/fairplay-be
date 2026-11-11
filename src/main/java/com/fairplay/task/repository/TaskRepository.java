@@ -44,7 +44,7 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
             FROM team_memberships membership
             JOIN users member ON member.id = membership.user_id
             LEFT JOIN (
-                SELECT assignment.user_id, SUM(task.weight * assignment.allocation_percent) AS assigned_units
+                SELECT assignment.user_id, SUM(CAST(task.weight AS numeric) * assignment.allocation_percent) AS assigned_units
                 FROM tasks task JOIN task_assignments assignment ON assignment.task_id = task.id
                 WHERE task.team_id = :teamId
                 GROUP BY assignment.user_id

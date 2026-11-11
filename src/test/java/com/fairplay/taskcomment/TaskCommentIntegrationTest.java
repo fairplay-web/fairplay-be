@@ -174,7 +174,7 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
     }
 
     private TaskResponse createTask(TaskStatus status) {
-        TaskResponse task = tasks.createTask(member, teamId, new CreateTaskRequest("댓글 대상", "댓글 API를 확인하는 작업입니다.", 1,
+        TaskResponse task = tasks.createTask(member, teamId, new CreateTaskRequest("댓글 대상", "댓글 API를 확인하는 작업입니다.", 30,
                 now(), now().plusDays(1), List.of(new TaskAssigneeRequest(member, 100))));
         if (status == TaskStatus.TODO) return task;
         TaskResponse inProgress = tasks.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null,

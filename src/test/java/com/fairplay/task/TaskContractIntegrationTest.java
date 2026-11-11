@@ -41,6 +41,8 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -95,6 +97,91 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     void setTime() {
         when(clock.getZone()).thenReturn(ZoneOffset.ofHours(9));
         when(clock.instant()).thenReturn(NOW);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"30,1", "60,2", "90,3", "120,4", "180,6", "270,9", "2147483640,71582788"})
+    @DisplayName("총 예상 투입시간은 30분마다 가중치 1로 계산하고 목록·상세·관리자 조회에 제공한다")
+    void calculatesWeightFromTotalEstimatedMinutes(int estimatedMinutes, int expectedWeight) throws Exception {
+        Fixture fixture = fixture();
+        var response = mvc.perform(post("/api/teams/{id}/tasks", fixture.team().id())
+                        .with(as(fixture.member())).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(estimatedTaskBody(fixture, estimatedMinutes)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.estimatedMinutes").value(estimatedMinutes))
+                .andExpect(jsonPath("$.weight").value(expectedWeight))
+                .andReturn().getResponse().getContentAsString();
+        long taskId = jsonMapper.readTree(response).path("id").asLong();
+        mvc.perform(get("/api/teams/{id}/tasks", fixture.team().id()).with(as(fixture.member())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].estimatedMinutes").value(estimatedMinutes));
+        mvc.perform(get("/api/tasks/{id}", taskId).with(as(fixture.member())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.task.estimatedMinutes").value(estimatedMinutes));
+        mvc.perform(get("/api/teams/{id}/members/{memberId}/contributions", fixture.team().id(), fixture.member())
+                        .with(as(fixture.manager())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].estimatedMinutes").value(estimatedMinutes));
+        mvc.perform(get("/api/teams/{id}/task-assignee-recommendations", fixture.team().id())
+                        .param("count", "1").with(as(fixture.member())))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    @DisplayName("예상 시간은 30분 이상 정수의 30분 배수이며 잘못된 수정으로 작업과 버전이 바뀌지 않는다")
+    void rejectsInvalidEstimatedTime() throws Exception {
+        Fixture fixture = fixture();
+        TaskResponse task = create(fixture, fixture.member());
+        TaskResponse original = tasks.getTask(fixture.member(), task.id()).task();
+        for (String minutes : List.of("0", "-30", "15", "31", "45", "2147483647")) {
+            mvc.perform(post("/api/teams/{id}/tasks", fixture.team().id()).with(as(fixture.member())).with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(estimatedTaskBody(fixture, 30).replace("\"estimatedMinutes\":30", "\"estimatedMinutes\":" + minutes)))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_TASK_ESTIMATED_MINUTES"));
+            change(fixture.member(), task.id(), "{\"expectedVersion\":0,\"estimatedMinutes\":" + minutes + "}")
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_TASK_ESTIMATED_MINUTES"));
+        }
+        for (String minutes : List.of("null", "true", "\"30\"", "30.0", "30.5", "[]", "{}", "2147483650")) {
+            mvc.perform(post("/api/teams/{id}/tasks", fixture.team().id()).with(as(fixture.member())).with(csrf())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(estimatedTaskBody(fixture, 30).replace("\"estimatedMinutes\":30", "\"estimatedMinutes\":" + minutes)))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+            change(fixture.member(), task.id(), "{\"expectedVersion\":0,\"estimatedMinutes\":" + minutes + "}")
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+        }
+        assertThat(tasks.getTask(fixture.member(), task.id()).task()).isEqualTo(original);
+    }
+
+    @Test
+    @DisplayName("예상 시간 수정에는 현재 수정 권한·완료 잠금을 적용하고 공동 담당 배분으로 개인 작업량을 계산한다")
+    void updatesEstimatedTimeAndApportionsTotalEffort() throws Exception {
+        Fixture fixture = fixture();
+        var task = tasks.createTask(fixture.member(), fixture.team().id(),
+                new CreateTaskRequest("공동 작업", "각자 한 시간씩 수행", 120,
+                        LocalDateTime.of(2026, 10, 3, 21, 0), LocalDateTime.of(2026, 10, 10, 21, 0),
+                        List.of(new TaskAssigneeRequest(fixture.member(), 50), new TaskAssigneeRequest(fixture.leader(), 50))));
+        mvc.perform(get("/api/teams/{id}/my-work-summary", fixture.team().id()).with(as(fixture.member())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.teamTotalWeight").value(4))
+                .andExpect(jsonPath("$.myAssignedWeight").value(2));
+        change(fixture.otherMember(), task.id(), "{\"expectedVersion\":0,\"estimatedMinutes\":180}")
+                .andExpect(status().isForbidden());
+        change(fixture.member(), task.id(), "{\"expectedVersion\":0,\"estimatedMinutes\":180}")
+                .andExpect(status().isOk()).andExpect(jsonPath("$.weight").value(6))
+                .andExpect(jsonPath("$.estimatedMinutes").value(180)).andExpect(jsonPath("$.version").value(1));
+        mvc.perform(get("/api/teams/{id}/my-work-summary", fixture.team().id()).with(as(fixture.member())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.teamTotalWeight").value(6))
+                .andExpect(jsonPath("$.myAssignedWeight").value(3));
+        change(fixture.leader(), task.id(), "{\"expectedVersion\":0,\"estimatedMinutes\":240}")
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
+        jdbc.update("UPDATE tasks SET status='DONE', completed_at=? WHERE id=?", LocalDateTime.of(2026,10,4,12,0), task.id());
+        change(fixture.member(), task.id(), "{\"expectedVersion\":1,\"estimatedMinutes\":240}")
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_LOCKED"));
+        assertThat(tasks.getTask(fixture.member(), task.id()).task().estimatedMinutes()).isEqualTo(180);
+    }
+
+    private String estimatedTaskBody(Fixture fixture, int estimatedMinutes) {
+        return """
+                {"title":"예상 시간 작업","description":"총 투입시간으로 계획합니다.","estimatedMinutes":%d,
+                 "startAt":"2026-10-03T21:00:00","dueAt":"2026-10-10T21:00:00",
+                 "assignees":[{"userId":"%s","allocationPercent":100}]}
+                """.formatted(estimatedMinutes, fixture.member());
     }
 
     @Test
@@ -195,7 +282,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     private ResultActions createScheduled(Fixture fixture, String startField, String dueAt) throws Exception {
         return mvc.perform(post("/api/teams/" + fixture.team().id() + "/tasks").with(as(fixture.member())).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON).content("""
-                        {"title":"계획 작업","description":"작업의 수행 내용을 정리합니다.","weight":3,
+                        {"title":"계획 작업","description":"작업의 수행 내용을 정리합니다.","estimatedMinutes":90,
                          %s "dueAt":"%s","assignees":[{"userId":"%s","allocationPercent":100}]}
                         """.formatted(startField, dueAt, fixture.member(), fixture.leader())));
     }
@@ -215,7 +302,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(2));
         change(f.leader(), task.id(), "{\"expectedVersion\":2,\"title\":\"리더 수정\"}")
                 .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(3));
-        change(f.leader(), task.id(), "{\"expectedVersion\":3,\"weight\":8}")
+        change(f.leader(), task.id(), "{\"expectedVersion\":3,\"estimatedMinutes\":240}")
                 .andExpect(status().isOk());
     }
 
@@ -226,7 +313,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = create(f, f.member());
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
         change(f.member(), task.id(), """
-                {"expectedVersion":0,"title":"담당자 수정","description":"범위 변경","weight":5,
+                {"expectedVersion":0,"title":"담당자 수정","description":"범위 변경","estimatedMinutes":150,
                  "startAt":"2026-09-01T09:00:00","dueAt":"2026-10-20T18:00:00","status":"IN_PROGRESS",
                  "assignees":[{"userId":"%s","allocationPercent":100}]}
                 """.formatted(f.otherMember())).andExpect(status().isOk())
@@ -344,7 +431,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TEAM_NOT_FOUND"));
         mvc.perform(get("/api/tasks/{taskId}", Long.MAX_VALUE).with(as(f.manager())))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TASK_NOT_FOUND"));
-        CreateTaskRequest request = new CreateTaskRequest("작업", "설명", 1, task.startAt(), task.dueAt(),
+        CreateTaskRequest request = new CreateTaskRequest("작업", "설명", 30, task.startAt(), task.dueAt(),
                 List.of(new TaskAssigneeRequest(f.member(), 100)));
         mvc.perform(post("/api/teams/{teamId}/tasks", f.team().id()).with(as(f.manager())).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(jsonMapper.writeValueAsString(request)))
@@ -388,7 +475,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     void rejectsExplicitNullButAllowsOmission() throws Exception {
         Fixture f = fixture();
         TaskResponse task = create(f, f.leader());
-        for (String field : List.of("title", "description", "weight", "startAt", "dueAt", "status", "assignees")) {
+        for (String field : List.of("title", "description", "estimatedMinutes", "startAt", "dueAt", "status", "assignees")) {
             change(f.leader(), task.id(), "{\"expectedVersion\":0,\"" + field + "\":null}")
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
@@ -549,7 +636,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     void requiresTwoApprovedMembersBeforeCreatingTask() {
         Fixture f = fixture();
         TeamDetailResponse solo = teams.createTeam(f.manager(), f.space().getId(), "1인 팀");
-        CreateTaskRequest request = new CreateTaskRequest("작업", "설명", 1,
+        CreateTaskRequest request = new CreateTaskRequest("작업", "설명", 30,
                 (LocalDateTime.parse("2026-01-01T09:00:00")).minusDays(1),
                 LocalDateTime.parse("2026-01-01T09:00:00"), List.of(new TaskAssigneeRequest(f.manager(), 100)));
         assertThatThrownBy(() -> tasks.createTask(f.manager(), solo.id(), request))
@@ -667,7 +754,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     private TaskResponse create(Fixture f, UUID... assignees) {
-        return tasks.createTask(f.leader(), f.team().id(), new CreateTaskRequest("작업", "설명", 3,
+        return tasks.createTask(f.leader(), f.team().id(), new CreateTaskRequest("작업", "설명", 90,
                 (LocalDateTime.parse("2026-01-01T09:00:00")).minusDays(1),
                 LocalDateTime.parse("2026-01-01T09:00:00"), IntStream.range(0, assignees.length)
                 .mapToObj(i -> new TaskAssigneeRequest(assignees[i], i == assignees.length - 1

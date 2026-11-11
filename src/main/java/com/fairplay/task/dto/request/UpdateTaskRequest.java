@@ -14,6 +14,7 @@ import java.util.List;
 import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 @Getter
 @NoArgsConstructor(onConstructor_ = @JsonCreator)
@@ -31,7 +32,8 @@ public class UpdateTaskRequest {
     private String description;
 
     @JsonSetter(nulls = Nulls.FAIL)
-    private Integer weight;
+    @JsonDeserialize(using = EstimatedMinutesDeserializer.class)
+    private Integer estimatedMinutes;
 
     @JsonSetter(nulls = Nulls.FAIL)
     private LocalDateTime startAt;
@@ -55,6 +57,6 @@ public class UpdateTaskRequest {
     }
 
     public boolean changesContent() {
-        return title != null || description != null || weight != null || startAt != null || dueAt != null;
+        return title != null || description != null || estimatedMinutes != null || startAt != null || dueAt != null;
     }
 }

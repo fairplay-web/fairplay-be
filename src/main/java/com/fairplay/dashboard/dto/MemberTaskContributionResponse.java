@@ -6,6 +6,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 public record MemberTaskContributionResponse(Long taskId, String title, TaskStatus status, int weight,
-                                             LocalDateTime startAt, LocalDateTime dueAt, int allocationPercent,
+                                             int estimatedMinutes, LocalDateTime startAt, LocalDateTime dueAt,
+                                             int allocationPercent,
                                              String contributionDescription, LocalDateTime contributionUpdatedAt,
                                              Long taskVersion, List<DeliverableSummary> deliverableSummary) { }

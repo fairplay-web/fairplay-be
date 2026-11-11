@@ -101,6 +101,6 @@ class AiReviewRestartTest {
     }
 
     private CreateTaskRequest task(UUID member, LocalDateTime now) {
-        return new CreateTaskRequest("작업", "결과 정리", 1, (now.plusDays(10)).minusDays(1), now.plusDays(10), List.of(new TaskAssigneeRequest(member, 100)));
+        return new CreateTaskRequest("작업", "결과 정리", 30, (now.plusDays(10)).minusDays(1), now.plusDays(10), List.of(new TaskAssigneeRequest(member, 100)));
     }
 }

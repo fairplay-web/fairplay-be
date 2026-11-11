@@ -31,8 +31,8 @@ public class TaskException extends ApiException {
         return new TaskException(HttpStatus.NOT_FOUND, "TASK_NOT_FOUND", "작업을 찾을 수 없습니다.");
     }
 
-    public static TaskException invalidWeight() {
-        return new TaskException(HttpStatus.BAD_REQUEST, "INVALID_TASK_WEIGHT", "가중치는 1, 2, 3, 5, 8만 사용할 수 있습니다.");
+    public static TaskException invalidEstimatedMinutes() {
+        return new TaskException(HttpStatus.BAD_REQUEST, "INVALID_TASK_ESTIMATED_MINUTES", "예상 시간은 최소 30분이며 30분 단위로 입력해주세요.");
     }
 
     public static TaskException invalidAssignees() {
