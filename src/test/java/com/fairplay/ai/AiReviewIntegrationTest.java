@@ -209,14 +209,14 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         var same = jsonMapper.readValue("{\"expectedVersion\":0,\"title\":\"메타데이터 변경\"}", UpdateDeliverableRequest.class);
         deliverables.update(member, material.id(), same, null);
         tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, 150,
-                at("2026-10-08T09:00:00"), null, null, null));
+                at("2026-10-08T09:00:00"), null, null, null, null));
         tasks.updateContribution(member, task.id(), contribution(current(task.id()).version()));
         assertThat(reviews.get(member, task.id()).isCurrent()).isTrue();
         deliverables.update(member, material.id(), jsonMapper.readValue("{\"expectedVersion\":1,\"text\":\"원문\"}", UpdateDeliverableRequest.class), null);
         assertThat(reviews.get(member, task.id()).isCurrent()).isTrue();
-        tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), "변경 제목", null, null, null, null, null, null));
+        tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), "변경 제목", null, null, null, null, null, null, null));
         assertThat(reviews.get(member, task.id()).isCurrent()).isFalse();
-        tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), task.title(), null, null, null, null, null, null));
+        tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), task.title(), null, null, null, null, null, null, null));
         assertThat(reviews.get(member, task.id()).isCurrent()).isFalse();
         mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
                 .andExpect(status().isAccepted())
@@ -300,7 +300,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("AI 처리 중에도 작업 완료은 가능하고 새 검토 실행은 잠긴다")
     void completionIsIndependent() throws Exception {
         TaskResponse task = task(); text(task.id(), "완료 자료");
-        tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, null, null, null, TaskStatus.IN_PROGRESS, null));
+        tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
         reviews.request(member, task.id());
         CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
         doAnswer(call -> { entered.countDown(); release.await(10, TimeUnit.SECONDS); return completed(call.getArgument(0)); }).when(client).review(any(), any());
@@ -394,12 +394,12 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     void stopsBeforeCall() {
         TaskResponse task = task(); text(task.id(), "자료");
         reviews.request(member, task.id());
-        tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, "설명 변경", null, null, null, null, null));
+        tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, "설명 변경", null, null, null, null, null, null));
         worker.processOne();
         assertThat(reviews.get(member, task.id()).failureCode()).isEqualTo(FailureCode.REVIEW_INPUT_CHANGED);
         time.set(START.plusSeconds(60));
         reviews.request(member, task.id());
-        tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, null, null, null, TaskStatus.IN_PROGRESS, null));
+        tasks.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
         completeTask(task.id());
         worker.processOne();
         assertThat(reviews.get(member, task.id()).failureCode()).isEqualTo(FailureCode.REVIEW_NOT_EXECUTABLE);
@@ -605,7 +605,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         description.setExpectedVersion(current(taskId).version());
         description.setContributionDescription("제출 자료의 내용을 작성하고 결과를 확인했습니다.");
         tasks.updateContribution(member, taskId, description);
-        tasks.updateTask(member, taskId, new UpdateTaskRequest(current(taskId).version(), null, null, null, null, null, TaskStatus.DONE, null));
+        tasks.updateTask(member, taskId, new UpdateTaskRequest(current(taskId).version(), null, null, null, null, null, TaskStatus.DONE, null, null));
     }
 
     private void assertCode(Runnable action, String code) { assertThatThrownBy(action::run).isInstanceOf(ApiException.class).extracting(failure -> ((ApiException) failure).getCode()).isEqualTo(code); }

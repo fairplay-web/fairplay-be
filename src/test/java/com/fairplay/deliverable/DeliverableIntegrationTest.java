@@ -173,7 +173,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     void formerAuthorLosesWriteRights() {
         var task = task(f.member, f.other); var d = create(f.member, task.id(), "결과", "내용");
         tasks.updateTask(f.member, task.id(), new UpdateTaskRequest(1L, null, null, null, null, null, null,
-                List.of(new TaskAssigneeRequest(f.other, 100))));
+                List.of(new TaskAssigneeRequest(f.other, 100)), null));
         code(() -> service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"수정\"}"), null), "FORBIDDEN");
         code(() -> service.delete(f.member, d.id(), 0L), "FORBIDDEN");
         service.delete(f.other, d.id(), 0L);

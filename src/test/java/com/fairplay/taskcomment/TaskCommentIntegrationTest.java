@@ -178,10 +178,10 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
                 now(), now().plusDays(1), List.of(new TaskAssigneeRequest(member, 100))));
         if (status == TaskStatus.TODO) return task;
         TaskResponse inProgress = tasks.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null,
-                null, null, null, TaskStatus.IN_PROGRESS, null));
+                null, null, null, TaskStatus.IN_PROGRESS, null, null));
         if (status == TaskStatus.IN_PROGRESS) return inProgress;
         return tasks.updateTask(member, task.id(), new UpdateTaskRequest(inProgress.version(), null, null,
-                null, null, null, TaskStatus.REVISING, null));
+                null, null, null, TaskStatus.REVISING, null, null));
     }
 
     private long comment(UUID author, long taskId, String content) throws Exception {

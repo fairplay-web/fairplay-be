@@ -9,8 +9,11 @@ import java.util.UUID;
 public record TaskDetailResponse(
         TaskResponse task,
         List<DeliverableSummary> deliverableSummary,
-        List<TaskContribution> contributions
+        List<TaskContribution> contributions,
+        DelayReason delayReason
 ) {
+    public record DelayReason(String text, UUID authorId, String authorName, LocalDateTime updatedAt) {}
+
     public record DeliverableSummary(Long id, String title, String type, Long version) {
         public static DeliverableSummary from(Deliverable deliverable) {
             return new DeliverableSummary(deliverable.getId(), deliverable.getTitle(),

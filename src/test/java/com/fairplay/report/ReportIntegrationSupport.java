@@ -140,7 +140,7 @@ abstract class ReportIntegrationSupport extends PostgresIntegrationTest {
 
     void changeStatus(UUID assignee, Long taskId, TaskStatus status) {
         tasks.updateTask(assignee, taskId, new UpdateTaskRequest(tasks.getTask(assignee, taskId).task().version(),
-                null, null, null, null, null, status, null));
+                null, null, null, null, null, status, null, null));
     }
 
     EvaluationRounds openRounds(Fixture fixture, Map<UUID, PeerScores> midScores) {

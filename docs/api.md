@@ -400,3 +400,34 @@ V43은 첨부 테이블과 삭제 시 파일 정리 큐를 등록하는 트리�
 | 410 | TEAM_BRIEFING_EXPIRED | 유효 기간이 지났거나 존재하지 않는 토큰 |
 
 브리핑 조회 실패는 다른 팀 홈 위젯 이용을 막지 않습니다. 프론트는 작업 상세 경로와 팀 자료의 `?deliverableId=` 직접 열기를 사용하며 자료가 삭제되면 상세 조회 오류를 안내합니다.
+
+## 작업 일정 고정과 지연 사유
+
+작업 상태 전환은 `TODO → IN_PROGRESS → DONE → REVISING → DONE`입니다. 같은 TODO/IN_PROGRESS/REVISING 상태 저장은 기존대로 허용하지만 `IN_PROGRESS → TODO`는 `400 INVALID_REQUEST`입니다. 진행 중·수정 중에서 시작일·마감일을 실제로 변경하면 `409 TASK_SCHEDULE_LOCKED`입니다. 완료 상태는 기존 `TASK_LOCKED` 제한을 유지하고, 수정 중으로 전환해도 일정을 바꿀 수 없습니다. 기존 값과 같은 일정 입력은 변경으로 보지 않으며 리더도 이 제한을 우회할 수 없습니다. 예상 시간·제목·설명·담당 배분의 기존 권한은 유지합니다.
+
+`PATCH /api/tasks/{taskId}`에 선택 필드 `delayReason`을 추가합니다. 현재 담당자가 마감이 지난 IN_PROGRESS/REVISING 작업의 사유를 작성·수정할 때 사용합니다. 앞뒤 공백을 제거한 1~500자이며 공백만 입력·명시적 null·길이 초과는 `400 INVALID_REQUEST`입니다. 미지연 또는 그 외 상태에서 작성하면 `409 DELAY_REASON_NOT_ALLOWED`, 비담당 리더·관리자의 작성은 `403 FORBIDDEN`입니다. 생략하면 저장된 사유를 유지합니다. 삭제 기능은 제공하지 않습니다.
+
+```json
+{"expectedVersion": 3, "delayReason": "추가 자료 검증으로 완료가 늦어졌습니다."}
+```
+
+마감 초과는 서버 시각 `now > dueAt`로 판단하며 마감 정각에는 사유 없이 완료할 수 있습니다. 지연된 작업을 완료할 때 저장된 사유가 없으면 `409 DELAY_REASON_REQUIRED`이고 `TaskResponse.completionBlockReason`에도 `DELAY_REASON_REQUIRED`를 제공합니다. 기존 상태·담당자·최소 인원·수행 설명·산출물·팀 삭제 동결·FINAL 업무 마감 검증을 모두 유지합니다. 지연은 별도 상태가 아니며 기존 네 상태를 사용합니다.
+
+사유와 완료를 한 요청으로 보낼 수 있습니다. 버전 검증과 사유·작성자·수정 시각·완료 상태 저장은 하나의 트랜잭션이며, 다른 완료 조건에 실패하면 사유도 저장하지 않습니다.
+
+```json
+{"expectedVersion": 3, "status": "DONE", "delayReason": "추가 자료 검증으로 완료가 늦어졌습니다."}
+```
+
+`GET /api/tasks/{taskId}`의 `TaskDetailResponse`에 `delayReason`을 추가합니다. 미작성은 null이며 작성 후에는 아래 객체입니다. 기존 TaskResponse와 목록 응답에는 사유 본문을 추가하지 않습니다.
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| text | string | 저장된 지연 사유 |
+| authorId | UUID 또는 null | 마지막 작성·수정자. 계정 삭제 시 null |
+| authorName | string 또는 null | 현재 사용자 이름. 계정 삭제 시 null |
+| updatedAt | LocalDateTime | 마지막 실제 사유 변경 시각 |
+
+동일한 사유를 다시 저장해도 작성자·사유 수정 시각은 바뀌지 않습니다. 작업 상세를 조회할 수 있는 팀원·해당 스페이스 MANAGER에게 공개합니다. 완료 후에는 수정할 수 없고 기록을 보존합니다. DONE → REVISING 이후에는 기존 사유를 유지하며 현재 담당자가 수정하거나 기존 사유로 다시 완료할 수 있습니다. FINAL 마감 이후에는 사유 입력·완료·재수정을 허용하지 않습니다.
+
+V39는 사유와 작성자·수정 시각 컬럼을 추가합니다. 기존 데이터에 임의의 사유를 채우지 않으며 과거 완료 작업은 그대로 유지합니다. 스키마 적용 후 새 프론트의 일정 입력 잠금·사유 입력 후 완료·상세 표시를 함께 연동합니다.

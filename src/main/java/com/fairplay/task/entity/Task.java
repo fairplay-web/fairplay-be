@@ -11,6 +11,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.time.LocalDateTime;
+import java.util.UUID;
 import lombok.Getter;
 
 @Getter
@@ -60,6 +61,15 @@ public class Task {
 
     @Column(name = "completed_at")
     private LocalDateTime completedAt;
+
+    @Column(name = "delay_reason", length = 500)
+    private String delayReason;
+
+    @Column(name = "delay_reason_author_id")
+    private UUID delayReasonAuthorId;
+
+    @Column(name = "delay_reason_updated_at")
+    private LocalDateTime delayReasonUpdatedAt;
 
     public static int calculateWeightFromEstimatedMinutes(Integer estimatedMinutes) {
         if (estimatedMinutes == null || estimatedMinutes < MINUTES_PER_WEIGHT_UNIT

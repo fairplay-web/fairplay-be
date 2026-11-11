@@ -562,7 +562,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         jdbc.execute("ALTER TABLE activity_logs ADD CONSTRAINT reject_task_update CHECK (action <> 'TASK_UPDATED')");
         try {
             assertThatThrownBy(() -> tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(0L,
-                    "롤백", null, null, null, null, null, List.of(new TaskAssigneeRequest(f.otherMember(), 100)))))
+                    "롤백", null, null, null, null, null, List.of(new TaskAssigneeRequest(f.otherMember(), 100)), null)))
                     .isInstanceOf(RuntimeException.class);
             assertThat(tasks.getTask(f.leader(), task.id()).task()).isEqualTo(task);
             assertThat(taskLogCount(task.id())).isZero();
@@ -578,11 +578,11 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = create(f, f.member());
         assertThat(task.lastActivityAt()).isEqualTo(task.createdAt());
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
-        TaskResponse noOp = tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(0L, task.title(), null, null, null, null, null, null));
+        TaskResponse noOp = tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(0L, task.title(), null, null, null, null, null, null, null));
         assertThat(noOp.version()).isEqualTo(1);
         assertThat(noOp.lastActivityAt()).isEqualTo(task.lastActivityAt());
         assertThat(noOp.updatedAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
-        TaskResponse changed = tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(1L, "새 제목", null, null, null, null, null, null));
+        TaskResponse changed = tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(1L, "새 제목", null, null, null, null, null, null, null));
         assertThat(changed.lastActivityAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
         when(clock.instant()).thenReturn(NOW.plusSeconds(120));
         assertThat(tasks.getTask(f.member(), task.id()).task().lastActivityAt()).isEqualTo(changed.lastActivityAt());
@@ -762,11 +762,11 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     private UpdateTaskRequest update(long version, String title, UUID assignee) {
-        return new UpdateTaskRequest(version, title, null, null, null, null, null, List.of(new TaskAssigneeRequest(assignee, 100)));
+        return new UpdateTaskRequest(version, title, null, null, null, null, null, List.of(new TaskAssigneeRequest(assignee, 100)), null);
     }
 
     private UpdateTaskRequest statusChange(long version) {
-        return new UpdateTaskRequest(version, null, null, null, null, null, TaskStatus.IN_PROGRESS, null);
+        return new UpdateTaskRequest(version, null, null, null, null, null, TaskStatus.IN_PROGRESS, null, null);
     }
 
     private ResultActions change(UUID actor, long task, String body) throws Exception {
