@@ -172,7 +172,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
 
         // when
         tasks.updateTask(fixture.member(), reassigned, new UpdateTaskRequest(tasks.getTask(fixture.member(), reassigned).task().version(),
-                null, null, null, null, null, null, List.of(new TaskAssigneeRequest(fixture.colleague(), 100))));
+                null, null, null, null, null, null, List.of(new TaskAssigneeRequest(fixture.colleague(), 100)), null));
 
         // then
         assertThat(response(fixture.manager(), fixture.teamId(), fixture.member())).isEmpty();

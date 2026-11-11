@@ -98,7 +98,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
 
         var detail = tasks.getTask(leader, task.taskId());
         tasks.updateTask(leader, task.taskId(), new UpdateTaskRequest(detail.task().version(), null, null,
-                null, null, null, TaskStatus.REVISING, List.of(new TaskAssigneeRequest(leader, 100))));
+                null, null, null, TaskStatus.REVISING, List.of(new TaskAssigneeRequest(leader, 100)), null));
 
         var reopened = tasks.getTask(leader, task.taskId());
         assertThat(reopened.task().status()).isEqualTo(TaskStatus.REVISING);
@@ -412,7 +412,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         changeStatus(first, pending.taskId(), TaskStatus.DONE);
         changeStatus(first, pending.taskId(), TaskStatus.REVISING);
         tasks.updateTask(first, pending.taskId(), new UpdateTaskRequest(tasks.getTask(first, pending.taskId()).task().version(),
-                null, null, 90, null, null, null, null));
+                null, null, 90, null, null, null, null, null));
         changeStatus(first, pending.taskId(), TaskStatus.DONE);
         completeTask(fixture, 1, Map.of(second, 100));
         finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));

@@ -48,8 +48,16 @@ public class UpdateTaskRequest {
     @Size(min = 1)
     private List<@NotNull @Valid TaskAssigneeRequest> assignees;
 
+    @Pattern(regexp = "(?s).*\\S.*") @Size(max = 500)
+    private String delayReason;
+
+    @JsonSetter(nulls = Nulls.FAIL)
+    public void setDelayReason(String delayReason) {
+        this.delayReason = delayReason.strip();
+    }
+
     public boolean hasNoChanges() {
-        return !changesDetails() && status == null;
+        return !changesDetails() && status == null && delayReason == null;
     }
 
     public boolean changesDetails() {

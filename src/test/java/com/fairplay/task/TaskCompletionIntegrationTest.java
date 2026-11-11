@@ -212,14 +212,14 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = ready();
         String description = tasks.getTask(member, task.id()).contributions().get(0).contributionDescription();
         tasks.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null, null, null, null, null,
-                List.of(new TaskAssigneeRequest(member, 50), new TaskAssigneeRequest(colleague, 50))));
+                List.of(new TaskAssigneeRequest(member, 50), new TaskAssigneeRequest(colleague, 50)), null));
         assertThat(tasks.getTask(member, task.id()).contributions()).filteredOn(value -> value.userId().equals(member))
                 .singleElement().satisfies(value -> assertThat(value.contributionDescription()).isEqualTo(description));
         assertThat(tasks.getTask(member, task.id()).contributions()).filteredOn(value -> value.userId().equals(colleague))
                 .singleElement().satisfies(value -> assertThat(value.contributionDescription()).isNull());
         assertThat(current(task.id()).completionBlockReason()).isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
         tasks.updateTask(leader, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, null, null, null, null,
-                List.of(new TaskAssigneeRequest(colleague, 100))));
+                List.of(new TaskAssigneeRequest(colleague, 100)), null));
         assertThat(tasks.getTask(colleague, task.id()).contributions()).singleElement()
                 .satisfies(value -> assertThat(value.userId()).isEqualTo(colleague));
     }
@@ -253,7 +253,7 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
         var executor = Executors.newFixedThreadPool(2);
         Callable<String> complete = () -> {
             start.await(5, TimeUnit.SECONDS);
-            try { tasks.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null, null, null, null, TaskStatus.DONE, null)); return "DONE"; }
+            try { tasks.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null, null, null, null, TaskStatus.DONE, null, null)); return "DONE"; }
             catch (ApiException failure) { return failure.getCode(); }
         };
         try {
@@ -274,7 +274,7 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
             var completion = executor.submit(() -> {
                 start.await(5, TimeUnit.SECONDS);
                 try {
-                    tasks.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null, null, null, null, TaskStatus.DONE, null));
+                    tasks.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null, null, null, null, TaskStatus.DONE, null, null));
                     return "DONE";
                 } catch (ApiException failure) { return failure.getCode(); }
             });
@@ -311,7 +311,7 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
         deliverables.create(member, teamId, new CreateDeliverableRequest(taskId, "결과", null, "작업 결과를 정리했습니다."));
     }
     private TaskResponse transition(UUID actor, Long taskId, TaskStatus target) {
-        return tasks.updateTask(actor, taskId, new UpdateTaskRequest(current(taskId).version(), null, null, null, null, null, target, null));
+        return tasks.updateTask(actor, taskId, new UpdateTaskRequest(current(taskId).version(), null, null, null, null, null, target, null, null));
     }
     private TaskResponse current(Long taskId) { return tasks.getTask(member, taskId).task(); }
     private ResultActions change(UUID actor, Long taskId, Map<String, ?> body) throws Exception {

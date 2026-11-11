@@ -1,6 +1,9 @@
 package com.fairplay.task.service;
 
 import com.fairplay.briefing.service.BriefingEvents;
+import com.fairplay.auth.entity.User;
+import com.fairplay.auth.repository.UserRepository;
+import com.fairplay.task.dto.response.TaskDetailResponse.DelayReason;
 import com.fairplay.activity.service.ActivityLogService;
 import com.fairplay.notification.NotificationEvents;
 import com.fairplay.ai.repository.TaskAiReviewRepository;
@@ -59,6 +62,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class TaskService {
     private final MembershipAccess membershipAccess;
+    private final UserRepository userRepository;
     private final TaskRepository taskRepository;
     private final TaskAssignmentRepository taskAssignmentRepository;
     private final TaskWorkHistoryRepository workHistory;
@@ -97,7 +101,14 @@ public class TaskService {
         return new TaskDetailResponse(buildTaskResponse(task, current, userId, teamContext),
                 deliverableRepository.findByTaskIdOrderByIdAsc(taskId).stream().map(DeliverableSummary::from).toList(),
                 current.stream().sorted(Comparator.comparing(assignment -> assignment.getUserId().toString()))
-                        .map(TaskContribution::from).toList());
+                        .map(TaskContribution::from).toList(), buildDelayReasonResponse(task));
+    }
+
+    private DelayReason buildDelayReasonResponse(Task task) {
+        if (task.getDelayReason() == null) return null;
+        String authorName = task.getDelayReasonAuthorId() == null ? null : userRepository.findById(task.getDelayReasonAuthorId())
+                .map(User::getName).orElse(null);
+        return new DelayReason(task.getDelayReason(), task.getDelayReasonAuthorId(), authorName, task.getDelayReasonUpdatedAt());
     }
 
     private void requireTaskReadPermission(UUID userId, Team team) {
@@ -182,7 +193,10 @@ public class TaskService {
         LocalDateTime previousDueAt = task.getDueAt();
         TaskStatus previousStatus = task.getStatus();
         Map<String, Object> before = taskSnapshot(task, previous);
-        TaskUpdateValues proposedValues = TaskUpdateValues.from(task, request);
+        LocalDateTime now = LocalDateTime.now(clock);
+        validateScheduleUpdate(task, request);
+        validateDelayReasonUpdate(task, request, now);
+        TaskUpdateValues proposedValues = TaskUpdateValues.from(task, request, userId, now);
         validateSchedule(proposedValues.startAt(), proposedValues.dueAt());
         Map<UUID, Integer> proposedAllocationByUserId = request.getAssignees() == null ? allocationByUserId(previous)
                 : request.getAssignees().stream().collect(Collectors.toMap(
@@ -190,8 +204,7 @@ public class TaskService {
         boolean hasActualChanges = proposedValues.hasChangesFrom(task) || !proposedAllocationByUserId.equals(allocationByUserId(previous));
         boolean hasReviewInputChanges = !Objects.equals(task.getTitle(), proposedValues.title())
                 || !Objects.equals(task.getDescription(), proposedValues.description());
-        LocalDateTime now = LocalDateTime.now(clock);
-        if (proposedValues.status() == TaskStatus.DONE) requireCompletionReady(task, previous);
+        if (proposedValues.status() == TaskStatus.DONE) requireCompletionReady(task, previous, proposedValues.delayReason(), now);
         persistTaskUpdate(task, request.getExpectedVersion(), proposedValues, hasActualChanges, now);
         List<TaskAssignment> current = request.getAssignees() == null ? previous : replaceAssignments(taskId, request.getAssignees());
         if (hasReviewInputChanges) aiReviewRepository.invalidateCurrentInput(taskId, now);
@@ -215,6 +228,7 @@ public class TaskService {
                                              List<TaskAssignment> previousAssignments,
                                              boolean revisingWithDepartedAssignees) {
         boolean isCurrentAssignee = assigneeIds(previousAssignments).contains(userId);
+        if (request.getDelayReason() != null && !isCurrentAssignee) throw ApiException.forbidden();
         if (request.changesDetails() && !isCurrentAssignee) requireTeamEditor(team, userId);
         if (request.getStatus() != null && !isCurrentAssignee
                 && !(revisingWithDepartedAssignees && team.getLeaderId().equals(userId))) throw ApiException.forbidden();
@@ -246,12 +260,26 @@ public class TaskService {
         }
     }
 
-    private void requireCompletionReady(Task task, List<TaskAssignment> assignments) {
+    private void validateScheduleUpdate(Task task, UpdateTaskRequest request) {
+        boolean changesSchedule = (request.getStartAt() != null && !request.getStartAt().equals(task.getStartAt()))
+                || (request.getDueAt() != null && !request.getDueAt().equals(task.getDueAt()));
+        if (changesSchedule && task.getStatus() != TaskStatus.TODO) throw TaskException.scheduleLocked();
+    }
+
+    private void validateDelayReasonUpdate(Task task, UpdateTaskRequest request, LocalDateTime now) {
+        if (request.getDelayReason() == null) return;
+        if (!task.getStatus().canComplete() || !task.getDueAt().isBefore(now)) throw TaskException.delayReasonNotAllowed();
+        String reason = request.getDelayReason().strip();
+        if (reason.isBlank() || reason.length() > 500) throw ApiException.invalidRequest();
+    }
+
+    private void requireCompletionReady(Task task, List<TaskAssignment> assignments, String delayReason, LocalDateTime now) {
         if (!task.getStatus().canComplete()) throw ApiException.invalidRequest();
         if (assignments.stream().anyMatch(assignment -> assignment.getContributionDescription() == null)) {
             throw TaskException.contributionRequired();
         }
         if (!deliverableRepository.existsByTaskId(task.getId())) throw TaskException.deliverableRequired();
+        if (task.getDueAt().isBefore(now) && delayReason == null) throw TaskException.delayReasonRequired();
     }
 
     private void persistTaskUpdate(Task task, Long expectedVersion, TaskUpdateValues proposedValues,
@@ -259,7 +287,8 @@ public class TaskService {
         if (taskRepository.updateTask(task.getId(), proposedValues.title(), proposedValues.description(), proposedValues.weight(),
                 proposedValues.startAt(), proposedValues.dueAt(), proposedValues.status().name(),
                 proposedValues.status() == TaskStatus.DONE ? now : null, now,
-                hasActualChanges ? now : task.getLastActivityAt(), expectedVersion) != 1) {
+                hasActualChanges ? now : task.getLastActivityAt(), expectedVersion, proposedValues.delayReason(),
+                proposedValues.delayReasonAuthorId(), proposedValues.delayReasonUpdatedAt()) != 1) {
             throw TaskException.versionConflict();
         }
     }
@@ -309,6 +338,7 @@ public class TaskService {
             return CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED;
         }
         if (!deliverableRepository.existsByTaskId(task.getId())) return CompletionBlockReason.DELIVERABLE_REQUIRED;
+        if (task.getDueAt().isBefore(LocalDateTime.now(clock)) && task.getDelayReason() == null) return CompletionBlockReason.DELAY_REASON_REQUIRED;
         return null;
     }
 
@@ -383,6 +413,9 @@ public class TaskService {
         result.put("startAt", task.getStartAt());
         result.put("status", task.getStatus());
         result.put("completedAt", task.getCompletedAt());
+        result.put("delayReason", task.getDelayReason());
+        result.put("delayReasonAuthorId", task.getDelayReasonAuthorId());
+        result.put("delayReasonUpdatedAt", task.getDelayReasonUpdatedAt());
         result.put("assignees", allocationByUserId(current));
         result.put("updatedAt", task.getUpdatedAt());
         result.put("lastActivityAt", task.getLastActivityAt());
@@ -413,8 +446,10 @@ public class TaskService {
     }
 
     private record TaskUpdateValues(String title, String description, int weight, LocalDateTime startAt, LocalDateTime dueAt,
-                                    TaskStatus status) {
-        private static TaskUpdateValues from(Task task, UpdateTaskRequest request) {
+                                    TaskStatus status, String delayReason, UUID delayReasonAuthorId, LocalDateTime delayReasonUpdatedAt) {
+        private static TaskUpdateValues from(Task task, UpdateTaskRequest request, UUID userId, LocalDateTime now) {
+            String delayReason = request.getDelayReason() == null ? task.getDelayReason() : request.getDelayReason().strip();
+            boolean reasonChanged = !Objects.equals(delayReason, task.getDelayReason());
             return new TaskUpdateValues(
                     request.getTitle() == null ? task.getTitle() : request.getTitle(),
                     request.getDescription() == null ? task.getDescription() : request.getDescription(),
@@ -422,13 +457,14 @@ public class TaskService {
                             : Task.calculateWeightFromEstimatedMinutes(request.getEstimatedMinutes()),
                     request.getStartAt() == null ? task.getStartAt() : request.getStartAt(),
                     request.getDueAt() == null ? task.getDueAt() : request.getDueAt(),
-                    request.getStatus() == null ? task.getStatus() : request.getStatus());
+                    request.getStatus() == null ? task.getStatus() : request.getStatus(), delayReason,
+                    reasonChanged ? userId : task.getDelayReasonAuthorId(), reasonChanged ? now : task.getDelayReasonUpdatedAt());
         }
 
         private boolean hasChangesFrom(Task task) {
             return !title.equals(task.getTitle()) || !description.equals(task.getDescription())
                     || weight != task.getWeight() || !sameTime(startAt, task.getStartAt()) || !sameTime(dueAt, task.getDueAt())
-                    || status != task.getStatus();
+                    || status != task.getStatus() || !Objects.equals(delayReason, task.getDelayReason());
         }
 
         private boolean sameTime(LocalDateTime first, LocalDateTime second) {

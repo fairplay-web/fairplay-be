@@ -378,7 +378,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         setTaskStatus(fixture.member(), done, TaskStatus.REVISING);
         tasks.updateTask(fixture.leader(), done, new UpdateTaskRequest(
                 tasks.getTask(fixture.leader(), done).task().version(), null, null, 30, null,
-                mid.closesAt().plusDays(1), null, List.of(new TaskAssigneeRequest(fixture.leader(), 100))));
+                null, null, List.of(new TaskAssigneeRequest(fixture.leader(), 100)), null));
         tasks.createTask(fixture.leader(), teamId,
                 new CreateTaskRequest("마감 뒤 신규", "설명", 30, now(), now().plusDays(1),
                         List.of(new TaskAssigneeRequest(fixture.member(), 100))));
@@ -425,7 +425,8 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
 
     private void setTaskStatus(UUID userId, long taskId, TaskStatus status) {
         tasks.updateTask(userId, taskId, new UpdateTaskRequest(tasks.getTask(userId, taskId).task().version(),
-                null, null, null, null, null, status, null));
+                null, null, null, null, null, status, null,
+                status == TaskStatus.DONE && tasks.getTask(userId, taskId).task().dueAt().isBefore(now()) ? "추가 검증으로 마감 이후 완료했습니다." : null));
     }
 
     private void submitMidPair(Fixture fixture, EvaluationRoundResponse mid) {
@@ -462,14 +463,14 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
                 new CreateDeliverableRequest(task.id(), "작업 산출물", null, "작업 산출물 본문"));
         TaskResponse inProgress = tasks.updateTask(fixture.leader(), task.id(), new UpdateTaskRequest(
                 tasks.getTask(fixture.leader(), task.id()).task().version(), null, null, null, null, null,
-                TaskStatus.IN_PROGRESS, null));
+                TaskStatus.IN_PROGRESS, null, null));
         EvaluationRoundResponse finalRound = scheduleFinalRound(fixture);
         testClock.set(finalRound.closesAt());
 
         assertThat(tasks.getTask(fixture.leader(), task.id()).task().completionBlockReason())
                 .isEqualTo(CompletionBlockReason.WORK_PERIOD_CLOSED);
         assertThat(apiCode(() -> tasks.updateTask(fixture.leader(), task.id(),
-                new UpdateTaskRequest(0L, "수정", null, null, null, null, null, null))))
+                new UpdateTaskRequest(0L, "수정", null, null, null, null, null, null, null))))
                 .isEqualTo("TASK_WORK_CLOSED");
         assertThat(apiCode(() -> tasks.createTask(fixture.leader(), fixture.team().id(), new CreateTaskRequest(
                 "새 작업", "설명", 90, (NOW.plusDays(1)).minusDays(1), NOW.plusDays(1), List.of(new TaskAssigneeRequest(fixture.leader(), 100))))))
@@ -486,7 +487,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         assertThat(apiCode(() -> deliverables.delete(fixture.member(), unlinked.id(), unlinked.version())))
                 .isEqualTo("TASK_WORK_CLOSED");
         assertThat(apiCode(() -> tasks.updateTask(fixture.leader(), task.id(), new UpdateTaskRequest(
-                inProgress.version(), null, null, null, null, null, TaskStatus.DONE, null))))
+                inProgress.version(), null, null, null, null, null, TaskStatus.DONE, null, null))))
                 .isEqualTo("TASK_WORK_CLOSED");
     }
 

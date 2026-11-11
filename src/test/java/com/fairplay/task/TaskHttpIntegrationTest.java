@@ -98,13 +98,13 @@ class TaskHttpIntegrationTest extends PostgresIntegrationTest {
         assertThat(active.get("completionBlockReason").asText()).isEqualTo("CONTRIBUTION_DESCRIPTION_REQUIRED");
         JsonNode assigneeEdit = member.request("PATCH", "/api/tasks/" + taskId, """
                 {"expectedVersion":1,"title":"담당자 수정","description":"범위 조정","estimatedMinutes":150,
-                 "startAt":"2026-09-01T09:00:00","dueAt":"2026-10-20T09:00:00","assignees":[{"userId":"%s","allocationPercent":100}]}
+                 "assignees":[{"userId":"%s","allocationPercent":100}]}
                 """.formatted(memberUser.get("id").asText()), 200);
         assertThat(assigneeEdit.get("version").asLong()).isEqualTo(2);
         assertThat(assigneeEdit.get("title").asText()).isEqualTo("담당자 수정");
         assertThat(assigneeEdit.get("description").asText()).isEqualTo("범위 조정");
         assertThat(assigneeEdit.get("weight").asInt()).isEqualTo(5);
-        assertThat(assigneeEdit.get("dueAt").asText()).isEqualTo("2026-10-20T09:00:00");
+        assertThat(assigneeEdit.get("dueAt").asText()).isEqualTo("2026-10-10T18:00:00");
         JsonNode edited = leader.request("PATCH", "/api/tasks/" + taskId,
                 "{\"expectedVersion\":2,\"title\":\"리더 수정\"}", 200);
         assertThat(edited.get("version").asLong()).isEqualTo(3);

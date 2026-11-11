@@ -23,6 +23,18 @@ public class TaskException extends ApiException {
     }
 
 
+    public static TaskException scheduleLocked() {
+        return new TaskException(HttpStatus.CONFLICT, "TASK_SCHEDULE_LOCKED", "시작일과 마감일은 할 일 상태에서만 변경할 수 있습니다.");
+    }
+
+    public static TaskException delayReasonRequired() {
+        return new TaskException(HttpStatus.CONFLICT, "DELAY_REASON_REQUIRED", "지연 사유를 작성한 뒤 완료해주세요.");
+    }
+
+    public static TaskException delayReasonNotAllowed() {
+        return new TaskException(HttpStatus.CONFLICT, "DELAY_REASON_NOT_ALLOWED", "마감이 지난 진행 중·수정 중 작업에서 지연 사유를 작성할 수 있습니다.");
+    }
+
     private TaskException(HttpStatus status, String code, String message) {
         super(status, code, message);
     }

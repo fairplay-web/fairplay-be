@@ -104,7 +104,7 @@ class TeamBriefingIntegrationTest extends PostgresIntegrationTest {
     @Test
     @DisplayName("팀 변화에서 중요 변경 두 건을 고르고 같은 작업의 상태·마감·댓글을 통합한다")
     void collectsAndRanksTeamChanges() throws Exception {
-        long urgent = task("발표 자료", "REVISING", NOW.plusHours(18), 1, Map.of(leader, 100));
+        long urgent = task("발표 자료", "TODO", NOW.plusHours(18), 1, Map.of(leader, 100));
         long done = task("로그인 API", "IN_PROGRESS", NOW.plusDays(2), 1, Map.of(leader, 100));
         long commentOnly = task("검토 작업", "TODO", NOW.plusDays(3), 1, Map.of(leader, 100));
         jdbc.update(
@@ -131,7 +131,8 @@ VALUES (?,?,'TASK',?,'발표 자료','TASK_REVISING',?,'{"previousStatus":"DONE"
         taskService.updateTask(
                 leader,
                 urgent,
-                new UpdateTaskRequest(0L, null, null, null, null, NOW.plusHours(17), null, null));
+                new UpdateTaskRequest(0L, null, null, null, null, NOW.plusHours(17), null, null, null));
+        jdbc.update("UPDATE tasks SET status='REVISING' WHERE id=?", urgent);
         comments.create(colleague, urgent, new CreateTaskCommentRequest("비공개 댓글 원문입니다"));
         jdbc.update("UPDATE tasks SET status='DONE',completed_at=? WHERE id=?", NOW, done);
         jdbc.update(
@@ -186,7 +187,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
                         null,
                         null,
                         TaskStatus.IN_PROGRESS,
-                        null));
+                        null, null));
         var description = new UpdateTaskContributionRequest();
         description.setExpectedVersion(taskService.getTask(leader, taskId).task().version());
         description.setContributionDescription("요구한 문서를 작성하고 결과를 검증했습니다.");
@@ -206,7 +207,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
                         null,
                         null,
                         TaskStatus.DONE,
-                        null));
+                        null, null));
         publisher.publishChanges();
         var completed = briefing(leader);
         assertThat(completed.path("items").get(0).path("type").asString())
@@ -223,7 +224,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
                         null,
                         null,
                         TaskStatus.REVISING,
-                        null));
+                        null, null));
         publisher.publishChanges();
         assertThat(briefing(leader).path("items").get(0).path("type").asString())
                 .isEqualTo("TASK_REVISING");
@@ -233,7 +234,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
     @DisplayName("첫 방문은 최근 7일이며 새 지연은 한 번만 알리고 완료 작업과 오래된 지연을 반복하지 않는다")
     void firstVisitAndNewOverdue() throws Exception {
         task("오래된 지연", "TODO", NOW.minusDays(9), 1, Map.of(leader, 100));
-        long newlyOverdue = task("새 지연", "IN_PROGRESS", NOW.minusHours(1), 1, Map.of(leader, 100));
+        long newlyOverdue = task("새 지연", "TODO", NOW.minusHours(1), 1, Map.of(leader, 100));
         task("완료 작업", "DONE", NOW.minusHours(2), 1, Map.of(leader, 100));
         publisher.publishChanges();
         var result = briefing(leader);
@@ -250,7 +251,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
         taskService.updateTask(
                 leader,
                 newlyOverdue,
-                new UpdateTaskRequest(0L, null, null, null, null, NOW.plusHours(1), null, null));
+                new UpdateTaskRequest(0L, null, null, null, null, NOW.plusHours(1), null, null, null));
         publisher.publishChanges();
         acknowledge(leader, briefing(leader).path("ackToken").asString());
         advance(2 * 60 * 60);
@@ -347,7 +348,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
                         null,
                         null,
                         null,
-                        List.of(new TaskAssigneeRequest(colleague, 100))));
+                        List.of(new TaskAssigneeRequest(colleague, 100)), null));
         publisher.publishChanges();
         var result = briefing(colleague);
         assertThat(result.path("highlights").get(0).path("type").asString())

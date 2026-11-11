@@ -122,14 +122,18 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
     @Query(value = """
             UPDATE tasks SET title = :title, description = :description, weight = :weight,
                 start_at = :startAt, due_at = :dueAt, status = :status, completed_at = :completedAt,
-                updated_at = :now, last_activity_at = :lastActivityAt, version = version + 1
+                updated_at = :now, last_activity_at = :lastActivityAt, version = version + 1,
+                delay_reason = :delayReason, delay_reason_author_id = :delayReasonAuthorId,
+                delay_reason_updated_at = :delayReasonUpdatedAt
             WHERE id = :id AND version = :expectedVersion
             """, nativeQuery = true)
     int updateTask(@Param("id") Long id, @Param("title") String title, @Param("description") String description,
                    @Param("weight") int weight, @Param("startAt") LocalDateTime startAt, @Param("dueAt") LocalDateTime dueAt,
                    @Param("status") String status, @Param("completedAt") LocalDateTime completedAt,
                    @Param("now") LocalDateTime now, @Param("lastActivityAt") LocalDateTime lastActivityAt,
-                   @Param("expectedVersion") Long expectedVersion);
+                   @Param("expectedVersion") Long expectedVersion,
+                   @Param("delayReason") String delayReason, @Param("delayReasonAuthorId") UUID delayReasonAuthorId,
+                   @Param("delayReasonUpdatedAt") LocalDateTime delayReasonUpdatedAt);
 
 
 }
