@@ -34,6 +34,7 @@ public class ReportService {
     private final TeamLifecycleGuard lifecycleGuard;
     private final ReportInputService inputService;
     private final ReportWriter reportWriter;
+    private final ReportCalculator reportCalculator;
 
     public record Creation(ReportResponse response, boolean created) { }
 
@@ -47,10 +48,10 @@ public class ReportService {
         team = requireTeam(teamId);
         ReportWeights weights = reportWriter.confirmWeights(space, requestedWeights);
         Optional<ContributionReport> existing = reportRepository.findByTeamId(teamId);
-        if (existing.isPresent()) return new Creation(ReportResponse.from(existing.get(), userId, true), false);
+        if (existing.isPresent()) return new Creation(buildResponse(existing.get(), userId, true), false);
 
         ContributionReport report = reportWriter.create(userId, team, weights);
-        return new Creation(ReportResponse.from(report, userId, true), true);
+        return new Creation(buildResponse(report, userId, true), true);
     }
 
     @Transactional(readOnly = true)
@@ -60,7 +61,7 @@ public class ReportService {
         if (!isManager) membershipAccess.requireApprovedTeamMember(teamId, userId);
         return reportRepository.findByTeamId(teamId)
                 .filter(report -> isManager || report.getStatus() == ReportStatus.PUBLISHED)
-                .map(report -> ReportResponse.from(report, userId, isManager)).orElse(null);
+                .map(report -> buildResponse(report, userId, isManager)).orElse(null);
     }
 
     public ReportResponse publish(UUID userId, Long reportId) {
@@ -69,10 +70,14 @@ public class ReportService {
         ContributionReport report = reportRepository.findById(reportId).orElseThrow(ReportException::notFound);
         Team team = requireTeam(teamId);
         membershipAccess.requireSpaceManager(team.getSpaceId(), userId);
-        if (report.getStatus() == ReportStatus.PUBLISHED) return ReportResponse.from(report, userId, true);
+        if (report.getStatus() == ReportStatus.PUBLISHED) return buildResponse(report, userId, true);
         inputService.requirePublicationReady(team);
         reportWriter.publish(userId, report);
-        return ReportResponse.from(report, userId, true);
+        return buildResponse(report, userId, true);
+    }
+
+    private ReportResponse buildResponse(ContributionReport report, UUID viewerId, boolean isManager) {
+        return ReportResponse.from(report, viewerId, isManager, reportCalculator.summarizeWorkload(report.getSnapshot()));
     }
 
     private Team requireTeam(Long teamId) { return teamRepository.findById(teamId).orElseThrow(TeamException::teamNotFound); }
