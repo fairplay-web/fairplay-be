@@ -442,6 +442,58 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
                 .id();
     }
 
+    @Test
+    @DisplayName("개별 항목 확인은 다른 항목과 사용자, 조회 이후의 같은 대상 변경을 보존한다")
+    void acknowledgesOnlySelectedItem() throws Exception {
+        long first = createTask("개별 확인 작업");
+        long second = createTask("아직 확인하지 않은 작업");
+        publisher.publishChanges();
+        var initial = briefing(leader);
+        String token = initial.path("ackToken").asString();
+        String itemId = "task-" + first;
+        for (int repeat = 0; repeat < 2; repeat++) {
+            mvc.perform(ackRequest(leader, teamId, token)
+                    .content(json.writeValueAsString(Map.of("ackToken", token, "itemId", itemId))))
+                    .andExpect(status().isNoContent());
+        }
+        var remaining = briefing(leader);
+        assertThat(remaining.path("totalEventCount").asInt()).isEqualTo(1);
+        assertThat(remaining.path("items").get(0).path("targetId").asLong()).isEqualTo(second);
+        assertThat(remaining.path("lastReadAt").isNull()).isTrue();
+        assertThat(briefing(colleague).path("totalEventCount").asInt()).isEqualTo(2);
+        comments.create(colleague, first, new CreateTaskCommentRequest("조회 이후의 새 댓글"));
+        publisher.publishChanges();
+        mvc.perform(ackRequest(leader, teamId, token)
+                .content(json.writeValueAsString(Map.of("ackToken", token, "itemId", itemId))))
+                .andExpect(status().isNoContent());
+        var next = briefing(leader);
+        assertThat(next.path("totalEventCount").asInt()).isEqualTo(2);
+        assertThat(next.path("items").toString()).contains("댓글 1건이 추가됐어요.");
+        acknowledge(leader, next.path("ackToken").asString());
+        assertThat(briefing(leader).path("hasUpdates").asBoolean()).isFalse();
+    }
+
+    @Test
+    @DisplayName("개별 확인도 토큰 소유자·팀·만료를 검증하고 조회 구간 밖 항목은 거부한다")
+    void validatesIndividualAcknowledgement() throws Exception {
+        long first = createTask("조회한 작업");
+        publisher.publishChanges();
+        String token = briefing(leader).path("ackToken").asString();
+        String body = json.writeValueAsString(Map.of("ackToken", token, "itemId", "task-" + first));
+        mvc.perform(ackRequest(colleague, teamId, token).content(body)).andExpect(status().isForbidden());
+        mvc.perform(ackRequest(leader, teamId, token).content(json.writeValueAsString(
+                Map.of("ackToken", token, "itemId", "task-999999"))))
+                .andExpect(status().isBadRequest());
+        long later = createTask("조회 이후 작업");
+        publisher.publishChanges();
+        mvc.perform(ackRequest(leader, teamId, token).content(json.writeValueAsString(
+                Map.of("ackToken", token, "itemId", "task-" + later))))
+                .andExpect(status().isBadRequest());
+        advance(16 * 60);
+        mvc.perform(ackRequest(leader, teamId, token).content(body)).andExpect(status().isGone());
+        assertThat(briefing(leader).path("totalEventCount").asInt()).isEqualTo(2);
+    }
+
     private JsonNode briefing(UUID userId) throws Exception {
         return read(request(userId, ""));
     }

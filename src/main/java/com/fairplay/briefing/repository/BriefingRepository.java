@@ -148,6 +148,28 @@ ON CONFLICT(user_id,team_id) DO UPDATE SET
                 windowParameters(window));
     }
 
+    public Map<String, Long> findItemReadPositions(UUID userId, long teamId) {
+        return jdbc.query(
+                "SELECT item_id,position FROM team_briefing_item_reads WHERE user_id=:userId AND team_id=:teamId",
+                Map.of("userId", userId, "teamId", teamId),
+                rows -> {
+                    Map<String, Long> positions = new java.util.HashMap<>();
+                    while (rows.next()) positions.put(rows.getString("item_id"), rows.getLong("position"));
+                    return positions;
+                });
+    }
+
+    public void acknowledgeItem(Window window, String itemId) {
+        jdbc.update(
+                """
+INSERT INTO team_briefing_item_reads(user_id,team_id,item_id,position)
+VALUES (:userId,:teamId,:itemId,:throughPosition)
+ON CONFLICT(user_id,team_id,item_id) DO UPDATE SET
+    position=GREATEST(team_briefing_item_reads.position,excluded.position)
+""",
+                windowParameters(window).addValue("itemId", itemId));
+    }
+
     private MapSqlParameterSource windowParameters(Window window) {
         return new MapSqlParameterSource()
                 .addValue("token", window.token())

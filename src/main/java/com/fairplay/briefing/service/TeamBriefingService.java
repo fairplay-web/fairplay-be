@@ -11,6 +11,7 @@ import com.fairplay.team.repository.TeamRepository;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.UUID;
+import java.util.Locale;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -38,7 +39,10 @@ public class TeamBriefingService {
         long afterPosition = checkpoint == null ? 0 : checkpoint.position();
         long throughPosition = briefingRepository.latestPublishedPosition();
         LocalDateTime firstVisitSince = checkpoint == null ? asOf.minusDays(FIRST_VISIT_DAYS) : null;
-        var events = briefingRepository.findVisibleEvents(teamId, afterPosition, throughPosition, firstVisitSince);
+        var itemReads = briefingRepository.findItemReadPositions(userId, teamId);
+        var events = briefingRepository.findVisibleEvents(teamId, afterPosition, throughPosition, firstVisitSince)
+                .stream().filter(event -> event.position() > itemReads.getOrDefault(
+                        event.targetType().toLowerCase(Locale.ROOT) + "-" + event.targetId(), 0L)).toList();
         var items =
                 priorityService.rank(eventCollector.collect(events), userId, asOf).stream()
                         .map(change -> messageFormatter.format(change, asOf))
@@ -73,14 +77,22 @@ public class TeamBriefingService {
     }
 
     @Transactional
-    public void acknowledge(UUID userId, long teamId, UUID token) {
+    public void acknowledge(UUID userId, long teamId, UUID token, String itemId) {
         requireTeamMember(userId, teamId);
         Window window = briefingRepository.findWindow(token);
         if (!window.userId().equals(userId)) throw ApiException.forbidden();
         if (window.teamId() != teamId) throw TeamBriefingException.scopeMismatch();
         if (!LocalDateTime.now(clock).isBefore(window.expiresAt()))
             throw TeamBriefingException.expired();
-        briefingRepository.acknowledge(window);
+        if (itemId == null) {
+            briefingRepository.acknowledge(window);
+            return;
+        }
+        var events = briefingRepository.findVisibleEvents(teamId, window.afterPosition(),
+                window.throughPosition(), window.afterPosition() == 0 ? window.asOf().minusDays(FIRST_VISIT_DAYS) : null);
+        if (eventCollector.collect(events).stream().noneMatch(change -> change.id().equals(itemId)))
+            throw ApiException.invalidRequest();
+        briefingRepository.acknowledgeItem(window, itemId);
     }
 
     private void requireTeamMember(UUID userId, long teamId) {
