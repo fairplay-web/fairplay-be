@@ -6,6 +6,7 @@ import com.fairplay.briefing.service.TeamBriefingService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import java.security.Principal;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -23,7 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class TeamBriefingController {
     private final TeamBriefingService teamBriefingService;
 
-    public record AcknowledgeRequest(@NotNull UUID ackToken) {}
+    public record AcknowledgeRequest(@NotNull UUID ackToken, @Size(min = 1, max = 80) String itemId) {}
 
     @GetMapping
     public TeamBriefingResponse getBriefing(
@@ -36,7 +37,7 @@ public class TeamBriefingController {
             Principal principal,
             @Positive @PathVariable long teamId,
             @Valid @RequestBody AcknowledgeRequest request) {
-        teamBriefingService.acknowledge(CurrentUser.id(principal), teamId, request.ackToken());
+        teamBriefingService.acknowledge(CurrentUser.id(principal), teamId, request.ackToken(), request.itemId());
         return ResponseEntity.noContent().build();
     }
 }
