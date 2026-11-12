@@ -1,5 +1,7 @@
 package com.fairplay.report.service;
 
+import com.fairplay.report.dto.ReportWorkloadSummary;
+import com.fairplay.report.entity.ReportSnapshot;
 import com.fairplay.report.entity.ReportSnapshot.CriteriaAverages;
 import com.fairplay.report.entity.ReportSnapshot.CriteriaTotals;
 import com.fairplay.report.entity.ReportSnapshot.EvaluationDetails;
@@ -28,6 +30,25 @@ public class ReportCalculator {
         int memberCount = inputs.size();
         return inputs.stream().sorted(Comparator.comparing(input -> input.userId().toString()))
                 .map(input -> calculateMember(input, memberCount, totalWork, weights)).toList();
+    }
+
+    public ReportWorkloadSummary summarizeWorkload(ReportSnapshot snapshot) {
+        BigInteger teamWorkUnits = ReportSnapshot.totalCompletedWorkUnits(snapshot.tasks());
+        BigInteger memberCount = BigInteger.valueOf(snapshot.evaluatedMemberCount());
+        BigInteger evaluatedWorkUnits = snapshot.members().stream().map(MemberResult::completedWorkUnits)
+                .reduce(BigInteger.ZERO, BigInteger::add);
+        BigDecimal equalShare = divide(BigInteger.valueOf(100), memberCount, 4);
+        List<ReportWorkloadSummary.Member> members = snapshot.members().stream()
+                .map(member -> new ReportWorkloadSummary.Member(member.userId(), member.name(),
+                        workPercent(member.completedWorkUnits(), teamWorkUnits),
+                        workPercent(member.completedWorkUnits().multiply(memberCount), teamWorkUnits))).toList();
+        return new ReportWorkloadSummary(equalShare,
+                workPercent(teamWorkUnits.subtract(evaluatedWorkUnits), teamWorkUnits), members);
+    }
+
+    private BigDecimal workPercent(BigInteger workUnits, BigInteger teamWorkUnits) {
+        if (teamWorkUnits.signum() == 0) return null;
+        return divide(workUnits.multiply(BigInteger.valueOf(100)), teamWorkUnits, 4);
     }
 
     private MemberResult calculateMember(MemberInput input, int memberCount, BigInteger totalWork, ReportWeights weights) {

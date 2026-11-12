@@ -120,7 +120,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         JsonNode generated = generate(fixture);
 
         assertThat(generated.properties()).extracting(Map.Entry::getKey).containsExactlyInAnyOrder(
-                "id", "teamId", "status", "cutoffAt", "createdAt", "publishedAt", "members", "weights", "evaluatedMemberCount");
+                "id", "teamId", "status", "cutoffAt", "createdAt", "publishedAt", "members", "weights", "evaluatedMemberCount", "workloadSummary");
         assertThat(generated.get("weights")).isEqualTo(jsonMapper.readTree("{\"taskPercent\":70,\"midPercent\":10,\"finalPercent\":20}"));
         assertThat(generated.get("status").asText()).isEqualTo("UNPUBLISHED");
         assertThat(generated.get("publishedAt").isNull()).isTrue();

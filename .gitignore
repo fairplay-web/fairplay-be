@@ -53,6 +53,7 @@ Thumbs.db
 !/docs/architecture.md
 !/docs/auth.md
 !/docs/domain.md
+!/docs/report-workload-summary.md
 !/docs/operations.md
 !/docs/rag.md
 !/docs/testing.md
