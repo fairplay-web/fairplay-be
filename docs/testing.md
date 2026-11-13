@@ -16,6 +16,19 @@ FAIRPLAY_TEST_DB_PASSWORD=test-password \
 
 테스트가 사용자·세션 데이터를 삭제하므로 반드시 개발 DB와 분리된 테스트 전용 DB를 지정하세요.
 
+### GitHub Actions CI
+
+`Backend CI`는 `main` 대상 PR의 생성·수정, `main`으로의 push, Actions 화면의 수동 실행에서 동작합니다. PR의 `Build and test` 결과에서 통과 여부를 확인합니다.
+
+- Ubuntu 24.04 임시 실행 환경에 Java 21, PostgreSQL 16, pgvector를 준비합니다. 테스트 전용 계정·DB는 실행마다 새로 생성하며 운영 DB나 저장소 Secrets를 사용하지 않습니다.
+- Gradle Wrapper로 `./gradlew --no-daemon --console=plain build`를 실행해 전체 테스트, Flyway 마이그레이션과 실행 JAR 빌드를 확인합니다. 테스트를 생략하거나 일부만 선택하지 않습니다.
+- Google 인증과 AI 응답은 기존 테스트의 대체 서버·클라이언트로 확인합니다. 실제 Google 계정이나 OpenAI 키를 주입하지 않으며 유료 실호출 도구는 실행하지 않습니다.
+- 같은 PR에 새 커밋을 올리면 이전 실행은 취소됩니다. 실행 제한 시간은 20분입니다.
+- 테스트 HTML 보고서와 JUnit XML은 성공·실패 시 Actions 실행 화면의 `backend-test-reports-…` 아티팩트에 7일간 보관합니다. 보고서를 내려받아 `index.html`을 열면 실패한 계약을 확인할 수 있습니다. 테스트 실행 전 단계에서 실패했다면 해당 단계 로그를 확인합니다.
+- Gradle 캐시는 `main` push 실행에서만 저장하고 PR에서는 읽기만 합니다. 워크플로의 저장소 권한은 읽기로 제한합니다.
+
+워크플로: [`.github/workflows/ci.yml`](../.github/workflows/ci.yml). 이 CI는 자동 배포를 수행하지 않습니다. CI 통과 전 병합을 반드시 막으려면 GitHub의 `main` 보호 규칙에서 `Build and test`를 필수 상태 검사로 별도 지정해야 합니다.
+
 테스트는 Flyway 마이그레이션, Google ID 토큰의 실제 RSA 서명 검증, 동시 가입, 세션 교체·만료·로그아웃, CSRF 및 CORS를 확인합니다.
 실제 Google 팝업 로그인은 OAuth 클라이언트를 등록한 뒤 프론트엔드에서 별도로 확인합니다. [Google Console 설정](auth.md#google-console-설정)
 
