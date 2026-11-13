@@ -1,0 +1,19 @@
+[Unit]
+Description=Fairplay backend API
+After=network.target postgresql.service
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/fairplay-be
+ExecStart=/usr/lib/jvm/java-21-openjdk-amd64/bin/java -Xms64m -Xmx256m -jar /home/ubuntu/fairplay-releases/current/fairplay-be.jar
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=90
+SuccessExitStatus=143
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
