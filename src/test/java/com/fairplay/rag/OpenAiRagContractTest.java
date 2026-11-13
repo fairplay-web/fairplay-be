@@ -9,6 +9,8 @@ import com.fairplay.rag.service.RagPrompt;
 import com.sun.net.httpserver.HttpServer;
 
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -37,6 +39,7 @@ class OpenAiRagContractTest {
     AtomicInteger requests = new AtomicInteger();
     int responseStatus = 200;
     long delayMillis;
+    long responseChunkDelayMillis;
 
     @BeforeEach
     void start() throws Exception {
@@ -62,8 +65,16 @@ class OpenAiRagContractTest {
                         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
                         exchange.getResponseHeaders().set("Content-Type", "application/json");
                         exchange.getResponseHeaders().set("Retry-After", "90");
-                        exchange.sendResponseHeaders(responseStatus, bytes.length);
-                        exchange.getResponseBody().write(bytes);
+                        exchange.sendResponseHeaders(responseStatus, responseChunkDelayMillis > 0 ? 0 : bytes.length);
+                        if (responseChunkDelayMillis > 0) {
+                            for (byte value : bytes) {
+                                exchange.getResponseBody().write(value);
+                                exchange.getResponseBody().flush();
+                                Thread.sleep(responseChunkDelayMillis);
+                            }
+                        } else {
+                            exchange.getResponseBody().write(bytes);
+                        }
                     } catch (InterruptedException interrupted) {
                         Thread.currentThread().interrupt();
                     } finally {
@@ -187,16 +198,20 @@ class OpenAiRagContractTest {
         assertThat(requests.get()).isEqualTo(1);
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(longs = {0, 10})
     @DisplayName("응답 시간 초과는 기술 재시도 없이 시간 초과로 구분한다")
-    void requestTimeout() {
-        delayMillis = 300;
+    void requestTimeout(long chunkDelayMillis) {
+        responseChunkDelayMillis = chunkDelayMillis;
+        delayMillis = chunkDelayMillis == 0 ? 300 : 0;
         assertThatThrownBy(() -> client.embed(List.of("자료"), Duration.ofMillis(50)))
                 .isInstanceOfSatisfying(
                         RagProviderFailure.class,
-                        failure ->
-                                assertThat(failure.getKind())
-                                        .isEqualTo(RagProviderFailure.Kind.TIMEOUT));
+                        failure -> {
+                            assertThat(failure.getKind()).as("제공자 오류 원인: %s", failure.getCause())
+                                    .isEqualTo(RagProviderFailure.Kind.TIMEOUT);
+                            assertThat(failure.isRetryable()).isFalse();
+                        });
     }
 
     private Map<String, Object> result(int index, float value) {

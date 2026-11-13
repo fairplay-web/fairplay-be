@@ -22,6 +22,7 @@ import org.springframework.ai.openai.OpenAiEmbeddingModel;
 import org.springframework.ai.openai.OpenAiEmbeddingOptions;
 import org.springframework.stereotype.Component;
 
+import java.io.InterruptedIOException;
 import java.net.SocketTimeoutException;
 import java.net.http.HttpTimeoutException;
 import java.time.Duration;
@@ -206,7 +207,9 @@ public class OpenAiRagClient {
         }
         Throwable cause = failure;
         while (cause != null) {
-            if (cause instanceof SocketTimeoutException || cause instanceof HttpTimeoutException)
+            // OkHttp의 전체 호출 제한은 일반 중단 오류와 같은 타입을 사용하므로 메시지까지 확인한다.
+            if (cause instanceof SocketTimeoutException || cause instanceof HttpTimeoutException
+                    || (cause instanceof InterruptedIOException && "timeout".equals(cause.getMessage())))
                 return new RagProviderFailure(TIMEOUT, false, Duration.ZERO, failure);
             cause = cause.getCause();
         }
