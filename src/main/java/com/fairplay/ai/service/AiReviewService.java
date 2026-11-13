@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
@@ -65,6 +66,11 @@ public class AiReviewService {
         TaskAiReview review = reviewRepository.findByTaskId(taskId).orElseThrow(AiReviewException::notFound);
         expire(review, LocalDateTime.now(clock));
         return response(review);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void invalidateForTaskInputChange(Long taskId, LocalDateTime changedAt) {
+        reviewRepository.invalidateCurrentInput(taskId, changedAt);
     }
 
     private void expire(TaskAiReview review, LocalDateTime now) {

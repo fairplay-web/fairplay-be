@@ -6,7 +6,7 @@ import com.fairplay.auth.repository.UserRepository;
 import com.fairplay.task.dto.response.TaskDetailResponse.DelayReason;
 import com.fairplay.activity.service.ActivityLogService;
 import com.fairplay.notification.NotificationEvents;
-import com.fairplay.ai.repository.TaskAiReviewRepository;
+import com.fairplay.ai.service.AiReviewService;
 import com.fairplay.deliverable.repository.DeliverableRepository;
 import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.evaluation.service.EvaluationWorkGuard;
@@ -74,7 +74,7 @@ public class TaskService {
     private final DeliverableRepository deliverableRepository;
     private final DeliverableService deliverableService;
     private final TeamLifecycleGuard lifecycleGuard;
-    private final TaskAiReviewRepository aiReviewRepository;
+    private final AiReviewService aiReviewService;
     private final EvaluationWorkGuard evaluationWorkGuard;
     private final NotificationEvents notifications;
     private final BriefingEvents briefingEvents;
@@ -207,7 +207,7 @@ public class TaskService {
         if (proposedValues.status() == TaskStatus.DONE) requireCompletionReady(task, previous, proposedValues.delayReason(), now);
         persistTaskUpdate(task, request.getExpectedVersion(), proposedValues, hasActualChanges, now);
         List<TaskAssignment> current = request.getAssignees() == null ? previous : replaceAssignments(taskId, request.getAssignees());
-        if (hasReviewInputChanges) aiReviewRepository.invalidateCurrentInput(taskId, now);
+        if (hasReviewInputChanges) aiReviewService.invalidateForTaskInputChange(taskId, now);
         Task updated = getExistingTask(taskId);
         if (previousStatus != updated.getStatus() || !previousDueAt.equals(updated.getDueAt())
                 || task.getWeight() != updated.getWeight() || !previousAllocation.equals(proposedAllocationByUserId)) {
