@@ -2,7 +2,7 @@ package com.fairplay.deliverable.service;
 
 import com.fairplay.briefing.service.BriefingEvents;
 import com.fairplay.auth.security.MembershipAccess;
-import com.fairplay.ai.repository.TaskAiReviewRepository;
+import com.fairplay.ai.service.AiReviewService;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
 import com.fairplay.deliverable.dto.DeliverableResponse;
@@ -61,7 +61,7 @@ public class DeliverableService {
     private final TransactionTemplate transactionTemplate;
     private final TeamMembershipRepository teamMembershipRepository;
     private final TeamLifecycleGuard lifecycleGuard;
-    private final TaskAiReviewRepository aiReviewRepository;
+    private final AiReviewService aiReviewService;
     private final EvaluationWorkGuard evaluationWorkGuard;
     private final RagIndexService ragIndexService;
 
@@ -69,7 +69,7 @@ public class DeliverableService {
             TaskAssignmentRepository taskAssignmentRepository, MembershipAccess membershipAccess,
             FilePreparationService filePreparationService, FileCleanupService fileCleanupService, LocalFileStore localFileStore, Clock clock,
             PlatformTransactionManager transactionManager, TeamMembershipRepository teamMembershipRepository,
-            TeamLifecycleGuard lifecycleGuard, TaskAiReviewRepository aiReviewRepository,
+            TeamLifecycleGuard lifecycleGuard, AiReviewService aiReviewService,
             EvaluationWorkGuard evaluationWorkGuard, RagIndexService ragIndexService, BriefingEvents briefingEvents) {
         this.deliverableRepository = deliverableRepository;
         this.taskRepository = taskRepository;
@@ -83,7 +83,7 @@ public class DeliverableService {
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.teamMembershipRepository = teamMembershipRepository;
         this.lifecycleGuard = lifecycleGuard;
-        this.aiReviewRepository = aiReviewRepository;
+        this.aiReviewService = aiReviewService;
         this.evaluationWorkGuard = evaluationWorkGuard;
         this.ragIndexService = ragIndexService;
         this.briefingEvents = briefingEvents;
@@ -325,7 +325,7 @@ public class DeliverableService {
         if (task != null) taskRepository.updateTaskVersionAndActivity(task.getId(), now(), hasActualChanges ? now() : task.getLastActivityAt());
     }
     private void invalidateCurrentReview(Task task) {
-        if (task != null) aiReviewRepository.invalidateCurrentInput(task.getId(), now());
+        if (task != null) aiReviewService.invalidateForTaskInputChange(task.getId(), now());
     }
     private Team getExistingTeam(Long teamId) { return teamRepository.findById(teamId).orElseThrow(TeamException::teamNotFound); }
     private LocalDateTime now() { return LocalDateTime.now(clock); }
