@@ -51,10 +51,60 @@ IDE 또는 운영체제의 환경 변수가 있으면 `.env`보다 우선합니�
 
 OAuth 클라이언트 등록은 [Google Console 설정](auth.md#google-console-설정)을 따릅니다.
 
+## EC2 자동 배포
+
+`main`에 push가 발생하면 `Backend CI`가 전체 테스트와 실행 JAR 빌드를 수행합니다. 같은 실행의 `Build and test`가 성공한 뒤에만 `Deploy to EC2`가 동작합니다. PR, 실패한 CI, Actions 화면에서 수동 실행한 CI는 배포하지 않습니다.
+
+1. CI에서 검증한 JAR을 `backend-release-<커밋 SHA>` 아티팩트로 1일간 보관합니다. 배포 서버에서 다시 빌드하지 않습니다. CI 전체를 재실행하면 같은 실행의 이전 아티팩트를 교체하고, 서버에서는 동일 커밋의 체크섬 일치를 다시 확인합니다.
+2. 배포 직전에 GitHub의 최신 main 커밋을 확인합니다. 이미 더 최신 커밋이 있다면 이전 커밋의 배포를 건너뜁니다. 진행 중인 main 실행은 새 push로 취소하지 않습니다.
+3. SHA256을 계산하고 전용 SSH 키로 JAR을 전달합니다. 서버의 호스트 키는 사전에 검증한 고정 값으로 확인합니다.
+4. 서버의 고정 배포 명령이 커밋·체크섬·실행 JAR 형식을 검사하고, 서버 잠금으로 중복 배포를 차단합니다. 같은 커밋에 다른 JAR을 덮어쓰지 않습니다.
+5. systemd 서비스를 중지하고 `current` 링크를 새 릴리스로 전환한 뒤 재시작합니다. `/api/auth/csrf`의 토큰 응답과 비로그인 `/api/me`의 401을 확인합니다. 확인이 끝나면 이전 릴리스를 `previous`로 기록합니다.
+
+단일 인스턴스의 재시작 배포이므로 짧은 서비스 중단이 있습니다. 배포 제한 시간은 15분이며 서버 응답 대기는 최대 180초입니다. DB·산출물·`.env`는 전송하거나 교체하지 않습니다. 새 JAR 시작 시 Flyway가 미적용 DB 마이그레이션을 적용합니다.
+
+### 접속 설정
+
+저장소의 Actions Secrets에 아래 세 값을 설정합니다. 코드와 CI 보고서에 실제 접속 정보나 키를 넣지 않습니다.
+
+| Secret | 값 |
+| --- | --- |
+| `EC2_HOST` | 운영 EC2의 접속 주소 |
+| `EC2_DEPLOY_KEY` | 배포 전용 Ed25519 개인키 |
+| `EC2_KNOWN_HOSTS` | 관리자 접속으로 확인한 서버의 SSH 호스트 키 행 |
+
+배포 전용 공개키는 ubuntu의 `authorized_keys`에 `restrict,command="/usr/local/bin/fairplay-deploy"` 옵션과 함께 등록합니다. 이 키의 SSH 명령은 `deploy <40자리 커밋 SHA> <64자리 JAR SHA256>`만 받으며, 일반 셸·파일 복사·포트 전달을 허용하지 않습니다. JAR은 표준 입력으로 전달합니다. 기존 관리자 접속 키를 Actions에 등록하지 않습니다. GitHub 실행 환경에서 운영 서버의 SSH 포트로 연결할 수 있어야 합니다.
+
+### 서버 최초 준비와 운영 확인
+
+서버 경로는 `/home/ubuntu/fairplay-be`(기존 `.env`), `/home/ubuntu/fairplay-releases/<커밋 SHA>`(실행 파일), `/home/ubuntu/fairplay-releases/current`(현재 릴리스)입니다. 최초 서비스 전환 전에 current가 현재 실행 중인 정상 JAR을 가리키는지 확인합니다. 실행 버전은 current의 `release.json`으로 확인하며, 자동 배포 중 서버의 소스 checkout은 갱신하지 않습니다. 기존 서버의 수동 빌드·배포 스크립트 대신 이 워크플로와 systemd를 사용합니다.
+
+```bash
+sudo install -o root -g root -m 755 scripts/deploy.py /usr/local/bin/fairplay-deploy
+sudo install -o root -g root -m 644 scripts/fairplay-be.service /etc/systemd/system/fairplay-be.service
+sudo systemctl daemon-reload
+```
+
+기존 수동 프로세스가 있다면 같은 버전·설정으로 전환할 수 있는지 확인한 뒤 정상 종료하고 `sudo systemctl enable --now fairplay-be`로 서비스 관리에 전환합니다. 이 준비 없이 수동 프로세스와 서비스를 동시에 실행하지 않습니다. 서비스는 기존 작업 디렉터리에서 `.env`를 읽으며 재부팅 후에도 시작됩니다. 배포 스크립트의 이력 확인에는 기존 서버의 `sudo -n -u postgres psql` 읽기 권한이 필요합니다. 배포 스크립트와 서비스 설정을 변경하면 관리자가 위 설치 절차로 서버에도 반영해야 합니다.
+
+```bash
+systemctl status fairplay-be --no-pager
+journalctl -u fairplay-be -n 100 --no-pager
+readlink -f /home/ubuntu/fairplay-releases/current
+```
+
+### 실패와 복원
+
+JAR 수신·체크섬·형식 검증이 실패하면 기존 서비스를 유지합니다. 시작·응답 확인이 실패하면 새 서비스를 중지하고 이전 릴리스로 current를 복원합니다. Flyway 이력이 배포 전과 같을 때만 이전 JAR을 자동 재시작하고 정상 응답을 확인합니다. 같은 커밋을 다시 배포해도 이미 정상 실행 중이라면 재시작하지 않습니다.
+
+DB 마이그레이션이 적용돼 이력이 달라졌다면 이전 JAR의 DB 호환성을 보장할 수 없어 자동 재시작하지 않고 배포를 실패 처리합니다. 이 경우 current는 이전 릴리스를 가리키고 서비스는 중지 상태입니다. 관리자가 마이그레이션과 로그를 확인해 호환되는 수정 버전을 배포하거나 DB 복구 여부를 결정합니다. 이 자동화는 DB를 되돌리거나 데이터를 삭제하지 않습니다. 새로운 마이그레이션은 이전 실행 버전과의 호환성을 검토한 뒤 병합합니다.
+
+일시적인 접속 실패라면 Actions에서 실패한 배포 작업만 재실행할 수 있습니다. 아티팩트가 만료됐다면 CI 전체를 재실행해야 합니다. 실행 파일은 EC2의 커밋별 릴리스 디렉터리에도 남아 있으며, 오래된 릴리스 정리는 현재·이전 릴리스와 복구에 필요한 버전을 확인한 뒤 수행합니다.
+
 ## DB 마이그레이션
 
 - 서버를 시작하기 전에 대상 DB의 `public` 스키마에 pgvector 확장을 설치합니다. RAG를 비활성화한 환경에서도 Flyway가 검색 스키마를 적용합니다.
-- 빈 DB에 Flyway가 V1–V36을 순서대로 적용합니다. 파일마다 해당 테이블의 컬럼·제약·인덱스를 함께 정의합니다. 이후 스키마 변경은 V37부터 새 버전으로 추가합니다.
+- 빈 DB에 Flyway가 V1–V40을 순서대로 적용합니다. 초기 V1–V36은 테이블별 정의이며 이후 버전은 변경을 순서대로 적용합니다. 새로운 스키마 변경은 V41부터 추가합니다.
 - Hibernate는 `ddl-auto=validate`로 스키마를 확인하며 Spring Session의 자동 테이블 생성은 비활성화합니다. 애플리케이션 DB 계정에는 Flyway 실행에 필요한 권한이 있어야 합니다.
 
 ### 테이블별 V50–V85를 적용한 환경 전환
