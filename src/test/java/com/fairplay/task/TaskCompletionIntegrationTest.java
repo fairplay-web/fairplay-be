@@ -20,6 +20,7 @@ import com.fairplay.task.dto.response.CompletionBlockReason;
 import com.fairplay.task.dto.response.TaskResponse;
 import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.service.TaskService;
+import com.fairplay.task.service.TaskQueryService;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.service.MyWorkSummaryService;
 import com.fairplay.team.service.TeamDeletionService;
@@ -69,6 +70,7 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamService teams;
     @Autowired TaskService tasks;
+    @Autowired TaskQueryService taskQueries;
     @Autowired DeliverableService deliverables;
     @Autowired TeamDeletionService deletions;
     @Autowired MyWorkSummaryService summaries;
@@ -133,9 +135,9 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
         TaskResponse reopened = transition(member, task.id(), TaskStatus.REVISING);
         assertThat(reopened.completedAt()).isNull();
         assertThat(reopened.title()).isEqualTo(task.title());
-        assertThat(tasks.getTask(member, task.id()).contributions()).singleElement()
+        assertThat(taskQueries.getTask(member, task.id()).contributions()).singleElement()
                 .satisfies(contribution -> assertThat(contribution.contributionDescription()).isNotBlank());
-        assertThat(tasks.getTask(member, task.id()).deliverableSummary()).hasSize(1);
+        assertThat(taskQueries.getTask(member, task.id()).deliverableSummary()).hasSize(1);
         assertThat(summaries.getMyWorkSummary(member, teamId).teamDoneWeight()).isZero();
         change(member, task.id(), Map.of("expectedVersion", reopened.version(), "title", "보완한 결과"))
                 .andExpect(status().isOk());
@@ -210,17 +212,17 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("담당 변경은 유지자의 수행 설명을 보존하고 신규 담당자는 빈 설명으로 시작한다")
     void preservesDescriptionsForRetainedAssignees() throws Exception {
         TaskResponse task = ready();
-        String description = tasks.getTask(member, task.id()).contributions().get(0).contributionDescription();
+        String description = taskQueries.getTask(member, task.id()).contributions().get(0).contributionDescription();
         tasks.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null, null, null, null, null,
                 List.of(new TaskAssigneeRequest(member, 50), new TaskAssigneeRequest(colleague, 50)), null));
-        assertThat(tasks.getTask(member, task.id()).contributions()).filteredOn(value -> value.userId().equals(member))
+        assertThat(taskQueries.getTask(member, task.id()).contributions()).filteredOn(value -> value.userId().equals(member))
                 .singleElement().satisfies(value -> assertThat(value.contributionDescription()).isEqualTo(description));
-        assertThat(tasks.getTask(member, task.id()).contributions()).filteredOn(value -> value.userId().equals(colleague))
+        assertThat(taskQueries.getTask(member, task.id()).contributions()).filteredOn(value -> value.userId().equals(colleague))
                 .singleElement().satisfies(value -> assertThat(value.contributionDescription()).isNull());
         assertThat(current(task.id()).completionBlockReason()).isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
         tasks.updateTask(leader, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, null, null, null, null,
                 List.of(new TaskAssigneeRequest(colleague, 100)), null));
-        assertThat(tasks.getTask(colleague, task.id()).contributions()).singleElement()
+        assertThat(taskQueries.getTask(colleague, task.id()).contributions()).singleElement()
                 .satisfies(value -> assertThat(value.userId()).isEqualTo(colleague));
     }
 
@@ -267,7 +269,7 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("마지막 산출물 삭제와 완료가 경합해도 산출물 없는 완료 작업을 만들지 않는다")
     void serializesLastDeliverableRemovalWithCompletion() throws Exception {
         TaskResponse task = ready();
-        var material = tasks.getTask(member, task.id()).deliverableSummary().get(0);
+        var material = taskQueries.getTask(member, task.id()).deliverableSummary().get(0);
         CountDownLatch start = new CountDownLatch(1);
         var executor = Executors.newFixedThreadPool(2);
         try {
@@ -288,7 +290,7 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
             String removalResult = removal.get(10, TimeUnit.SECONDS);
             if (completionResult.equals("DONE")) {
                 assertThat(removalResult).isEqualTo("TASK_LOCKED");
-                assertThat(tasks.getTask(member, task.id()).deliverableSummary()).hasSize(1);
+                assertThat(taskQueries.getTask(member, task.id()).deliverableSummary()).hasSize(1);
             } else {
                 assertThat(completionResult).isEqualTo("VERSION_CONFLICT");
                 assertThat(removalResult).isEqualTo("DELETED");
@@ -313,7 +315,7 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
     private TaskResponse transition(UUID actor, Long taskId, TaskStatus target) {
         return tasks.updateTask(actor, taskId, new UpdateTaskRequest(current(taskId).version(), null, null, null, null, null, target, null, null));
     }
-    private TaskResponse current(Long taskId) { return tasks.getTask(member, taskId).task(); }
+    private TaskResponse current(Long taskId) { return taskQueries.getTask(member, taskId).task(); }
     private ResultActions change(UUID actor, Long taskId, Map<String, ?> body) throws Exception {
         return mvc.perform(patch("/api/tasks/{taskId}", taskId).with(as(actor)).with(csrf()).contentType("application/json").content(jsonMapper.writeValueAsString(body)));
     }

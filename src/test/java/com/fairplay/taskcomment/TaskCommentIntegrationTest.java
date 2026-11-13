@@ -13,6 +13,7 @@ import com.fairplay.task.dto.request.UpdateTaskRequest;
 import com.fairplay.task.dto.response.TaskResponse;
 import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.service.TaskService;
+import com.fairplay.task.service.TaskQueryService;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.service.TeamDeletionService;
 import com.fairplay.team.service.TeamService;
@@ -60,6 +61,7 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamService teams;
     @Autowired TaskService tasks;
+    @Autowired TaskQueryService taskQueries;
     @Autowired TeamDeletionService deletions;
     @MockitoBean Clock clock;
 
@@ -111,7 +113,7 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].content").value("첫 댓글\n내용"))
                 .andExpect(jsonPath("$[1].content").value("두 번째 댓글"));
-        TaskResponse unchanged = tasks.getTask(member, task.id()).task();
+        TaskResponse unchanged = taskQueries.getTask(member, task.id()).task();
         assertThat(unchanged.version()).isEqualTo(version);
         assertThat(unchanged.updatedAt().toString()).isEqualTo(beforeUpdatedAt);
         assertThat(firstCommentId).contains("첫 댓글");

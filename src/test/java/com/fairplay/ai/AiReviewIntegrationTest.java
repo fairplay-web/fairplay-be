@@ -31,6 +31,7 @@ import com.fairplay.task.dto.request.*;
 import com.fairplay.task.dto.response.TaskResponse;
 import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.service.TaskService;
+import com.fairplay.task.service.TaskQueryService;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
@@ -97,6 +98,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     @Autowired AiReviewWorker worker;
     @Autowired AiReviewProperties properties;
     @Autowired TaskService tasks;
+    @Autowired TaskQueryService taskQueries;
     @Autowired DeliverableService deliverables;
     @Autowired TeamDeletionService deletions;
     @Autowired LocalFileStore files;
@@ -580,7 +582,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     private TaskResponse task() {
         return tasks.createTask(member, teamId, new CreateTaskRequest("작업", "자료를 정리합니다", 30, (at("2026-10-10T09:00:00")).minusDays(1), at("2026-10-10T09:00:00"), List.of(new TaskAssigneeRequest(member, 100))));
     }
-    private TaskResponse current(Long id) { return tasks.getTask(member, id).task(); }
+    private TaskResponse current(Long id) { return taskQueries.getTask(member, id).task(); }
     private DeliverableResponse text(Long taskId, String value) { return deliverables.create(member, teamId, new CreateDeliverableRequest(taskId, "결과", null, value)); }
     private String path(Long id) { return "/api/tasks/" + id + "/ai-review"; }
     private URI uri(String path) { return URI.create("http://localhost:" + port + path); }

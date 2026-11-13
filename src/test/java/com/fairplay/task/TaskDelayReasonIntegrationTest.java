@@ -19,6 +19,7 @@ import com.fairplay.task.dto.response.CompletionBlockReason;
 import com.fairplay.task.dto.response.TaskResponse;
 import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.service.TaskService;
+import com.fairplay.task.service.TaskQueryService;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.service.TeamService;
 import java.time.Clock;
@@ -63,6 +64,7 @@ class TaskDelayReasonIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamService teams;
     @Autowired TaskService tasks;
+    @Autowired TaskQueryService taskQueries;
     @Autowired DeliverableService deliverables;
     @Autowired EvaluationRoundService rounds;
     @MockitoBean Clock clock;
@@ -114,18 +116,18 @@ class TaskDelayReasonIntegrationTest extends PostgresIntegrationTest {
         assertThat(current(task.id()).version()).isEqualTo(version);
         change(member, task.id(), Map.of("expectedVersion", version, "status", "DONE", "delayReason", "  추가 자료 확인으로 늦어졌습니다.  "))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("DONE"));
-        var detail = tasks.getTask(member, task.id());
+        var detail = taskQueries.getTask(member, task.id());
         assertThat(detail.delayReason().text()).isEqualTo("추가 자료 확인으로 늦어졌습니다.");
         assertThat(detail.delayReason().authorId()).isEqualTo(member);
         assertThat(detail.delayReason().updatedAt()).isEqualTo(now());
         assertThat(detail.task().version()).isEqualTo(version + 1);
-        assertThat(tasks.getTask(manager, task.id()).delayReason()).isEqualTo(detail.delayReason());
+        assertThat(taskQueries.getTask(manager, task.id()).delayReason()).isEqualTo(detail.delayReason());
         change(member, task.id(), Map.of("expectedVersion", detail.task().version(), "delayReason", "완료 후 변경"))
                 .andExpect(status().isConflict());
         transition(member, task.id(), TaskStatus.REVISING);
         change(member, task.id(), Map.of("expectedVersion", current(task.id()).version(), "dueAt", now().plusDays(3)))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_SCHEDULE_LOCKED"));
-        assertThat(tasks.getTask(member, task.id()).delayReason()).isEqualTo(detail.delayReason());
+        assertThat(taskQueries.getTask(member, task.id()).delayReason()).isEqualTo(detail.delayReason());
         transition(member, task.id(), TaskStatus.DONE);
     }
 
@@ -146,7 +148,7 @@ class TaskDelayReasonIntegrationTest extends PostgresIntegrationTest {
         assertThat(current(task.id()).completionBlockReason()).isNull();
         change(colleague, task.id(), Map.of("expectedVersion", current(task.id()).version(), "delayReason", "자료 수집과 검증이 늦어졌습니다."))
                 .andExpect(status().isOk());
-        assertThat(tasks.getTask(leader, task.id()).delayReason().authorId()).isEqualTo(colleague);
+        assertThat(taskQueries.getTask(leader, task.id()).delayReason().authorId()).isEqualTo(colleague);
         transition(colleague, task.id(), TaskStatus.DONE);
     }
 
@@ -158,7 +160,7 @@ class TaskDelayReasonIntegrationTest extends PostgresIntegrationTest {
         long version = current(task.id()).version();
         change(member, task.id(), Map.of("expectedVersion", version, "status", "DONE", "delayReason", "검증 지연"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("CONTRIBUTION_DESCRIPTION_REQUIRED"));
-        assertThat(tasks.getTask(member, task.id()).delayReason()).isNull();
+        assertThat(taskQueries.getTask(member, task.id()).delayReason()).isNull();
         assertThat(current(task.id()).version()).isEqualTo(version);
     }
 
@@ -182,14 +184,14 @@ class TaskDelayReasonIntegrationTest extends PostgresIntegrationTest {
         var task = ready();
         when(clock.instant()).thenReturn(START.plusSeconds(86400));
         transition(member, task.id(), TaskStatus.DONE);
-        assertThat(tasks.getTask(member, task.id()).delayReason()).isNull();
+        assertThat(taskQueries.getTask(member, task.id()).delayReason()).isNull();
         var late = ready();
         rounds.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.MID, now().plusHours(2), now().plusHours(3)));
         rounds.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, now().plusHours(3), now().plusHours(4)));
         when(clock.instant()).thenReturn(START.plusSeconds(3 * 86400));
         change(member, late.id(), Map.of("expectedVersion", late.version(), "status", "DONE", "delayReason", "추가 검증 지연"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_WORK_CLOSED"));
-        assertThat(tasks.getTask(member, late.id()).delayReason()).isNull();
+        assertThat(taskQueries.getTask(member, late.id()).delayReason()).isNull();
     }
 
     private TaskResponse ready() throws Exception {
@@ -208,7 +210,7 @@ class TaskDelayReasonIntegrationTest extends PostgresIntegrationTest {
     private TaskResponse transition(UUID actor, Long taskId, TaskStatus target) {
         return tasks.updateTask(actor, taskId, new UpdateTaskRequest(current(taskId).version(), null, null, null, null, null, target, null, null));
     }
-    private TaskResponse current(Long taskId) { return tasks.getTask(member, taskId).task(); }
+    private TaskResponse current(Long taskId) { return taskQueries.getTask(member, taskId).task(); }
     private ResultActions change(UUID actor, Long taskId, Map<String, ?> body) throws Exception {
         return mvc.perform(patch("/api/tasks/{taskId}", taskId).with(as(actor)).with(csrf()).contentType("application/json").content(jsonMapper.writeValueAsString(body)));
     }

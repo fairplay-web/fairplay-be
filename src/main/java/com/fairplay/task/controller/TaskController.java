@@ -9,6 +9,7 @@ import com.fairplay.task.dto.response.TaskContributionResponse;
 import com.fairplay.task.dto.response.TaskDetailResponse;
 import com.fairplay.task.dto.response.TaskResponse;
 import com.fairplay.task.service.TaskService;
+import com.fairplay.task.service.TaskQueryService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Positive;
@@ -33,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class TaskController {
     private final TaskService taskService;
+    private final TaskQueryService taskQueryService;
 
     @PatchMapping("/tasks/{taskId}/contribution")
     public TaskContributionResponse updateContribution(Principal principal, @Positive @PathVariable Long taskId,
@@ -42,7 +44,7 @@ public class TaskController {
 
     @GetMapping("/teams/{teamId}/tasks")
     public ResponseEntity<List<TaskResponse>> getTasks(Principal principal, @Positive @PathVariable Long teamId) {
-        return ResponseEntity.ok(taskService.getTasks(CurrentUser.id(principal), teamId));
+        return ResponseEntity.ok(taskQueryService.getTasks(CurrentUser.id(principal), teamId));
     }
 
     @PostMapping("/teams/{teamId}/tasks")
@@ -60,7 +62,7 @@ public class TaskController {
 
     @GetMapping("/tasks/{taskId}")
     public ResponseEntity<TaskDetailResponse> getTask(Principal principal, @Positive @PathVariable Long taskId) {
-        return ResponseEntity.ok(taskService.getTask(CurrentUser.id(principal), taskId));
+        return ResponseEntity.ok(taskQueryService.getTask(CurrentUser.id(principal), taskId));
     }
 
     @PatchMapping("/tasks/{taskId}")

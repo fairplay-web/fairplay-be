@@ -21,6 +21,7 @@ import com.fairplay.task.dto.request.TaskAssigneeRequest;
 import com.fairplay.task.dto.request.UpdateTaskRequest;
 import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.service.TaskService;
+import com.fairplay.task.service.TaskQueryService;
 import com.fairplay.team.dto.response.TeamDeletionRequestResponse;
 import com.fairplay.team.entity.TeamDeletionConsentDecision;
 import com.fairplay.team.entity.TeamDeletionRequestStatus;
@@ -82,6 +83,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamDeletionService teamDeletions;
     @Autowired TeamLeaveService teamLeaves;
     @Autowired TaskService tasks;
+    @Autowired TaskQueryService taskQueries;
     @Autowired DeliverableService deliverables;
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired FileCleanupService cleanup;
@@ -243,18 +245,18 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(result -> {
                     var payload = jsonMapper.readTree(result.getResponse().getContentAsByteArray());
                     assertThat(LocalDateTime.parse(payload.path("handoffTasks").get(0).path("dueAt").asText()))
-                            .isEqualTo(tasks.getTask(f.member, taskId).task().dueAt());
+                            .isEqualTo(taskQueries.getTask(f.member, taskId).task().dueAt());
                 })
                 .andExpect(jsonPath("$.handoffTasks[0].allocationPercent").value(100));
         mvc.perform(delete(path).param("handoffToUserId", f.member.toString()).with(as(f.member)).with(csrf()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_HANDOFF_RECIPIENT"));
-        assertThat(tasks.getTask(f.member, taskId).task().assignees()).singleElement()
+        assertThat(taskQueries.getTask(f.member, taskId).task().assignees()).singleElement()
                 .satisfies(assignment -> assertThat(assignment.userId()).isEqualTo(f.member));
 
         mvc.perform(delete(path).param("handoffToUserId", f.leader.toString()).with(as(f.member)).with(csrf()))
                 .andExpect(status().isNoContent());
-        var task = tasks.getTask(f.leader, taskId);
+        var task = taskQueries.getTask(f.leader, taskId);
         assertThat(task.task().assignees()).singleElement().satisfies(assignment -> {
             assertThat(assignment.userId()).isEqualTo(f.leader);
             assertThat(assignment.allocationPercent()).isEqualTo(100);
@@ -274,8 +276,8 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         approveMember(f, colleague);
         long first = createTask(f);
         long second = createTask(f);
-        var firstTask = tasks.getTask(f.member, first).task();
-        var secondTask = tasks.getTask(f.member, second).task();
+        var firstTask = taskQueries.getTask(f.member, first).task();
+        var secondTask = taskQueries.getTask(f.member, second).task();
         String path = "/api/teams/" + f.team + "/members/me/leave";
 
         var firstHandoff = Map.of("taskId", first, "recipientId", f.leader, "expectedVersion", firstTask.version());
@@ -283,16 +285,16 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         mvc.perform(post(path).with(as(f.member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(jsonMapper.writeValueAsString(Map.of("handoffs", List.of(firstHandoff, staleHandoff)))))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TEAM_LEAVE_HANDOFF_CHANGED"));
-        assertThat(tasks.getTask(f.member, first).task().assignees()).singleElement()
+        assertThat(taskQueries.getTask(f.member, first).task().assignees()).singleElement()
                 .satisfies(assignment -> assertThat(assignment.userId()).isEqualTo(f.member));
 
         var secondHandoff = Map.of("taskId", second, "recipientId", colleague, "expectedVersion", secondTask.version());
         mvc.perform(post(path).with(as(f.member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(jsonMapper.writeValueAsString(Map.of("handoffs", List.of(firstHandoff, secondHandoff)))))
                 .andExpect(status().isNoContent());
-        assertThat(tasks.getTask(f.leader, first).task().assignees()).singleElement()
+        assertThat(taskQueries.getTask(f.leader, first).task().assignees()).singleElement()
                 .satisfies(assignment -> assertThat(assignment.userId()).isEqualTo(f.leader));
-        assertThat(tasks.getTask(colleague, second).task().assignees()).singleElement()
+        assertThat(taskQueries.getTask(colleague, second).task().assignees()).singleElement()
                 .satisfies(assignment -> assertThat(assignment.userId()).isEqualTo(colleague));
         assertThat(teams.getTeamDetail(f.leader, f.team).approvedMemberCount()).isEqualTo(2);
     }
@@ -339,7 +341,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,\"title\":\"수정\"}"))
                 .andExpect(status().isForbidden());
         mvc.perform(get("/api/tasks/{id}", task).with(as(f.member))).andExpect(status().isOk());
-        assertThat(tasks.getTask(f.member, task).task().version()).isZero();
+        assertThat(taskQueries.getTask(f.member, task).task().version()).isZero();
         mvc.perform(delete("/api/tasks/{id}", task).param("expectedVersion", "0").with(as(f.member)).with(csrf()))
                 .andExpect(status().isNoContent());
     }
@@ -370,7 +372,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                         .file(new MockMultipartFile("file", "replacement.txt", "text/plain", "교체 파일".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
                         .with(as(f.member)).with(csrf().asHeader()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSUFFICIENT_TEAM_MEMBERS"));
-        assertThat(tasks.getTask(f.member, task).task().version()).isEqualTo(2L);
+        assertThat(taskQueries.getTask(f.member, task).task().version()).isEqualTo(2L);
         assertThat(jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, linkedFile.id())).isEqualTo(originalKey);
         assertThat(files.exists(originalKey)).isTrue();
         mvc.perform(get("/api/teams/{teamId}/deliverables", f.team).with(as(f.member))).andExpect(status().isOk());
@@ -400,7 +402,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         mvc.perform(patch("/api/deliverables/{id}", created.id()).with(as(f.member)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,\"title\":\"다시 수정\"}"))
                 .andExpect(status().isOk());
-        assertThat(tasks.getTask(f.member, task).task().version()).isEqualTo(4L);
+        assertThat(taskQueries.getTask(f.member, task).task().version()).isEqualTo(4L);
     }
 
 
@@ -524,8 +526,8 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         mvc.perform(patch("/api/tasks/{id}/contribution", task).with(as(f.member)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":3,\"contributionDescription\":\"동결 중 수행 설명 변경\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TEAM_DELETION_IN_PROGRESS"));
-        assertThat(tasks.getTasks(f.member, f.team)).hasSize(2);
-        assertThat(tasks.getTask(f.member, task).task().version()).isEqualTo(3L);
+        assertThat(taskQueries.getTasks(f.member, f.team)).hasSize(2);
+        assertThat(taskQueries.getTask(f.member, task).task().version()).isEqualTo(3L);
         assertThat(deliverables.list(f.member, f.team, null, 0, 20)).hasSize(4);
         try (var stream = deliverables.download(f.member, file.id()).stream()) { assertThat(stream.readAllBytes()).isNotEmpty(); }
         var partial = teamDeletions.updateDeletionConsent(f.member, request.id(), true);
@@ -619,7 +621,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
             var request = creation.get(10, TimeUnit.SECONDS);
             assertThat(request.status()).isEqualTo(TeamDeletionRequestStatus.PENDING);
             assertThat(request.workFrozen()).isTrue();
-            assertThat(tasks.getTask(f.member, task).task().version()).isEqualTo(1L);
+            assertThat(taskQueries.getTask(f.member, task).task().version()).isEqualTo(1L);
             assertCode(() -> tasks.updateTask(f.member, task, new UpdateTaskRequest(1L, "늦은 수정", null, null, null, null, null, null, null)), "TEAM_DELETION_IN_PROGRESS");
         } finally { release.countDown(); executor.shutdownNow(); }
     }
@@ -642,7 +644,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                 return future;
             });
             work.get(10, TimeUnit.SECONDS);
-            assertThat(tasks.getTask(f.member, task).task().version()).isZero();
+            assertThat(taskQueries.getTask(f.member, task).task().version()).isZero();
         } finally { executor.shutdownNow(); }
     }
 
@@ -753,7 +755,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
             });
             assignment.get(10, TimeUnit.SECONDS);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM task_assignments WHERE task_id=? AND user_id=?", Integer.class, task, departing)).isZero();
-            assertThat(tasks.getTask(f.member, task).task().version()).isZero();
+            assertThat(taskQueries.getTask(f.member, task).task().version()).isZero();
         } finally { executor.shutdownNow(); }
     }
 

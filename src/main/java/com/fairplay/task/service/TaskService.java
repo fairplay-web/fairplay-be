@@ -1,19 +1,13 @@
 package com.fairplay.task.service;
 
 import com.fairplay.briefing.service.BriefingEvents;
-import com.fairplay.auth.entity.User;
-import com.fairplay.auth.repository.UserRepository;
-import com.fairplay.task.dto.response.TaskDetailResponse.DelayReason;
 import com.fairplay.activity.service.ActivityLogService;
 import com.fairplay.notification.NotificationEvents;
 import com.fairplay.ai.service.AiReviewService;
-import com.fairplay.deliverable.repository.DeliverableRepository;
 import com.fairplay.deliverable.service.DeliverableService;
 import com.fairplay.evaluation.service.EvaluationWorkGuard;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.common.api.ApiException;
-import com.fairplay.space.entity.SpaceMemberRole;
-import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.task.dto.request.CreateTaskRequest;
 import com.fairplay.task.dto.request.TaskAssigneeRequest;
 import com.fairplay.task.dto.request.UpdateTaskRequest;
@@ -21,9 +15,6 @@ import com.fairplay.task.dto.request.UpdateTaskContributionRequest;
 import com.fairplay.task.dto.response.TaskContributionResponse;
 import com.fairplay.task.dto.response.CompletionBlockReason;
 import com.fairplay.task.dto.response.TaskAssigneeResponse;
-import com.fairplay.task.dto.response.TaskDetailResponse;
-import com.fairplay.task.dto.response.TaskDetailResponse.DeliverableSummary;
-import com.fairplay.task.dto.response.TaskDetailResponse.TaskContribution;
 import com.fairplay.task.dto.response.TaskResponse;
 import com.fairplay.task.entity.Task;
 import com.fairplay.task.entity.TaskAssignment;
@@ -43,7 +34,6 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -62,59 +52,20 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 public class TaskService {
     private final MembershipAccess membershipAccess;
-    private final UserRepository userRepository;
     private final TaskRepository taskRepository;
     private final TaskAssignmentRepository taskAssignmentRepository;
     private final TaskWorkHistoryRepository workHistory;
     private final TeamMembershipRepository teamMembershipRepository;
     private final TeamRepository teamRepository;
-    private final SpaceMembershipRepository spaceMembershipRepository;
     private final ActivityLogService activityLogs;
     private final Clock clock;
-    private final DeliverableRepository deliverableRepository;
     private final DeliverableService deliverableService;
     private final TeamLifecycleGuard lifecycleGuard;
     private final AiReviewService aiReviewService;
     private final EvaluationWorkGuard evaluationWorkGuard;
     private final NotificationEvents notifications;
     private final BriefingEvents briefingEvents;
-
-    @Transactional(readOnly = true)
-    public List<TaskResponse> getTasks(UUID userId, Long teamId) {
-        TeamContext teamContext = loadTeamContext(teamId);
-        requireTaskReadPermission(userId, teamContext.team());
-        List<Task> boardTasks = taskRepository.findByTeamIdOrderByCreatedAtDescIdDesc(teamId);
-        if (boardTasks.isEmpty()) return List.of();
-        Map<Long, List<TaskAssignment>> assignmentsByTaskId = taskAssignmentRepository.findByTaskIdInOrderByIdAsc(
-                boardTasks.stream().map(Task::getId).toList()).stream()
-                .collect(Collectors.groupingBy(TaskAssignment::getTaskId));
-        return boardTasks.stream().map(task -> buildTaskResponse(task, assignmentsByTaskId.getOrDefault(task.getId(), List.of()), userId, teamContext))
-                .toList();
-    }
-
-    @Transactional(readOnly = true)
-    public TaskDetailResponse getTask(UUID userId, Long taskId) {
-        Task task = getExistingTask(taskId);
-        TeamContext teamContext = loadTeamContext(task.getTeamId());
-        requireTaskReadPermission(userId, teamContext.team());
-        List<TaskAssignment> current = taskAssignments(taskId);
-        return new TaskDetailResponse(buildTaskResponse(task, current, userId, teamContext),
-                deliverableRepository.findByTaskIdOrderByIdAsc(taskId).stream().map(DeliverableSummary::from).toList(),
-                current.stream().sorted(Comparator.comparing(assignment -> assignment.getUserId().toString()))
-                        .map(TaskContribution::from).toList(), buildDelayReasonResponse(task));
-    }
-
-    private DelayReason buildDelayReasonResponse(Task task) {
-        if (task.getDelayReason() == null) return null;
-        String authorName = task.getDelayReasonAuthorId() == null ? null : userRepository.findById(task.getDelayReasonAuthorId())
-                .map(User::getName).orElse(null);
-        return new DelayReason(task.getDelayReason(), task.getDelayReasonAuthorId(), authorName, task.getDelayReasonUpdatedAt());
-    }
-
-    private void requireTaskReadPermission(UUID userId, Team team) {
-        if (spaceMembershipRepository.existsBySpaceIdAndUserIdAndRole(team.getSpaceId(), userId, SpaceMemberRole.MANAGER)) return;
-        membershipAccess.requireApprovedTeamMember(team.getId(), userId);
-    }
+    private final TaskCompletionPolicy completionPolicy;
 
     public TaskContributionResponse updateContribution(UUID userId, Long taskId, UpdateTaskContributionRequest request) {
         LockedTask locked = lockTask(taskId);
@@ -204,7 +155,7 @@ public class TaskService {
         boolean hasActualChanges = proposedValues.hasChangesFrom(task) || !proposedAllocationByUserId.equals(allocationByUserId(previous));
         boolean hasReviewInputChanges = !Objects.equals(task.getTitle(), proposedValues.title())
                 || !Objects.equals(task.getDescription(), proposedValues.description());
-        if (proposedValues.status() == TaskStatus.DONE) requireCompletionReady(task, previous, proposedValues.delayReason(), now);
+        if (proposedValues.status() == TaskStatus.DONE) completionPolicy.requireReadyToComplete(task, previous, proposedValues.delayReason(), now);
         persistTaskUpdate(task, request.getExpectedVersion(), proposedValues, hasActualChanges, now);
         List<TaskAssignment> current = request.getAssignees() == null ? previous : replaceAssignments(taskId, request.getAssignees());
         if (hasReviewInputChanges) aiReviewService.invalidateForTaskInputChange(taskId, now);
@@ -273,15 +224,6 @@ public class TaskService {
         if (reason.isBlank() || reason.length() > 500) throw ApiException.invalidRequest();
     }
 
-    private void requireCompletionReady(Task task, List<TaskAssignment> assignments, String delayReason, LocalDateTime now) {
-        if (!task.getStatus().canComplete()) throw ApiException.invalidRequest();
-        if (assignments.stream().anyMatch(assignment -> assignment.getContributionDescription() == null)) {
-            throw TaskException.contributionRequired();
-        }
-        if (!deliverableRepository.existsByTaskId(task.getId())) throw TaskException.deliverableRequired();
-        if (task.getDueAt().isBefore(now) && delayReason == null) throw TaskException.delayReasonRequired();
-    }
-
     private void persistTaskUpdate(Task task, Long expectedVersion, TaskUpdateValues proposedValues,
                                    boolean hasActualChanges, LocalDateTime now) {
         if (taskRepository.updateTask(task.getId(), proposedValues.title(), proposedValues.description(), proposedValues.weight(),
@@ -323,23 +265,8 @@ public class TaskService {
     }
 
     private TaskResponse buildTaskResponse(Task task, List<TaskAssignment> current, UUID userId, TeamContext teamContext) {
-        CompletionBlockReason reason = findCompletionBlockReason(task, current, userId, teamContext);
+        CompletionBlockReason reason = completionPolicy.findBlockReason(task, current, userId, teamContext.approvedMemberIds().size());
         return TaskResponse.from(task, current.stream().map(TaskAssigneeResponse::from).toList(), reason);
-    }
-
-    private CompletionBlockReason findCompletionBlockReason(Task task, List<TaskAssignment> current,
-                                                            UUID userId, TeamContext teamContext) {
-        Set<UUID> assigneeUserIds = assigneeIds(current);
-        if (!assigneeUserIds.contains(userId)) return CompletionBlockReason.NOT_ASSIGNEE;
-        if (evaluationWorkGuard.isWorkClosed(task.getTeamId())) return CompletionBlockReason.WORK_PERIOD_CLOSED;
-        if (!task.getStatus().canComplete()) return CompletionBlockReason.INVALID_TASK_STATE;
-        if (teamContext.approvedMemberIds().size() < 2) return CompletionBlockReason.INSUFFICIENT_TEAM_MEMBERS;
-        if (current.stream().anyMatch(assignment -> assignment.getContributionDescription() == null)) {
-            return CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED;
-        }
-        if (!deliverableRepository.existsByTaskId(task.getId())) return CompletionBlockReason.DELIVERABLE_REQUIRED;
-        if (task.getDueAt().isBefore(LocalDateTime.now(clock)) && task.getDelayReason() == null) return CompletionBlockReason.DELAY_REASON_REQUIRED;
-        return null;
     }
 
     private void requireTeamEditor(Team team, UUID userId) {
