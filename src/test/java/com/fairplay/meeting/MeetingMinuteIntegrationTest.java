@@ -14,6 +14,7 @@ import com.fairplay.meeting.service.MeetingMinuteService;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
 import com.fairplay.space.repository.SpaceMembershipRepository;
+import com.fairplay.space.service.SpaceMembershipRemovalService;
 import com.fairplay.space.service.SpaceService;
 import com.fairplay.support.PostgresIntegrationTest;
 import com.fairplay.team.entity.TeamMembership;
@@ -75,7 +76,8 @@ class MeetingMinuteIntegrationTest extends PostgresIntegrationTest {
     @Autowired MeetingMinuteService minutes;
     @Autowired TeamLeaveService leaves;
     @Autowired TeamDeletionService deletions;
-    @Autowired ManagerDashboardMemberService participants;
+    @Autowired ManagerDashboardMemberService dashboardMembers;
+    @Autowired SpaceMembershipRemovalService membershipRemoval;
     @Autowired TeamLifecycleGuard lifecycle;
     @Autowired EvaluationRoundService rounds;
     @Autowired PlatformTransactionManager transactions;
@@ -238,9 +240,9 @@ class MeetingMinuteIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("회의록 작성·참석 기록은 관리자 참여자 제거를 막지 않고 제거 후에도 보존된다")
     void preservesRecordsAfterManagerRemoval() {
         var minute = create(member, List.of(member, colleague));
-        assertThat(participants.getMembers(manager, spaceId)).filteredOn(row -> row.userId().equals(member))
+        assertThat(dashboardMembers.getMembers(manager, spaceId)).filteredOn(row -> row.userId().equals(member))
                 .singleElement().satisfies(row -> assertThat(row.canRemove()).isTrue());
-        participants.removeMember(manager, spaceId, member);
+        membershipRemoval.removeMember(manager, spaceId, member);
         assertThat(spaceMembers.existsBySpaceIdAndUserId(spaceId, member)).isFalse();
         assertThat(minutes.get(colleague, minute.id())).isEqualTo(minute);
         assertCode(() -> minutes.get(member, minute.id()), "FORBIDDEN");
@@ -477,7 +479,7 @@ class MeetingMinuteIntegrationTest extends PostgresIntegrationTest {
         var started = new CountDownLatch(1);
         try {
             var editing = new TransactionTemplate(transactions).execute(transaction -> {
-                participants.removeMember(manager, spaceId, member);
+                membershipRemoval.removeMember(manager, spaceId, member);
                 var future = executor.submit(() -> { started.countDown(); return outcome(() -> minutes.update(member, minute.id(),
                         updateRequest(Map.of("expectedVersion", 0, "content", "권한 없는 수정")))); });
                 await(started);
@@ -497,7 +499,7 @@ class MeetingMinuteIntegrationTest extends PostgresIntegrationTest {
         try {
             var removing = new TransactionTemplate(transactions).execute(transaction -> {
                 minutes.update(member, minute.id(), updateRequest(Map.of("expectedVersion", 0, "content", "먼저 커밋된 내용")));
-                var future = executor.submit(() -> { started.countDown(); participants.removeMember(manager, spaceId, member); });
+                var future = executor.submit(() -> { started.countDown(); membershipRemoval.removeMember(manager, spaceId, member); });
                 await(started);
                 assertThatThrownBy(() -> future.get(200, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
                 return future;
