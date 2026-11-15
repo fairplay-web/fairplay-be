@@ -46,7 +46,7 @@ public class TeamApplicationController {
     ) {
         UUID userId = CurrentUser.id(principal);
         TeamMembership application = teamApplicationService.apply(userId, teamId);
-        TeamApplicationResponse response = teamApplicationService.applicationResponse(userId, application);
+        TeamApplicationResponse response = teamApplicationService.buildApplicationResponse(userId, application);
 
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
@@ -59,7 +59,7 @@ public class TeamApplicationController {
     ) {
         UUID userId = CurrentUser.id(principal);
         TeamMembership application = teamApplicationService.decideApplication(userId, applicationId, request.status());
-        TeamApplicationResponse response = teamApplicationService.applicationResponse(userId, application);
+        TeamApplicationResponse response = teamApplicationService.buildApplicationResponse(userId, application);
 
         return ResponseEntity.ok(response);
     }

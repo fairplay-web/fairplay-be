@@ -117,7 +117,7 @@ public class TeamApplicationService {
     }
 
     @Transactional(readOnly = true)
-    public TeamApplicationResponse applicationResponse(UUID callerId, TeamMembership membership) {
+    public TeamApplicationResponse buildApplicationResponse(UUID callerId, TeamMembership membership) {
         Team team = getTeam(membership.getTeamId());
         boolean canApprove = team.getLeaderId().equals(callerId)
                 && membership.getStatus() == TeamMembershipStatus.PENDING

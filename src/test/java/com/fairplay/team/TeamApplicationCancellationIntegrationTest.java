@@ -252,7 +252,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         assertThat(teamService.getTeamDetail(applicant, teamId).myMembershipStatus()).isNull();
         assertThat(teamService.getTeamDetail(applicant, teamId).canApply()).isTrue();
         var reapplied = teamApplicationService.apply(applicant, teamId);
-        assertThat(teamApplicationService.applicationResponse(leader, reapplied).canApprove()).isTrue();
+        assertThat(teamApplicationService.buildApplicationResponse(leader, reapplied).canApprove()).isTrue();
         assertThat(teamApplicationService.decideApplication(leader, reapplied.getId(), TeamMembershipStatus.APPROVED).getStatus())
                 .isEqualTo(TeamMembershipStatus.APPROVED);
     }
