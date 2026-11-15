@@ -49,7 +49,7 @@ public class TaskCommentService {
 
     public TaskCommentResponse create(UUID userId, Long taskId, CreateTaskCommentRequest request) {
         String content = normalizeContent(request.content());
-        lifecycleGuard.workForTask(taskId);
+        lifecycleGuard.acquireSharedTeamLockForTask(taskId);
         Task task = lockTask(taskId);
         membershipAccess.requireApprovedTeamMember(task.getTeamId(), userId);
         lifecycleGuard.requireWorkUnlocked(task.getTeamId());
@@ -86,7 +86,7 @@ public class TaskCommentService {
 
     private LockedComment lockCommentForWrite(Long commentId) {
         Long taskId = taskCommentRepository.findTaskIdById(commentId).orElseThrow(TaskCommentException::notFound);
-        lifecycleGuard.workForTask(taskId, TaskCommentException::notFound);
+        lifecycleGuard.acquireSharedTeamLockForTask(taskId, TaskCommentException::notFound);
         Task task = lockTask(taskId);
         TaskComment comment = taskCommentRepository.findByIdForUpdate(commentId).orElseThrow(TaskCommentException::notFound);
         return new LockedComment(task, comment);

@@ -9,7 +9,7 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 @Slf4j
 public class NotificationWorker {
-    private final NotificationDelivery delivery;
+    private final NotificationOutboxDeliveryService delivery;
     private final NotificationReminderService reminders;
 
     @Scheduled(fixedDelayString = "${app.notifications.delivery-delay:1000}")

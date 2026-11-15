@@ -4,7 +4,7 @@ import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.dashboard.dto.ManagerDashboardMemberResponse;
-import com.fairplay.dashboard.service.ManagerDashboardMemberService;
+import com.fairplay.dashboard.service.ManagerDashboardMemberQueryService;
 import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
 import com.fairplay.evaluation.entity.EvaluationRoundType;
 import com.fairplay.evaluation.service.EvaluationRoundService;
@@ -90,7 +90,7 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamLeaveService teamLeaves;
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
-    @Autowired ManagerDashboardMemberService members;
+    @Autowired ManagerDashboardMemberQueryService members;
     @Autowired SpaceMembershipRemovalService membershipRemoval;
     @Autowired TaskCommandService tasks;
     @Autowired HomePreferencesService preferences;
@@ -443,7 +443,7 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
         CountDownLatch commitWork = new CountDownLatch(1);
         try (var executor = Executors.newFixedThreadPool(2)) {
             var writing = executor.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
-                lifecycle.work(teamId);
+                lifecycle.acquireSharedTeamLock(teamId);
                 createTask(member);
                 workSaved.countDown();
                 await(commitWork);
@@ -496,7 +496,7 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
                 for (int iteration = 0; iteration < 60; iteration++) {
                     boolean hasWork = iteration % 2 == 0;
                     new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
-                        lifecycle.work(teamId);
+                        lifecycle.acquireSharedTeamLock(teamId);
                         jdbc.update("UPDATE task_assignments SET user_id=? WHERE task_id=?", hasWork ? member : leader, taskId);
                         jdbc.update("UPDATE teams SET name=? WHERE id=?", hasWork ? "업무 있음" : "업무 없음", teamId);
                     });

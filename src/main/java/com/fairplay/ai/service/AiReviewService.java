@@ -38,7 +38,7 @@ public class AiReviewService {
     public record Submission(AiReviewResponse response, boolean created) {}
 
     public Submission request(UUID userId, Long taskId) {
-        lifecycleGuard.workForTask(taskId);
+        lifecycleGuard.acquireSharedTeamLockForTask(taskId);
         Task task = taskRepository.findByIdForUpdate(taskId).orElseThrow(TaskException::notFound);
         reviewPolicy.requireAssignee(task, userId);
         reviewPolicy.requireExecutable(task);
@@ -60,7 +60,7 @@ public class AiReviewService {
     }
 
     public AiReviewResponse get(UUID userId, Long taskId) {
-        lifecycleGuard.workForTask(taskId);
+        lifecycleGuard.acquireSharedTeamLockForTask(taskId);
         Task task = taskRepository.findByIdForUpdate(taskId).orElseThrow(TaskException::notFound);
         reviewPolicy.requireAssignee(task, userId);
         TaskAiReview review = reviewRepository.findByTaskId(taskId).orElseThrow(AiReviewException::notFound);

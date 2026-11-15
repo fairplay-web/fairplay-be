@@ -64,7 +64,7 @@ public class TeamDeletionService {
 
     public DeletionRequestCreation createDeletionRequest(UUID userId, Long teamId) {
         Space space = lockTeamSpace(teamId);
-        lifecycleGuard.lifecycle(teamId);
+        lifecycleGuard.acquireExclusiveTeamLock(teamId);
         Team team = teamRepository.findByIdForUpdate(teamId).orElseThrow(TeamException::teamNotFound);
         membershipAccess.requireTeamLeader(team, userId);
         space.requireMembershipUnlocked();
@@ -98,7 +98,7 @@ public class TeamDeletionService {
     public TeamDeletionRequestResponse updateDeletionConsent(UUID userId, Long requestId, boolean agree) {
         Long teamId = deletionRequestRepository.findTeamIdById(requestId).orElseThrow(TeamException::deletionRequestNotFound);
         Space space = lockSpace(teamRepository.findSpaceIdById(teamId).orElseThrow(TeamException::deletionRequestNotFound));
-        lifecycleGuard.lifecycle(teamId);
+        lifecycleGuard.acquireExclusiveTeamLock(teamId);
         Team team = teamRepository.findByIdForUpdate(teamId).orElseThrow(TeamException::deletionRequestNotFound);
         TeamDeletionRequest request = deletionRequestRepository.findByIdForUpdate(requestId)
                 .orElseThrow(TeamException::deletionRequestNotFound);
@@ -125,7 +125,7 @@ public class TeamDeletionService {
 
     public void deleteTeam(UUID userId, Long teamId, Long requestId, Long expectedVersion) {
         Space space = lockTeamSpace(teamId);
-        lifecycleGuard.lifecycle(teamId);
+        lifecycleGuard.acquireExclusiveTeamLock(teamId);
         Team team = teamRepository.findByIdForUpdate(teamId).orElseThrow(TeamException::teamNotFound);
         membershipAccess.requireTeamLeader(team, userId);
         space.requireMembershipUnlocked();
@@ -172,19 +172,19 @@ public class TeamDeletionService {
                 .sorted(Comparator.comparing(consent -> consent.getUserId().toString()))
                 .map(consent -> new TeamDeletionConsentSummaryResponse(consent.getUserId(), names.get(consent.getUserId()),
                         consent.getConsentedAt(), consent.getDecision())).toList();
-        boolean current = request.isCurrentFor(team.getMembershipVersion());
-        TeamDeletionRequestStatus status = deletionStatus(request, current, consents);
+        boolean isDeletionRequestCurrent = request.isCurrentFor(team.getMembershipVersion());
+        TeamDeletionRequestStatus status = deletionStatus(request, isDeletionRequestCurrent, consents);
         boolean canDelete = status == TeamDeletionRequestStatus.READY && team.getLeaderId().equals(callerId)
                 && canDeleteFromSpace(getSpace(team.getSpaceId()));
         return new TeamDeletionRequestResponse(request.getId(), request.getTeamId(), status, request.getVersion(),
                 request.getRequestedBy(), request.getRequestedAt(), canDelete, request.getTaskCount(),
-                request.getDeliverableCount(), members, current);
+                request.getDeliverableCount(), members, isDeletionRequestCurrent);
     }
 
-    private TeamDeletionRequestStatus deletionStatus(TeamDeletionRequest request, boolean current,
+    private TeamDeletionRequestStatus deletionStatus(TeamDeletionRequest request, boolean isDeletionRequestCurrent,
                                                      List<TeamDeletionConsent> consents) {
         if (request.isCancelled()) return TeamDeletionRequestStatus.CANCELLED;
-        if (!current) return TeamDeletionRequestStatus.INVALIDATED;
+        if (!isDeletionRequestCurrent) return TeamDeletionRequestStatus.INVALIDATED;
         if (consents.stream().allMatch(TeamDeletionConsent::isAgreed)) return TeamDeletionRequestStatus.READY;
         return TeamDeletionRequestStatus.PENDING;
     }

@@ -104,7 +104,7 @@ public class TeamLeaveService {
 
     private void leave(UUID userId, Long teamId, UUID nextLeaderId, UUID bulkRecipient, List<Handoff> handoffs) {
         Space space = lockTeamSpace(teamId);
-        lifecycleGuard.lifecycle(teamId);
+        lifecycleGuard.acquireExclusiveTeamLock(teamId);
         Team team = teamRepository.findByIdForUpdate(teamId).orElseThrow(TeamException::teamNotFound);
         membershipAccess.requireApprovedTeamMember(teamId, userId);
         space.requireMembershipUnlocked();

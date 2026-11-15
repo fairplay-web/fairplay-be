@@ -3,7 +3,7 @@ package com.fairplay.meeting;
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.common.api.ApiException;
-import com.fairplay.dashboard.service.ManagerDashboardMemberService;
+import com.fairplay.dashboard.service.ManagerDashboardMemberQueryService;
 import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
 import com.fairplay.evaluation.entity.EvaluationRoundType;
 import com.fairplay.evaluation.service.EvaluationRoundService;
@@ -76,7 +76,7 @@ class MeetingMinuteIntegrationTest extends PostgresIntegrationTest {
     @Autowired MeetingMinuteService minutes;
     @Autowired TeamLeaveService leaves;
     @Autowired TeamDeletionService deletions;
-    @Autowired ManagerDashboardMemberService dashboardMembers;
+    @Autowired ManagerDashboardMemberQueryService dashboardMembers;
     @Autowired SpaceMembershipRemovalService membershipRemoval;
     @Autowired TeamLifecycleGuard lifecycle;
     @Autowired EvaluationRoundService rounds;

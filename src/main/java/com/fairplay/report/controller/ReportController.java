@@ -7,7 +7,7 @@ import com.fairplay.report.dto.SpaceReportResponse;
 import com.fairplay.report.service.SpaceReportService;
 import com.fairplay.report.service.ReportEvidenceService;
 import com.fairplay.report.entity.ReportWeights;
-import com.fairplay.report.service.ReportService;
+import com.fairplay.report.service.TeamReportService;
 import jakarta.validation.constraints.Positive;
 import java.security.Principal;
 import java.util.UUID;
@@ -27,7 +27,7 @@ import tools.jackson.databind.node.NullNode;
 @RequestMapping("/api")
 @RequiredArgsConstructor
 public class ReportController {
-    private final ReportService reports;
+    private final TeamReportService reports;
     private final ReportEvidenceService evidence;
     private final SpaceReportService spaceReports;
 

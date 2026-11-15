@@ -133,7 +133,7 @@ public class AiReviewExecutionService {
         if (taskId == null) return null;
         Long teamId = taskRepository.findTeamIdById(taskId).orElse(null);
         if (teamId == null) return null;
-        lifecycleGuard.work(teamId);
+        lifecycleGuard.acquireSharedTeamLock(teamId);
         Task task = taskRepository.findByIdForUpdate(taskId).orElse(null);
         if (task == null) return null;
         return reviewRepository.findById(reviewId).map(review -> new LockedReview(task, review)).orElse(null);

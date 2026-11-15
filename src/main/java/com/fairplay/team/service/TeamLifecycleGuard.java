@@ -17,22 +17,22 @@ import org.springframework.transaction.annotation.Transactional;
 public class TeamLifecycleGuard {
     private final JdbcTemplate jdbc;
 
-    public void lifecycle(Long teamId) {
+    public void acquireExclusiveTeamLock(Long teamId) {
         lock(teamId, false);
     }
 
-    public void work(Long teamId) {
+    public void acquireSharedTeamLock(Long teamId) {
         lock(teamId, true);
     }
 
-    public void workForTask(Long taskId) {
-        workForTask(taskId, TaskException::notFound);
+    public void acquireSharedTeamLockForTask(Long taskId) {
+        acquireSharedTeamLockForTask(taskId, TaskException::notFound);
     }
 
-    public void workForTask(Long taskId, Supplier<? extends RuntimeException> notFound) {
+    public void acquireSharedTeamLockForTask(Long taskId, Supplier<? extends RuntimeException> notFound) {
         List<Long> teams = jdbc.queryForList("SELECT team_id FROM tasks WHERE id=?", Long.class, taskId);
         if (teams.isEmpty()) throw notFound.get();
-        work(teams.get(0));
+        acquireSharedTeamLock(teams.get(0));
     }
 
     public void requireWorkUnlocked(Long teamId) {

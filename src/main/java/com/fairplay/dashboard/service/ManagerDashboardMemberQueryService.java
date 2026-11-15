@@ -19,7 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
-public class ManagerDashboardMemberService {
+public class ManagerDashboardMemberQueryService {
     private final SpaceRepository spaceRepository;
     private final MembershipAccess membershipAccess;
     private final ManagerDashboardMemberRepository memberRepository;

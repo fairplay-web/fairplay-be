@@ -12,7 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
-public class NotificationDelivery {
+public class NotificationOutboxDeliveryService {
     private final JdbcTemplate jdbc;
     private final TeamLifecycleGuard lifecycle;
     private final Clock clock;
@@ -35,7 +35,7 @@ public class NotificationDelivery {
         if (candidate.type().targetType().equals("EVALUATION_ROUND")) {
             lock("evaluation_rounds", candidate.targetId(), "FOR UPDATE");
         } else {
-            lifecycle.work(candidate.teamId());
+            lifecycle.acquireSharedTeamLock(candidate.teamId());
             if (candidate.taskId() != null) lock("tasks", candidate.taskId(), "FOR SHARE");
             if (candidate.type() == NotificationType.TASK_COMMENT_CREATED) lock("task_comments", candidate.targetId(), "FOR SHARE");
             if (candidate.type() == NotificationType.CONTRIBUTION_REPORT_PUBLISHED) lock("contribution_reports", candidate.targetId(), "FOR SHARE");

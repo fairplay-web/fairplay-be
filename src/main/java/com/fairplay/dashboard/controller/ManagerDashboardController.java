@@ -3,7 +3,7 @@ package com.fairplay.dashboard.controller;
 import com.fairplay.auth.security.CurrentUser;
 import com.fairplay.dashboard.dto.ManagerDashboardMemberResponse;
 import com.fairplay.dashboard.dto.ManagerDashboardResponse;
-import com.fairplay.dashboard.service.ManagerDashboardMemberService;
+import com.fairplay.dashboard.service.ManagerDashboardMemberQueryService;
 import com.fairplay.dashboard.service.ManagerDashboardService;
 import com.fairplay.space.service.SpaceMembershipRemovalService;
 import jakarta.validation.constraints.Positive;
@@ -25,7 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class ManagerDashboardController {
     private final ManagerDashboardService dashboardService;
-    private final ManagerDashboardMemberService memberService;
+    private final ManagerDashboardMemberQueryService memberQueryService;
     private final SpaceMembershipRemovalService membershipRemovalService;
 
     @GetMapping("/{spaceId}/manager-dashboard")
@@ -36,12 +36,13 @@ public class ManagerDashboardController {
 
     @GetMapping("/{spaceId}/manager-dashboard/members")
     public List<ManagerDashboardMemberResponse> getMembers(Principal principal, @Positive @PathVariable Long spaceId) {
-        return memberService.getMembers(CurrentUser.id(principal), spaceId);
+        return memberQueryService.getMembers(CurrentUser.id(principal), spaceId);
     }
 
     @DeleteMapping("/{spaceId}/manager-dashboard/members/{userId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void removeMember(Principal principal, @Positive @PathVariable Long spaceId, @PathVariable UUID userId) {
-        membershipRemovalService.removeMember(CurrentUser.id(principal), spaceId, userId);
+    public void removeMember(Principal principal, @Positive @PathVariable Long spaceId,
+                             @PathVariable("userId") UUID targetUserId) {
+        membershipRemovalService.removeMember(CurrentUser.id(principal), spaceId, targetUserId);
     }
 }

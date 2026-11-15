@@ -104,7 +104,7 @@ public class TeamService {
         Space space = lockSpace(spaceId);
         TeamMembership application = teamMembershipRepository.findById(applicationId)
                 .orElseThrow(TeamException::applicationNotFound);
-        if (status == TeamMembershipStatus.APPROVED) lifecycleGuard.lifecycle(application.getTeamId());
+        if (status == TeamMembershipStatus.APPROVED) lifecycleGuard.acquireExclusiveTeamLock(application.getTeamId());
         Team team = status == TeamMembershipStatus.APPROVED
                 ? teamRepository.findByIdForUpdate(application.getTeamId()).orElseThrow(TeamException::teamNotFound)
                 : getTeam(application.getTeamId());

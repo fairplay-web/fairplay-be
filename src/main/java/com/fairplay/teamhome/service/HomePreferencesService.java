@@ -37,7 +37,7 @@ public class HomePreferencesService {
     }
 
     public HomePreferencesResponse update(UUID userId, Long teamId, UpdateHomePreferencesRequest request) {
-        lifecycleGuard.work(teamId);
+        lifecycleGuard.acquireSharedTeamLock(teamId);
         requireTeam(teamId);
         // The existing membership serializes the first insert too; different fields are never overwritten.
         TeamMembership membership = teamMembershipRepository.findByTeamIdAndUserIdForUpdate(teamId, userId)

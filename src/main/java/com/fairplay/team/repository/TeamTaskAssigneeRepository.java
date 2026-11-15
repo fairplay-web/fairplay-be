@@ -8,8 +8,8 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
 import org.springframework.data.repository.query.Param;
 
-public interface TeamMembershipWorkRepository extends Repository<TeamMembership, Long> {
-    interface WorkDependency {
+public interface TeamTaskAssigneeRepository extends Repository<TeamMembership, Long> {
+    interface TeamTaskAssignee {
         Long getTeamId();
         UUID getUserId();
     }
@@ -19,10 +19,10 @@ public interface TeamMembershipWorkRepository extends Repository<TeamMembership,
             FROM task_assignments assignment JOIN tasks task ON task.id = assignment.task_id
             WHERE task.team_id IN (:teamIds)
             """, nativeQuery = true)
-    List<WorkDependency> findTaskDependencies(@Param("teamIds") Collection<Long> teamIds);
+    List<TeamTaskAssignee> findAssigneesByTeamIds(@Param("teamIds") Collection<Long> teamIds);
 
     default boolean hasTaskDependencies(Long teamId, UUID userId) {
-        return findTaskDependencies(List.of(teamId)).stream()
-                .anyMatch(dependency -> dependency.getUserId().equals(userId));
+        return findAssigneesByTeamIds(List.of(teamId)).stream()
+                .anyMatch(assignee -> assignee.getUserId().equals(userId));
     }
 }

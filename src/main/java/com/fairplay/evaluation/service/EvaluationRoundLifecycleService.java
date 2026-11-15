@@ -51,7 +51,7 @@ public class EvaluationRoundLifecycleService {
         List<Long> teamIds = participants.findByRoundIdOrderByUserIdAsc(round.getId()).stream()
                 .map(EvaluationRoundParticipant::getTeamId).distinct().sorted().toList();
         // 마감 전에 쓰기를 시작한 트랜잭션까지 커밋한 뒤 이력을 읽는다.
-        teamIds.forEach(teamGuard::lifecycle);
+        teamIds.forEach(teamGuard::acquireExclusiveTeamLock);
         teamIds.forEach(teamId -> workSnapshots.saveTeam(round.getId(), teamId, round.getClosesAt()));
         round.recordWorkSnapshot();
     }

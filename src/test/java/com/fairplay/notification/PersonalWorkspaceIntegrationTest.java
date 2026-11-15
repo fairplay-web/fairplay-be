@@ -85,7 +85,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
     @Autowired TaskCommentService comments;
     @Autowired NotificationService notifications;
     @Autowired NotificationWorker worker;
-    @Autowired NotificationDelivery delivery;
+    @Autowired NotificationOutboxDeliveryService delivery;
     @Autowired NotificationReminderService reminders;
     @Autowired EvaluationRoundService rounds;
     @Autowired PeerEvaluationService peers;

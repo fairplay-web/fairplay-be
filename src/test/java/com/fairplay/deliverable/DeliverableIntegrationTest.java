@@ -3,7 +3,7 @@ package com.fairplay.deliverable;
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.common.api.ApiException;
-import com.fairplay.dashboard.service.ManagerDashboardMemberService;
+import com.fairplay.dashboard.service.ManagerDashboardMemberQueryService;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
 import com.fairplay.deliverable.dto.DeliverableResponse;
 import com.fairplay.deliverable.dto.UpdateDeliverableRequest;
@@ -96,7 +96,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     @Autowired TaskRepository taskRepository;
     @Autowired TeamRepository teamRepository;
     @Autowired DeliverableService service;
-    @Autowired ManagerDashboardMemberService dashboardMembers;
+    @Autowired ManagerDashboardMemberQueryService dashboardMembers;
     @Autowired SpaceMembershipRemovalService membershipRemoval;
     @Autowired DeliverableRepository repository;
     @Autowired FilePreparationService preparation;

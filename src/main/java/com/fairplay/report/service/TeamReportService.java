@@ -25,7 +25,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 @Transactional
-public class ReportService {
+public class TeamReportService {
     private final ContributionReportRepository reportRepository;
     private final TeamRepository teamRepository;
     private final SpaceRepository spaceRepository;
@@ -44,7 +44,7 @@ public class ReportService {
         // 같은 스페이스의 서로 다른 팀도 최초 생성 비율을 하나로 확정한다.
         Space space = spaceRepository.findByIdForUpdate(team.getSpaceId()).orElseThrow(SpaceException::spaceNotFound);
         // 업무 변경의 공유 잠금이 해제된 뒤 입력을 읽어 마감 직전 완료까지 반영한다.
-        lifecycleGuard.lifecycle(teamId);
+        lifecycleGuard.acquireExclusiveTeamLock(teamId);
         team = requireTeam(teamId);
         ReportWeights weights = reportWriter.confirmWeights(space, requestedWeights);
         Optional<ContributionReport> existing = reportRepository.findByTeamId(teamId);
@@ -66,7 +66,7 @@ public class ReportService {
 
     public ReportResponse publish(UUID userId, Long reportId) {
         Long teamId = reportRepository.findTeamIdById(reportId).orElseThrow(ReportException::notFound);
-        lifecycleGuard.lifecycle(teamId);
+        lifecycleGuard.acquireExclusiveTeamLock(teamId);
         ContributionReport report = reportRepository.findById(reportId).orElseThrow(ReportException::notFound);
         Team team = requireTeam(teamId);
         membershipAccess.requireSpaceManager(team.getSpaceId(), userId);

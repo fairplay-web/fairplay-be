@@ -114,7 +114,7 @@ public class DeliverableService {
     public DeliverableResponse create(UUID currentUserId, Long teamId, CreateDeliverableRequest request) {
         validateText(request.text());
         return transactionTemplate.execute(transactionStatus -> {
-            lifecycleGuard.work(teamId);
+            lifecycleGuard.acquireSharedTeamLock(teamId);
             Task task = lockTask(request.taskId(), teamId);
             getExistingTeam(teamId);
             membershipAccess.requireApprovedTeamMember(teamId, currentUserId);
@@ -138,7 +138,7 @@ public class DeliverableService {
         PreparedFile preparedFile = filePreparationService.prepare(file);
         try {
             return transactionTemplate.execute(transactionStatus -> {
-                lifecycleGuard.work(teamId);
+                lifecycleGuard.acquireSharedTeamLock(teamId);
                 Task task = lockTask(request.taskId(), teamId);
                 teamRepository.findByIdForUpdate(teamId).orElseThrow(TeamException::teamNotFound);
                 membershipAccess.requireApprovedTeamMember(teamId, currentUserId);
@@ -187,7 +187,7 @@ public class DeliverableService {
     private DeliverableResponse updateDeliverable(UUID currentUserId, Long deliverableId,
             UpdateDeliverableRequest request, PreparedFile replacementFile) {
         var deliverableContext = deliverableRepository.findContextById(deliverableId).orElseThrow(DeliverableException::notFound);
-        lifecycleGuard.work(deliverableContext.getTeamId());
+        lifecycleGuard.acquireSharedTeamLock(deliverableContext.getTeamId());
         evaluationWorkGuard.requireWorkOpen(deliverableContext.getTeamId());
         Task task = lockTask(deliverableContext.getTaskId(), deliverableContext.getTeamId());
         if (replacementFile != null) {
@@ -228,7 +228,7 @@ public class DeliverableService {
     public void delete(UUID currentUserId, Long deliverableId, Long expectedVersion) {
         transactionTemplate.executeWithoutResult(transactionStatus -> {
             var deliverableContext = deliverableRepository.findContextById(deliverableId).orElseThrow(DeliverableException::notFound);
-            lifecycleGuard.work(deliverableContext.getTeamId());
+            lifecycleGuard.acquireSharedTeamLock(deliverableContext.getTeamId());
             evaluationWorkGuard.requireWorkOpen(deliverableContext.getTeamId());
             Task task = lockTask(deliverableContext.getTaskId(), deliverableContext.getTeamId());
             if (deliverableContext.getType() == DeliverableType.FILE) teamRepository.findByIdForUpdate(deliverableContext.getTeamId()).orElseThrow(TeamException::teamNotFound);
@@ -246,7 +246,7 @@ public class DeliverableService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void deleteForTask(Task task) {
-        lifecycleGuard.work(task.getTeamId());
+        lifecycleGuard.acquireSharedTeamLock(task.getTeamId());
         lifecycleGuard.requireWorkUnlocked(task.getTeamId());
         evaluationWorkGuard.requireWorkOpen(task.getTeamId());
         if (deliverableRepository.existsByTaskIdAndType(task.getId(), DeliverableType.FILE)) {

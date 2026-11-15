@@ -60,7 +60,7 @@ public class MeetingMinuteService {
     }
 
     public MeetingMinuteResponse create(UUID userId, Long teamId, CreateMeetingMinuteRequest request) {
-        lifecycle.work(teamId);
+        lifecycle.acquireSharedTeamLock(teamId);
         requireMember(teamId, userId);
         lifecycle.requireWorkUnlocked(teamId);
         validateContent(request.getTitle(), request.getMeetingAt(), request.getAgenda(), request.getContent(), request.getDecisions());
@@ -95,7 +95,7 @@ public class MeetingMinuteService {
 
     private MeetingMinute lockMinute(UUID userId, Long id, long expectedVersion) {
         Long teamId = minutes.findTeamIdById(id).orElseThrow(MeetingMinuteException::notFound);
-        lifecycle.work(teamId);
+        lifecycle.acquireSharedTeamLock(teamId);
         MeetingMinute minute = minutes.findByIdForUpdate(id).orElseThrow(MeetingMinuteException::notFound);
         membershipAccess.requireApprovedTeamMember(teamId, userId);
         lifecycle.requireWorkUnlocked(teamId);
