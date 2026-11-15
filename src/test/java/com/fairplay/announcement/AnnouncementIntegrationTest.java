@@ -39,12 +39,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 class AnnouncementIntegrationTest extends PostgresIntegrationTest {
-    @Autowired MockMvc mvc;
+    @Autowired MockMvc mockMvc;
     @Autowired JsonMapper jsonMapper;
-    @Autowired AuthService auth;
-    @Autowired SpaceService spaces;
-    @Autowired SpaceMembershipRepository spaceMembers;
-    @Autowired JdbcTemplate jdbc;
+    @Autowired AuthService authService;
+    @Autowired SpaceService spaceService;
+    @Autowired SpaceMembershipRepository spaceMembershipRepository;
+    @Autowired JdbcTemplate jdbcTemplate;
 
     UUID manager;
     UUID member;
@@ -57,11 +57,11 @@ class AnnouncementIntegrationTest extends PostgresIntegrationTest {
         manager = user("manager");
         member = user("member");
         outsider = user("outsider");
-        spaceId = spaces.createSpace(manager, "공지 스페이스", null,
+        spaceId = spaceService.createSpace(manager, "공지 스페이스", null,
                 LocalDateTime.parse("2026-10-01T09:00:00"),
                 LocalDateTime.parse("2026-12-01T18:00:00")).getId();
-        spaceMembers.save(new SpaceMembership(spaceId, member, SpaceMemberRole.USER));
-        otherSpaceId = spaces.createSpace(outsider, "다른 스페이스", null,
+        spaceMembershipRepository.save(new SpaceMembership(spaceId, member, SpaceMemberRole.USER));
+        otherSpaceId = spaceService.createSpace(outsider, "다른 스페이스", null,
                 LocalDateTime.parse("2026-10-01T09:00:00"),
                 LocalDateTime.parse("2026-12-01T18:00:00")).getId();
     }
@@ -72,40 +72,40 @@ class AnnouncementIntegrationTest extends PostgresIntegrationTest {
         long ordinary = create(manager, "일반 공지", "일반 본문", false);
         long pinned = create(manager, "고정 공지", "절대 감사 로그에 남지 않는 비밀 본문", true);
 
-        mvc.perform(get(path()).with(as(member)))
+        mockMvc.perform(get(path()).with(as(member)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalCount").value(2))
                 .andExpect(jsonPath("$.items[0].id").value(pinned))
                 .andExpect(jsonPath("$.items[0].pinned").value(true))
                 .andExpect(jsonPath("$.items[1].id").value(ordinary));
 
-        mvc.perform(get(path(pinned)).with(as(member)))
+        mockMvc.perform(get(path(pinned)).with(as(member)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.authorId").value(manager.toString()))
                 .andExpect(jsonPath("$.authorName").value("manager"))
                 .andExpect(jsonPath("$.version").value(0));
 
-        mvc.perform(patch(path(pinned)).with(as(manager)).with(csrf())
+        mockMvc.perform(patch(path(pinned)).with(as(manager)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(update(1, "수정", "수정 본문", false)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("ANNOUNCEMENT_VERSION_CONFLICT"));
 
-        mvc.perform(patch(path(pinned)).with(as(manager)).with(csrf())
+        mockMvc.perform(patch(path(pinned)).with(as(manager)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(update(0, " 수정 공지 ", " 수정 본문 ", false)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.title").value("수정 공지"))
                 .andExpect(jsonPath("$.content").value("수정 본문"))
                 .andExpect(jsonPath("$.version").value(1));
 
-        mvc.perform(delete(path(pinned)).param("expectedVersion", "1").with(as(manager)).with(csrf()))
+        mockMvc.perform(delete(path(pinned)).param("expectedVersion", "1").with(as(manager)).with(csrf()))
                 .andExpect(status().isNoContent());
-        mvc.perform(get(path(pinned)).with(as(member)))
+        mockMvc.perform(get(path(pinned)).with(as(member)))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("ANNOUNCEMENT_NOT_FOUND"));
 
-        assertThat(jdbc.queryForList("SELECT action FROM activity_logs WHERE target_type = 'ANNOUNCEMENT' ORDER BY id", String.class))
+        assertThat(jdbcTemplate.queryForList("SELECT action FROM activity_logs WHERE target_type = 'ANNOUNCEMENT' ORDER BY id", String.class))
                 .containsExactly("ANNOUNCEMENT_CREATED", "ANNOUNCEMENT_CREATED", "ANNOUNCEMENT_UPDATED", "ANNOUNCEMENT_DELETED");
-        assertThat(jdbc.queryForList("SELECT before_json::text || after_json::text FROM activity_logs "
+        assertThat(jdbcTemplate.queryForList("SELECT before_json::text || after_json::text FROM activity_logs "
                         + "WHERE target_type = 'ANNOUNCEMENT'", String.class))
                 .noneMatch(snapshot -> snapshot.contains("비밀 본문") || snapshot.contains("수정 본문"));
     }
@@ -115,21 +115,21 @@ class AnnouncementIntegrationTest extends PostgresIntegrationTest {
     void onlyManagersWriteAndSpaceMembershipIsRequired() throws Exception {
         long announcementId = create(manager, "권한 공지", "본문", false);
 
-        mvc.perform(post(path()).with(as(member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(post(path()).with(as(member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(create("권한 없음", "본문", false)))
                 .andExpect(status().isForbidden());
-        mvc.perform(patch(path(announcementId)).with(as(member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(patch(path(announcementId)).with(as(member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(update(0, "수정", "본문", false)))
                 .andExpect(status().isForbidden());
-        mvc.perform(delete(path(announcementId)).param("expectedVersion", "0").with(as(member)).with(csrf()))
+        mockMvc.perform(delete(path(announcementId)).param("expectedVersion", "0").with(as(member)).with(csrf()))
                 .andExpect(status().isForbidden());
 
-        mvc.perform(get(path()).with(as(outsider)))
+        mockMvc.perform(get(path()).with(as(outsider)))
                 .andExpect(status().isForbidden());
-        mvc.perform(get("/api/spaces/{spaceId}/announcements/{announcementId}", otherSpaceId, announcementId)
+        mockMvc.perform(get("/api/spaces/{spaceId}/announcements/{announcementId}", otherSpaceId, announcementId)
                         .with(as(outsider)))
                 .andExpect(status().isForbidden());
-        mvc.perform(get("/api/spaces/{spaceId}/announcements", 999999L).with(as(manager)))
+        mockMvc.perform(get("/api/spaces/{spaceId}/announcements", 999999L).with(as(manager)))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("SPACE_NOT_FOUND"));
     }
@@ -137,21 +137,21 @@ class AnnouncementIntegrationTest extends PostgresIntegrationTest {
     @Test
     @DisplayName("공지사항 요청은 인증·CSRF·입력 형식을 검증한다")
     void requestValidationAndSecurityFollowTheCommonContract() throws Exception {
-        mvc.perform(get(path())).andExpect(status().isUnauthorized());
-        mvc.perform(post(path()).with(as(manager)).contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(get(path())).andExpect(status().isUnauthorized());
+        mockMvc.perform(post(path()).with(as(manager)).contentType(MediaType.APPLICATION_JSON)
                         .content(create("CSRF", "본문", false)))
                 .andExpect(status().isForbidden());
-        mvc.perform(post(path()).with(as(manager)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(post(path()).with(as(manager)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(create("   ", "본문", false)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-        mvc.perform(get(path()).with(as(member)).param("page", "-1"))
+        mockMvc.perform(get(path()).with(as(member)).param("page", "-1"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
     }
 
     private long create(UUID actor, String title, String content, boolean pinned) throws Exception {
-        String body = mvc.perform(post(path()).with(as(actor)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+        String body = mockMvc.perform(post(path()).with(as(actor)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(create(title, content, pinned)))
                 .andExpect(status().isCreated())
                 .andExpect(header().exists("Location"))
@@ -178,7 +178,7 @@ class AnnouncementIntegrationTest extends PostgresIntegrationTest {
 
     private UUID user(String name) {
         String subject = UUID.randomUUID().toString();
-        return auth.login(new GoogleIdentity(subject, subject + "@example.com", name)).id();
+        return authService.login(new GoogleIdentity(subject, subject + "@example.com", name)).id();
     }
 
     private RequestPostProcessor as(UUID userId) {

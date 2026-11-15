@@ -26,13 +26,13 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional
 public class TeamReportService {
-    private final ContributionReportRepository reportRepository;
+    private final ContributionReportRepository contributionReportRepository;
     private final TeamRepository teamRepository;
     private final SpaceRepository spaceRepository;
     private final SpaceMembershipRepository spaceMembershipRepository;
     private final MembershipAccess membershipAccess;
     private final TeamLifecycleGuard teamLifecycleGuard;
-    private final ReportInputService inputService;
+    private final ReportInputService reportInputService;
     private final ReportWriter reportWriter;
     private final ReportCalculator reportCalculator;
 
@@ -47,7 +47,7 @@ public class TeamReportService {
         teamLifecycleGuard.acquireExclusiveTeamLock(teamId);
         team = requireTeam(teamId);
         ReportWeights weights = reportWriter.confirmWeights(space, requestedWeights);
-        Optional<ContributionReport> existing = reportRepository.findByTeamId(teamId);
+        Optional<ContributionReport> existing = contributionReportRepository.findByTeamId(teamId);
         if (existing.isPresent()) return new Creation(buildResponse(existing.get(), userId, true), false);
 
         ContributionReport report = reportWriter.create(userId, team, weights);
@@ -59,19 +59,19 @@ public class TeamReportService {
         Team team = requireTeam(teamId);
         boolean isManager = spaceMembershipRepository.existsBySpaceIdAndUserIdAndRole(team.getSpaceId(), userId, SpaceMemberRole.MANAGER);
         if (!isManager) membershipAccess.requireApprovedTeamMember(teamId, userId);
-        return reportRepository.findByTeamId(teamId)
+        return contributionReportRepository.findByTeamId(teamId)
                 .filter(report -> isManager || report.getStatus() == ReportStatus.PUBLISHED)
                 .map(report -> buildResponse(report, userId, isManager)).orElse(null);
     }
 
     public ReportResponse publish(UUID userId, Long reportId) {
-        Long teamId = reportRepository.findTeamIdById(reportId).orElseThrow(ReportException::notFound);
+        Long teamId = contributionReportRepository.findTeamIdById(reportId).orElseThrow(ReportException::notFound);
         teamLifecycleGuard.acquireExclusiveTeamLock(teamId);
-        ContributionReport report = reportRepository.findById(reportId).orElseThrow(ReportException::notFound);
+        ContributionReport report = contributionReportRepository.findById(reportId).orElseThrow(ReportException::notFound);
         Team team = requireTeam(teamId);
         membershipAccess.requireSpaceManager(team.getSpaceId(), userId);
         if (report.getStatus() == ReportStatus.PUBLISHED) return buildResponse(report, userId, true);
-        inputService.requirePublicationReady(team);
+        reportInputService.requirePublicationReady(team);
         reportWriter.publish(userId, report);
         return buildResponse(report, userId, true);
     }

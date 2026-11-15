@@ -10,7 +10,7 @@ import org.springframework.stereotype.Component;
 @Slf4j
 public class NotificationWorker {
     private final NotificationOutboxDeliveryService notificationOutboxDeliveryService;
-    private final NotificationReminderService reminders;
+    private final NotificationReminderService notificationReminderService;
 
     @Scheduled(fixedDelayString = "${app.notifications.delivery-delay:1000}")
     public void deliverPending() {
@@ -26,9 +26,9 @@ public class NotificationWorker {
 
     @Scheduled(fixedDelayString = "${app.notifications.reminder-delay:30000}")
     public void enqueueReminders() {
-        for (long roundId : reminders.candidates()) {
+        for (long roundId : notificationReminderService.candidates()) {
             try {
-                reminders.enqueue(roundId);
+                notificationReminderService.enqueue(roundId);
             } catch (RuntimeException exception) {
                 log.warn("평가 알림 예약 실패: roundId={}", roundId, exception);
             }

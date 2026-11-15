@@ -12,10 +12,10 @@ import org.springframework.stereotype.Repository;
 @Repository
 @RequiredArgsConstructor
 public class MidFeedbackWorkSnapshotRepository {
-    private final JdbcTemplate jdbc;
+    private final JdbcTemplate jdbcTemplate;
 
     public void saveTeam(long roundId, long teamId, LocalDateTime cutoff) {
-        jdbc.update("""
+        jdbcTemplate.update("""
                 WITH latest AS (
                     SELECT DISTINCT ON (task_id) task_id, status, due_at, weight, allocations
                     FROM task_work_history
@@ -47,7 +47,7 @@ public class MidFeedbackWorkSnapshotRepository {
     }
 
     public Map<UUID, MidFeedbackWorkSummary> findTeam(long roundId, long teamId) {
-        return jdbc.query("""
+        return jdbcTemplate.query("""
                 SELECT user_id, completed_task_count, in_progress_task_count,
                        overdue_task_count, completed_work_share_percent
                 FROM mid_feedback_work_snapshots WHERE round_id = ? AND team_id = ?

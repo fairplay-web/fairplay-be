@@ -24,21 +24,21 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 public class MemberContributionService {
     private final TeamRepository teamRepository;
-    private final TeamMembershipRepository membershipRepository;
+    private final TeamMembershipRepository teamMembershipRepository;
     private final MembershipAccess membershipAccess;
-    private final MemberContributionRepository contributionRepository;
+    private final MemberContributionRepository memberContributionRepository;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<MemberTaskContributionResponse> getContributions(UUID managerId, Long teamId, UUID memberId) {
         Long spaceId = teamRepository.findSpaceIdById(teamId).orElseThrow(TeamException::teamNotFound);
         membershipAccess.requireSpaceManager(spaceId, managerId);
-        if (!membershipRepository.existsByTeamIdAndUserIdAndStatus(teamId, memberId, TeamMembershipStatus.APPROVED)) {
+        if (!teamMembershipRepository.existsByTeamIdAndUserIdAndStatus(teamId, memberId, TeamMembershipStatus.APPROVED)) {
             throw TeamException.teamMemberNotFound();
         }
 
-        List<AssignedTask> tasks = contributionRepository.findAssignedTasks(teamId, memberId);
+        List<AssignedTask> tasks = memberContributionRepository.findAssignedTasks(teamId, memberId);
         if (tasks.isEmpty()) return List.of();
-        Map<Long, List<DeliverableSummary>> summariesByTaskId = contributionRepository
+        Map<Long, List<DeliverableSummary>> summariesByTaskId = memberContributionRepository
                 .findLinkedDeliverables(teamId, tasks.stream().map(AssignedTask::getTaskId).toList()).stream()
                 .collect(Collectors.groupingBy(LinkedDeliverable::getTaskId,
                         Collectors.mapping(deliverable -> new DeliverableSummary(deliverable.getId(), deliverable.getTitle(),

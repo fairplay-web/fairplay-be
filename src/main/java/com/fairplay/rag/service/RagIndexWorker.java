@@ -31,35 +31,35 @@ public class RagIndexWorker {
     private static final Logger log = LoggerFactory.getLogger(RagIndexWorker.class);
     private static final int MAX_BATCH_CHUNKS = 16;
     private static final int MAX_BATCH_BYTES = 32 * 1024;
-    private final RagIndexService indexes;
-    private final RagDocumentReader reader;
-    private final RagKeywordIndexService keywordIndex;
-    private final OpenAiRagClient client;
-    private final RagProperties properties;
-    private final ThreadPoolTaskExecutor executor;
+    private final RagIndexService ragIndexService;
+    private final RagDocumentReader ragDocumentReader;
+    private final RagKeywordIndexService ragKeywordIndexService;
+    private final OpenAiRagClient openAiRagClient;
+    private final RagProperties ragProperties;
+    private final ThreadPoolTaskExecutor ragIndexExecutor;
     private final Clock clock;
     private volatile boolean startupRecoveryComplete;
 
     public RagIndexWorker(
-            RagIndexService indexes,
-            RagDocumentReader reader,
-            RagKeywordIndexService keywordIndex,
-            OpenAiRagClient client,
-            RagProperties properties,
-            @Qualifier("ragIndexExecutor") ThreadPoolTaskExecutor executor,
+            RagIndexService ragIndexService,
+            RagDocumentReader ragDocumentReader,
+            RagKeywordIndexService ragKeywordIndexService,
+            OpenAiRagClient openAiRagClient,
+            RagProperties ragProperties,
+            @Qualifier("ragIndexExecutor") ThreadPoolTaskExecutor ragIndexExecutor,
             Clock clock) {
-        this.indexes = indexes;
-        this.reader = reader;
-        this.keywordIndex = keywordIndex;
-        this.client = client;
-        this.properties = properties;
-        this.executor = executor;
+        this.ragIndexService = ragIndexService;
+        this.ragDocumentReader = ragDocumentReader;
+        this.ragKeywordIndexService = ragKeywordIndexService;
+        this.openAiRagClient = openAiRagClient;
+        this.ragProperties = ragProperties;
+        this.ragIndexExecutor = ragIndexExecutor;
         this.clock = clock;
     }
 
     @EventListener(ApplicationReadyEvent.class)
     public void recoverInterrupted() {
-        indexes.recoverInterrupted();
+        ragIndexService.recoverInterrupted();
         startupRecoveryComplete = true;
     }
 
@@ -69,18 +69,18 @@ public class RagIndexWorker {
             fixedDelayString = "${app.rag.poll-delay:1000}")
     public void dispatch() {
         if (!startupRecoveryComplete) return;
-        indexes.expire();
-        if (!properties.isAvailable() || executor.getActiveCount() != 0) return;
+        ragIndexService.expire();
+        if (!ragProperties.isAvailable() || ragIndexExecutor.getActiveCount() != 0) return;
         try {
-            executor.execute(this::processOne);
+            ragIndexExecutor.execute(this::processOne);
         } catch (TaskRejectedException busy) {
             /* 다음 주기에 선점한다. */
         }
     }
 
     public boolean processOne() {
-        if (!properties.isAvailable()) return false;
-        var execution = indexes.claim();
+        if (!ragProperties.isAvailable()) return false;
+        var execution = ragIndexService.claim();
         if (execution == null) return false;
         try {
             indexCurrentVersion(execution);
@@ -89,7 +89,7 @@ public class RagIndexWorker {
                     "RAG index failed deliverableId={} code={}",
                     execution.deliverableId(),
                     failure.code());
-            indexes.fail(execution, failure.code(), false, Duration.ZERO);
+            ragIndexService.fail(execution, failure.code(), false, Duration.ZERO);
         } catch (RagProviderFailure failure) {
             FailureCode code =
                     switch (failure.getKind()) {
@@ -102,31 +102,31 @@ public class RagIndexWorker {
                     execution.deliverableId(),
                     code,
                     failure.isRetryable());
-            indexes.fail(execution, code, failure.isRetryable(), failure.getRetryAfter());
+            ragIndexService.fail(execution, code, failure.isRetryable(), failure.getRetryAfter());
         } catch (RuntimeException failure) {
             log.error(
                     "RAG index failure deliverableId={} exception={}",
                     execution.deliverableId(),
                     failure.getClass().getName());
-            indexes.fail(execution, FailureCode.UPSTREAM_UNAVAILABLE, false, Duration.ZERO);
+            ragIndexService.fail(execution, FailureCode.UPSTREAM_UNAVAILABLE, false, Duration.ZERO);
         }
         return true;
     }
 
     private void indexCurrentVersion(Execution execution) {
-        var document = reader.read(execution.source());
+        var document = ragDocumentReader.read(execution.source());
         List<Chunk> chunks = document.chunks();
         var embeddings = new ArrayList<float[]>();
         int nextChunkIndex = 0;
         while (nextChunkIndex < chunks.size()) {
-            if (!indexes.isCurrentExecution(execution)) return;
+            if (!ragIndexService.isCurrentExecution(execution)) return;
             long remainingMillis =
                     Duration.between(
                                     LocalDateTime.now(clock),
                                     execution.startedAt().plus(EXECUTION_TIMEOUT))
                             .toMillis();
             if (remainingMillis <= 0) {
-                indexes.fail(execution, FailureCode.INDEX_TIMEOUT, false, Duration.ZERO);
+                ragIndexService.fail(execution, FailureCode.INDEX_TIMEOUT, false, Duration.ZERO);
                 return;
             }
             List<String> batch =
@@ -135,15 +135,15 @@ public class RagIndexWorker {
                     Duration.ofMillis(
                             Math.min(
                                     OpenAiRagClient.EMBEDDING_TIMEOUT.toMillis(), remainingMillis));
-            embeddings.addAll(client.embed(batch, timeout));
+            embeddings.addAll(openAiRagClient.embed(batch, timeout));
             nextChunkIndex += batch.size();
         }
-        var keywordTokens = keywordIndex.prepare(execution.source().getTitle(), chunks);
+        var keywordTokens = ragKeywordIndexService.prepare(execution.source().getTitle(), chunks);
         if (Thread.currentThread().isInterrupted()) {
-            indexes.fail(execution, FailureCode.INDEX_INTERRUPTED, false, Duration.ZERO);
+            ragIndexService.fail(execution, FailureCode.INDEX_INTERRUPTED, false, Duration.ZERO);
             return;
         }
-        indexes.publishCurrentVersion(execution, document, embeddings, keywordTokens);
+        ragIndexService.publishCurrentVersion(execution, document, embeddings, keywordTokens);
     }
 
     private List<String> nextEmbeddingBatch(String title, List<Chunk> chunks, int startIndex) {

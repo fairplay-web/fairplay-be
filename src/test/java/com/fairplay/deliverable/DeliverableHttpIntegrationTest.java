@@ -51,8 +51,8 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
     }
     @LocalServerPort int port;
     @Autowired JsonMapper jsonMapper;
-    @Autowired FileCleanupService cleanup;
-    @MockitoBean GoogleOAuthClient google;
+    @Autowired FileCleanupService fileCleanupService;
+    @MockitoBean GoogleOAuthClient googleOAuthClient;
 
     @Test @DisplayName("실제 HTTP 세션·CSRF로 산출물6개 API와 작업 상세·삭제 연동을 확인한다")
     void fullFlow() throws Exception {
@@ -83,7 +83,7 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
         member.json("GET", "/api/deliverables/"+id+"/file", null, 404);
         leader.json("DELETE", "/api/tasks/"+task+"?expectedVersion=5", null, 204);
         assertThat(member.json("GET", "/api/teams/"+f.team+"/deliverables", null, 200)).isEmpty();
-        cleanup.processDueFileCleanupJobs();
+        fileCleanupService.processDueFileCleanupJobs();
         try(var paths=Files.list(ROOT.resolve("originals"))) { assertThat(paths.toList()).isEmpty(); }
     }
 
@@ -118,7 +118,7 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
                 StandardCharsets.UTF_8)).isEqualTo("# 새 원본");
         fixture.member.json("DELETE", filePath + "?expectedVersion=1", null, 204);
         assertThat(fixture.leader.json("GET", basePath, null, 200)).isEmpty();
-        cleanup.processDueFileCleanupJobs();
+        fileCleanupService.processDueFileCleanupJobs();
         try (var paths = Files.list(ROOT.resolve("originals"))) { assertThat(paths.toList()).isEmpty(); }
     }
 
@@ -143,7 +143,7 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
                 part("file", "a.txt", "text/plain", "a"),part("title", null, "text/plain", "혼합")), 400).get("code").asText()).isEqualTo("INVALID_REQUEST");
         f.member.raw("DELETE", "/api/deliverables/"+id+"?expectedVersion=0", null, null, false, 403);
         f.member.raw("POST", path, "multipart/form-data", "broken".getBytes(), true, 400);
-        f.member.json("DELETE", "/api/deliverables/"+id+"?expectedVersion=0", null, 204); cleanup.processDueFileCleanupJobs();
+        f.member.json("DELETE", "/api/deliverables/"+id+"?expectedVersion=0", null, 204); fileCleanupService.processDueFileCleanupJobs();
     }
 
     @Test @DisplayName("HWP·HWPX 업로드와 교체는 거절하고 기존 산출물 원본·버전을 유지한다")
@@ -257,13 +257,13 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
         assertThat(fixture.member.json("GET",base+"/"+id,null,200).get("version").asLong()).isEqualTo(2);
         fixture.leader.multipart("POST",upload,List.of(part("metadata",null,"application/json","{\"expectedVersion\":2}"),part("file","원본.pdf","text/plain","%PDF-1.4 body")),201);
         fixture.leader.json("DELETE",base+"/"+id+"?expectedVersion=3",null,204);
-        cleanup.processDueFileCleanupJobs();
+        fileCleanupService.processDueFileCleanupJobs();
         assertThat(fixture.member.json("GET",base,null,200).get("totalCount").asLong()).isZero();
     }
 
     private Fixture fixture() throws Exception {
-        when(google.authenticate("leader-code")).thenReturn(new GoogleIdentity("leader", "leader@example.com", "리더"));
-        when(google.authenticate("member-code")).thenReturn(new GoogleIdentity("member", "member@example.com", "팀원"));
+        when(googleOAuthClient.authenticate("leader-code")).thenReturn(new GoogleIdentity("leader", "leader@example.com", "리더"));
+        when(googleOAuthClient.authenticate("member-code")).thenReturn(new GoogleIdentity("member", "member@example.com", "팀원"));
         Browser leader = new Browser(), member = new Browser();
         String leaderId = leader.login("leader-code").get("id").asText(), memberId = member.login("member-code").get("id").asText();
         String space = leader.json("POST", "/api/spaces", "{\"name\":\"공간\",\"startAt\":\"2026-11-01T09:00:00\",\"endAt\":\"2026-12-01T09:00:00\"}", 201).get("id").asText();

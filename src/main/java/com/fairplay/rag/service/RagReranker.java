@@ -29,15 +29,15 @@ public class RagReranker {
     private static final int MAX_INPUT_BYTES = 64 * 1024;
     private static final int MAX_ESTIMATED_TOKENS = 12_000;
     private final JsonMapper jsonMapper;
-    private final OpenAiRagClient client;
+    private final OpenAiRagClient openAiRagClient;
     // Model-specific billing tokens may differ; this is a local input budget estimate.
     private static final Encoding TOKEN_ENCODING = Encodings.newLazyEncodingRegistry().getEncoding(EncodingType.O200K_BASE);
     private final String instructions;
     private final String schema;
 
-    public RagReranker(JsonMapper jsonMapper, OpenAiRagClient client) {
+    public RagReranker(JsonMapper jsonMapper, OpenAiRagClient openAiRagClient) {
         this.jsonMapper = jsonMapper;
-        this.client = client;
+        this.openAiRagClient = openAiRagClient;
         instructions = readResource("rag/rerank-instructions.txt");
         schema = readResource("rag/rerank-schema.json");
     }
@@ -82,7 +82,7 @@ public class RagReranker {
     }
 
     public List<RagContentGroup> rank(Input input, Duration timeout) {
-        String raw = client.rerank(instructions, schema, input.body(), timeout);
+        String raw = openAiRagClient.rerank(instructions, schema, input.body(), timeout);
         if (raw == null || raw.isBlank()) throw RagException.invalidResponse();
         try {
             var result = jsonMapper.readTree(raw);

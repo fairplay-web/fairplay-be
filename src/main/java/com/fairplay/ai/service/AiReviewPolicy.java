@@ -17,7 +17,7 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class AiReviewPolicy {
     private final MembershipAccess membershipAccess;
-    private final TaskAssignmentRepository assignmentRepository;
+    private final TaskAssignmentRepository taskAssignmentRepository;
     private final TeamMembershipRepository teamMembershipRepository;
     private final TeamLifecycleGuard teamLifecycleGuard;
     private final EvaluationWorkGuard evaluationWorkGuard;
@@ -28,7 +28,7 @@ public class AiReviewPolicy {
     }
 
     public boolean isAssignee(Long taskId, UUID userId) {
-        return assignmentRepository.findByTaskIdOrderByIdAsc(taskId).stream().anyMatch(assignment -> assignment.getUserId().equals(userId));
+        return taskAssignmentRepository.findByTaskIdOrderByIdAsc(taskId).stream().anyMatch(assignment -> assignment.getUserId().equals(userId));
     }
 
     public void requireExecutable(Task task) {

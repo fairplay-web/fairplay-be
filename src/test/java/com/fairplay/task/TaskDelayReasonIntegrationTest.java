@@ -57,16 +57,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class TaskDelayReasonIntegrationTest extends PostgresIntegrationTest {
     private static final Instant START = Instant.parse("2026-10-20T03:00:00Z");
-    @Autowired MockMvc mvc;
+    @Autowired MockMvc mockMvc;
     @Autowired JsonMapper jsonMapper;
-    @Autowired AuthService auth;
-    @Autowired SpaceService spaces;
-    @Autowired SpaceMembershipRepository spaceMembers;
-    @Autowired TeamService teams;
+    @Autowired AuthService authService;
+    @Autowired SpaceService spaceService;
+    @Autowired SpaceMembershipRepository spaceMembershipRepository;
+    @Autowired TeamService teamService;
     @Autowired TaskCommandService taskCommandService;
     @Autowired TaskQueryService taskQueryService;
-    @Autowired DeliverableService deliverables;
-    @Autowired EvaluationRoundService rounds;
+    @Autowired DeliverableService deliverableService;
+    @Autowired EvaluationRoundService evaluationRoundService;
     @MockitoBean Clock clock;
     UUID manager, leader, member, colleague;
     Long spaceId, teamId;
@@ -76,12 +76,12 @@ class TaskDelayReasonIntegrationTest extends PostgresIntegrationTest {
         when(clock.instant()).thenReturn(START);
         when(clock.getZone()).thenReturn(ZoneOffset.ofHours(9));
         manager = user(); leader = user(); member = user(); colleague = user();
-        var space = spaces.createSpace(manager, "완료 계약", null, now().plusDays(10), now().plusDays(20));
+        var space = spaceService.createSpace(manager, "완료 계약", null, now().plusDays(10), now().plusDays(20));
         spaceId = space.getId();
-        spaces.updateTeamBuildingPeriod(manager, spaceId, now().minusDays(1), now().plusHours(1), space.getVersion());
-        for (UUID userId : List.of(leader, member, colleague)) spaceMembers.save(new SpaceMembership(spaceId, userId, SpaceMemberRole.USER));
-        teamId = teams.createTeam(leader, spaceId, "팀").id();
-        for (UUID userId : List.of(member, colleague)) teams.decideApplication(leader, teams.apply(userId, teamId).getId(),
+        spaceService.updateTeamBuildingPeriod(manager, spaceId, now().minusDays(1), now().plusHours(1), space.getVersion());
+        for (UUID userId : List.of(leader, member, colleague)) spaceMembershipRepository.save(new SpaceMembership(spaceId, userId, SpaceMemberRole.USER));
+        teamId = teamService.createTeam(leader, spaceId, "팀").id();
+        for (UUID userId : List.of(member, colleague)) teamService.decideApplication(leader, teamService.apply(userId, teamId).getId(),
                 TeamMembershipStatus.APPROVED);
     }
 
@@ -186,8 +186,8 @@ class TaskDelayReasonIntegrationTest extends PostgresIntegrationTest {
         transition(member, task.id(), TaskStatus.DONE);
         assertThat(taskQueryService.getTask(member, task.id()).delayReason()).isNull();
         var late = ready();
-        rounds.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.MID, now().plusHours(2), now().plusHours(3)));
-        rounds.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, now().plusHours(3), now().plusHours(4)));
+        evaluationRoundService.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.MID, now().plusHours(2), now().plusHours(3)));
+        evaluationRoundService.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, now().plusHours(3), now().plusHours(4)));
         when(clock.instant()).thenReturn(START.plusSeconds(3 * 86400));
         change(member, late.id(), Map.of("expectedVersion", late.version(), "status", "DONE", "delayReason", "추가 검증 지연"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_WORK_CLOSED"));
@@ -205,22 +205,22 @@ class TaskDelayReasonIntegrationTest extends PostgresIntegrationTest {
                         .map(id -> new TaskAssigneeRequest(id, 100 / assignees.length)).toList()));
     }
     private void material(Long taskId) {
-        deliverables.create(member, teamId, new CreateDeliverableRequest(taskId, "결과", null, "작업 결과를 정리했습니다."));
+        deliverableService.create(member, teamId, new CreateDeliverableRequest(taskId, "결과", null, "작업 결과를 정리했습니다."));
     }
     private TaskResponse transition(UUID actor, Long taskId, TaskStatus target) {
         return taskCommandService.updateTask(actor, taskId, new UpdateTaskRequest(current(taskId).version(), null, null, null, null, null, target, null, null));
     }
     private TaskResponse current(Long taskId) { return taskQueryService.getTask(member, taskId).task(); }
     private ResultActions change(UUID actor, Long taskId, Map<String, ?> body) throws Exception {
-        return mvc.perform(patch("/api/tasks/{taskId}", taskId).with(as(actor)).with(csrf()).contentType("application/json").content(jsonMapper.writeValueAsString(body)));
+        return mockMvc.perform(patch("/api/tasks/{taskId}", taskId).with(as(actor)).with(csrf()).contentType("application/json").content(jsonMapper.writeValueAsString(body)));
     }
     private ResultActions contribute(UUID actor, Long taskId, Map<String, ?> body) throws Exception {
-        return mvc.perform(patch("/api/tasks/{taskId}/contribution", taskId).with(as(actor)).with(csrf()).contentType("application/json").content(jsonMapper.writeValueAsString(body)));
+        return mockMvc.perform(patch("/api/tasks/{taskId}/contribution", taskId).with(as(actor)).with(csrf()).contentType("application/json").content(jsonMapper.writeValueAsString(body)));
     }
     private void describe(UUID actor, Long taskId, String description) throws Exception {
         contribute(actor, taskId, Map.of("expectedVersion", current(taskId).version(), "contributionDescription", description)).andExpect(status().isOk());
     }
-    private UUID user() { String id = UUID.randomUUID().toString(); return auth.login(new GoogleIdentity(id, id + "@example.com", id)).id(); }
+    private UUID user() { String id = UUID.randomUUID().toString(); return authService.login(new GoogleIdentity(id, id + "@example.com", id)).id(); }
     private LocalDateTime now() { return LocalDateTime.now(clock); }
     private RequestPostProcessor as(UUID userId) { return authentication(new UsernamePasswordAuthenticationToken(userId.toString(), null, List.of())); }
 }

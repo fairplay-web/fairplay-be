@@ -17,11 +17,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/teams")
 @RequiredArgsConstructor
 public class MemberContributionController {
-    private final MemberContributionService contributionService;
+    private final MemberContributionService memberContributionService;
 
     @GetMapping("/{teamId}/members/{userId}/contributions")
     public List<MemberTaskContributionResponse> getContributions(Principal principal, @Positive @PathVariable Long teamId,
                                                                 @PathVariable UUID userId) {
-        return contributionService.getContributions(CurrentUser.id(principal), teamId, userId);
+        return memberContributionService.getContributions(CurrentUser.id(principal), teamId, userId);
     }
 }

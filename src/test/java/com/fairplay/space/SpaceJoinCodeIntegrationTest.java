@@ -31,11 +31,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class SpaceJoinCodeIntegrationTest extends PostgresIntegrationTest {
 
-    @Autowired MockMvc mvc;
+    @Autowired MockMvc mockMvc;
     @Autowired JsonMapper jsonMapper;
-    @Autowired JdbcTemplate jdbc;
-    @Autowired UserRepository users;
-    @Autowired AuthService auth;
+    @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired UserRepository userRepository;
+    @Autowired AuthService authService;
 
     @Test
     void managerCanReadTheActiveJoinCode() throws Exception {
@@ -43,7 +43,7 @@ class SpaceJoinCodeIntegrationTest extends PostgresIntegrationTest {
         long spaceId = createSpace(managerId);
         String code = issueJoinCode(managerId, spaceId);
 
-        mvc.perform(get("/api/spaces/{spaceId}/join-code", spaceId).with(authenticated(managerId)))
+        mockMvc.perform(get("/api/spaces/{spaceId}/join-code", spaceId).with(authenticated(managerId)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.code").value(code))
                 .andExpect(jsonPath("$.expiresAt").exists())
@@ -58,11 +58,11 @@ class SpaceJoinCodeIntegrationTest extends PostgresIntegrationTest {
         long spaceId = createSpace(managerId);
         issueJoinCode(managerId, spaceId);
 
-        mvc.perform(get("/api/spaces/{spaceId}/join-code", spaceId).with(authenticated(memberId)))
+        mockMvc.perform(get("/api/spaces/{spaceId}/join-code", spaceId).with(authenticated(memberId)))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
 
-        mvc.perform(post("/api/spaces/{spaceId}/join-code/revoke", spaceId)
+        mockMvc.perform(post("/api/spaces/{spaceId}/join-code/revoke", spaceId)
                         .with(authenticated(memberId)).with(csrf()))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
@@ -73,9 +73,9 @@ class SpaceJoinCodeIntegrationTest extends PostgresIntegrationTest {
         UUID managerId = createUser("manager");
         long spaceId = createSpace(managerId);
         issueJoinCode(managerId, spaceId);
-        jdbc.update("UPDATE space_join_codes SET expires_at = NOW() - INTERVAL '1 minute' WHERE space_id = ?", spaceId);
+        jdbcTemplate.update("UPDATE space_join_codes SET expires_at = NOW() - INTERVAL '1 minute' WHERE space_id = ?", spaceId);
 
-        mvc.perform(get("/api/spaces/{spaceId}/join-code", spaceId).with(authenticated(managerId)))
+        mockMvc.perform(get("/api/spaces/{spaceId}/join-code", spaceId).with(authenticated(managerId)))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("JOIN_CODE_NOT_FOUND"));
     }
@@ -86,18 +86,18 @@ class SpaceJoinCodeIntegrationTest extends PostgresIntegrationTest {
         long spaceId = createSpace(managerId);
         issueJoinCode(managerId, spaceId);
 
-        mvc.perform(post("/api/spaces/{spaceId}/join-code/revoke", spaceId)
+        mockMvc.perform(post("/api/spaces/{spaceId}/join-code/revoke", spaceId)
                         .with(authenticated(managerId)).with(csrf()))
                 .andExpect(status().isNoContent());
 
-        mvc.perform(post("/api/spaces/{spaceId}/join-code/revoke", spaceId)
+        mockMvc.perform(post("/api/spaces/{spaceId}/join-code/revoke", spaceId)
                         .with(authenticated(managerId)).with(csrf()))
                 .andExpect(status().isNoContent());
 
-        assertThat(jdbc.queryForObject(
+        assertThat(jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM space_join_codes WHERE space_id = ?", Long.class, spaceId)).isZero();
 
-        mvc.perform(get("/api/spaces/{spaceId}/join-code", spaceId).with(authenticated(managerId)))
+        mockMvc.perform(get("/api/spaces/{spaceId}/join-code", spaceId).with(authenticated(managerId)))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("JOIN_CODE_NOT_FOUND"));
     }
@@ -106,11 +106,11 @@ class SpaceJoinCodeIntegrationTest extends PostgresIntegrationTest {
     void missingSpaceReturnsSpaceNotFound() throws Exception {
         UUID managerId = createUser("manager");
 
-        mvc.perform(get("/api/spaces/{spaceId}/join-code", 9999L).with(authenticated(managerId)))
+        mockMvc.perform(get("/api/spaces/{spaceId}/join-code", 9999L).with(authenticated(managerId)))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("SPACE_NOT_FOUND"));
 
-        mvc.perform(post("/api/spaces/{spaceId}/join-code/revoke", 9999L)
+        mockMvc.perform(post("/api/spaces/{spaceId}/join-code/revoke", 9999L)
                         .with(authenticated(managerId)).with(csrf()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("SPACE_NOT_FOUND"));
@@ -121,25 +121,25 @@ class SpaceJoinCodeIntegrationTest extends PostgresIntegrationTest {
         UUID managerId = createUser("manager");
         long spaceId = createSpace(managerId);
 
-        mvc.perform(post("/api/spaces/{spaceId}/join-code/revoke", spaceId)
+        mockMvc.perform(post("/api/spaces/{spaceId}/join-code/revoke", spaceId)
                         .with(authenticated(managerId)))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("INVALID_CSRF_TOKEN"));
     }
 
     private UUID createUser(String subject) {
-        return auth.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id();
+        return authService.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id();
     }
 
     private long createSpace(UUID managerId) throws Exception {
-        String response = mvc.perform(post("/api/spaces").with(authenticated(managerId)).with(csrf())
+        String response = mockMvc.perform(post("/api/spaces").with(authenticated(managerId)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(createSpaceRequest()))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         return jsonMapper.readTree(response).get("id").asLong();
     }
 
     private String issueJoinCode(UUID managerId, long spaceId) throws Exception {
-        String response = mvc.perform(post("/api/spaces/{spaceId}/join-code", spaceId)
+        String response = mockMvc.perform(post("/api/spaces/{spaceId}/join-code", spaceId)
                         .with(authenticated(managerId)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expirationMinutes\":60}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();

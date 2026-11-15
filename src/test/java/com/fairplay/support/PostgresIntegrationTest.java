@@ -14,19 +14,19 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.scheduling.TaskScheduler;
 
 public abstract class PostgresIntegrationTest {
-    @Autowired private EvaluationRoundLifecycleWorker scheduledRounds;
-    @Autowired private EvaluationRoundService evaluationRounds;
+    @Autowired private EvaluationRoundLifecycleWorker evaluationRoundLifecycleWorker;
+    @Autowired private EvaluationRoundService evaluationRoundService;
 
     protected EvaluationRoundResponse processSchedulesAndGetRound(UUID viewerId, Long roundId) {
-        scheduledRounds.processScheduledRounds();
-        Long spaceId = cleanupJdbc.queryForObject("SELECT space_id FROM evaluation_rounds WHERE id=?", Long.class, roundId);
-        return evaluationRounds.list(viewerId, spaceId).stream().filter(round -> round.id().equals(roundId)).findFirst().orElseThrow();
+        evaluationRoundLifecycleWorker.processScheduledRounds();
+        Long spaceId = cleanupJdbcTemplate.queryForObject("SELECT space_id FROM evaluation_rounds WHERE id=?", Long.class, roundId);
+        return evaluationRoundService.list(viewerId, spaceId).stream().filter(round -> round.id().equals(roundId)).findFirst().orElseThrow();
     }
 
     private static final String EXTERNAL_URL = requiredEnvironment("FAIRPLAY_TEST_DB_URL");
 
     @Autowired
-    private JdbcTemplate cleanupJdbc;
+    private JdbcTemplate cleanupJdbcTemplate;
 
     // 서로 다른 테스트 시계를 쓰는 캐시된 컨텍스트가 공유 DB의 회차를 자동 시작·마감하지 않게 한다.
     // 워커의 업무 계약은 각 테스트에서 실제 메서드를 직접 호출해 검증한다.
@@ -36,14 +36,14 @@ public abstract class PostgresIntegrationTest {
     @BeforeEach
     @AfterEach
     void clearApplicationData() {
-        cleanupJdbc.update("DELETE FROM peer_evaluations");
-        cleanupJdbc.update("DELETE FROM evaluation_round_participants");
-        cleanupJdbc.update("DELETE FROM evaluation_rounds");
-        cleanupJdbc.update("DELETE FROM file_cleanup_jobs");
-        cleanupJdbc.update("DELETE FROM activity_logs");
-        cleanupJdbc.update("DELETE FROM spaces");
-        cleanupJdbc.update("DELETE FROM spring_session");
-        cleanupJdbc.update("DELETE FROM users");
+        cleanupJdbcTemplate.update("DELETE FROM peer_evaluations");
+        cleanupJdbcTemplate.update("DELETE FROM evaluation_round_participants");
+        cleanupJdbcTemplate.update("DELETE FROM evaluation_rounds");
+        cleanupJdbcTemplate.update("DELETE FROM file_cleanup_jobs");
+        cleanupJdbcTemplate.update("DELETE FROM activity_logs");
+        cleanupJdbcTemplate.update("DELETE FROM spaces");
+        cleanupJdbcTemplate.update("DELETE FROM spring_session");
+        cleanupJdbcTemplate.update("DELETE FROM users");
     }
 
     @DynamicPropertySource

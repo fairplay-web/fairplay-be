@@ -172,44 +172,44 @@ class RagHttpProviderIntegrationTest extends PostgresIntegrationTest {
         HTTP.shutdownNow();
     }
 
-    @Autowired AuthService auth;
-    @Autowired SpaceService spaces;
-    @Autowired SpaceMembershipRepository memberships;
-    @Autowired TeamService teams;
-    @Autowired DeliverableService deliverables;
-    @Autowired RagIndexWorker worker;
-    @Autowired MockMvc mvc;
+    @Autowired AuthService authService;
+    @Autowired SpaceService spaceService;
+    @Autowired SpaceMembershipRepository spaceMembershipRepository;
+    @Autowired TeamService teamService;
+    @Autowired DeliverableService deliverableService;
+    @Autowired RagIndexWorker ragIndexWorker;
+    @Autowired MockMvc mockMvc;
 
     @Test
     @DisplayName("산출물 등록부터 Spring AI 임베딩·검색·생성과 근거 없음까지 실제 HTTP 경로를 연결한다")
     void completePipelineWithLocalProvider() throws Exception {
         UUID manager = user(), leader = user(), member = user();
         LocalDateTime now = LocalDateTime.now();
-        var space = spaces.createSpace(manager, "연결 검증", null, now.minusDays(1), now.plusDays(30));
-        spaces.updateTeamBuildingPeriod(
+        var space = spaceService.createSpace(manager, "연결 검증", null, now.minusDays(1), now.plusDays(30));
+        spaceService.updateTeamBuildingPeriod(
                 manager, space.getId(), now.minusHours(1), now.plusHours(1), space.getVersion());
-        memberships.save(new SpaceMembership(space.getId(), leader, SpaceMemberRole.USER));
-        memberships.save(new SpaceMembership(space.getId(), member, SpaceMemberRole.USER));
-        long teamId = teams.createTeam(leader, space.getId(), "실제 연결").id();
-        teams.decideApplication(
-                leader, teams.apply(member, teamId).getId(), TeamMembershipStatus.APPROVED);
+        spaceMembershipRepository.save(new SpaceMembership(space.getId(), leader, SpaceMemberRole.USER));
+        spaceMembershipRepository.save(new SpaceMembership(space.getId(), member, SpaceMemberRole.USER));
+        long teamId = teamService.createTeam(leader, space.getId(), "실제 연결").id();
+        teamService.decideApplication(
+                leader, teamService.apply(member, teamId).getId(), TeamMembershipStatus.APPROVED);
         var source =
-                deliverables.create(
+                deliverableService.create(
                         leader,
                         teamId,
                         new CreateDeliverableRequest(
                                 null, "행사 예산 정책", null, CONTENT));
-        assertThat(worker.processOne()).isTrue();
+        assertThat(ragIndexWorker.processOne()).isTrue();
         assertThat(embeddingInputs)
                 .anySatisfy(input -> assertThat(input).contains("행사 예산 정책", CONTENT));
         var authentication =
                 new UsernamePasswordAuthenticationToken(member.toString(), null, List.of());
-        mvc.perform(
+        mockMvc.perform(
                         get("/api/teams/{id}/rag/index-status", teamId)
                                 .with(authentication(authentication)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.readyCount").value(1));
-        mvc.perform(
+        mockMvc.perform(
                         post("/api/teams/{id}/rag/questions", teamId)
                                 .with(authentication(authentication))
                                 .with(csrf())
@@ -219,7 +219,7 @@ class RagHttpProviderIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.answerable").value(true))
                 .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
                 .andExpect(jsonPath("$.references[0].quote").value(CONTENT));
-        mvc.perform(
+        mockMvc.perform(
                         post("/api/teams/{id}/rag/questions", teamId)
                                 .with(authentication(authentication))
                                 .with(csrf())
@@ -233,6 +233,6 @@ class RagHttpProviderIntegrationTest extends PostgresIntegrationTest {
 
     private UUID user() {
         String subject = UUID.randomUUID().toString();
-        return auth.login(new GoogleIdentity(subject, subject + "@example.com", "연결 검증 팀원")).id();
+        return authService.login(new GoogleIdentity(subject, subject + "@example.com", "연결 검증 팀원")).id();
     }
 }

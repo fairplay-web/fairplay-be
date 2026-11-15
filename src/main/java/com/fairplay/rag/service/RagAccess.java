@@ -19,13 +19,13 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class RagAccess {
-    private final TeamRepository teams;
+    private final TeamRepository teamRepository;
     private final MembershipAccess membershipAccess;
-    private final DeliverableRepository deliverables;
+    private final DeliverableRepository deliverableRepository;
 
     @Transactional(readOnly = true)
     public void requireReadAccess(UUID userId, long teamId) {
-        var team = teams.findById(teamId).orElseThrow(TeamException::teamNotFound);
+        var team = teamRepository.findById(teamId).orElseThrow(TeamException::teamNotFound);
         membershipAccess.requireTeamReadAccess(team, userId);
     }
 
@@ -34,7 +34,7 @@ public class RagAccess {
         requireReadAccess(userId, teamId);
         var sourceIds = sources.stream().map(RagSource::deliverableId).distinct().toList();
         var originals =
-                deliverables.findSourceVersionsByIdIn(sourceIds).stream()
+                deliverableRepository.findSourceVersionsByIdIn(sourceIds).stream()
                         .collect(Collectors.toMap(source -> source.getId(), source -> source));
         for (RagSource source : sources) {
             var original = originals.get(source.deliverableId());
@@ -54,7 +54,7 @@ public class RagAccess {
 
     private void requireCurrentSource(long teamId, long deliverableId, long expectedVersion) {
         var original =
-                deliverables.findById(deliverableId).orElseThrow(RagException::sourceChanged);
+                deliverableRepository.findById(deliverableId).orElseThrow(RagException::sourceChanged);
         if (original.getTeamId() != teamId || original.getVersion() != expectedVersion)
             throw RagException.sourceChanged();
     }

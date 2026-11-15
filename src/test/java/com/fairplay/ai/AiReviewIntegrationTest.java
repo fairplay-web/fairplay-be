@@ -94,27 +94,27 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     private static final Path ROOT = temporaryRoot();
     @DynamicPropertySource static void storage(DynamicPropertyRegistry registry) { registry.add("app.deliverables.storage-root", () -> ROOT.toString()); }
     @LocalServerPort int port;
-    @Autowired AiReviewService reviews;
-    @Autowired AiReviewWorker worker;
-    @Autowired AiReviewProperties properties;
+    @Autowired AiReviewService aiReviewService;
+    @Autowired AiReviewWorker aiReviewWorker;
+    @Autowired AiReviewProperties aiReviewProperties;
     @Autowired TaskCommandService taskCommandService;
     @Autowired TaskQueryService taskQueryService;
-    @Autowired DeliverableService deliverables;
-    @Autowired TeamDeletionService deletions;
-    @Autowired LocalFileStore files;
-    @Autowired AuthService auth;
-    @Autowired SpaceService spaces;
-    @Autowired TeamService teams;
-    @Autowired SpaceMembershipRepository spaceMembers;
-    @Autowired TeamMembershipRepository teamMembers;
-    @Autowired EvaluationRoundService rounds;
-    @Autowired EvaluationRoundLifecycleWorker roundWorker;
+    @Autowired DeliverableService deliverableService;
+    @Autowired TeamDeletionService teamDeletionService;
+    @Autowired LocalFileStore localFileStore;
+    @Autowired AuthService authService;
+    @Autowired SpaceService spaceService;
+    @Autowired TeamService teamService;
+    @Autowired SpaceMembershipRepository spaceMembershipRepository;
+    @Autowired TeamMembershipRepository teamMembershipRepository;
+    @Autowired EvaluationRoundService evaluationRoundService;
+    @Autowired EvaluationRoundLifecycleWorker evaluationRoundLifecycleWorker;
     @Autowired JsonMapper jsonMapper;
-    @Autowired MockMvc mvc;
-    @Autowired JdbcTemplate jdbc;
-    @Autowired PlatformTransactionManager transactions;
-    @MockitoBean OpenAiReviewClient client;
-    @MockitoBean GoogleOAuthClient google;
+    @Autowired MockMvc mockMvc;
+    @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired PlatformTransactionManager platformTransactionManager;
+    @MockitoBean OpenAiReviewClient openAiReviewClient;
+    @MockitoBean GoogleOAuthClient googleOAuthClient;
     @MockitoBean Clock clock;
     private final AtomicReference<Instant> time = new AtomicReference<>(START);
     private UUID manager, leader, member, otherMember, colleague, pending, outsider;
@@ -125,27 +125,27 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         time.set(START);
         when(clock.getZone()).thenReturn(ZoneOffset.ofHours(9));
         when(clock.instant()).thenAnswer(ignored -> time.get());
-        properties.setEnabled(true);
-        properties.setMaxDeliverables(10);
-        properties.setMaxInputBytes(10485760);
-        properties.setSupportedExtensions(java.util.Set.of("txt", "md", "pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx"));
+        aiReviewProperties.setEnabled(true);
+        aiReviewProperties.setMaxDeliverables(10);
+        aiReviewProperties.setMaxInputBytes(10485760);
+        aiReviewProperties.setSupportedExtensions(java.util.Set.of("txt", "md", "pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx"));
         manager = user("manager"); leader = user("leader"); member = user("member"); otherMember = user("otherMember");
         colleague = user("colleague"); pending = user("pending"); outsider = user("outsider");
-        var space = spaces.createSpace(manager, "프로젝트", null, at("2026-11-01T09:00:00"), at("2026-12-01T09:00:00"));
+        var space = spaceService.createSpace(manager, "프로젝트", null, at("2026-11-01T09:00:00"), at("2026-12-01T09:00:00"));
         spaceId = space.getId();
-        spaces.updateTeamBuildingPeriod(manager, space.getId(), at("2026-10-02T09:00:00"), at("2026-10-04T09:00:00"), 0L);
-        for (UUID userId : List.of(leader, member, otherMember, colleague, pending)) spaceMembers.save(new SpaceMembership(space.getId(), userId, SpaceMemberRole.USER));
-        teamId = teams.createTeam(leader, space.getId(), "팀").id();
-        for (UUID userId : List.of(member, otherMember, colleague)) teamMembers.save(new TeamMembership(teamId, space.getId(), userId, TeamMembershipStatus.APPROVED));
-        teamMembers.save(new TeamMembership(teamId, space.getId(), pending, TeamMembershipStatus.PENDING));
-        when(client.review(any(), any())).thenAnswer(call -> completed(call.getArgument(0)));
+        spaceService.updateTeamBuildingPeriod(manager, space.getId(), at("2026-10-02T09:00:00"), at("2026-10-04T09:00:00"), 0L);
+        for (UUID userId : List.of(leader, member, otherMember, colleague, pending)) spaceMembershipRepository.save(new SpaceMembership(space.getId(), userId, SpaceMemberRole.USER));
+        teamId = teamService.createTeam(leader, space.getId(), "팀").id();
+        for (UUID userId : List.of(member, otherMember, colleague)) teamMembershipRepository.save(new TeamMembership(teamId, space.getId(), userId, TeamMembershipStatus.APPROVED));
+        teamMembershipRepository.save(new TeamMembership(teamId, space.getId(), pending, TeamMembershipStatus.PENDING));
+        when(openAiReviewClient.review(any(), any())).thenAnswer(call -> completed(call.getArgument(0)));
     }
 
     @Test @DisplayName("실제 HTTP 세션·CSRF로 추가 본문·쿼리를 무시하고 경로 작업의 검토를 접수·조회한다")
     void sessionAndCsrfFlow() throws Exception {
         TaskResponse task = task();
         text(task.id(), "제출 자료");
-        when(google.authenticate("member-code")).thenReturn(new GoogleIdentity("member", "member@example.com", "member"));
+        when(googleOAuthClient.authenticate("member-code")).thenReturn(new GoogleIdentity("member", "member@example.com", "member"));
         var cookies = new CookieManager(null, CookiePolicy.ACCEPT_ALL);
         HttpClient browser = HttpClient.newBuilder().cookieHandler(cookies).build();
         var csrfResponse = browser.send(HttpRequest.newBuilder(uri("/api/auth/csrf")).GET().build(), HttpResponse.BodyHandlers.ofString());
@@ -171,7 +171,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         assertThat(browser.send(HttpRequest.newBuilder(uri(path + "?reviewId=99999999&expectedVersion=invalid"))
                 .header("Content-Type", "application/json").method("GET", HttpRequest.BodyPublishers.ofString("ignored payload"))
                 .build(), HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(200);
-        worker.processOne();
+        aiReviewWorker.processOne();
         var finished = jsonMapper.readTree(browser.send(HttpRequest.newBuilder(uri(path)).GET().build(), HttpResponse.BodyHandlers.ofString()).body());
         assertThat(finished.get("status").asText()).isEqualTo("COMPLETED");
         assertThat(finished.get("failureDeliverableId").isNull()).isTrue();
@@ -182,80 +182,80 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     void permissionsAndErrors() throws Exception {
         TaskResponse task = task();
         text(task.id(), "자료");
-        mvc.perform(get(path(task.id()))).andExpect(status().isUnauthorized());
-        mvc.perform(post(path(task.id())).with(as(member))).andExpect(status().isForbidden());
-        mvc.perform(get(path(99999999L)).with(as(member))).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TASK_NOT_FOUND"));
-        mvc.perform(get(path(task.id())).with(as(member))).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("AI_REVIEW_NOT_FOUND"));
+        mockMvc.perform(get(path(task.id()))).andExpect(status().isUnauthorized());
+        mockMvc.perform(post(path(task.id())).with(as(member))).andExpect(status().isForbidden());
+        mockMvc.perform(get(path(99999999L)).with(as(member))).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TASK_NOT_FOUND"));
+        mockMvc.perform(get(path(task.id())).with(as(member))).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("AI_REVIEW_NOT_FOUND"));
         for (UUID actor : List.of(leader, otherMember, manager, pending, outsider)) {
-            mvc.perform(post(path(task.id()) + "?userId=" + member).with(as(actor)).with(csrf().asHeader())
+            mockMvc.perform(post(path(task.id()) + "?userId=" + member).with(as(actor)).with(csrf().asHeader())
                     .content("{\"userId\":\"" + member + "\"}")).andExpect(status().isForbidden());
         }
-        reviews.request(member, task.id());
-        mvc.perform(get(path(task.id())).with(as(member))).andExpect(status().isOk());
+        aiReviewService.request(member, task.id());
+        mockMvc.perform(get(path(task.id())).with(as(member))).andExpect(status().isOk());
         for (UUID actor : List.of(leader, otherMember, manager, colleague, pending, outsider))
-            mvc.perform(get(path(task.id()) + "?userId=" + member).with(as(actor)))
+            mockMvc.perform(get(path(task.id()) + "?userId=" + member).with(as(actor)))
                     .andExpect(status().isForbidden());
-        mvc.perform(get("/api/tasks/0/ai-review").with(as(member))).andExpect(status().isBadRequest());
-        jdbc.update("DELETE FROM team_memberships WHERE team_id=? AND user_id=?", teamId, member);
-        mvc.perform(get(path(task.id())).with(as(member))).andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/tasks/0/ai-review").with(as(member))).andExpect(status().isBadRequest());
+        jdbcTemplate.update("DELETE FROM team_memberships WHERE team_id=? AND user_id=?", teamId, member);
+        mockMvc.perform(get(path(task.id())).with(as(member))).andExpect(status().isForbidden());
     }
 
     @Test @DisplayName("동일 입력의 진행·성공 결과는 재사용하고 실제 입력 변경만 무효화한다")
     void reuseAndInputChanges() throws Exception {
         TaskResponse task = task();
         var material = text(task.id(), "원문");
-        var submitted = reviews.request(member, task.id());
-        assertThat(reviews.request(member, task.id()).created()).isFalse();
-        worker.processOne();
-        assertThat(reviews.request(member, task.id()).response().id()).isEqualTo(submitted.response().id());
+        var submitted = aiReviewService.request(member, task.id());
+        assertThat(aiReviewService.request(member, task.id()).created()).isFalse();
+        aiReviewWorker.processOne();
+        assertThat(aiReviewService.request(member, task.id()).response().id()).isEqualTo(submitted.response().id());
         var same = jsonMapper.readValue("{\"expectedVersion\":0,\"title\":\"메타데이터 변경\"}", UpdateDeliverableRequest.class);
-        deliverables.update(member, material.id(), same, null);
+        deliverableService.update(member, material.id(), same, null);
         taskCommandService.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, 150,
                 at("2026-10-08T09:00:00"), null, null, null, null));
         taskCommandService.updateContribution(member, task.id(), contribution(current(task.id()).version()));
-        assertThat(reviews.get(member, task.id()).isCurrent()).isTrue();
-        deliverables.update(member, material.id(), jsonMapper.readValue("{\"expectedVersion\":1,\"text\":\"원문\"}", UpdateDeliverableRequest.class), null);
-        assertThat(reviews.get(member, task.id()).isCurrent()).isTrue();
+        assertThat(aiReviewService.get(member, task.id()).isCurrent()).isTrue();
+        deliverableService.update(member, material.id(), jsonMapper.readValue("{\"expectedVersion\":1,\"text\":\"원문\"}", UpdateDeliverableRequest.class), null);
+        assertThat(aiReviewService.get(member, task.id()).isCurrent()).isTrue();
         taskCommandService.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), "변경 제목", null, null, null, null, null, null, null));
-        assertThat(reviews.get(member, task.id()).isCurrent()).isFalse();
+        assertThat(aiReviewService.get(member, task.id()).isCurrent()).isFalse();
         taskCommandService.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), task.title(), null, null, null, null, null, null, null));
-        assertThat(reviews.get(member, task.id()).isCurrent()).isFalse();
-        mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
+        assertThat(aiReviewService.get(member, task.id()).isCurrent()).isFalse();
+        mockMvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.status").value("PENDING"));
-        assertThat(reviews.get(member, task.id()).id()).isNotEqualTo(submitted.response().id());
+        assertThat(aiReviewService.get(member, task.id()).id()).isNotEqualTo(submitted.response().id());
     }
 
     @Test @DisplayName("완료 시각과 검토 당시 자료 정보는 자료명 변경·본문 수정·삭제 후에도 유지된다")
     void preservesReviewedSourcesAndCompletionTime() throws Exception {
         var task = task();
         var material = text(task.id(), "검토 원문");
-        var file = deliverables.upload(member, teamId, new UploadDeliverableRequest(task.id(), "검토 파일", null), file("원본 파일"));
-        var accepted = reviews.request(member, task.id()).response();
+        var file = deliverableService.upload(member, teamId, new UploadDeliverableRequest(task.id(), "검토 파일", null), file("원본 파일"));
+        var accepted = aiReviewService.request(member, task.id()).response();
         assertThat(accepted.completedAt()).isNull();
         assertThat(accepted.reviewedSources()).isEmpty();
         time.set(START.plusSeconds(5));
-        worker.processOne();
-        var completed = reviews.get(member, task.id());
+        aiReviewWorker.processOne();
+        var completed = aiReviewService.get(member, task.id());
         var completedAt = at("2026-10-03T21:00:05");
         var sources = List.of(new ReviewedSource(material.id(), "결과", DeliverableType.TEXT, 0L),
                 new ReviewedSource(file.id(), "검토 파일", DeliverableType.FILE, 0L));
         assertThat(completed.completedAt()).isEqualTo(completedAt);
         assertThat(completed.reviewedSources()).containsExactlyElementsOf(sources);
         time.set(START.plusSeconds(10));
-        deliverables.update(member, material.id(), update("{\"expectedVersion\":0,\"title\":\"바뀐 자료명\"}"), null);
-        assertThat(reviews.get(member, task.id()).isCurrent()).isTrue();
-        deliverables.update(member, material.id(), update("{\"expectedVersion\":1,\"text\":\"보완 원문\"}"), null);
-        deliverables.delete(member, file.id(), 0L);
-        var past = reviews.get(member, task.id());
+        deliverableService.update(member, material.id(), update("{\"expectedVersion\":0,\"title\":\"바뀐 자료명\"}"), null);
+        assertThat(aiReviewService.get(member, task.id()).isCurrent()).isTrue();
+        deliverableService.update(member, material.id(), update("{\"expectedVersion\":1,\"text\":\"보완 원문\"}"), null);
+        deliverableService.delete(member, file.id(), 0L);
+        var past = aiReviewService.get(member, task.id());
         assertThat(past.isCurrent()).isFalse();
         assertThat(past.updatedAt()).isEqualTo(at("2026-10-03T21:00:10"));
         assertThat(past.completedAt()).isEqualTo(completedAt);
         assertThat(past.reviewedSources()).containsExactlyElementsOf(sources);
         time.set(START.plusSeconds(60));
-        assertThat(reviews.request(member, task.id()).created()).isTrue();
-        worker.processOne();
-        var fresh = reviews.get(member, task.id());
+        assertThat(aiReviewService.request(member, task.id()).created()).isTrue();
+        aiReviewWorker.processOne();
+        var fresh = aiReviewService.get(member, task.id());
         assertThat(fresh.completedAt()).isEqualTo(at("2026-10-03T21:01:00"));
         assertThat(fresh.reviewedSources()).containsExactly(new ReviewedSource(material.id(), "바뀐 자료명", DeliverableType.TEXT, 2L));
     }
@@ -268,8 +268,8 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         var executor = Executors.newFixedThreadPool(2);
         CountDownLatch start = new CountDownLatch(1);
         try {
-            var first = executor.submit(() -> { start.await(); return reviews.request(member, task.id()); });
-            var second = executor.submit(() -> { start.await(); return reviews.request(colleague, task.id()); });
+            var first = executor.submit(() -> { start.await(); return aiReviewService.request(member, task.id()); });
+            var second = executor.submit(() -> { start.await(); return aiReviewService.request(colleague, task.id()); });
             start.countDown();
             var a = first.get(10, TimeUnit.SECONDS); var b = second.get(10, TimeUnit.SECONDS);
             assertThat(List.of(a.created(), b.created())).containsExactlyInAnyOrder(true, false);
@@ -281,17 +281,17 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     void editableDuringCall() throws Exception {
         TaskResponse task = task();
         var material = text(task.id(), "원문");
-        reviews.request(member, task.id());
+        aiReviewService.request(member, task.id());
         CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
-        doAnswer(call -> { entered.countDown(); release.await(10, TimeUnit.SECONDS); return completed(call.getArgument(0)); }).when(client).review(any(), any());
+        doAnswer(call -> { entered.countDown(); release.await(10, TimeUnit.SECONDS); return completed(call.getArgument(0)); }).when(openAiReviewClient).review(any(), any());
         var executor = Executors.newSingleThreadExecutor();
         try {
-            var running = executor.submit(worker::processOne);
+            var running = executor.submit(aiReviewWorker::processOne);
             assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
-            deliverables.update(member, material.id(), jsonMapper.readValue("{\"expectedVersion\":0,\"title\":\"수정된 자료명\",\"text\":\"보완 원문\"}", UpdateDeliverableRequest.class), null);
-            assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_IN_PROGRESS");
+            deliverableService.update(member, material.id(), jsonMapper.readValue("{\"expectedVersion\":0,\"title\":\"수정된 자료명\",\"text\":\"보완 원문\"}", UpdateDeliverableRequest.class), null);
+            assertCode(() -> aiReviewService.request(member, task.id()), "AI_REVIEW_IN_PROGRESS");
             release.countDown(); running.get(10, TimeUnit.SECONDS);
-            var result = reviews.get(member, task.id());
+            var result = aiReviewService.get(member, task.id());
             assertThat(result.status()).isEqualTo(Status.COMPLETED);
             assertThat(result.isCurrent()).isFalse();
             assertThat(result.reviewedSources()).containsExactly(new ReviewedSource(material.id(), "결과", DeliverableType.TEXT, 0L));
@@ -303,39 +303,39 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     void completionIsIndependent() throws Exception {
         TaskResponse task = task(); text(task.id(), "완료 자료");
         taskCommandService.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
-        reviews.request(member, task.id());
+        aiReviewService.request(member, task.id());
         CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
-        doAnswer(call -> { entered.countDown(); release.await(10, TimeUnit.SECONDS); return completed(call.getArgument(0)); }).when(client).review(any(), any());
+        doAnswer(call -> { entered.countDown(); release.await(10, TimeUnit.SECONDS); return completed(call.getArgument(0)); }).when(openAiReviewClient).review(any(), any());
         var executor = Executors.newSingleThreadExecutor();
         try {
-            var running = executor.submit(worker::processOne);
+            var running = executor.submit(aiReviewWorker::processOne);
             assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
             completeTask(task.id());
-            assertCode(() -> reviews.request(member, task.id()), "TASK_LOCKED");
+            assertCode(() -> aiReviewService.request(member, task.id()), "TASK_LOCKED");
             assertThat(current(task.id()).status()).isEqualTo(TaskStatus.DONE);
             release.countDown(); running.get(10, TimeUnit.SECONDS);
-            assertThat(reviews.get(member, task.id()).status()).isEqualTo(Status.COMPLETED);
-            properties.setEnabled(false);
-            assertThat(reviews.get(member, task.id()).status()).isEqualTo(Status.COMPLETED);
+            assertThat(aiReviewService.get(member, task.id()).status()).isEqualTo(Status.COMPLETED);
+            aiReviewProperties.setEnabled(false);
+            assertThat(aiReviewService.get(member, task.id()).status()).isEqualTo(Status.COMPLETED);
         } finally { release.countDown(); executor.shutdownNow(); }
     }
 
     @Test @DisplayName("전체 기한 만료는 실패로 종료하고 이전 실행의 늦은 결과는 새 실행을 덮어쓰지 않는다")
     void expiresAndRejectsLateResult() throws Exception {
         TaskResponse task = task(); text(task.id(), "원문");
-        var initial = reviews.request(member, task.id());
+        var initial = aiReviewService.request(member, task.id());
         CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
-        doAnswer(call -> { entered.countDown(); release.await(10, TimeUnit.SECONDS); return completed(call.getArgument(0)); }).when(client).review(any(), any());
+        doAnswer(call -> { entered.countDown(); release.await(10, TimeUnit.SECONDS); return completed(call.getArgument(0)); }).when(openAiReviewClient).review(any(), any());
         var executor = Executors.newSingleThreadExecutor();
         try {
-            var running = executor.submit(worker::processOne);
+            var running = executor.submit(aiReviewWorker::processOne);
             assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
             time.set(START.plusSeconds(180));
-            assertThat(reviews.get(member, task.id()).failureCode()).isEqualTo(FailureCode.REVIEW_TIMEOUT);
-            var next = reviews.request(member, task.id());
+            assertThat(aiReviewService.get(member, task.id()).failureCode()).isEqualTo(FailureCode.REVIEW_TIMEOUT);
+            var next = aiReviewService.request(member, task.id());
             assertThat(next.response().id()).isNotEqualTo(initial.response().id());
             release.countDown(); running.get(10, TimeUnit.SECONDS);
-            var result = reviews.get(member, task.id());
+            var result = aiReviewService.get(member, task.id());
             assertThat(result.id()).isEqualTo(next.response().id());
             assertThat(result.status()).isEqualTo(Status.PENDING);
         } finally { release.countDown(); executor.shutdownNow(); }
@@ -344,18 +344,18 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("파일 읽기 실패의 대상과 빈 값을 안내하고 새 검토를 바로 접수한다")
     void unreadableSourceAndRetry() throws Exception {
         TaskResponse task = task();
-        var uploaded = deliverables.upload(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null), file("자료"));
-        String key = jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, uploaded.id());
-        files.delete(key);
-        reviews.request(member, task.id());
-        worker.processOne();
-        var result = reviews.get(member, task.id());
+        var uploaded = deliverableService.upload(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null), file("자료"));
+        String key = jdbcTemplate.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, uploaded.id());
+        localFileStore.delete(key);
+        aiReviewService.request(member, task.id());
+        aiReviewWorker.processOne();
+        var result = aiReviewService.get(member, task.id());
         assertThat(result.status()).isEqualTo(Status.FAILED);
         assertThat(result.failureCode()).isEqualTo(FailureCode.DOCUMENT_UNREADABLE);
         assertThat(result.failureDeliverableId()).isEqualTo(uploaded.id());
         assertThat(result.completedAt()).isNull(); assertThat(result.reviewedSources()).isEmpty();
         assertThat(result.summary()).isNull(); assertThat(result.strengths()).isEmpty(); assertThat(result.findings()).isEmpty(); assertThat(result.limitations()).isEmpty();
-        mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
+        mockMvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
                 .andExpect(status().isAccepted())
                 .andExpect(jsonPath("$.status").value("PENDING"));
     }
@@ -363,48 +363,48 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("접수 전 입력 검사는 연결 자료 전체의 개수·용량·활성 형식을 확인한다")
     void validatesInputAndFreezes() {
         TaskResponse task = task();
-        assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_INPUT_REQUIRED");
-        deliverables.create(member, teamId, new CreateDeliverableRequest(null, "공용", null, "연결 안 됨"));
-        assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_INPUT_REQUIRED");
+        assertCode(() -> aiReviewService.request(member, task.id()), "AI_REVIEW_INPUT_REQUIRED");
+        deliverableService.create(member, teamId, new CreateDeliverableRequest(null, "공용", null, "연결 안 됨"));
+        assertCode(() -> aiReviewService.request(member, task.id()), "AI_REVIEW_INPUT_REQUIRED");
         var material = text(task.id(), "1234567890");
-        properties.setMaxInputBytes(9);
-        assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_INPUT_TOO_LARGE");
-        properties.setMaxInputBytes(10);
-        assertThat(reviews.request(member, task.id()).created()).isTrue();
-        worker.processOne();
+        aiReviewProperties.setMaxInputBytes(9);
+        assertCode(() -> aiReviewService.request(member, task.id()), "AI_REVIEW_INPUT_TOO_LARGE");
+        aiReviewProperties.setMaxInputBytes(10);
+        assertThat(aiReviewService.request(member, task.id()).created()).isTrue();
+        aiReviewWorker.processOne();
         text(task.id(), "추가");
-        properties.setMaxInputBytes(10485760);
-        properties.setMaxDeliverables(1);
+        aiReviewProperties.setMaxInputBytes(10485760);
+        aiReviewProperties.setMaxDeliverables(1);
         time.set(START.plusSeconds(60));
-        assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_INPUT_TOO_LARGE");
-        properties.setMaxDeliverables(10);
-        deliverables.upload(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null), file("원본"));
-        properties.setSupportedExtensions(java.util.Set.of());
-        assertCode(() -> reviews.request(member, task.id()), "UNSUPPORTED_REVIEW_FORMAT");
-        properties.setEnabled(false);
-        assertCode(() -> reviews.request(member, task.id()), "AI_REVIEW_UNAVAILABLE");
-        properties.setEnabled(true);
-        var freeze = deletions.createDeletionRequest(leader, teamId).response();
-        assertCode(() -> reviews.request(member, task.id()), "TEAM_DELETION_IN_PROGRESS");
-        assertThat(reviews.get(member, task.id()).isCurrent()).isFalse();
-        deletions.updateDeletionConsent(member, freeze.id(), false);
-        jdbc.update("UPDATE team_memberships SET status='REJECTED' WHERE team_id=? AND user_id<>?", teamId, member);
-        assertCode(() -> reviews.request(member, task.id()), "INSUFFICIENT_TEAM_MEMBERS");
+        assertCode(() -> aiReviewService.request(member, task.id()), "AI_REVIEW_INPUT_TOO_LARGE");
+        aiReviewProperties.setMaxDeliverables(10);
+        deliverableService.upload(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null), file("원본"));
+        aiReviewProperties.setSupportedExtensions(java.util.Set.of());
+        assertCode(() -> aiReviewService.request(member, task.id()), "UNSUPPORTED_REVIEW_FORMAT");
+        aiReviewProperties.setEnabled(false);
+        assertCode(() -> aiReviewService.request(member, task.id()), "AI_REVIEW_UNAVAILABLE");
+        aiReviewProperties.setEnabled(true);
+        var freeze = teamDeletionService.createDeletionRequest(leader, teamId).response();
+        assertCode(() -> aiReviewService.request(member, task.id()), "TEAM_DELETION_IN_PROGRESS");
+        assertThat(aiReviewService.get(member, task.id()).isCurrent()).isFalse();
+        teamDeletionService.updateDeletionConsent(member, freeze.id(), false);
+        jdbcTemplate.update("UPDATE team_memberships SET status='REJECTED' WHERE team_id=? AND user_id<>?", teamId, member);
+        assertCode(() -> aiReviewService.request(member, task.id()), "INSUFFICIENT_TEAM_MEMBERS");
     }
 
     @Test @DisplayName("호출 전 자료 또는 실행 조건 변경은 유료 호출 없이 실패로 종료한다")
     void stopsBeforeCall() {
         TaskResponse task = task(); text(task.id(), "자료");
-        reviews.request(member, task.id());
+        aiReviewService.request(member, task.id());
         taskCommandService.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, "설명 변경", null, null, null, null, null, null));
-        worker.processOne();
-        assertThat(reviews.get(member, task.id()).failureCode()).isEqualTo(FailureCode.REVIEW_INPUT_CHANGED);
+        aiReviewWorker.processOne();
+        assertThat(aiReviewService.get(member, task.id()).failureCode()).isEqualTo(FailureCode.REVIEW_INPUT_CHANGED);
         time.set(START.plusSeconds(60));
-        reviews.request(member, task.id());
+        aiReviewService.request(member, task.id());
         taskCommandService.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
         completeTask(task.id());
-        worker.processOne();
-        assertThat(reviews.get(member, task.id()).failureCode()).isEqualTo(FailureCode.REVIEW_NOT_EXECUTABLE);
+        aiReviewWorker.processOne();
+        assertThat(aiReviewService.get(member, task.id()).failureCode()).isEqualTo(FailureCode.REVIEW_NOT_EXECUTABLE);
     }
 
     @Test @DisplayName("FINAL 마감 직전 검토는 허용하고 정각·이후 POST는 기존 결과와 작업을 변경하지 않는다")
@@ -416,32 +416,32 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         EvaluationRoundResponse finalRound = openFinalRound();
         time.set(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)).minusSeconds(1));
 
-        mvc.perform(post(path(reviewedTask.id())).with(as(member)).with(csrf().asHeader()))
+        mockMvc.perform(post(path(reviewedTask.id())).with(as(member)).with(csrf().asHeader()))
                 .andExpect(status().isAccepted()).andExpect(jsonPath("$.status").value("PENDING"));
-        worker.processOne();
-        AiReviewResponse completedReview = reviews.get(member, reviewedTask.id());
+        aiReviewWorker.processOne();
+        AiReviewResponse completedReview = aiReviewService.get(member, reviewedTask.id());
         assertThat(completedReview.status()).isEqualTo(Status.COMPLETED);
-        var storedReviews = jdbc.queryForList("SELECT * FROM task_ai_reviews ORDER BY id");
-        var storedTasks = jdbc.queryForList("SELECT * FROM tasks ORDER BY id");
-        Long activityCount = jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class);
+        var storedReviews = jdbcTemplate.queryForList("SELECT * FROM task_ai_reviews ORDER BY id");
+        var storedTasks = jdbcTemplate.queryForList("SELECT * FROM tasks ORDER BY id");
+        Long activityCount = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class);
 
         for (Instant requestTime : List.of(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)), finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)).plusNanos(1))) {
             time.set(requestTime);
             for (Long taskId : List.of(reviewedTask.id(), unreviewedTask.id())) {
-                mvc.perform(post(path(taskId)).with(as(member)).with(csrf().asHeader()))
+                mockMvc.perform(post(path(taskId)).with(as(member)).with(csrf().asHeader()))
                         .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_WORK_CLOSED"));
             }
             for (UUID actor : List.of(member)) {
-                mvc.perform(get(path(reviewedTask.id())).with(as(actor)))
+                mockMvc.perform(get(path(reviewedTask.id())).with(as(actor)))
                         .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(completedReview.id()))
                         .andExpect(jsonPath("$.status").value("COMPLETED"));
             }
-            mvc.perform(get(path(unreviewedTask.id())).with(as(member)))
+            mockMvc.perform(get(path(unreviewedTask.id())).with(as(member)))
                     .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("AI_REVIEW_NOT_FOUND"));
         }
-        assertThat(jdbc.queryForList("SELECT * FROM task_ai_reviews ORDER BY id")).isEqualTo(storedReviews);
-        assertThat(jdbc.queryForList("SELECT * FROM tasks ORDER BY id")).isEqualTo(storedTasks);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class)).isEqualTo(activityCount);
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM task_ai_reviews ORDER BY id")).isEqualTo(storedReviews);
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM tasks ORDER BY id")).isEqualTo(storedTasks);
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class)).isEqualTo(activityCount);
     }
 
     @Test @DisplayName("FINAL 마감 전에 접수한 대기 검토는 마감부터 호출하지 않고 실행 불가 실패로 조회한다")
@@ -450,14 +450,14 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         text(task.id(), "검토할 자료");
         EvaluationRoundResponse finalRound = openFinalRound();
         time.set(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)).minusSeconds(60));
-        mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
+        mockMvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
                 .andExpect(status().isAccepted());
-        doThrow(new AssertionError("마감된 대기 검토는 제공자를 호출할 수 없습니다.")).when(client).review(any(), any());
+        doThrow(new AssertionError("마감된 대기 검토는 제공자를 호출할 수 없습니다.")).when(openAiReviewClient).review(any(), any());
 
         time.set(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)));
-        worker.processOne();
+        aiReviewWorker.processOne();
 
-        mvc.perform(get(path(task.id())).with(as(member)))
+        mockMvc.perform(get(path(task.id())).with(as(member)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"))
                 .andExpect(jsonPath("$.failureCode").value("REVIEW_NOT_EXECUTABLE"))
                 .andExpect(jsonPath("$.failureDeliverableId").isEmpty())
@@ -465,9 +465,9 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.strengths").isEmpty())
                 .andExpect(jsonPath("$.findings").isEmpty())
                 .andExpect(jsonPath("$.limitations").isEmpty());
-        assertThat(jdbc.queryForObject("SELECT status FROM task_ai_reviews WHERE task_id=?", String.class, task.id()))
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM task_ai_reviews WHERE task_id=?", String.class, task.id()))
                 .isEqualTo("FAILED");
-        mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
+        mockMvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_WORK_CLOSED"));
         assertThat(current(task.id()).status()).isEqualTo(TaskStatus.TODO);
     }
@@ -478,25 +478,25 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         text(task.id(), "검토할 자료");
         EvaluationRoundResponse finalRound = openFinalRound();
         time.set(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)).minusSeconds(1));
-        var submitted = reviews.request(member, task.id());
+        var submitted = aiReviewService.request(member, task.id());
         CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
         doAnswer(call -> {
             entered.countDown();
             if (!release.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("검토 응답 대기 시간 초과");
             return completed(call.getArgument(0));
-        }).when(client).review(any(), any());
+        }).when(openAiReviewClient).review(any(), any());
         var executor = Executors.newSingleThreadExecutor();
         try {
-            var running = executor.submit(worker::processOne);
+            var running = executor.submit(aiReviewWorker::processOne);
             assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
             time.set(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)));
-            mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
+            mockMvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
                     .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_WORK_CLOSED"));
             release.countDown();
             running.get(10, TimeUnit.SECONDS);
 
             for (UUID actor : List.of(member)) {
-                mvc.perform(get(path(task.id())).with(as(actor)))
+                mockMvc.perform(get(path(task.id())).with(as(actor)))
                         .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(submitted.response().id()))
                         .andExpect(jsonPath("$.status").value("COMPLETED"))
                         .andExpect(jsonPath("$.isCurrent").value(true)).andExpect(jsonPath("$.failureCode").isEmpty());
@@ -510,18 +510,18 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = task();
         text(task.id(), "검토할 자료");
         LocalDateTime midOpensAt = at("2026-10-04T09:00:00");
-        EvaluationRoundResponse mid = rounds.create(manager, spaceId,
+        EvaluationRoundResponse mid = evaluationRoundService.create(manager, spaceId,
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, midOpensAt, midOpensAt.plusMinutes(1)));
         time.set(mid.opensAt().toInstant(ZoneOffset.ofHours(9)));
         processSchedulesAndGetRound(manager, mid.id());
         time.set(mid.closesAt().toInstant(ZoneOffset.ofHours(9)));
-        roundWorker.processScheduledRounds();
+        evaluationRoundLifecycleWorker.processScheduledRounds();
 
-        mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
+        mockMvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
                 .andExpect(status().isAccepted());
-        worker.processOne();
+        aiReviewWorker.processOne();
 
-        mvc.perform(get(path(task.id())).with(as(member)))
+        mockMvc.perform(get(path(task.id())).with(as(member)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"));
     }
 
@@ -530,49 +530,49 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = task();
         text(task.id(), "검토할 자료");
         EvaluationRoundResponse original = openFinalRound();
-        EvaluationRoundResponse extended = rounds.update(manager, original.id(),
+        EvaluationRoundResponse extended = evaluationRoundService.update(manager, original.id(),
                 new UpdateEvaluationRoundRequest(null, original.closesAt().plusMinutes(2), original.version()));
         time.set(original.closesAt().toInstant(ZoneOffset.ofHours(9)));
 
-        mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
+        mockMvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
                 .andExpect(status().isAccepted());
-        worker.processOne();
-        assertThat(reviews.get(member, task.id()).status()).isEqualTo(Status.COMPLETED);
+        aiReviewWorker.processOne();
+        assertThat(aiReviewService.get(member, task.id()).status()).isEqualTo(Status.COMPLETED);
         LocalDateTime earlierClosingTime = original.closesAt().plusSeconds(30);
-        rounds.update(manager, original.id(), new UpdateEvaluationRoundRequest(null, earlierClosingTime, extended.version()));
+        evaluationRoundService.update(manager, original.id(), new UpdateEvaluationRoundRequest(null, earlierClosingTime, extended.version()));
         time.set(earlierClosingTime.toInstant(ZoneOffset.ofHours(9)));
 
-        mvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
+        mockMvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_WORK_CLOSED"));
-        assertThat(reviews.get(member, task.id()).status()).isEqualTo(Status.COMPLETED);
+        assertThat(aiReviewService.get(member, task.id()).status()).isEqualTo(Status.COMPLETED);
     }
 
     @Test @DisplayName("산출물 집합·본문·파일 교체는 무효화하고 저장 실패는 자료와 현재 결과를 함께 롤백한다")
     void deliverableChangesAndRollback() throws Exception {
         TaskResponse task = task();
         var material = text(task.id(), "자료");
-        reviews.request(member, task.id()); worker.processOne();
-        assertThatThrownBy(() -> new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
-            deliverables.update(member, material.id(), update("{\"expectedVersion\":0,\"text\":\"롤백 자료\"}"), null);
+        aiReviewService.request(member, task.id()); aiReviewWorker.processOne();
+        assertThatThrownBy(() -> new TransactionTemplate(platformTransactionManager).executeWithoutResult(transaction -> {
+            deliverableService.update(member, material.id(), update("{\"expectedVersion\":0,\"text\":\"롤백 자료\"}"), null);
             throw new IllegalStateException("저장 실패");
         })).isInstanceOf(IllegalStateException.class);
-        assertThat(reviews.get(member, task.id()).isCurrent()).isTrue();
-        assertThat(deliverables.list(member, teamId, task.id(), 0, 20).get(0).text()).isEqualTo("자료");
-        deliverables.delete(member, material.id(), 0L);
-        assertThat(reviews.get(member, task.id()).isCurrent()).isFalse();
-        var uploaded = deliverables.upload(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null), file("원본"));
-        time.set(START.plusSeconds(60)); reviews.request(member, task.id()); worker.processOne();
-        assertThat(reviews.get(member, task.id()).isCurrent()).isTrue();
-        deliverables.update(member, uploaded.id(), update("{\"expectedVersion\":0}"), file("원본"));
-        assertThat(reviews.get(member, task.id()).isCurrent()).isFalse();
+        assertThat(aiReviewService.get(member, task.id()).isCurrent()).isTrue();
+        assertThat(deliverableService.list(member, teamId, task.id(), 0, 20).get(0).text()).isEqualTo("자료");
+        deliverableService.delete(member, material.id(), 0L);
+        assertThat(aiReviewService.get(member, task.id()).isCurrent()).isFalse();
+        var uploaded = deliverableService.upload(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null), file("원본"));
+        time.set(START.plusSeconds(60)); aiReviewService.request(member, task.id()); aiReviewWorker.processOne();
+        assertThat(aiReviewService.get(member, task.id()).isCurrent()).isTrue();
+        deliverableService.update(member, uploaded.id(), update("{\"expectedVersion\":0}"), file("원본"));
+        assertThat(aiReviewService.get(member, task.id()).isCurrent()).isFalse();
     }
 
-    private UUID user(String subject) { return auth.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id(); }
+    private UUID user(String subject) { return authService.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id(); }
     private EvaluationRoundResponse openFinalRound() {
         LocalDateTime midOpensAt = at("2026-10-04T09:00:00");
-        EvaluationRoundResponse mid = rounds.create(manager, spaceId,
+        EvaluationRoundResponse mid = evaluationRoundService.create(manager, spaceId,
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, midOpensAt, midOpensAt.plusMinutes(1)));
-        EvaluationRoundResponse finalRound = rounds.create(manager, spaceId,
+        EvaluationRoundResponse finalRound = evaluationRoundService.create(manager, spaceId,
                 new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusMinutes(3)));
         time.set(mid.opensAt().toInstant(ZoneOffset.ofHours(9)));
         processSchedulesAndGetRound(manager, mid.id());
@@ -583,7 +583,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         return taskCommandService.createTask(member, teamId, new CreateTaskRequest("작업", "자료를 정리합니다", 30, (at("2026-10-10T09:00:00")).minusDays(1), at("2026-10-10T09:00:00"), List.of(new TaskAssigneeRequest(member, 100))));
     }
     private TaskResponse current(Long id) { return taskQueryService.getTask(member, id).task(); }
-    private DeliverableResponse text(Long taskId, String value) { return deliverables.create(member, teamId, new CreateDeliverableRequest(taskId, "결과", null, value)); }
+    private DeliverableResponse text(Long taskId, String value) { return deliverableService.create(member, teamId, new CreateDeliverableRequest(taskId, "결과", null, value)); }
     private String path(Long id) { return "/api/tasks/" + id + "/ai-review"; }
     private URI uri(String path) { return URI.create("http://localhost:" + port + path); }
     private LocalDateTime at(String value) { return LocalDateTime.parse(value); }

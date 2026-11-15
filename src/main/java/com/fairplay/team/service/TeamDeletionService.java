@@ -47,11 +47,11 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional
 public class TeamDeletionService {
-    private final NotificationEvents notifications;
+    private final NotificationEvents notificationEvents;
     private final TeamRepository teamRepository;
     private final TeamMembershipRepository teamMembershipRepository;
-    private final TeamDeletionRequestRepository deletionRequestRepository;
-    private final TeamDeletionConsentRepository deletionConsentRepository;
+    private final TeamDeletionRequestRepository teamDeletionRequestRepository;
+    private final TeamDeletionConsentRepository teamDeletionConsentRepository;
     private final TaskRepository taskRepository;
     private final DeliverableRepository deliverableRepository;
     private final FileCleanupService fileCleanupService;
@@ -59,7 +59,7 @@ public class TeamDeletionService {
     private final MembershipAccess membershipAccess;
     private final SpaceRepository spaceRepository;
     private final UserRepository userRepository;
-    private final ActivityLogService activityLogs;
+    private final ActivityLogService activityLogService;
     private final Clock clock;
 
     public DeletionRequestCreation createDeletionRequest(UUID userId, Long teamId) {
@@ -69,20 +69,20 @@ public class TeamDeletionService {
         membershipAccess.requireTeamLeader(team, userId);
         space.requireMembershipUnlocked();
         requireLastTeamDeletionAllowed(space);
-        TeamDeletionRequest existing = deletionRequestRepository.findByTeamId(teamId).orElse(null);
+        TeamDeletionRequest existing = teamDeletionRequestRepository.findByTeamId(teamId).orElse(null);
         if (existing != null && existing.isCurrentFor(team.getMembershipVersion())) {
             return new DeletionRequestCreation(deletionResponse(existing, team, userId), false);
         }
         if (existing != null) {
-            deletionRequestRepository.delete(existing);
-            deletionRequestRepository.flush();
+            teamDeletionRequestRepository.delete(existing);
+            teamDeletionRequestRepository.flush();
         }
         List<TeamMembership> approved = approvedMemberships(teamId);
         int taskCount = taskRepository.findByTeamIdOrderByCreatedAtDescIdDesc(teamId).size();
         int deliverableCount = teamDeliverables(teamId).size();
-        TeamDeletionRequest request = deletionRequestRepository.saveAndFlush(new TeamDeletionRequest(teamId, userId,
+        TeamDeletionRequest request = teamDeletionRequestRepository.saveAndFlush(new TeamDeletionRequest(teamId, userId,
                 LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS), team.getMembershipVersion(), taskCount, deliverableCount));
-        deletionConsentRepository.saveAll(approved.stream()
+        teamDeletionConsentRepository.saveAll(approved.stream()
                 .map(member -> new TeamDeletionConsent(request.getId(), member.getUserId())).toList());
         return new DeletionRequestCreation(deletionResponse(request, team, userId), true);
     }
@@ -91,23 +91,23 @@ public class TeamDeletionService {
     public TeamDeletionRequestResponse getDeletionRequest(UUID userId, Long teamId) {
         Team team = getTeam(teamId);
         membershipAccess.requireApprovedTeamMember(teamId, userId);
-        TeamDeletionRequest request = deletionRequestRepository.findByTeamId(teamId).orElseThrow(TeamException::deletionRequestNotFound);
+        TeamDeletionRequest request = teamDeletionRequestRepository.findByTeamId(teamId).orElseThrow(TeamException::deletionRequestNotFound);
         return deletionResponse(request, team, userId);
     }
 
     public TeamDeletionRequestResponse updateDeletionConsent(UUID userId, Long requestId, boolean agree) {
-        Long teamId = deletionRequestRepository.findTeamIdById(requestId).orElseThrow(TeamException::deletionRequestNotFound);
+        Long teamId = teamDeletionRequestRepository.findTeamIdById(requestId).orElseThrow(TeamException::deletionRequestNotFound);
         Space space = lockSpace(teamRepository.findSpaceIdById(teamId).orElseThrow(TeamException::deletionRequestNotFound));
         teamLifecycleGuard.acquireExclusiveTeamLock(teamId);
         Team team = teamRepository.findByIdForUpdate(teamId).orElseThrow(TeamException::deletionRequestNotFound);
-        TeamDeletionRequest request = deletionRequestRepository.findByIdForUpdate(requestId)
+        TeamDeletionRequest request = teamDeletionRequestRepository.findByIdForUpdate(requestId)
                 .orElseThrow(TeamException::deletionRequestNotFound);
         membershipAccess.requireApprovedTeamMember(team.getId(), userId);
         if (agree) space.requireMembershipUnlocked();
         if (!request.isCancelled() && !request.isCurrentFor(team.getMembershipVersion())) {
             throw TeamException.deletionRequestInvalidated();
         }
-        TeamDeletionConsent consent = deletionConsentRepository.findByRequestIdAndUserId(requestId, userId)
+        TeamDeletionConsent consent = teamDeletionConsentRepository.findByRequestIdAndUserId(requestId, userId)
                 .orElseThrow(ApiException::forbidden);
         if (request.isCancelled()) {
             if (!agree && consent.getDecision() == TeamDeletionConsentDecision.REJECTED) {
@@ -118,7 +118,7 @@ public class TeamDeletionService {
         if (consent.setAgreed(agree, LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS))) {
             request.incrementVersion();
             if (!agree) request.cancel();
-            deletionRequestRepository.flush();
+            teamDeletionRequestRepository.flush();
         }
         return deletionResponse(request, team, userId);
     }
@@ -130,17 +130,17 @@ public class TeamDeletionService {
         membershipAccess.requireTeamLeader(team, userId);
         space.requireMembershipUnlocked();
         requireLastTeamDeletionAllowed(space);
-        TeamDeletionRequest request = deletionRequestRepository.findByTeamId(teamId)
+        TeamDeletionRequest request = teamDeletionRequestRepository.findByTeamId(teamId)
                 .orElseThrow(TeamException::deletionRequestNotFound);
         requireMatchingDeletionRequest(request, team, requestId, expectedVersion);
         requireAllMemberConsents(teamId, requestId);
         for (Deliverable deliverable : teamDeliverables(teamId)) {
             fileCleanupService.enqueueFileCleanup(deliverable.getFileKey());
         }
-        notifications.cancelTeam(teamId);
+        notificationEvents.cancelTeam(teamId);
         teamRepository.delete(team);
         teamRepository.flush();
-        activityLogs.record(userId, "TEAM_DELETED", "TEAM", teamId, Map.of(),
+        activityLogService.record(userId, "TEAM_DELETED", "TEAM", teamId, Map.of(),
                 Map.of("teamId", teamId, "deletionRequestId", requestId), LocalDateTime.now(clock));
     }
 
@@ -154,7 +154,7 @@ public class TeamDeletionService {
 
     private void requireAllMemberConsents(Long teamId, Long requestId) {
         List<TeamMembership> approved = approvedMemberships(teamId);
-        Map<UUID, TeamDeletionConsent> consentByUser = deletionConsentRepository.findByRequestId(requestId).stream()
+        Map<UUID, TeamDeletionConsent> consentByUser = teamDeletionConsentRepository.findByRequestId(requestId).stream()
                 .collect(Collectors.toMap(TeamDeletionConsent::getUserId, consent -> consent));
         if (approved.isEmpty() || approved.stream().anyMatch(member ->
                 !consentByUser.containsKey(member.getUserId()) || !consentByUser.get(member.getUserId()).isAgreed())) {
@@ -163,7 +163,7 @@ public class TeamDeletionService {
     }
 
     private TeamDeletionRequestResponse deletionResponse(TeamDeletionRequest request, Team team, UUID callerId) {
-        List<TeamDeletionConsent> consents = deletionConsentRepository.findByRequestId(request.getId());
+        List<TeamDeletionConsent> consents = teamDeletionConsentRepository.findByRequestId(request.getId());
         Map<UUID, TeamDeletionConsent> consentByUser = consents.stream()
                 .collect(Collectors.toMap(TeamDeletionConsent::getUserId, consent -> consent));
         Map<UUID, String> names = userRepository.findAllById(consentByUser.keySet()).stream()

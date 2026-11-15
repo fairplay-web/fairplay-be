@@ -17,16 +17,16 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class RagSourceService {
-    private final RagAccess access;
-    private final DeliverableRepository deliverables;
-    private final RagDocumentReader reader;
-    private final RagChunkRepository chunks;
+    private final RagAccess ragAccess;
+    private final DeliverableRepository deliverableRepository;
+    private final RagDocumentReader ragDocumentReader;
+    private final RagChunkRepository ragChunkRepository;
 
     public RagSourceResponse getSource(
             UUID userId, long teamId, long deliverableId, long expectedVersion, Integer pageNumber) {
-        access.requireReadAccess(userId, teamId);
+        ragAccess.requireReadAccess(userId, teamId);
         var source =
-                deliverables
+                deliverableRepository
                         .findById(deliverableId)
                         .filter(original -> original.getTeamId() == teamId)
                         .orElseThrow(DeliverableException::notFound);
@@ -38,7 +38,7 @@ public class RagSourceService {
         Integer responsePage = null;
         try {
             if (RagDocumentReader.isPdf(source)) {
-                var page = chunks.findPdfPage(deliverableId, expectedVersion, pageNumber)
+                var page = ragChunkRepository.findPdfPage(deliverableId, expectedVersion, pageNumber)
                         .orElseThrow(() -> pageNumber == null
                                 ? RagException.sourceUnreadable(null) : RagException.sourcePageNotFound());
                 content = page.content();
@@ -46,22 +46,22 @@ public class RagSourceService {
             } else {
                 if (pageNumber != null) throw ApiException.invalidRequest();
                 content = RagDocumentReader.isDocx(source)
-                        ? chunks.findDocxText(deliverableId, expectedVersion)
+                        ? ragChunkRepository.findDocxText(deliverableId, expectedVersion)
                                 .orElseThrow(() -> RagException.sourceUnreadable(null))
-                        : reader.readNormalizedText(source);
+                        : ragDocumentReader.readNormalizedText(source);
             }
         } catch (DocumentFailure failure) {
-            access.recheckSource(userId, teamId, deliverableId, expectedVersion);
+            ragAccess.recheckSource(userId, teamId, deliverableId, expectedVersion);
             if (failure.getCause() instanceof ApiException fileFailure) throw fileFailure;
             throw switch (failure.code()) {
                 case DOCUMENT_LIMIT_EXCEEDED -> RagException.sourceTooLarge();
                 default -> RagException.sourceUnreadable(failure);
             };
         } catch (ApiException failure) {
-            access.recheckSource(userId, teamId, deliverableId, expectedVersion);
+            ragAccess.recheckSource(userId, teamId, deliverableId, expectedVersion);
             throw failure;
         }
-        access.recheckSource(userId, teamId, deliverableId, expectedVersion);
+        ragAccess.recheckSource(userId, teamId, deliverableId, expectedVersion);
         return new RagSourceResponse(
                 teamId,
                 deliverableId,

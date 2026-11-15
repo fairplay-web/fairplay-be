@@ -13,7 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class NotificationOutboxDeliveryService {
-    private final JdbcTemplate jdbc;
+    private final JdbcTemplate jdbcTemplate;
     private final TeamLifecycleGuard teamLifecycleGuard;
     private final Clock clock;
 
@@ -21,7 +21,7 @@ public class NotificationOutboxDeliveryService {
 
     @Transactional(readOnly = true)
     public List<Candidate> pending() {
-        return jdbc.query("""
+        return jdbcTemplate.query("""
                 SELECT id,team_id,type,target_id,task_id FROM personal_notification_outbox
                 WHERE state='PENDING' AND available_at<=? ORDER BY id LIMIT 32
                 """, (row, index) -> new Candidate(row.getLong("id"), row.getLong("team_id"),
@@ -41,36 +41,36 @@ public class NotificationOutboxDeliveryService {
             if (candidate.type() == NotificationType.CONTRIBUTION_REPORT_PUBLISHED) lock("contribution_reports", candidate.targetId(), "FOR SHARE");
             if (candidate.type().targetType().equals("TEAM_APPLICATION")) lock("team_memberships", candidate.targetId(), "FOR SHARE");
         }
-        List<Long> claimed = jdbc.queryForList("""
+        List<Long> claimed = jdbcTemplate.queryForList("""
                 SELECT id FROM personal_notification_outbox WHERE id=? AND state='PENDING'
                     AND available_at<=? FOR UPDATE SKIP LOCKED
                 """, Long.class, candidate.id(), LocalDateTime.now(clock));
         if (claimed.isEmpty()) return;
-        boolean accessible = Boolean.TRUE.equals(jdbc.queryForObject("SELECT accessible FROM ("
+        boolean accessible = Boolean.TRUE.equals(jdbcTemplate.queryForObject("SELECT accessible FROM ("
                 + NotificationQuery.projection("personal_notification_outbox") + ") item WHERE id=?", Boolean.class, candidate.id()));
         if (!accessible || !reminderStillDue(candidate)) {
-            jdbc.update("UPDATE personal_notification_outbox SET state='CANCELLED' WHERE id=?", candidate.id());
+            jdbcTemplate.update("UPDATE personal_notification_outbox SET state='CANCELLED' WHERE id=?", candidate.id());
             return;
         }
-        jdbc.update("""
+        jdbcTemplate.update("""
                 INSERT INTO personal_notifications(recipient_id,actor_id,type,space_id,team_id,target_id,task_id,dedup_key,created_at)
                 SELECT recipient_id,actor_id,type,space_id,team_id,target_id,task_id,dedup_key,?
                 FROM personal_notification_outbox WHERE id=?
                 ON CONFLICT(recipient_id,dedup_key) DO NOTHING
                 """, LocalDateTime.now(clock), candidate.id());
-        jdbc.update("UPDATE personal_notification_outbox SET state='DELIVERED' WHERE id=?", candidate.id());
+        jdbcTemplate.update("UPDATE personal_notification_outbox SET state='DELIVERED' WHERE id=?", candidate.id());
     }
 
     @Transactional
     public void defer(long id) {
-        jdbc.update("UPDATE personal_notification_outbox SET attempts=attempts+1,available_at=? WHERE id=? AND state='PENDING'",
+        jdbcTemplate.update("UPDATE personal_notification_outbox SET attempts=attempts+1,available_at=? WHERE id=? AND state='PENDING'",
                 LocalDateTime.now(clock).plusSeconds(30), id);
     }
 
     private boolean reminderStillDue(Candidate candidate) {
         if (candidate.type() != NotificationType.EVALUATION_DEADLINE_APPROACHING) return true;
         LocalDateTime now = LocalDateTime.now(clock);
-        return Boolean.TRUE.equals(jdbc.queryForObject("""
+        return Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
                 SELECT EXISTS(SELECT 1 FROM personal_notification_outbox event
                     JOIN evaluation_rounds round ON round.id=event.target_id
                     JOIN evaluation_round_participants participant ON participant.round_id=round.id
@@ -82,6 +82,6 @@ public class NotificationOutboxDeliveryService {
     }
 
     private void lock(String table, long id, String lockMode) {
-        jdbc.queryForList("SELECT id FROM " + table + " WHERE id=? " + lockMode, Long.class, id);
+        jdbcTemplate.queryForList("SELECT id FROM " + table + " WHERE id=? " + lockMode, Long.class, id);
     }
 }

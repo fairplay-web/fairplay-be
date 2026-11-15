@@ -30,19 +30,19 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/spaces/{spaceId}/announcements")
 @RequiredArgsConstructor
 public class AnnouncementController {
-    private final AnnouncementService announcements;
+    private final AnnouncementService announcementService;
 
     @GetMapping
     public AnnouncementPageResponse list(Principal principal, @Positive @PathVariable Long spaceId,
             @PositiveOrZero @RequestParam(defaultValue = "0") int page,
             @Min(1) @Max(100) @RequestParam(defaultValue = "20") int size) {
-        return announcements.list(CurrentUser.id(principal), spaceId, page, size);
+        return announcementService.list(CurrentUser.id(principal), spaceId, page, size);
     }
 
     @PostMapping
     public ResponseEntity<AnnouncementResponse> create(Principal principal, @Positive @PathVariable Long spaceId,
             @Valid @RequestBody CreateAnnouncementRequest request) {
-        AnnouncementResponse created = announcements.create(CurrentUser.id(principal), spaceId, request);
+        AnnouncementResponse created = announcementService.create(CurrentUser.id(principal), spaceId, request);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .location(URI.create("/api/spaces/" + spaceId + "/announcements/" + created.id()))
                 .body(created);
@@ -51,19 +51,19 @@ public class AnnouncementController {
     @GetMapping("/{announcementId}")
     public AnnouncementResponse get(Principal principal, @Positive @PathVariable Long spaceId,
             @Positive @PathVariable Long announcementId) {
-        return announcements.get(CurrentUser.id(principal), spaceId, announcementId);
+        return announcementService.get(CurrentUser.id(principal), spaceId, announcementId);
     }
 
     @PatchMapping("/{announcementId}")
     public AnnouncementResponse update(Principal principal, @Positive @PathVariable Long spaceId,
             @Positive @PathVariable Long announcementId, @Valid @RequestBody UpdateAnnouncementRequest request) {
-        return announcements.update(CurrentUser.id(principal), spaceId, announcementId, request);
+        return announcementService.update(CurrentUser.id(principal), spaceId, announcementId, request);
     }
 
     @DeleteMapping("/{announcementId}")
     public ResponseEntity<Void> delete(Principal principal, @Positive @PathVariable Long spaceId,
             @Positive @PathVariable Long announcementId, @PositiveOrZero @RequestParam Long expectedVersion) {
-        announcements.delete(CurrentUser.id(principal), spaceId, announcementId, expectedVersion);
+        announcementService.delete(CurrentUser.id(principal), spaceId, announcementId, expectedVersion);
         return ResponseEntity.noContent().build();
     }
 }

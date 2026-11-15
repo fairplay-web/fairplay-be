@@ -42,9 +42,9 @@ public class ReportEvidenceService {
     private final TeamRepository teamRepository;
     private final SpaceMembershipRepository spaceMembershipRepository;
     private final MembershipAccess membershipAccess;
-    private final ContributionReportRepository reportRepository;
+    private final ContributionReportRepository contributionReportRepository;
     private final TaskRepository taskRepository;
-    private final TaskAssignmentRepository assignmentRepository;
+    private final TaskAssignmentRepository taskAssignmentRepository;
     private final DeliverableRepository deliverableRepository;
 
     private record CurrentEvidence(Map<Long, Task> tasksById, Map<Long, TaskAssignment> assignmentsByTaskId,
@@ -72,7 +72,7 @@ public class ReportEvidenceService {
             membershipAccess.requireApprovedTeamMember(teamId, viewerId);
             if (!viewerId.equals(targetId)) throw ApiException.forbidden();
         }
-        return reportRepository.findByTeamId(teamId)
+        return contributionReportRepository.findByTeamId(teamId)
                 .filter(candidate -> isManager || candidate.getStatus() == ReportStatus.PUBLISHED)
                 .orElseThrow(ReportException::notFound);
     }
@@ -81,7 +81,7 @@ public class ReportEvidenceService {
         List<Long> taskIds = includedTasks.stream().map(CompletedTask::taskId).toList();
         Map<Long, Task> tasksById = taskRepository.findAllById(taskIds).stream()
                 .filter(task -> teamId.equals(task.getTeamId())).collect(Collectors.toMap(Task::getId, Function.identity()));
-        Map<Long, TaskAssignment> assignmentsByTaskId = assignmentRepository.findByTaskIdInOrderByIdAsc(taskIds).stream()
+        Map<Long, TaskAssignment> assignmentsByTaskId = taskAssignmentRepository.findByTaskIdInOrderByIdAsc(taskIds).stream()
                 .filter(assignment -> targetId.equals(assignment.getUserId()))
                 .collect(Collectors.toMap(TaskAssignment::getTaskId, Function.identity()));
         Map<Long, List<ReportMaterial>> materialsByTaskId = taskIds.isEmpty() ? Map.of()

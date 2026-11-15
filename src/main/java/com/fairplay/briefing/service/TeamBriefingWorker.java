@@ -11,12 +11,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Component
 @RequiredArgsConstructor
 public class TeamBriefingWorker {
-    private final BriefingEventRepository eventRepository;
+    private final BriefingEventRepository briefingEventRepository;
     private final Clock clock;
 
     @Scheduled(fixedDelayString = "${app.team-briefing.publication-delay:1000}")
     @Transactional
     public void publishChanges() {
-        eventRepository.collectOverdueAndPublish(LocalDateTime.now(clock));
+        briefingEventRepository.collectOverdueAndPublish(LocalDateTime.now(clock));
     }
 }

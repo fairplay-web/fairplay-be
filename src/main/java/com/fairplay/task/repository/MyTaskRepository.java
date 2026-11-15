@@ -15,7 +15,7 @@ import org.springframework.stereotype.Repository;
 @Repository
 @RequiredArgsConstructor
 public class MyTaskRepository {
-    private final JdbcTemplate jdbc;
+    private final JdbcTemplate jdbcTemplate;
 
     static final String CURRENT_TASKS = """
                 SELECT task.id, space.id AS space_id, space.name AS space_name,
@@ -40,7 +40,7 @@ public class MyTaskRepository {
                 """;
 
     public List<MyTaskSummaryResponse> find(UUID userId, LocalDateTime asOf, int size, long offset) {
-        return jdbc.query(CURRENT_TASKS + " ORDER BY task.due_at, task.id LIMIT ? OFFSET ?",
+        return jdbcTemplate.query(CURRENT_TASKS + " ORDER BY task.due_at, task.id LIMIT ? OFFSET ?",
                 (row, index) -> summary(row, asOf), asOf, userId, size, offset);
     }
 

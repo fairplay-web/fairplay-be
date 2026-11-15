@@ -15,12 +15,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class MyTaskService {
-    private final MyTaskRepository tasks;
+    private final MyTaskRepository myTaskRepository;
     private final Clock clock;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<MyTaskSummaryResponse> list(UUID userId, int page, int size) {
         if (page < 0 || size < 1 || size > 100) throw ApiException.invalidRequest();
-        return tasks.find(userId, LocalDateTime.now(clock), size, (long) page * size);
+        return myTaskRepository.find(userId, LocalDateTime.now(clock), size, (long) page * size);
     }
 }

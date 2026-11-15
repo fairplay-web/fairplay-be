@@ -45,11 +45,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class TaskIntegrationTest extends PostgresIntegrationTest {
 
-    @Autowired MockMvc mvc;
+    @Autowired MockMvc mockMvc;
     @Autowired JsonMapper jsonMapper;
-    @Autowired JdbcTemplate jdbc;
-    @Autowired UserRepository users;
-    @Autowired AuthService auth;
+    @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired UserRepository userRepository;
+    @Autowired AuthService authService;
     @Autowired SpaceService spaceService;
     @Autowired TeamService teamService;
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
@@ -63,7 +63,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
         long taskId = createTask(fixture.leaderId(), fixture.team().id(),
                 assignments(fixture.leaderId(), 60, fixture.memberId(), 40));
 
-        mvc.perform(get("/api/teams/{teamId}/tasks", fixture.team().id())
+        mockMvc.perform(get("/api/teams/{teamId}/tasks", fixture.team().id())
                         .with(authenticated(fixture.memberId())))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(taskId))
@@ -71,7 +71,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$[0].assignees[0].allocationPercent").value(60))
                 .andExpect(jsonPath("$[0].assignees[1].allocationPercent").value(40));
 
-        mvc.perform(patch("/api/tasks/{taskId}", taskId)
+        mockMvc.perform(patch("/api/tasks/{taskId}", taskId)
                         .with(authenticated(fixture.leaderId())).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -88,7 +88,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.assignees[0].userId").value(fixture.memberId().toString()))
                 .andExpect(jsonPath("$.assignees[0].allocationPercent").value(100));
 
-        assertThat(jdbc.queryForObject(
+        assertThat(jdbcTemplate.queryForObject(
                 "SELECT allocation_percent FROM task_assignments WHERE task_id = ?", Integer.class, taskId))
                 .isEqualTo(100);
     }
@@ -101,12 +101,12 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
         spaceMembershipRepository.save(new SpaceMembership(
                 fixture.space().getId(), spaceOnlyMember, SpaceMemberRole.USER));
 
-        mvc.perform(get("/api/teams/{teamId}/tasks", fixture.team().id())
+        mockMvc.perform(get("/api/teams/{teamId}/tasks", fixture.team().id())
                         .with(authenticated(spaceOnlyMember)))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
 
-        mvc.perform(post("/api/teams/{teamId}/tasks", fixture.team().id())
+        mockMvc.perform(post("/api/teams/{teamId}/tasks", fixture.team().id())
                         .with(authenticated(spaceOnlyMember)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(createTaskBody(fixture.team().id(), assignments(fixture.leaderId(), 100))))
@@ -119,7 +119,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
     void taskCreationValidatesEstimatedMinutesAndAssigneeAllocation() throws Exception {
         TeamFixture fixture = createTeamFixture();
 
-        mvc.perform(post("/api/teams/{teamId}/tasks", fixture.team().id())
+        mockMvc.perform(post("/api/teams/{teamId}/tasks", fixture.team().id())
                         .with(authenticated(fixture.leaderId())).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -135,7 +135,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_TASK_ESTIMATED_MINUTES"));
 
-        mvc.perform(post("/api/teams/{teamId}/tasks", fixture.team().id())
+        mockMvc.perform(post("/api/teams/{teamId}/tasks", fixture.team().id())
                         .with(authenticated(fixture.leaderId())).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(createTaskBody(fixture.team().id(), assignments(fixture.leaderId(), 70))))
@@ -148,14 +148,14 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
     void taskApisRequireAnAuthenticatedSessionAndValidStates() throws Exception {
         TeamFixture fixture = createTeamFixture();
 
-        mvc.perform(post("/api/teams/{teamId}/tasks", fixture.team().id()).with(csrf())
+        mockMvc.perform(post("/api/teams/{teamId}/tasks", fixture.team().id()).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(createTaskBody(fixture.team().id(), assignments(fixture.leaderId(), 100))))
                 .andExpect(status().isUnauthorized());
 
         long taskId = createTask(fixture.leaderId(), fixture.team().id(),
                 assignments(fixture.leaderId(), 100));
-        mvc.perform(patch("/api/tasks/{taskId}", taskId)
+        mockMvc.perform(patch("/api/tasks/{taskId}", taskId)
                         .with(authenticated(fixture.leaderId())).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"expectedVersion\":0,\"status\":\"UNKNOWN\"}"))
@@ -168,7 +168,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
     void partialStringAndDueDateUpdateRetainsOtherFieldsAndRejectsBlankStrings() throws Exception {
         TeamFixture fixture = createTeamFixture();
         long task = createTask(fixture.leaderId(), fixture.team().id(), assignments(fixture.leaderId(), 100));
-        mvc.perform(patch("/api/tasks/" + task).with(authenticated(fixture.leaderId())).with(csrf())
+        mockMvc.perform(patch("/api/tasks/" + task).with(authenticated(fixture.leaderId())).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"expectedVersion\":0,\"title\":\"수정한 제목\",\"dueAt\":\"2026-10-10T18:00:00\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.title").value("수정한 제목"))
@@ -177,11 +177,11 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.createdAt", org.hamcrest.Matchers.matchesPattern("[0-9-]+T[0-9:.]+")))
                 .andExpect(jsonPath("$.updatedAt", org.hamcrest.Matchers.matchesPattern("[0-9-]+T[0-9:.]+")));
         for (String field : List.of("title", "description")) {
-            mvc.perform(patch("/api/tasks/" + task).with(authenticated(fixture.leaderId())).with(csrf())
+            mockMvc.perform(patch("/api/tasks/" + task).with(authenticated(fixture.leaderId())).with(csrf())
                             .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1,\"" + field + "\":\"   \"}"))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
-        mvc.perform(patch("/api/tasks/" + task).with(authenticated(fixture.leaderId())).with(csrf())
+        mockMvc.perform(patch("/api/tasks/" + task).with(authenticated(fixture.leaderId())).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":1}"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("TASK_UPDATE_REQUIRED"));
     }
@@ -192,11 +192,11 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
         TeamFixture fixture = createTeamFixture();
         var request = jsonMapper.readTree(createTaskBody(fixture.team().id(), assignments(fixture.leaderId(), 100)));
         ((tools.jackson.databind.node.ArrayNode) request.get("assignees")).removeAll().addNull();
-        mvc.perform(post("/api/teams/" + fixture.team().id() + "/tasks")
+        mockMvc.perform(post("/api/teams/" + fixture.team().id() + "/tasks")
                         .with(authenticated(fixture.leaderId())).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(jsonMapper.writeValueAsString(request)))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-        mvc.perform(patch("/api/tasks/999999").with(authenticated(fixture.leaderId())).with(csrf())
+        mockMvc.perform(patch("/api/tasks/999999").with(authenticated(fixture.leaderId())).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,\"title\":\"수정\"}"))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TASK_NOT_FOUND"));
     }
@@ -222,11 +222,11 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
     }
 
     private UUID createUser(String subject) {
-        return auth.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id();
+        return authService.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id();
     }
 
     private long createTask(UUID userId, long teamId, List<Assignment> assignments) throws Exception {
-        String response = mvc.perform(post("/api/teams/{teamId}/tasks", teamId)
+        String response = mockMvc.perform(post("/api/teams/{teamId}/tasks", teamId)
                         .with(authenticated(userId)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(createTaskBody(teamId, assignments)))
@@ -247,7 +247,7 @@ class TaskIntegrationTest extends PostgresIntegrationTest {
     }
 
     private String createTaskBody(long teamId, List<Assignment> assignments) {
-        UUID leader = jdbc.queryForObject("SELECT leader_id FROM teams WHERE id=?", UUID.class, teamId);
+        UUID leader = jdbcTemplate.queryForObject("SELECT leader_id FROM teams WHERE id=?", UUID.class, teamId);
         UUID otherMember = teamMembershipRepository.findByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED).stream()
                 .map(TeamMembership::getUserId)
                 .filter(candidate -> assignments.stream().noneMatch(a -> a.userId().equals(candidate)))

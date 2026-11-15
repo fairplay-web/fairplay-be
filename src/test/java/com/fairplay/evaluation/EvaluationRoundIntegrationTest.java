@@ -88,24 +88,24 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         }
     }
 
-    @Autowired EvaluationRoundService rounds;
-    @Autowired PeerEvaluationService peerEvaluations;
-    @Autowired MidFeedbackService midFeedback;
-    @Autowired DeliverableService deliverables;
-    @Autowired SpaceService spaces;
-    @Autowired TeamService teams;
-    @Autowired AuthService auth;
-    @Autowired SpaceMembershipRepository memberships;
+    @Autowired EvaluationRoundService evaluationRoundService;
+    @Autowired PeerEvaluationService peerEvaluationService;
+    @Autowired MidFeedbackService midFeedbackService;
+    @Autowired DeliverableService deliverableService;
+    @Autowired SpaceService spaceService;
+    @Autowired TeamService teamService;
+    @Autowired AuthService authService;
+    @Autowired SpaceMembershipRepository spaceMembershipRepository;
     @Autowired TaskCommandService taskCommandService;
     @Autowired TaskQueryService taskQueryService;
-    @Autowired MutableClock testClock;
+    @Autowired MutableClock mutableClock;
     @Autowired JsonMapper jsonMapper;
-    @Autowired JdbcTemplate jdbc;
-    @Autowired MockMvc mvc;
+    @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired MockMvc mockMvc;
 
     @BeforeEach
     void resetClock() {
-        testClock.set(NOW);
+        mutableClock.set(NOW);
     }
 
     @Test
@@ -113,25 +113,25 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     void rejectsConflictingOpenMidClosingTimeAtomically() {
         Fixture fixture = fixture();
         EvaluationRoundResponse mid = openedRound(fixture, EvaluationRoundType.MID);
-        EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.space().getId(),
+        EvaluationRoundResponse finalRound = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL,
                         mid.closesAt().plusHours(1), mid.closesAt().plusHours(2)));
-        peerEvaluations.saveResponse(fixture.leader(), mid.id(), fixture.member(),
+        peerEvaluationService.saveResponse(fixture.leader(), mid.id(), fixture.member(),
                 new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null));
-        peerEvaluations.submit(fixture.leader(), mid.id());
-        List<Map<String, Object>> before = jdbc.queryForList("SELECT * FROM evaluation_rounds ORDER BY id");
-        List<Map<String, Object>> participants = jdbc.queryForList("SELECT * FROM evaluation_round_participants ORDER BY id");
-        List<Map<String, Object>> responses = jdbc.queryForList("SELECT * FROM peer_evaluations ORDER BY id");
-        long logs = jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class);
+        peerEvaluationService.submit(fixture.leader(), mid.id());
+        List<Map<String, Object>> before = jdbcTemplate.queryForList("SELECT * FROM evaluation_rounds ORDER BY id");
+        List<Map<String, Object>> participants = jdbcTemplate.queryForList("SELECT * FROM evaluation_round_participants ORDER BY id");
+        List<Map<String, Object>> responses = jdbcTemplate.queryForList("SELECT * FROM peer_evaluations ORDER BY id");
+        long logs = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class);
 
-        String code = apiCode(() -> rounds.update(fixture.manager(), mid.id(), new UpdateEvaluationRoundRequest(
+        String code = apiCode(() -> evaluationRoundService.update(fixture.manager(), mid.id(), new UpdateEvaluationRoundRequest(
                 null, finalRound.opensAt().plusSeconds(1), mid.version())));
 
         assertThat(code).isEqualTo("EVALUATION_SCHEDULE_CONFLICT");
-        assertThat(jdbc.queryForList("SELECT * FROM evaluation_rounds ORDER BY id")).isEqualTo(before);
-        assertThat(jdbc.queryForList("SELECT * FROM evaluation_round_participants ORDER BY id")).isEqualTo(participants);
-        assertThat(jdbc.queryForList("SELECT * FROM peer_evaluations ORDER BY id")).isEqualTo(responses);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class)).isEqualTo(logs);
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM evaluation_rounds ORDER BY id")).isEqualTo(before);
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM evaluation_round_participants ORDER BY id")).isEqualTo(participants);
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM peer_evaluations ORDER BY id")).isEqualTo(responses);
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class)).isEqualTo(logs);
     }
 
     @Test
@@ -139,18 +139,18 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     void preservesSubmissionsWhileAdjustingOpenMidWindow() {
         Fixture fixture = fixture();
         EvaluationRoundResponse mid = openedRound(fixture, EvaluationRoundType.MID);
-        EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.space().getId(),
+        EvaluationRoundResponse finalRound = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL,
                         mid.closesAt().plusHours(1), mid.closesAt().plusHours(2)));
-        peerEvaluations.saveResponse(fixture.leader(), mid.id(), fixture.member(),
+        peerEvaluationService.saveResponse(fixture.leader(), mid.id(), fixture.member(),
                 new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null));
-        peerEvaluations.submit(fixture.leader(), mid.id());
-        List<Map<String, Object>> participants = jdbc.queryForList("SELECT * FROM evaluation_round_participants ORDER BY id");
-        List<Map<String, Object>> responses = jdbc.queryForList("SELECT * FROM peer_evaluations ORDER BY id");
+        peerEvaluationService.submit(fixture.leader(), mid.id());
+        List<Map<String, Object>> participants = jdbcTemplate.queryForList("SELECT * FROM evaluation_round_participants ORDER BY id");
+        List<Map<String, Object>> responses = jdbcTemplate.queryForList("SELECT * FROM peer_evaluations ORDER BY id");
         EvaluationRoundResponse current = mid;
 
         for (LocalDateTime closesAt : List.of(mid.closesAt().plusMinutes(30), now().plusMinutes(5), finalRound.opensAt())) {
-            EvaluationRoundResponse updated = rounds.update(fixture.manager(), mid.id(),
+            EvaluationRoundResponse updated = evaluationRoundService.update(fixture.manager(), mid.id(),
                     new UpdateEvaluationRoundRequest(null, closesAt, current.version()));
             assertThat(updated.status()).isEqualTo(EvaluationRoundStatus.OPEN);
             assertThat(updated.opensAt()).isEqualTo(mid.opensAt());
@@ -158,23 +158,23 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
             assertThat(updated.version()).isEqualTo(current.version() + 1);
             current = updated;
         }
-        assertThat(jdbc.queryForList("SELECT * FROM evaluation_round_participants ORDER BY id")).isEqualTo(participants);
-        assertThat(jdbc.queryForList("SELECT * FROM peer_evaluations ORDER BY id")).isEqualTo(responses);
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM evaluation_round_participants ORDER BY id")).isEqualTo(participants);
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM peer_evaluations ORDER BY id")).isEqualTo(responses);
     }
 
     @Test
     @DisplayName("회차 목록은 MID·FINAL 마감 직전 OPEN·정각부터 CLOSED를 표시하고 저장 상태·버전을 바꾸지 않는다")
     void displaysDeadlineStatusWithoutPersistingReadChanges() throws Exception {
         for (EvaluationRoundType type : EvaluationRoundType.values()) {
-            testClock.set(NOW);
+            mutableClock.set(NOW);
             Fixture fixture = fixture();
             EvaluationRoundResponse opened = openedRound(fixture, type);
-            List<Map<String, Object>> before = jdbc.queryForList("SELECT * FROM evaluation_rounds ORDER BY id");
-            long logs = jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class);
+            List<Map<String, Object>> before = jdbcTemplate.queryForList("SELECT * FROM evaluation_rounds ORDER BY id");
+            long logs = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class);
 
             for (int offset : List.of(-1, 0, 1)) {
-                testClock.set(opened.closesAt().plusNanos(offset * 1000L));
-                String json = mvc.perform(get("/api/spaces/{id}/evaluation-rounds", fixture.space().getId())
+                mutableClock.set(opened.closesAt().plusNanos(offset * 1000L));
+                String json = mockMvc.perform(get("/api/spaces/{id}/evaluation-rounds", fixture.space().getId())
                                 .with(authenticated(fixture.leader())))
                         .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
                 var response = jsonMapper.readTree(json);
@@ -186,9 +186,9 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
                 assertThat(round.get("version").asLong()).isEqualTo(opened.version());
                 assertThat(round.get("participantCount").asInt()).isEqualTo(2);
                 assertThat(round.get("mySubmissionStatus").asText()).isEqualTo("NOT_SUBMITTED");
-                assertThat(jdbc.queryForList("SELECT * FROM evaluation_rounds ORDER BY id")).isEqualTo(before);
+                assertThat(jdbcTemplate.queryForList("SELECT * FROM evaluation_rounds ORDER BY id")).isEqualTo(before);
             }
-            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class)).isEqualTo(logs);
+            assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class)).isEqualTo(logs);
         }
     }
 
@@ -197,15 +197,15 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     void keepsExpiredDraftEditable() {
         Fixture fixture = fixture();
         closeTeamBuilding();
-        EvaluationRoundResponse draft = rounds.create(fixture.manager(), fixture.space().getId(),
+        EvaluationRoundResponse draft = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, now(), now().plusHours(1)));
-        testClock.set(draft.closesAt().plusSeconds(1));
+        mutableClock.set(draft.closesAt().plusSeconds(1));
 
-        EvaluationRoundResponse listed = rounds.list(fixture.manager(), fixture.space().getId()).get(0);
+        EvaluationRoundResponse listed = evaluationRoundService.list(fixture.manager(), fixture.space().getId()).get(0);
 
         assertThat(listed.status()).isEqualTo(EvaluationRoundStatus.DRAFT);
         assertThat(listed.version()).isEqualTo(draft.version());
-        EvaluationRoundResponse updated = rounds.update(fixture.manager(), draft.id(), new UpdateEvaluationRoundRequest(
+        EvaluationRoundResponse updated = evaluationRoundService.update(fixture.manager(), draft.id(), new UpdateEvaluationRoundRequest(
                 now().plusHours(1), now().plusHours(2), draft.version()));
         assertThat(updated.status()).isEqualTo(EvaluationRoundStatus.DRAFT);
         assertThat(updated.version()).isEqualTo(draft.version() + 1);
@@ -215,19 +215,19 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("마감으로 표시된 저장 OPEN 회차는 기존 마감 정각부터 일정 변경과 새 제출을 거절한다")
     void rejectsWritesAtDeadlineBeforeClosingWorkerRuns() {
         for (EvaluationRoundType type : EvaluationRoundType.values()) {
-            testClock.set(NOW);
+            mutableClock.set(NOW);
             Fixture fixture = fixture();
             EvaluationRoundResponse opened = openedRound(fixture, type);
-            testClock.set(opened.closesAt());
+            mutableClock.set(opened.closesAt());
             long version = opened.version();
 
-            assertThat(rounds.list(fixture.manager(), fixture.space().getId()).stream()
+            assertThat(evaluationRoundService.list(fixture.manager(), fixture.space().getId()).stream()
                     .filter(round -> round.id().equals(opened.id())).findFirst().orElseThrow().status())
                     .isEqualTo(EvaluationRoundStatus.CLOSED);
-            assertThat(apiCode(() -> rounds.update(fixture.manager(), opened.id(), new UpdateEvaluationRoundRequest(
+            assertThat(apiCode(() -> evaluationRoundService.update(fixture.manager(), opened.id(), new UpdateEvaluationRoundRequest(
                     null, now().plusHours(1), version)))).isEqualTo("ROUND_OUTSIDE_WINDOW");
-            assertThat(apiCode(() -> peerEvaluations.submit(fixture.member(), opened.id()))).isEqualTo("ROUND_CLOSED");
-            assertThat(jdbc.queryForObject("SELECT status FROM evaluation_rounds WHERE id=?", String.class, opened.id()))
+            assertThat(apiCode(() -> peerEvaluationService.submit(fixture.member(), opened.id()))).isEqualTo("ROUND_CLOSED");
+            assertThat(jdbcTemplate.queryForObject("SELECT status FROM evaluation_rounds WHERE id=?", String.class, opened.id()))
                     .isEqualTo("OPEN");
         }
     }
@@ -237,7 +237,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     void serializesConflictingMidAndFinalScheduleUpdates() throws Exception {
         Fixture fixture = fixture();
         EvaluationRoundResponse mid = openedRound(fixture, EvaluationRoundType.MID);
-        EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.space().getId(),
+        EvaluationRoundResponse finalRound = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL,
                         mid.closesAt().plusHours(2), mid.closesAt().plusHours(3)));
         CyclicBarrier start = new CyclicBarrier(2);
@@ -245,18 +245,18 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         try {
             var midUpdate = executor.submit(() -> {
                 start.await(5, TimeUnit.SECONDS);
-                return apiCode(() -> rounds.update(fixture.manager(), mid.id(), new UpdateEvaluationRoundRequest(
+                return apiCode(() -> evaluationRoundService.update(fixture.manager(), mid.id(), new UpdateEvaluationRoundRequest(
                         null, mid.closesAt().plusHours(1), mid.version())));
             });
             var finalUpdate = executor.submit(() -> {
                 start.await(5, TimeUnit.SECONDS);
-                return apiCode(() -> rounds.update(fixture.manager(), finalRound.id(), new UpdateEvaluationRoundRequest(
+                return apiCode(() -> evaluationRoundService.update(fixture.manager(), finalRound.id(), new UpdateEvaluationRoundRequest(
                         mid.closesAt().plusMinutes(30), finalRound.closesAt(), finalRound.version())));
             });
             assertThat(List.of(midUpdate.get(15, TimeUnit.SECONDS), finalUpdate.get(15, TimeUnit.SECONDS)))
                     .containsExactlyInAnyOrder("OK", "EVALUATION_SCHEDULE_CONFLICT");
         } finally { executor.shutdownNow(); }
-        List<EvaluationRoundResponse> current = rounds.list(fixture.manager(), fixture.space().getId());
+        List<EvaluationRoundResponse> current = evaluationRoundService.list(fixture.manager(), fixture.space().getId());
         assertThat(current.get(0).closesAt()).isBeforeOrEqualTo(current.get(1).opensAt());
     }
 
@@ -265,24 +265,24 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     void opensMidRoundAndLocksSubmittedResponses() {
         Fixture fixture = fixture();
         closeTeamBuilding();
-        EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.space().getId(),
+        EvaluationRoundResponse mid = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, now(), now().plusHours(1)));
 
         EvaluationRoundResponse opened = processSchedulesAndGetRound(fixture.manager(), mid.id());
 
         assertThat(opened.status()).isEqualTo(EvaluationRoundStatus.OPEN);
         assertThat(opened.participantCount()).isEqualTo(2);
-        assertThat(peerEvaluations.getTargets(fixture.leader(), mid.id())).extracting("targetId").containsExactly(fixture.member());
+        assertThat(peerEvaluationService.getTargets(fixture.leader(), mid.id())).extracting("targetId").containsExactly(fixture.member());
 
-        peerEvaluations.saveResponse(fixture.leader(), mid.id(), fixture.member(),
+        peerEvaluationService.saveResponse(fixture.leader(), mid.id(), fixture.member(),
                 new SavePeerResponseRequest(new PeerScores(2, 4, 5, 4), "개선이 필요한 점을 구체적으로 공유했습니다."));
-        var submitted = peerEvaluations.submit(fixture.leader(), mid.id());
+        var submitted = peerEvaluationService.submit(fixture.leader(), mid.id());
 
-        assertThat(peerEvaluations.submit(fixture.leader(), mid.id()).submittedAt()).isEqualTo(submitted.submittedAt());
-        assertThat(apiCode(() -> peerEvaluations.saveResponse(fixture.leader(), mid.id(), fixture.member(),
+        assertThat(peerEvaluationService.submit(fixture.leader(), mid.id()).submittedAt()).isEqualTo(submitted.submittedAt());
+        assertThat(apiCode(() -> peerEvaluationService.saveResponse(fixture.leader(), mid.id(), fixture.member(),
                 new SavePeerResponseRequest(new PeerScores(5, 5, 5, 5), null))))
                 .isEqualTo("PEER_ALREADY_SUBMITTED");
-        assertThat(apiCode(() -> teams.createTeam(fixture.manager(), fixture.space().getId(), "추가 팀")))
+        assertThat(apiCode(() -> teamService.createTeam(fixture.manager(), fixture.space().getId(), "추가 팀")))
                 .isEqualTo("MEMBERSHIP_LOCKED");
     }
 
@@ -291,18 +291,18 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     void finalRoundCopiesClosedMidParticipants() {
         Fixture fixture = fixture();
         closeTeamBuilding();
-        EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.space().getId(),
+        EvaluationRoundResponse mid = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, now(), now().plusHours(1)));
         processSchedulesAndGetRound(fixture.manager(), mid.id());
         closeRound(mid);
 
-        EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.space().getId(),
+        EvaluationRoundResponse finalRound = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, now(), now().plusHours(2)));
         EvaluationRoundResponse openedFinal = processSchedulesAndGetRound(fixture.manager(), finalRound.id());
 
         assertThat(openedFinal.status()).isEqualTo(EvaluationRoundStatus.OPEN);
         assertThat(openedFinal.participantCount()).isEqualTo(2);
-        assertThat(peerEvaluations.getTargets(fixture.member(), finalRound.id())).extracting("targetId").containsExactly(fixture.leader());
+        assertThat(peerEvaluationService.getTargets(fixture.member(), finalRound.id())).extracting("targetId").containsExactly(fixture.leader());
     }
 
     @Test
@@ -310,11 +310,11 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     void rejectsTeamBuildingPeriodThatConflictsWithDraftMidRound() {
         Fixture fixture = fixture();
         LocalDateTime midOpensAt = NOW.plusDays(2);
-        rounds.create(fixture.manager(), fixture.space().getId(),
+        evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, midOpensAt, midOpensAt.plusDays(1)));
-        var current = spaces.getSpace(fixture.manager(), fixture.space().getId());
+        var current = spaceService.getSpace(fixture.manager(), fixture.space().getId());
 
-        assertThat(apiCode(() -> spaces.updateTeamBuildingPeriod(fixture.manager(), fixture.space().getId(),
+        assertThat(apiCode(() -> spaceService.updateTeamBuildingPeriod(fixture.manager(), fixture.space().getId(),
                 NOW.minusHours(1), midOpensAt.plusMinutes(1), current.version())))
                 .isEqualTo("EVALUATION_SCHEDULE_CONFLICT");
     }
@@ -324,16 +324,16 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     void returnsMidFeedbackAfterEveryTeamMemberSubmits() {
         Fixture fixture = fixture();
         EvaluationRoundResponse mid = openMidRound(fixture);
-        peerEvaluations.saveResponse(fixture.leader(), mid.id(), fixture.member(),
+        peerEvaluationService.saveResponse(fixture.leader(), mid.id(), fixture.member(),
                 new SavePeerResponseRequest(new PeerScores(2, 4, 5, 4), "개선이 필요한 점을 구체적으로 공유했습니다."));
-        peerEvaluations.submit(fixture.leader(), mid.id());
-        peerEvaluations.saveResponse(fixture.member(), mid.id(), fixture.leader(),
+        peerEvaluationService.submit(fixture.leader(), mid.id());
+        peerEvaluationService.saveResponse(fixture.member(), mid.id(), fixture.leader(),
                 new SavePeerResponseRequest(new PeerScores(5, 5, 5, 5), null));
-        peerEvaluations.submit(fixture.member(), mid.id());
+        peerEvaluationService.submit(fixture.member(), mid.id());
         closeRound(mid);
 
-        MidFeedbackResponse ownFeedback = midFeedback.getFeedback(fixture.member(), fixture.team().id());
-        MidFeedbackResponse managerFeedback = midFeedback.getFeedback(fixture.manager(), fixture.team().id());
+        MidFeedbackResponse ownFeedback = midFeedbackService.getFeedback(fixture.member(), fixture.team().id());
+        MidFeedbackResponse managerFeedback = midFeedbackService.getFeedback(fixture.manager(), fixture.team().id());
 
         assertThat(ownFeedback.workSnapshotAt()).isEqualTo(mid.closesAt());
         assertThat(ownFeedback.members()).hasSize(1);
@@ -364,7 +364,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
                 new CreateTaskRequest("삭제 예정", "설명", 30, now(), overdueAt,
                         List.of(new TaskAssigneeRequest(fixture.member(), 100))));
         for (long taskId : List.of(done, late)) {
-            deliverables.create(fixture.member(), teamId, new CreateDeliverableRequest(taskId, "산출물", null, "본문"));
+            deliverableService.create(fixture.member(), teamId, new CreateDeliverableRequest(taskId, "산출물", null, "본문"));
             setTaskStatus(fixture.member(), taskId, TaskStatus.IN_PROGRESS);
             taskCommandService.updateContribution(fixture.member(), taskId,
                     contributionUpdate(taskQueryService.getTask(fixture.member(), taskId).task().version()));
@@ -374,7 +374,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         setTaskStatus(fixture.member(), done, TaskStatus.DONE);
         submitMidPair(fixture, mid);
 
-        testClock.set(mid.closesAt().plusMinutes(1));
+        mutableClock.set(mid.closesAt().plusMinutes(1));
         setTaskStatus(fixture.member(), late, TaskStatus.DONE);
         taskCommandService.deleteTask(fixture.leader(), deleted.id(), deleted.version());
         setTaskStatus(fixture.member(), done, TaskStatus.REVISING);
@@ -386,7 +386,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
                         List.of(new TaskAssigneeRequest(fixture.member(), 100))));
 
         if (schedulerFirst) processSchedulesAndGetRound(fixture.manager(), mid.id());
-        MidFeedbackResponse first = midFeedback.getFeedback(fixture.member(), teamId);
+        MidFeedbackResponse first = midFeedbackService.getFeedback(fixture.member(), teamId);
         assertThat(first.asOf()).isAfter(mid.closesAt());
         assertThat(first.workSnapshotAt()).isEqualTo(mid.closesAt());
         assertThat(first.members()).singleElement().satisfies(member -> {
@@ -399,7 +399,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         });
 
         processSchedulesAndGetRound(fixture.manager(), mid.id());
-        var manager = midFeedback.getFeedback(fixture.manager(), teamId);
+        var manager = midFeedbackService.getFeedback(fixture.manager(), teamId);
         assertThat(manager.members()).hasSize(2).contains(first.members().getFirst());
         assertThat(manager.members()).filteredOn(member -> member.userId().equals(fixture.leader()))
                 .singleElement().satisfies(member ->
@@ -412,10 +412,10 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         Fixture fixture = fixture();
         EvaluationRoundResponse mid = openMidRound(fixture);
         submitMidPair(fixture, mid);
-        jdbc.update("UPDATE evaluation_rounds SET work_history_available = FALSE WHERE id = ?", mid.id());
+        jdbcTemplate.update("UPDATE evaluation_rounds SET work_history_available = FALSE WHERE id = ?", mid.id());
         closeRound(mid);
 
-        var response = mvc.perform(get("/api/teams/{teamId}/mid-feedback", fixture.team().id())
+        var response = mockMvc.perform(get("/api/teams/{teamId}/mid-feedback", fixture.team().id())
                         .with(authenticated(fixture.member())))
                 .andExpect(status().isOk()).andReturn().getResponse();
         var feedback = jsonMapper.readTree(response.getContentAsByteArray());
@@ -433,10 +433,10 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
 
     private void submitMidPair(Fixture fixture, EvaluationRoundResponse mid) {
         var response = new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null);
-        peerEvaluations.saveResponse(fixture.leader(), mid.id(), fixture.member(), response);
-        peerEvaluations.submit(fixture.leader(), mid.id());
-        peerEvaluations.saveResponse(fixture.member(), mid.id(), fixture.leader(), response);
-        peerEvaluations.submit(fixture.member(), mid.id());
+        peerEvaluationService.saveResponse(fixture.leader(), mid.id(), fixture.member(), response);
+        peerEvaluationService.submit(fixture.leader(), mid.id());
+        peerEvaluationService.saveResponse(fixture.member(), mid.id(), fixture.leader(), response);
+        peerEvaluationService.submit(fixture.member(), mid.id());
     }
 
     @Test
@@ -444,12 +444,12 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     void rejectsMidFeedbackWhenTeamHasUnsubmittedParticipant() {
         Fixture fixture = fixture();
         EvaluationRoundResponse mid = openMidRound(fixture);
-        peerEvaluations.saveResponse(fixture.leader(), mid.id(), fixture.member(),
+        peerEvaluationService.saveResponse(fixture.leader(), mid.id(), fixture.member(),
                 new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null));
-        peerEvaluations.submit(fixture.leader(), mid.id());
+        peerEvaluationService.submit(fixture.leader(), mid.id());
         closeRound(mid);
 
-        assertThat(apiCode(() -> midFeedback.getFeedback(fixture.manager(), fixture.team().id())))
+        assertThat(apiCode(() -> midFeedbackService.getFeedback(fixture.manager(), fixture.team().id())))
                 .isEqualTo("MID_FEEDBACK_NOT_READY");
     }
 
@@ -459,15 +459,15 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         Fixture fixture = fixture();
         TaskResponse task = taskCommandService.createTask(fixture.leader(), fixture.team().id(), new CreateTaskRequest(
                 "작업", "설명", 90, (NOW.plusDays(1)).minusDays(1), NOW.plusDays(1), List.of(new TaskAssigneeRequest(fixture.leader(), 100))));
-        DeliverableResponse unlinked = deliverables.create(fixture.leader(), fixture.team().id(),
+        DeliverableResponse unlinked = deliverableService.create(fixture.leader(), fixture.team().id(),
                 new CreateDeliverableRequest(null, "공통 산출물", null, "공통 산출물 본문"));
-        deliverables.create(fixture.leader(), fixture.team().id(),
+        deliverableService.create(fixture.leader(), fixture.team().id(),
                 new CreateDeliverableRequest(task.id(), "작업 산출물", null, "작업 산출물 본문"));
         TaskResponse inProgress = taskCommandService.updateTask(fixture.leader(), task.id(), new UpdateTaskRequest(
                 taskQueryService.getTask(fixture.leader(), task.id()).task().version(), null, null, null, null, null,
                 TaskStatus.IN_PROGRESS, null, null));
         EvaluationRoundResponse finalRound = scheduleFinalRound(fixture);
-        testClock.set(finalRound.closesAt());
+        mutableClock.set(finalRound.closesAt());
 
         assertThat(taskQueryService.getTask(fixture.leader(), task.id()).task().completionBlockReason())
                 .isEqualTo(CompletionBlockReason.WORK_PERIOD_CLOSED);
@@ -481,12 +481,12 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
                 .isEqualTo("TASK_WORK_CLOSED");
         assertThat(apiCode(() -> taskCommandService.deleteTask(fixture.leader(), task.id(), task.version())))
                 .isEqualTo("TASK_WORK_CLOSED");
-        assertThat(apiCode(() -> deliverables.create(fixture.leader(), fixture.team().id(),
+        assertThat(apiCode(() -> deliverableService.create(fixture.leader(), fixture.team().id(),
                 new CreateDeliverableRequest(null, "새 산출물", null, "새 산출물 본문"))))
                 .isEqualTo("TASK_WORK_CLOSED");
-        assertThat(apiCode(() -> deliverables.update(fixture.member(), unlinked.id(), deliverableUpdate(unlinked.version()), null)))
+        assertThat(apiCode(() -> deliverableService.update(fixture.member(), unlinked.id(), deliverableUpdate(unlinked.version()), null)))
                 .isEqualTo("TASK_WORK_CLOSED");
-        assertThat(apiCode(() -> deliverables.delete(fixture.member(), unlinked.id(), unlinked.version())))
+        assertThat(apiCode(() -> deliverableService.delete(fixture.member(), unlinked.id(), unlinked.version())))
                 .isEqualTo("TASK_WORK_CLOSED");
         assertThat(apiCode(() -> taskCommandService.updateTask(fixture.leader(), task.id(), new UpdateTaskRequest(
                 inProgress.version(), null, null, null, null, null, TaskStatus.DONE, null, null))))
@@ -497,10 +497,10 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("예약 시작 전에는 대기하며 지연 실행은 원래 마감과 실제 개방 시각을 기록한다")
     void opensDueRoundAfterRestartWithoutExtendingDeadline() throws Exception {
         Fixture fixture = fixture();
-        EvaluationRoundResponse scheduled = rounds.create(fixture.manager(), fixture.space().getId(),
+        EvaluationRoundResponse scheduled = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, NOW.plusHours(1), NOW.plusHours(3)));
         assertThat(processSchedulesAndGetRound(fixture.manager(), scheduled.id()).status()).isEqualTo(EvaluationRoundStatus.DRAFT);
-        testClock.set(NOW.plusHours(2));
+        mutableClock.set(NOW.plusHours(2));
 
         EvaluationRoundResponse opened = processSchedulesAndGetRound(fixture.manager(), scheduled.id());
 
@@ -509,11 +509,11 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         assertThat(opened.opensAt()).isEqualTo(scheduled.opensAt());
         assertThat(opened.closesAt()).isEqualTo(scheduled.closesAt());
         assertThat(opened.startBlockReasons()).isEmpty();
-        assertThat(jdbc.queryForObject("SELECT membership_locked_at FROM spaces WHERE id=?", LocalDateTime.class, fixture.space().getId()))
+        assertThat(jdbcTemplate.queryForObject("SELECT membership_locked_at FROM spaces WHERE id=?", LocalDateTime.class, fixture.space().getId()))
                 .isEqualTo(opened.openedAt());
-        assertThat(jdbc.queryForObject("SELECT actor_id FROM activity_logs WHERE action='EVALUATION_ROUND_OPENED' AND target_id=?", UUID.class, opened.id())).isNull();
-        assertThat(jdbc.queryForObject("SELECT after_json->>'trigger' FROM activity_logs WHERE action='EVALUATION_ROUND_OPENED' AND target_id=?", String.class, opened.id())).isEqualTo("AUTO");
-        String json = mvc.perform(get("/api/spaces/{id}/evaluation-rounds", fixture.space().getId())
+        assertThat(jdbcTemplate.queryForObject("SELECT actor_id FROM activity_logs WHERE action='EVALUATION_ROUND_OPENED' AND target_id=?", UUID.class, opened.id())).isNull();
+        assertThat(jdbcTemplate.queryForObject("SELECT after_json->>'trigger' FROM activity_logs WHERE action='EVALUATION_ROUND_OPENED' AND target_id=?", String.class, opened.id())).isEqualTo("AUTO");
+        String json = mockMvc.perform(get("/api/spaces/{id}/evaluation-rounds", fixture.space().getId())
                 .with(authenticated(fixture.leader()))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertThat(jsonMapper.readTree(json).get(0).get("openedAt").asText()).isEqualTo("2026-10-03T23:00:00");
     }
@@ -524,10 +524,10 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         Fixture fixture = fixture();
         UUID extraLeader = user("extraLeader");
         UUID extraMember = user("extraMember");
-        memberships.save(new SpaceMembership(fixture.space().getId(), extraLeader, SpaceMemberRole.USER));
-        memberships.save(new SpaceMembership(fixture.space().getId(), extraMember, SpaceMemberRole.USER));
-        var smallTeam = teams.createTeam(extraLeader, fixture.space().getId(), "보완할 팀");
-        EvaluationRoundResponse draft = rounds.create(fixture.manager(), fixture.space().getId(),
+        spaceMembershipRepository.save(new SpaceMembership(fixture.space().getId(), extraLeader, SpaceMemberRole.USER));
+        spaceMembershipRepository.save(new SpaceMembership(fixture.space().getId(), extraMember, SpaceMemberRole.USER));
+        var smallTeam = teamService.createTeam(extraLeader, fixture.space().getId(), "보완할 팀");
+        EvaluationRoundResponse draft = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, NOW.plusHours(1), NOW.plusHours(4)));
         closeTeamBuilding();
 
@@ -538,13 +538,13 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         assertThat(blocked.participantCount()).isZero();
         assertThat(blocked.openedAt()).isNull();
         assertThat(blocked.version()).isEqualTo(draft.version());
-        assertThat(spaces.getSpace(fixture.manager(), fixture.space().getId()).membershipLockedAt()).isNull();
-        rounds.update(fixture.manager(), draft.id(), new UpdateEvaluationRoundRequest(NOW.plusHours(2), draft.closesAt(), draft.version()));
-        var currentSpace = spaces.getSpace(fixture.manager(), fixture.space().getId());
-        spaces.updateTeamBuildingPeriod(fixture.manager(), fixture.space().getId(), NOW.minusDays(1), NOW.plusHours(2), currentSpace.version());
-        var application = teams.apply(extraMember, smallTeam.id());
-        teams.decideApplication(extraLeader, application.getId(), TeamMembershipStatus.APPROVED);
-        testClock.set(NOW.plusHours(2));
+        assertThat(spaceService.getSpace(fixture.manager(), fixture.space().getId()).membershipLockedAt()).isNull();
+        evaluationRoundService.update(fixture.manager(), draft.id(), new UpdateEvaluationRoundRequest(NOW.plusHours(2), draft.closesAt(), draft.version()));
+        var currentSpace = spaceService.getSpace(fixture.manager(), fixture.space().getId());
+        spaceService.updateTeamBuildingPeriod(fixture.manager(), fixture.space().getId(), NOW.minusDays(1), NOW.plusHours(2), currentSpace.version());
+        var application = teamService.apply(extraMember, smallTeam.id());
+        teamService.decideApplication(extraLeader, application.getId(), TeamMembershipStatus.APPROVED);
+        mutableClock.set(NOW.plusHours(2));
 
         EvaluationRoundResponse opened = processSchedulesAndGetRound(fixture.manager(), draft.id());
         assertThat(opened.status()).isEqualTo(EvaluationRoundStatus.OPEN);
@@ -556,16 +556,16 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("시작하지 못한 회차는 마감 정각 이후 개방하지 않고 일정 재설정으로 복구한다")
     void doesNotOpenExpiredScheduleAndRecoversByRescheduling() {
         Fixture fixture = fixture();
-        EvaluationRoundResponse draft = rounds.create(fixture.manager(), fixture.space().getId(),
+        EvaluationRoundResponse draft = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, NOW.plusHours(1), NOW.plusHours(2)));
-        testClock.set(draft.closesAt());
+        mutableClock.set(draft.closesAt());
 
         EvaluationRoundResponse expired = processSchedulesAndGetRound(fixture.manager(), draft.id());
         assertThat(expired.status()).isEqualTo(EvaluationRoundStatus.DRAFT);
         assertThat(expired.openedAt()).isNull();
         assertThat(expired.startBlockReasons()).containsExactly(EvaluationRoundStartBlockReason.SCHEDULE_EXPIRED);
         assertThat(expired.participantCount()).isZero();
-        rounds.update(fixture.manager(), draft.id(), new UpdateEvaluationRoundRequest(now(), now().plusHours(1), draft.version()));
+        evaluationRoundService.update(fixture.manager(), draft.id(), new UpdateEvaluationRoundRequest(now(), now().plusHours(1), draft.version()));
         assertThat(processSchedulesAndGetRound(fixture.manager(), draft.id()).status()).isEqualTo(EvaluationRoundStatus.OPEN);
     }
 
@@ -573,21 +573,21 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("MID 마감과 FINAL 시작이 같으면 미제출자가 있어도 마감을 먼저 확정하고 참여자를 복사한다")
     void closesMidBeforeStartingFinalWithoutRequiringSubmissions() {
         Fixture fixture = fixture();
-        EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.space().getId(),
+        EvaluationRoundResponse mid = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, NOW.plusHours(1), NOW.plusHours(2)));
-        EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.space().getId(),
+        EvaluationRoundResponse finalRound = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusHours(1)));
         closeTeamBuilding();
         processSchedulesAndGetRound(fixture.manager(), mid.id());
-        testClock.set(mid.closesAt());
+        mutableClock.set(mid.closesAt());
 
         EvaluationRoundResponse openedFinal = processSchedulesAndGetRound(fixture.manager(), finalRound.id());
 
         assertThat(openedFinal.status()).isEqualTo(EvaluationRoundStatus.OPEN);
         assertThat(openedFinal.participantCount()).isEqualTo(2);
-        assertThat(rounds.list(fixture.manager(), fixture.space().getId()).getFirst().status()).isEqualTo(EvaluationRoundStatus.CLOSED);
-        assertThat(jdbc.queryForObject("SELECT status FROM evaluation_rounds WHERE id=?", String.class, mid.id())).isEqualTo("CLOSED");
-        assertThat(jdbc.queryForList("SELECT user_id FROM evaluation_round_participants WHERE round_id=?", UUID.class, finalRound.id()))
+        assertThat(evaluationRoundService.list(fixture.manager(), fixture.space().getId()).getFirst().status()).isEqualTo(EvaluationRoundStatus.CLOSED);
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM evaluation_rounds WHERE id=?", String.class, mid.id())).isEqualTo("CLOSED");
+        assertThat(jdbcTemplate.queryForList("SELECT user_id FROM evaluation_round_participants WHERE round_id=?", UUID.class, finalRound.id()))
                 .containsExactlyInAnyOrder(fixture.leader(), fixture.member());
     }
 
@@ -595,15 +595,15 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("MID가 미시작이면 FINAL도 대기하고 두 회차의 기간이 지나도 뒤늦게 시작하지 않는다")
     void keepsFinalWaitingForActuallyClosedMid() {
         Fixture fixture = fixture();
-        EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.space().getId(),
+        EvaluationRoundResponse mid = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, NOW.plusHours(1), NOW.plusHours(2)));
-        EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.space().getId(),
+        EvaluationRoundResponse finalRound = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusHours(1)));
-        testClock.set(mid.closesAt());
+        mutableClock.set(mid.closesAt());
         EvaluationRoundResponse blockedFinal = processSchedulesAndGetRound(fixture.manager(), finalRound.id());
         assertThat(blockedFinal.status()).isEqualTo(EvaluationRoundStatus.DRAFT);
         assertThat(blockedFinal.startBlockReasons()).containsExactly(EvaluationRoundStartBlockReason.MID_ROUND_NOT_CLOSED);
-        testClock.set(finalRound.closesAt());
+        mutableClock.set(finalRound.closesAt());
         assertThat(processSchedulesAndGetRound(fixture.manager(), finalRound.id()).startBlockReasons())
                 .containsExactly(EvaluationRoundStartBlockReason.SCHEDULE_EXPIRED);
     }
@@ -612,7 +612,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("자동 시작이 동시에 반복 실행돼도 참여자·시작 알림·시작 이력은 한 번만 생성한다")
     void opensOnceAcrossConcurrentWorkers() throws Exception {
         Fixture fixture = fixture();
-        EvaluationRoundResponse draft = rounds.create(fixture.manager(), fixture.space().getId(),
+        EvaluationRoundResponse draft = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, NOW.plusHours(1), NOW.plusHours(2)));
         closeTeamBuilding();
         CyclicBarrier start = new CyclicBarrier(2);
@@ -622,10 +622,10 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
             assertThat(first.get(15, TimeUnit.SECONDS).status()).isEqualTo(EvaluationRoundStatus.OPEN);
             assertThat(second.get(15, TimeUnit.SECONDS).status()).isEqualTo(EvaluationRoundStatus.OPEN);
         }
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM evaluation_round_participants WHERE round_id=?", Integer.class, draft.id())).isEqualTo(2);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM activity_logs WHERE action='EVALUATION_ROUND_OPENED' AND target_id=?", Integer.class, draft.id())).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM personal_notification_outbox WHERE type='EVALUATION_ROUND_OPENED' AND target_id=?", Integer.class, draft.id())).isEqualTo(2);
-        assertThat(jdbc.queryForList("SELECT actor_id FROM personal_notification_outbox WHERE type='EVALUATION_ROUND_OPENED' AND target_id=?", UUID.class, draft.id())).containsOnlyNulls();
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM evaluation_round_participants WHERE round_id=?", Integer.class, draft.id())).isEqualTo(2);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM activity_logs WHERE action='EVALUATION_ROUND_OPENED' AND target_id=?", Integer.class, draft.id())).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM personal_notification_outbox WHERE type='EVALUATION_ROUND_OPENED' AND target_id=?", Integer.class, draft.id())).isEqualTo(2);
+        assertThat(jdbcTemplate.queryForList("SELECT actor_id FROM personal_notification_outbox WHERE type='EVALUATION_ROUND_OPENED' AND target_id=?", UUID.class, draft.id())).containsOnlyNulls();
     }
 
     @Test
@@ -634,27 +634,27 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         Fixture first = fixture();
         Fixture second = fixture();
         closeTeamBuilding();
-        EvaluationRoundResponse mid = rounds.create(first.manager(), first.space().getId(),
+        EvaluationRoundResponse mid = evaluationRoundService.create(first.manager(), first.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, now(), now().plusHours(1)));
         processSchedulesAndGetRound(first.manager(), mid.id());
-        EvaluationRoundResponse finalRound = rounds.create(first.manager(), first.space().getId(),
+        EvaluationRoundResponse finalRound = evaluationRoundService.create(first.manager(), first.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusHours(1)));
-        EvaluationRoundResponse otherMid = rounds.create(second.manager(), second.space().getId(),
+        EvaluationRoundResponse otherMid = evaluationRoundService.create(second.manager(), second.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, mid.closesAt(), mid.closesAt().plusHours(1)));
-        jdbc.execute("CREATE FUNCTION reject_round_opening() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id=" + finalRound.id()
+        jdbcTemplate.execute("CREATE FUNCTION reject_round_opening() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id=" + finalRound.id()
                 + " AND NEW.status='OPEN' THEN RAISE EXCEPTION 'simulated persistence failure'; END IF; RETURN NEW; END $$");
-        jdbc.execute("CREATE TRIGGER reject_round_opening BEFORE UPDATE ON evaluation_rounds FOR EACH ROW EXECUTE FUNCTION reject_round_opening()");
+        jdbcTemplate.execute("CREATE TRIGGER reject_round_opening BEFORE UPDATE ON evaluation_rounds FOR EACH ROW EXECUTE FUNCTION reject_round_opening()");
         try {
-            testClock.set(mid.closesAt());
+            mutableClock.set(mid.closesAt());
             assertThat(processSchedulesAndGetRound(second.manager(), otherMid.id()).status()).isEqualTo(EvaluationRoundStatus.OPEN);
-            assertThat(jdbc.queryForObject("SELECT status FROM evaluation_rounds WHERE id=?", String.class, mid.id())).isEqualTo("CLOSED");
-            assertThat(jdbc.queryForObject("SELECT status FROM evaluation_rounds WHERE id=?", String.class, finalRound.id())).isEqualTo("DRAFT");
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM evaluation_round_participants WHERE round_id=?", Integer.class, finalRound.id())).isZero();
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM activity_logs WHERE action='EVALUATION_ROUND_OPENED' AND target_id=?", Integer.class, finalRound.id())).isZero();
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM personal_notification_outbox WHERE type='EVALUATION_ROUND_OPENED' AND target_id=?", Integer.class, finalRound.id())).isZero();
+            assertThat(jdbcTemplate.queryForObject("SELECT status FROM evaluation_rounds WHERE id=?", String.class, mid.id())).isEqualTo("CLOSED");
+            assertThat(jdbcTemplate.queryForObject("SELECT status FROM evaluation_rounds WHERE id=?", String.class, finalRound.id())).isEqualTo("DRAFT");
+            assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM evaluation_round_participants WHERE round_id=?", Integer.class, finalRound.id())).isZero();
+            assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM activity_logs WHERE action='EVALUATION_ROUND_OPENED' AND target_id=?", Integer.class, finalRound.id())).isZero();
+            assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM personal_notification_outbox WHERE type='EVALUATION_ROUND_OPENED' AND target_id=?", Integer.class, finalRound.id())).isZero();
         } finally {
-            jdbc.execute("DROP TRIGGER reject_round_opening ON evaluation_rounds");
-            jdbc.execute("DROP FUNCTION reject_round_opening()");
+            jdbcTemplate.execute("DROP TRIGGER reject_round_opening ON evaluation_rounds");
+            jdbcTemplate.execute("DROP FUNCTION reject_round_opening()");
         }
         assertThat(processSchedulesAndGetRound(first.manager(), finalRound.id()).status()).isEqualTo(EvaluationRoundStatus.OPEN);
     }
@@ -663,7 +663,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("일정 수정과 자동 시작이 경합하면 새 예약 또는 실제 개방 중 하나만 확정한다")
     void serializesScheduleUpdatesWithAutomaticOpening() throws Exception {
         Fixture fixture = fixture();
-        EvaluationRoundResponse draft = rounds.create(fixture.manager(), fixture.space().getId(),
+        EvaluationRoundResponse draft = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, NOW.plusHours(1), NOW.plusHours(3)));
         closeTeamBuilding();
         CyclicBarrier start = new CyclicBarrier(2);
@@ -672,13 +672,13 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
             var opening = executor.submit(() -> { start.await(5, TimeUnit.SECONDS); return processSchedulesAndGetRound(fixture.manager(), draft.id()); });
             var updating = executor.submit(() -> {
                 start.await(5, TimeUnit.SECONDS);
-                return apiCode(() -> rounds.update(fixture.manager(), draft.id(), new UpdateEvaluationRoundRequest(
+                return apiCode(() -> evaluationRoundService.update(fixture.manager(), draft.id(), new UpdateEvaluationRoundRequest(
                         NOW.plusHours(2), NOW.plusHours(4), draft.version())));
             });
             opening.get(15, TimeUnit.SECONDS);
             updateResult = updating.get(15, TimeUnit.SECONDS);
         }
-        EvaluationRoundResponse current = rounds.list(fixture.manager(), fixture.space().getId()).getFirst();
+        EvaluationRoundResponse current = evaluationRoundService.list(fixture.manager(), fixture.space().getId()).getFirst();
         if (updateResult.equals("OK")) {
             assertThat(current.status()).isEqualTo(EvaluationRoundStatus.DRAFT);
             assertThat(current.opensAt()).isEqualTo(NOW.plusHours(2));
@@ -698,9 +698,9 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     void preservesUnknownLegacyOpeningTime() {
         Fixture fixture = fixture();
         EvaluationRoundResponse opened = openedRound(fixture, EvaluationRoundType.MID);
-        jdbc.update("UPDATE evaluation_rounds SET opened_at=null WHERE id=?", opened.id());
+        jdbcTemplate.update("UPDATE evaluation_rounds SET opened_at=null WHERE id=?", opened.id());
 
-        EvaluationRoundResponse current = rounds.list(fixture.manager(), fixture.space().getId()).getFirst();
+        EvaluationRoundResponse current = evaluationRoundService.list(fixture.manager(), fixture.space().getId()).getFirst();
 
         assertThat(current.status()).isEqualTo(EvaluationRoundStatus.OPEN);
         assertThat(current.openedAt()).isNull();
@@ -712,25 +712,25 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         UUID manager = user("manager");
         UUID leader = user("leader");
         UUID member = user("member");
-        Space space = spaces.createSpace(manager, "공간", null, NOW.plusDays(30), NOW.plusDays(60));
-        spaces.updateTeamBuildingPeriod(manager, space.getId(), NOW.minusDays(1), NOW.plusHours(1), space.getVersion());
-        memberships.save(new SpaceMembership(space.getId(), leader, SpaceMemberRole.USER));
-        memberships.save(new SpaceMembership(space.getId(), member, SpaceMemberRole.USER));
-        TeamDetailResponse team = teams.createTeam(leader, space.getId(), "팀");
-        TeamMembership application = teams.apply(member, team.id());
-        teams.decideApplication(leader, application.getId(), TeamMembershipStatus.APPROVED);
+        Space space = spaceService.createSpace(manager, "공간", null, NOW.plusDays(30), NOW.plusDays(60));
+        spaceService.updateTeamBuildingPeriod(manager, space.getId(), NOW.minusDays(1), NOW.plusHours(1), space.getVersion());
+        spaceMembershipRepository.save(new SpaceMembership(space.getId(), leader, SpaceMemberRole.USER));
+        spaceMembershipRepository.save(new SpaceMembership(space.getId(), member, SpaceMemberRole.USER));
+        TeamDetailResponse team = teamService.createTeam(leader, space.getId(), "팀");
+        TeamMembership application = teamService.apply(member, team.id());
+        teamService.decideApplication(leader, application.getId(), TeamMembershipStatus.APPROVED);
         return new Fixture(manager, leader, member, space, team);
     }
 
     private UUID user(String subject) {
-        return auth.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id();
+        return authService.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id();
     }
 
-    private void closeTeamBuilding() { testClock.set(NOW.plusHours(1)); }
+    private void closeTeamBuilding() { mutableClock.set(NOW.plusHours(1)); }
 
     private EvaluationRoundResponse openMidRound(Fixture fixture) {
         closeTeamBuilding();
-        EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.space().getId(),
+        EvaluationRoundResponse mid = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, now(), now().plusHours(1)));
         processSchedulesAndGetRound(fixture.manager(), mid.id());
         return mid;
@@ -738,12 +738,12 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
 
     private EvaluationRoundResponse openedRound(Fixture fixture, EvaluationRoundType type) {
         closeTeamBuilding();
-        EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.space().getId(),
+        EvaluationRoundResponse mid = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, now(), now().plusHours(1)));
         EvaluationRoundResponse openedMid = processSchedulesAndGetRound(fixture.manager(), mid.id());
         if (type == EvaluationRoundType.MID) return openedMid;
-        testClock.set(mid.closesAt());
-        EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.space().getId(),
+        mutableClock.set(mid.closesAt());
+        EvaluationRoundResponse finalRound = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, now(), now().plusHours(1)));
         return processSchedulesAndGetRound(fixture.manager(), finalRound.id());
     }
@@ -755,14 +755,14 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
 
     private EvaluationRoundResponse scheduleFinalRound(Fixture fixture) {
         LocalDateTime midOpensAt = NOW.plusHours(2);
-        EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.space().getId(),
+        EvaluationRoundResponse mid = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, midOpensAt, midOpensAt.plusHours(1)));
-        return rounds.create(fixture.manager(), fixture.space().getId(),
+        return evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusHours(1)));
     }
 
-    private void closeRound(EvaluationRoundResponse round) { testClock.set(round.closesAt()); }
-    private LocalDateTime now() { return LocalDateTime.now(testClock); }
+    private void closeRound(EvaluationRoundResponse round) { mutableClock.set(round.closesAt()); }
+    private LocalDateTime now() { return LocalDateTime.now(mutableClock); }
 
     private UpdateTaskContributionRequest contributionUpdate(Long version) {
         UpdateTaskContributionRequest request = new UpdateTaskContributionRequest();

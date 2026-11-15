@@ -31,7 +31,7 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/api/spaces/{spaceId}/announcements/{announcementId}/attachments")
 @RequiredArgsConstructor
 public class AnnouncementAttachmentController {
-    private final AnnouncementAttachmentService attachments;
+    private final AnnouncementAttachmentService announcementAttachmentService;
 
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<AnnouncementResponse> upload(Principal principal,
@@ -39,7 +39,7 @@ public class AnnouncementAttachmentController {
             @Valid @RequestPart("metadata") UploadAnnouncementAttachmentRequest metadata,
             @RequestPart("file") MultipartFile file, HttpServletRequest request) {
         MultipartRequests.requireSingleFileWithMetadata(request);
-        return ResponseEntity.status(201).body(attachments.upload(CurrentUser.id(principal), spaceId,
+        return ResponseEntity.status(201).body(announcementAttachmentService.upload(CurrentUser.id(principal), spaceId,
                 announcementId, metadata.expectedVersion(), file));
     }
 
@@ -47,7 +47,7 @@ public class AnnouncementAttachmentController {
     public ResponseEntity<InputStreamResource> download(Principal principal,
             @Positive @PathVariable Long spaceId, @Positive @PathVariable Long announcementId,
             @Positive @PathVariable Long attachmentId) {
-        var file = attachments.download(CurrentUser.id(principal), spaceId, announcementId, attachmentId);
+        var file = announcementAttachmentService.download(CurrentUser.id(principal), spaceId, announcementId, attachmentId);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType(file.contentType())).contentLength(file.sizeBytes())
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(file.filename(), StandardCharsets.UTF_8).build().toString())
                 .header("X-Content-Type-Options", "nosniff").header(HttpHeaders.CACHE_CONTROL, "private, no-store")
@@ -58,7 +58,7 @@ public class AnnouncementAttachmentController {
     public ResponseEntity<Void> delete(Principal principal, @Positive @PathVariable Long spaceId,
             @Positive @PathVariable Long announcementId, @Positive @PathVariable Long attachmentId,
             @PositiveOrZero @RequestParam Long expectedVersion) {
-        attachments.delete(CurrentUser.id(principal), spaceId, announcementId, attachmentId, expectedVersion);
+        announcementAttachmentService.delete(CurrentUser.id(principal), spaceId, announcementId, attachmentId, expectedVersion);
         return ResponseEntity.noContent().build();
     }
 }

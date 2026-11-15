@@ -14,7 +14,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class BriefingEventRepository {
     private static final long PUBLICATION_LOCK = 684711209L;
     private static final int PUBLICATION_BATCH_SIZE = 500;
-    private final JdbcTemplate jdbc;
+    private final JdbcTemplate jdbcTemplate;
     private final JsonMapper jsonMapper;
 
     public void insert(
@@ -27,7 +27,7 @@ public class BriefingEventRepository {
             Long commentId,
             LocalDateTime occurredAt,
             Map<String, ?> eventData) {
-        jdbc.update(
+        jdbcTemplate.update(
                 """
                 INSERT INTO team_briefing_events(team_id,actor_id,target_type,target_id,title,
                     event_type,comment_id,occurred_at,event_data)
@@ -46,10 +46,10 @@ public class BriefingEventRepository {
 
     public void collectOverdueAndPublish(LocalDateTime now) {
         Boolean acquired =
-                jdbc.queryForObject(
+                jdbcTemplate.queryForObject(
                         "SELECT pg_try_advisory_xact_lock(?)", Boolean.class, PUBLICATION_LOCK);
         if (!Boolean.TRUE.equals(acquired)) return;
-        jdbc.update(
+        jdbcTemplate.update(
                 """
 INSERT INTO team_briefing_events(team_id,target_type,target_id,title,event_type,occurred_at,event_data)
 SELECT task.team_id,'TASK',task.id,task.title,'TASK_BECAME_OVERDUE',
@@ -67,7 +67,7 @@ ON CONFLICT DO NOTHING
 """,
                 now);
         // 공개 순서를 커밋된 업무 이벤트에 부여해 늦은 커밋이 확인 기준 뒤에 남게 한다.
-        jdbc.update(
+        jdbcTemplate.update(
                 """
                 WITH batch AS MATERIALIZED (
                     SELECT id,nextval('team_briefing_publication_position') AS assigned_position
@@ -77,6 +77,6 @@ ON CONFLICT DO NOTHING
                 FROM batch WHERE event.id=batch.id
                 """,
                 PUBLICATION_BATCH_SIZE);
-        jdbc.update("DELETE FROM team_briefing_windows WHERE expires_at<=?", now);
+        jdbcTemplate.update("DELETE FROM team_briefing_windows WHERE expires_at<=?", now);
     }
 }

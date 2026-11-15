@@ -26,9 +26,9 @@ public class TeamBriefingService {
     private final MembershipAccess membershipAccess;
     private final TeamRepository teamRepository;
     private final BriefingRepository briefingRepository;
-    private final BriefingEventCollector eventCollector;
-    private final BriefingPriorityService priorityService;
-    private final BriefingMessageFormatter messageFormatter;
+    private final BriefingEventCollector briefingEventCollector;
+    private final BriefingPriorityService briefingPriorityService;
+    private final BriefingMessageFormatter briefingMessageFormatter;
     private final Clock clock;
 
     @Transactional(isolation = Isolation.REPEATABLE_READ)
@@ -44,8 +44,8 @@ public class TeamBriefingService {
                 .stream().filter(event -> event.position() > itemReads.getOrDefault(
                         event.targetType().toLowerCase(Locale.ROOT) + "-" + event.targetId(), 0L)).toList();
         var items =
-                priorityService.rank(eventCollector.collect(events), userId, asOf).stream()
-                        .map(change -> messageFormatter.format(change, asOf))
+                briefingPriorityService.rank(briefingEventCollector.collect(events), userId, asOf).stream()
+                        .map(change -> briefingMessageFormatter.format(change, asOf))
                         .toList();
         var highlights = items.stream().limit(HIGHLIGHT_LIMIT).toList();
         UUID token = null;
@@ -90,7 +90,7 @@ public class TeamBriefingService {
         }
         var events = briefingRepository.findVisibleEvents(teamId, window.afterPosition(),
                 window.throughPosition(), window.afterPosition() == 0 ? window.asOf().minusDays(FIRST_VISIT_DAYS) : null);
-        if (eventCollector.collect(events).stream().noneMatch(change -> change.id().equals(itemId)))
+        if (briefingEventCollector.collect(events).stream().noneMatch(change -> change.id().equals(itemId)))
             throw ApiException.invalidRequest();
         briefingRepository.acknowledgeItem(window, itemId);
     }

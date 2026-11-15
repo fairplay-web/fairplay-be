@@ -75,26 +75,26 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     @DynamicPropertySource static void storage(DynamicPropertyRegistry registry) {
         registry.add("app.deliverables.storage-root", ROOT::toString);
     }
-    @Autowired MockMvc mvc;
-    @Autowired JdbcTemplate jdbc;
-    @Autowired AuthService auth;
-    @Autowired SpaceService spaces;
-    @Autowired TeamService teams;
-    @Autowired TeamDeletionService teamDeletions;
-    @Autowired TeamLeaveService teamLeaves;
+    @Autowired MockMvc mockMvc;
+    @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired AuthService authService;
+    @Autowired SpaceService spaceService;
+    @Autowired TeamService teamService;
+    @Autowired TeamDeletionService teamDeletionService;
+    @Autowired TeamLeaveService teamLeaveService;
     @Autowired TaskCommandService taskCommandService;
     @Autowired TaskQueryService taskQueryService;
-    @Autowired DeliverableService deliverables;
-    @Autowired SpaceMembershipRepository spaceMembers;
-    @Autowired FileCleanupService cleanup;
-    @Autowired LocalFileStore files;
-    @Autowired PlatformTransactionManager transactions;
+    @Autowired DeliverableService deliverableService;
+    @Autowired SpaceMembershipRepository spaceMembershipRepository;
+    @Autowired FileCleanupService fileCleanupService;
+    @Autowired LocalFileStore localFileStore;
+    @Autowired PlatformTransactionManager platformTransactionManager;
     @Autowired JsonMapper jsonMapper;
 
     @Test
     void unansweredVotesFreezeWorkAndWithdrawalCancelsWithoutReusingVotes() throws Exception {
         Fixture f = fixture();
-        var created = teamDeletions.createDeletionRequest(f.leader, f.team);
+        var created = teamDeletionService.createDeletionRequest(f.leader, f.team);
         assertThat(created.created()).isTrue();
         var request = created.response();
         assertThat(request.members()).allSatisfy(member -> assertThat(member.decision()).isEqualTo(TeamDeletionConsentDecision.UNANSWERED));
@@ -103,24 +103,24 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
             assertThat(member.consentedAt()).isNull();
             assertThat(member.decision()).isEqualTo(TeamDeletionConsentDecision.UNANSWERED);
         });
-        mvc.perform(post("/api/teams/{id}/deletion-requests", f.team).with(as(f.leader)).with(csrf()))
+        mockMvc.perform(post("/api/teams/{id}/deletion-requests", f.team).with(as(f.leader)).with(csrf()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.id").value(request.id()));
-        var consented = teamDeletions.updateDeletionConsent(f.member, request.id(), true);
-        var repeated = teamDeletions.updateDeletionConsent(f.member, request.id(), true);
+        var consented = teamDeletionService.updateDeletionConsent(f.member, request.id(), true);
+        var repeated = teamDeletionService.updateDeletionConsent(f.member, request.id(), true);
         assertThat(repeated).isEqualTo(consented);
-        teamDeletions.updateDeletionConsent(f.leader, request.id(), true);
-        assertThat(teamDeletions.getDeletionRequest(f.member, f.team).canDelete()).isFalse();
-        assertCode(() -> teamDeletions.deleteTeam(f.leader, f.team, request.id(), 0L), "VERSION_CONFLICT");
-        var withdrawn = teamDeletions.updateDeletionConsent(f.member, request.id(), false);
+        teamDeletionService.updateDeletionConsent(f.leader, request.id(), true);
+        assertThat(teamDeletionService.getDeletionRequest(f.member, f.team).canDelete()).isFalse();
+        assertCode(() -> teamDeletionService.deleteTeam(f.leader, f.team, request.id(), 0L), "VERSION_CONFLICT");
+        var withdrawn = teamDeletionService.updateDeletionConsent(f.member, request.id(), false);
         assertThat(withdrawn.status()).isEqualTo(TeamDeletionRequestStatus.CANCELLED);
         assertThat(withdrawn.workFrozen()).isFalse();
         assertThat(withdrawn.members()).filteredOn(member -> member.userId().equals(f.member))
                 .singleElement().satisfies(member -> assertThat(member.decision()).isEqualTo(TeamDeletionConsentDecision.REJECTED));
         assertThat(withdrawn.members().stream().filter(m -> m.userId().equals(f.member)).findFirst().orElseThrow().consentedAt()).isNull();
-        assertThat(teamDeletions.updateDeletionConsent(f.member, request.id(), false)).isEqualTo(withdrawn);
-        assertCode(() -> teamDeletions.deleteTeam(f.leader, f.team, request.id(), withdrawn.version()), "TEAM_DELETION_REQUEST_CANCELLED");
-        assertCode(() -> teamDeletions.updateDeletionConsent(f.member, request.id(), true), "TEAM_DELETION_REQUEST_CANCELLED");
-        var replacement = teamDeletions.createDeletionRequest(f.leader, f.team);
+        assertThat(teamDeletionService.updateDeletionConsent(f.member, request.id(), false)).isEqualTo(withdrawn);
+        assertCode(() -> teamDeletionService.deleteTeam(f.leader, f.team, request.id(), withdrawn.version()), "TEAM_DELETION_REQUEST_CANCELLED");
+        assertCode(() -> teamDeletionService.updateDeletionConsent(f.member, request.id(), true), "TEAM_DELETION_REQUEST_CANCELLED");
+        var replacement = teamDeletionService.createDeletionRequest(f.leader, f.team);
         assertThat(replacement.created()).isTrue();
         assertThat(replacement.response().id()).isNotEqualTo(request.id());
         assertThat(replacement.response().members()).allSatisfy(member -> assertThat(member.decision()).isEqualTo(TeamDeletionConsentDecision.UNANSWERED));
@@ -132,98 +132,98 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     void sessionCsrfRolesAndInputValidationApplyToAllNewEndpoints() throws Exception {
         Fixture f = fixture();
         UUID manager = user();
-        spaceMembers.save(new SpaceMembership(f.space, manager, SpaceMemberRole.MANAGER));
+        spaceMembershipRepository.save(new SpaceMembership(f.space, manager, SpaceMemberRole.MANAGER));
         UUID pending = user();
-        spaceMembers.save(new SpaceMembership(f.space, pending, SpaceMemberRole.USER));
-        teams.apply(pending, f.team);
-        var request = teamDeletions.createDeletionRequest(f.leader, f.team).response();
+        spaceMembershipRepository.save(new SpaceMembership(f.space, pending, SpaceMemberRole.USER));
+        teamService.apply(pending, f.team);
+        var request = teamDeletionService.createDeletionRequest(f.leader, f.team).response();
         for (UUID denied : List.of(manager, pending)) {
-            mvc.perform(get("/api/teams/{id}/deletion-request", f.team).with(as(denied)))
+            mockMvc.perform(get("/api/teams/{id}/deletion-request", f.team).with(as(denied)))
                     .andExpect(status().isForbidden());
-            mvc.perform(put("/api/team-deletion-requests/{id}/consent", request.id()).with(as(denied)).with(csrf())
+            mockMvc.perform(put("/api/team-deletion-requests/{id}/consent", request.id()).with(as(denied)).with(csrf())
                             .contentType(MediaType.APPLICATION_JSON).content("{\"agree\":true}"))
                     .andExpect(status().isForbidden());
-            mvc.perform(delete("/api/teams/{id}/members/me", f.team).with(as(denied)).with(csrf()))
+            mockMvc.perform(delete("/api/teams/{id}/members/me", f.team).with(as(denied)).with(csrf()))
                     .andExpect(status().isForbidden());
         }
-        mvc.perform(post("/api/teams/{id}/deletion-requests", f.team).with(as(f.member)).with(csrf()))
+        mockMvc.perform(post("/api/teams/{id}/deletion-requests", f.team).with(as(f.member)).with(csrf()))
                 .andExpect(status().isForbidden());
-        mvc.perform(get("/api/teams/{id}/deletion-request", f.team)).andExpect(status().isUnauthorized());
-        mvc.perform(post("/api/teams/{id}/deletion-requests", f.team).with(as(f.leader)))
+        mockMvc.perform(get("/api/teams/{id}/deletion-request", f.team)).andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/teams/{id}/deletion-requests", f.team).with(as(f.leader)))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("INVALID_CSRF_TOKEN"));
         for (String body : List.of("{}", "{\"agree\":null}", "{\"agree\":{}}")) {
-            mvc.perform(put("/api/team-deletion-requests/{id}/consent", request.id()).with(as(f.member)).with(csrf())
+            mockMvc.perform(put("/api/team-deletion-requests/{id}/consent", request.id()).with(as(f.member)).with(csrf())
                             .contentType(MediaType.APPLICATION_JSON).content(body))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
-        mvc.perform(delete("/api/teams/{id}", f.team).with(as(f.leader)).with(csrf()))
+        mockMvc.perform(delete("/api/teams/{id}", f.team).with(as(f.leader)).with(csrf()))
                 .andExpect(status().isBadRequest());
-        mvc.perform(delete("/api/teams/{id}", f.team).with(as(f.leader)).with(csrf())
+        mockMvc.perform(delete("/api/teams/{id}", f.team).with(as(f.leader)).with(csrf())
                         .param("deletionRequestId", request.id().toString()).param("expectedVersion", "-1"))
                 .andExpect(status().isBadRequest());
-        mvc.perform(get("/api/teams/{id}/deletion-request", 99999999L).with(as(f.leader)))
+        mockMvc.perform(get("/api/teams/{id}/deletion-request", 99999999L).with(as(f.leader)))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TEAM_NOT_FOUND"));
-        mvc.perform(get("/api/teams/{id}/deletion-request", -1).with(as(f.leader))).andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/teams/{id}/deletion-request", -1).with(as(f.leader))).andExpect(status().isBadRequest());
     }
 
     @Test
     void membershipLeaveAndRejoinInvalidatePreviousDeletionConsent() {
         Fixture f = fixture();
         var request = ready(f);
-        teamLeaves.leaveTeam(f.member, f.team, null);
-        assertThat(teamDeletions.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.INVALIDATED);
+        teamLeaveService.leaveTeam(f.member, f.team, null);
+        assertThat(teamDeletionService.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.INVALIDATED);
         approveMember(f, f.member);
-        assertThat(teamDeletions.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.INVALIDATED);
-        assertCode(() -> teamDeletions.updateDeletionConsent(f.member, request.id(), true), "TEAM_DELETION_REQUEST_INVALIDATED");
-        var replacement = teamDeletions.createDeletionRequest(f.leader, f.team);
+        assertThat(teamDeletionService.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.INVALIDATED);
+        assertCode(() -> teamDeletionService.updateDeletionConsent(f.member, request.id(), true), "TEAM_DELETION_REQUEST_INVALIDATED");
+        var replacement = teamDeletionService.createDeletionRequest(f.leader, f.team);
         assertThat(replacement.created()).isTrue();
         assertThat(replacement.response().members()).allSatisfy(member -> assertThat(member.decision()).isEqualTo(TeamDeletionConsentDecision.UNANSWERED));
         assertThat(replacement.response().id()).isNotEqualTo(request.id());
-        assertCode(() -> teamDeletions.deleteTeam(f.leader, f.team, request.id(), request.version()), "TEAM_DELETION_REQUEST_INVALIDATED");
+        assertCode(() -> teamDeletionService.deleteTeam(f.leader, f.team, request.id(), request.version()), "TEAM_DELETION_REQUEST_INVALIDATED");
     }
 
     @Test
     void membershipFreezeBlocksChangesButAllowsProgressReads() {
         Fixture f = fixture();
         var request = ready(f);
-        jdbc.update("UPDATE spaces SET membership_locked_at=? WHERE id=?", LocalDateTime.now(ZoneOffset.ofHours(9)), f.space);
-        assertThat(teamDeletions.getDeletionRequest(f.leader, f.team).canDelete()).isFalse();
-        assertCode(() -> teamDeletions.createDeletionRequest(f.leader, f.team), "MEMBERSHIP_LOCKED");
-        assertCode(() -> teamDeletions.updateDeletionConsent(f.member, request.id(), true), "MEMBERSHIP_LOCKED");
-        assertCode(() -> teamDeletions.deleteTeam(f.leader, f.team, request.id(), request.version()), "MEMBERSHIP_LOCKED");
-        assertCode(() -> teamLeaves.leaveTeam(f.member, f.team, null), "MEMBERSHIP_LOCKED");
+        jdbcTemplate.update("UPDATE spaces SET membership_locked_at=? WHERE id=?", LocalDateTime.now(ZoneOffset.ofHours(9)), f.space);
+        assertThat(teamDeletionService.getDeletionRequest(f.leader, f.team).canDelete()).isFalse();
+        assertCode(() -> teamDeletionService.createDeletionRequest(f.leader, f.team), "MEMBERSHIP_LOCKED");
+        assertCode(() -> teamDeletionService.updateDeletionConsent(f.member, request.id(), true), "MEMBERSHIP_LOCKED");
+        assertCode(() -> teamDeletionService.deleteTeam(f.leader, f.team, request.id(), request.version()), "MEMBERSHIP_LOCKED");
+        assertCode(() -> teamLeaveService.leaveTeam(f.member, f.team, null), "MEMBERSHIP_LOCKED");
         // Rejection only cancels the request; it must remain possible to release a work freeze after MID.
-        assertThat(teamDeletions.updateDeletionConsent(f.member, request.id(), false).status()).isEqualTo(TeamDeletionRequestStatus.CANCELLED);
-        assertThat(teamDeletions.getDeletionRequest(f.leader, f.team).workFrozen()).isFalse();
+        assertThat(teamDeletionService.updateDeletionConsent(f.member, request.id(), false).status()).isEqualTo(TeamDeletionRequestStatus.CANCELLED);
+        assertThat(teamDeletionService.getDeletionRequest(f.leader, f.team).workFrozen()).isFalse();
     }
 
     @Test
     void aSingleMemberMustUseExplicitConsentAndTeamDeletion() {
         Fixture f = fixture();
-        teamLeaves.leaveTeam(f.member, f.team, null);
-        assertCode(() -> teamLeaves.leaveTeam(f.leader, f.team, null), "LAST_MEMBER_MUST_DELETE_TEAM");
-        var request = teamDeletions.createDeletionRequest(f.leader, f.team).response();
+        teamLeaveService.leaveTeam(f.member, f.team, null);
+        assertCode(() -> teamLeaveService.leaveTeam(f.leader, f.team, null), "LAST_MEMBER_MUST_DELETE_TEAM");
+        var request = teamDeletionService.createDeletionRequest(f.leader, f.team).response();
         assertThat(request.members()).hasSize(1);
-        assertCode(() -> teamDeletions.deleteTeam(f.leader, f.team, request.id(), request.version()), "TEAM_DELETION_CONSENT_INCOMPLETE");
-        var consented = teamDeletions.updateDeletionConsent(f.leader, request.id(), true);
-        teamDeletions.deleteTeam(f.leader, f.team, request.id(), consented.version());
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM users", Integer.class)).isEqualTo(2);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM space_memberships", Integer.class)).isEqualTo(2);
+        assertCode(() -> teamDeletionService.deleteTeam(f.leader, f.team, request.id(), request.version()), "TEAM_DELETION_CONSENT_INCOMPLETE");
+        var consented = teamDeletionService.updateDeletionConsent(f.leader, request.id(), true);
+        teamDeletionService.deleteTeam(f.leader, f.team, request.id(), consented.version());
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM users", Integer.class)).isEqualTo(2);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM space_memberships", Integer.class)).isEqualTo(2);
     }
 
     @Test
     @DisplayName("팀 생성 기간 종료 후 스페이스의 마지막 팀을 삭제할 수 없다")
     void lastTeamCannotBeDeletedOutsideBuildingPeriod() {
         Fixture f = fixture();
-        var request = teamDeletions.createDeletionRequest(f.leader, f.team).response();
-        teamDeletions.updateDeletionConsent(f.leader, request.id(), true);
-        var consented = teamDeletions.updateDeletionConsent(f.member, request.id(), true);
+        var request = teamDeletionService.createDeletionRequest(f.leader, f.team).response();
+        teamDeletionService.updateDeletionConsent(f.leader, request.id(), true);
+        var consented = teamDeletionService.updateDeletionConsent(f.member, request.id(), true);
         LocalDateTime now = LocalDateTime.now(ZoneOffset.ofHours(9));
-        jdbc.update("UPDATE spaces SET team_building_opens_at=?, team_building_closes_at=? WHERE id=?",
+        jdbcTemplate.update("UPDATE spaces SET team_building_opens_at=?, team_building_closes_at=? WHERE id=?",
                 now.minusDays(2), now.minusDays(1), f.space);
 
-        assertCode(() -> teamDeletions.createDeletionRequest(f.leader, f.team), "LAST_TEAM_DELETION_NOT_ALLOWED");
-        assertCode(() -> teamDeletions.deleteTeam(f.leader, f.team, request.id(), consented.version()),
+        assertCode(() -> teamDeletionService.createDeletionRequest(f.leader, f.team), "LAST_TEAM_DELETION_NOT_ALLOWED");
+        assertCode(() -> teamDeletionService.deleteTeam(f.leader, f.team, request.id(), consented.version()),
                 "LAST_TEAM_DELETION_NOT_ALLOWED");
     }
 
@@ -232,11 +232,11 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     void handsOffOpenWorkWhenLeaving() throws Exception {
         Fixture f = fixture();
         long taskId = createTask(f);
-        var material = deliverables.create(f.member, f.team,
+        var material = deliverableService.create(f.member, f.team,
                 new CreateDeliverableRequest(taskId, "작업 자료", null, "보존할 본문"));
         String path = "/api/teams/" + f.team + "/members/me";
 
-        mvc.perform(get(path + "/leave-preview").with(as(f.member)))
+        mockMvc.perform(get(path + "/leave-preview").with(as(f.member)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.requiresNextLeader").value(false))
                 .andExpect(jsonPath("$.eligibleMembers[0].userId").value(f.leader.toString()))
@@ -248,13 +248,13 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                             .isEqualTo(taskQueryService.getTask(f.member, taskId).task().dueAt());
                 })
                 .andExpect(jsonPath("$.handoffTasks[0].allocationPercent").value(100));
-        mvc.perform(delete(path).param("handoffToUserId", f.member.toString()).with(as(f.member)).with(csrf()))
+        mockMvc.perform(delete(path).param("handoffToUserId", f.member.toString()).with(as(f.member)).with(csrf()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_HANDOFF_RECIPIENT"));
         assertThat(taskQueryService.getTask(f.member, taskId).task().assignees()).singleElement()
                 .satisfies(assignment -> assertThat(assignment.userId()).isEqualTo(f.member));
 
-        mvc.perform(delete(path).param("handoffToUserId", f.leader.toString()).with(as(f.member)).with(csrf()))
+        mockMvc.perform(delete(path).param("handoffToUserId", f.leader.toString()).with(as(f.member)).with(csrf()))
                 .andExpect(status().isNoContent());
         var task = taskQueryService.getTask(f.leader, taskId);
         assertThat(task.task().assignees()).singleElement().satisfies(assignment -> {
@@ -263,8 +263,8 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         });
         assertThat(task.deliverableSummary()).singleElement()
                 .satisfies(summary -> assertThat(summary.id()).isEqualTo(material.id()));
-        assertThat(teams.getTeamDetail(f.leader, f.team).approvedMemberCount()).isEqualTo(1);
-        mvc.perform(get(path + "/leave-preview").with(as(f.member))).andExpect(status().isForbidden());
+        assertThat(teamService.getTeamDetail(f.leader, f.team).approvedMemberCount()).isEqualTo(1);
+        mockMvc.perform(get(path + "/leave-preview").with(as(f.member))).andExpect(status().isForbidden());
     }
 
     @Test
@@ -272,7 +272,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     void distributesHandoffsAndRejectsStalePlan() throws Exception {
         Fixture f = fixture();
         UUID colleague = user();
-        spaceMembers.save(new SpaceMembership(f.space, colleague, SpaceMemberRole.USER));
+        spaceMembershipRepository.save(new SpaceMembership(f.space, colleague, SpaceMemberRole.USER));
         approveMember(f, colleague);
         long first = createTask(f);
         long second = createTask(f);
@@ -282,34 +282,34 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
 
         var firstHandoff = Map.of("taskId", first, "recipientId", f.leader, "expectedVersion", firstTask.version());
         var staleHandoff = Map.of("taskId", second, "recipientId", colleague, "expectedVersion", secondTask.version() + 1);
-        mvc.perform(post(path).with(as(f.member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(post(path).with(as(f.member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(jsonMapper.writeValueAsString(Map.of("handoffs", List.of(firstHandoff, staleHandoff)))))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TEAM_LEAVE_HANDOFF_CHANGED"));
         assertThat(taskQueryService.getTask(f.member, first).task().assignees()).singleElement()
                 .satisfies(assignment -> assertThat(assignment.userId()).isEqualTo(f.member));
 
         var secondHandoff = Map.of("taskId", second, "recipientId", colleague, "expectedVersion", secondTask.version());
-        mvc.perform(post(path).with(as(f.member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(post(path).with(as(f.member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(jsonMapper.writeValueAsString(Map.of("handoffs", List.of(firstHandoff, secondHandoff)))))
                 .andExpect(status().isNoContent());
         assertThat(taskQueryService.getTask(f.leader, first).task().assignees()).singleElement()
                 .satisfies(assignment -> assertThat(assignment.userId()).isEqualTo(f.leader));
         assertThat(taskQueryService.getTask(colleague, second).task().assignees()).singleElement()
                 .satisfies(assignment -> assertThat(assignment.userId()).isEqualTo(colleague));
-        assertThat(teams.getTeamDetail(f.leader, f.team).approvedMemberCount()).isEqualTo(2);
+        assertThat(teamService.getTeamDetail(f.leader, f.team).approvedMemberCount()).isEqualTo(2);
     }
 
     @Test
     void leaderSuccessionAndRegularMemberInputKeepRolesConsistent() {
         Fixture f = fixture();
-        var common = deliverables.create(f.leader, f.team, new CreateDeliverableRequest(null, "리더의 공용 자료", null, "보존할 본문"));
+        var common = deliverableService.create(f.leader, f.team, new CreateDeliverableRequest(null, "리더의 공용 자료", null, "보존할 본문"));
 
-        assertCode(() -> teamLeaves.leaveTeam(f.member, f.team, f.leader), "INVALID_REQUEST");
-        assertCode(() -> teamLeaves.leaveTeam(f.leader, f.team, f.leader), "INVALID_NEXT_LEADER");
-        assertCode(() -> teamLeaves.leaveTeam(f.leader, f.team, UUID.randomUUID()), "INVALID_NEXT_LEADER");
-        teamLeaves.leaveTeam(f.leader, f.team, f.member);
-        assertThat(jdbc.queryForObject("SELECT leader_id FROM teams WHERE id=?", UUID.class, f.team)).isEqualTo(f.member);
-        assertThat(deliverables.list(f.member, f.team, null, 0, 20)).singleElement().satisfies(remaining -> {
+        assertCode(() -> teamLeaveService.leaveTeam(f.member, f.team, f.leader), "INVALID_REQUEST");
+        assertCode(() -> teamLeaveService.leaveTeam(f.leader, f.team, f.leader), "INVALID_NEXT_LEADER");
+        assertCode(() -> teamLeaveService.leaveTeam(f.leader, f.team, UUID.randomUUID()), "INVALID_NEXT_LEADER");
+        teamLeaveService.leaveTeam(f.leader, f.team, f.member);
+        assertThat(jdbcTemplate.queryForObject("SELECT leader_id FROM teams WHERE id=?", UUID.class, f.team)).isEqualTo(f.member);
+        assertThat(deliverableService.list(f.member, f.team, null, 0, 20)).singleElement().satisfies(remaining -> {
             assertThat(remaining.id()).isEqualTo(common.id());
             assertThat(remaining.authorId()).isEqualTo(f.leader);
             assertThat(remaining.text()).isEqualTo("보존할 본문");
@@ -320,29 +320,29 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     void oneMemberBlocksTaskWritesButStillAllowsReadingAndCleanup() throws Exception {
         Fixture f = fixture();
         long task = createTask(f);
-        jdbc.update("UPDATE tasks SET status='IN_PROGRESS' WHERE id=?", task);
-        teamLeaves.leaveTeam(f.leader, f.team, f.member);
+        jdbcTemplate.update("UPDATE tasks SET status='IN_PROGRESS' WHERE id=?", task);
+        teamLeaveService.leaveTeam(f.leader, f.team, f.member);
         for (String change : List.of("\"title\":\"수정\"", "\"status\":\"TODO\"")) {
-            mvc.perform(patch("/api/tasks/{id}", task).with(as(f.member)).with(csrf())
+            mockMvc.perform(patch("/api/tasks/{id}", task).with(as(f.member)).with(csrf())
                             .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,"+change+"}"))
                     .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSUFFICIENT_TEAM_MEMBERS"));
         }
-        mvc.perform(patch("/api/tasks/{id}", task).with(as(f.member)).with(csrf())
+        mockMvc.perform(patch("/api/tasks/{id}", task).with(as(f.member)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,\"status\":\"DONE\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSUFFICIENT_TEAM_MEMBERS"));
-        mvc.perform(patch("/api/tasks/{id}/contribution", task).with(as(f.member)).with(csrf())
+        mockMvc.perform(patch("/api/tasks/{id}/contribution", task).with(as(f.member)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,\"contributionDescription\":\"최소 인원 검증 설명\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSUFFICIENT_TEAM_MEMBERS"));
         assertCode(() -> createTask(f), "INSUFFICIENT_TEAM_MEMBERS");
-        mvc.perform(patch("/api/tasks/{id}", task).with(as(f.leader)).with(csrf())
+        mockMvc.perform(patch("/api/tasks/{id}", task).with(as(f.leader)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,\"title\":\"수정\"}"))
                 .andExpect(status().isForbidden());
-        mvc.perform(patch("/api/tasks/{id}", task).with(as(f.member))
+        mockMvc.perform(patch("/api/tasks/{id}", task).with(as(f.member))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,\"title\":\"수정\"}"))
                 .andExpect(status().isForbidden());
-        mvc.perform(get("/api/tasks/{id}", task).with(as(f.member))).andExpect(status().isOk());
+        mockMvc.perform(get("/api/tasks/{id}", task).with(as(f.member))).andExpect(status().isOk());
         assertThat(taskQueryService.getTask(f.member, task).task().version()).isZero();
-        mvc.perform(delete("/api/tasks/{id}", task).param("expectedVersion", "0").with(as(f.member)).with(csrf()))
+        mockMvc.perform(delete("/api/tasks/{id}", task).param("expectedVersion", "0").with(as(f.member)).with(csrf()))
                 .andExpect(status().isNoContent());
     }
 
@@ -350,39 +350,39 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     void oneMemberBlocksLinkedTextAndFileWritesButNotSharedMaterialsOrCleanup() throws Exception {
         Fixture f = fixture();
         long task = createTask(f);
-        var linkedText = deliverables.create(f.member, f.team, new CreateDeliverableRequest(task, "원본 텍스트", null, "원본"));
-        var linkedFile = deliverables.upload(f.member, f.team, new UploadDeliverableRequest(task, "원본 파일", null), new MockMultipartFile("file", "old.txt", "text/plain", "원본 파일".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-        String originalKey = jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, linkedFile.id());
-        teamLeaves.leaveTeam(f.leader, f.team, f.member);
-        mvc.perform(post("/api/teams/{teamId}/deliverables", f.team).with(as(f.member)).with(csrf())
+        var linkedText = deliverableService.create(f.member, f.team, new CreateDeliverableRequest(task, "원본 텍스트", null, "원본"));
+        var linkedFile = deliverableService.upload(f.member, f.team, new UploadDeliverableRequest(task, "원본 파일", null), new MockMultipartFile("file", "old.txt", "text/plain", "원본 파일".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        String originalKey = jdbcTemplate.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, linkedFile.id());
+        teamLeaveService.leaveTeam(f.leader, f.team, f.member);
+        mockMvc.perform(post("/api/teams/{teamId}/deliverables", f.team).with(as(f.member)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"taskId\":"+task+",\"title\":\"자료\",\"text\":\"내용\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSUFFICIENT_TEAM_MEMBERS"));
-        mvc.perform(multipart("/api/teams/{teamId}/deliverables/files", f.team)
+        mockMvc.perform(multipart("/api/teams/{teamId}/deliverables/files", f.team)
                         .file(new MockMultipartFile("file", "new.txt", "text/plain", "새 파일".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
                         .file(new MockMultipartFile("metadata", "", "application/json", jsonMapper.writeValueAsBytes(new UploadDeliverableRequest(task, "새 파일", null))))
                         .with(as(f.member)).with(csrf().asHeader()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSUFFICIENT_TEAM_MEMBERS"));
         for (long id : List.of(linkedText.id(), linkedFile.id())) {
-            mvc.perform(patch("/api/deliverables/{id}", id).with(as(f.member)).with(csrf())
+            mockMvc.perform(patch("/api/deliverables/{id}", id).with(as(f.member)).with(csrf())
                             .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,\"title\":\"수정\"}"))
                     .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSUFFICIENT_TEAM_MEMBERS"));
         }
-        mvc.perform(multipart(org.springframework.http.HttpMethod.PATCH, "/api/deliverables/{id}", linkedFile.id())
+        mockMvc.perform(multipart(org.springframework.http.HttpMethod.PATCH, "/api/deliverables/{id}", linkedFile.id())
                         .file(new MockMultipartFile("metadata", "", "application/json", "{\"expectedVersion\":0}".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
                         .file(new MockMultipartFile("file", "replacement.txt", "text/plain", "교체 파일".getBytes(java.nio.charset.StandardCharsets.UTF_8)))
                         .with(as(f.member)).with(csrf().asHeader()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("INSUFFICIENT_TEAM_MEMBERS"));
         assertThat(taskQueryService.getTask(f.member, task).task().version()).isEqualTo(2L);
-        assertThat(jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, linkedFile.id())).isEqualTo(originalKey);
-        assertThat(files.exists(originalKey)).isTrue();
-        mvc.perform(get("/api/teams/{teamId}/deliverables", f.team).with(as(f.member))).andExpect(status().isOk());
-        mvc.perform(get("/api/deliverables/{id}/file", linkedFile.id()).with(as(f.member))).andExpect(status().isOk());
-        var shared = deliverables.create(f.member, f.team, new CreateDeliverableRequest(null, "공용 자료", null, "내용"));
-        mvc.perform(patch("/api/deliverables/{id}", shared.id()).with(as(f.member)).with(csrf())
+        assertThat(jdbcTemplate.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, linkedFile.id())).isEqualTo(originalKey);
+        assertThat(localFileStore.exists(originalKey)).isTrue();
+        mockMvc.perform(get("/api/teams/{teamId}/deliverables", f.team).with(as(f.member))).andExpect(status().isOk());
+        mockMvc.perform(get("/api/deliverables/{id}/file", linkedFile.id()).with(as(f.member))).andExpect(status().isOk());
+        var shared = deliverableService.create(f.member, f.team, new CreateDeliverableRequest(null, "공용 자료", null, "내용"));
+        mockMvc.perform(patch("/api/deliverables/{id}", shared.id()).with(as(f.member)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,\"title\":\"공용 수정\"}"))
                 .andExpect(status().isOk());
         for (long id : List.of(linkedText.id(), linkedFile.id())) {
-            mvc.perform(delete("/api/deliverables/{id}", id).param("expectedVersion", "0").with(as(f.member)).with(csrf()))
+            mockMvc.perform(delete("/api/deliverables/{id}", id).param("expectedVersion", "0").with(as(f.member)).with(csrf()))
                     .andExpect(status().isNoContent());
         }
         taskCommandService.deleteTask(f.member, task, 4L);
@@ -392,14 +392,14 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     void workWritesResumeWhenAnotherMemberIsApproved() throws Exception {
         Fixture f = fixture();
         long task = createTask(f);
-        teamLeaves.leaveTeam(f.leader, f.team, f.member);
+        teamLeaveService.leaveTeam(f.leader, f.team, f.member);
         assertCode(() -> taskCommandService.updateTask(f.member, task, new UpdateTaskRequest(0L, "다시 작성", null, null, null, null, null, null, null)), "INSUFFICIENT_TEAM_MEMBERS");
-        long application = teams.apply(f.leader, f.team).getId();
-        teams.decideApplication(f.member, application, TeamMembershipStatus.APPROVED);
+        long application = teamService.apply(f.leader, f.team).getId();
+        teamService.decideApplication(f.member, application, TeamMembershipStatus.APPROVED);
         taskCommandService.updateTask(f.member, task, new UpdateTaskRequest(0L, "다시 작성", null, null, null, null, null, null, null));
         taskCommandService.updateTask(f.member, task, new UpdateTaskRequest(1L, "다시 수정", null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
-        var created = deliverables.create(f.member, f.team, new CreateDeliverableRequest(task, "다시 등록", null, "내용"));
-        mvc.perform(patch("/api/deliverables/{id}", created.id()).with(as(f.member)).with(csrf())
+        var created = deliverableService.create(f.member, f.team, new CreateDeliverableRequest(task, "다시 등록", null, "내용"));
+        mockMvc.perform(patch("/api/deliverables/{id}", created.id()).with(as(f.member)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":0,\"title\":\"다시 수정\"}"))
                 .andExpect(status().isOk());
         assertThat(taskQueryService.getTask(f.member, task).task().version()).isEqualTo(4L);
@@ -409,39 +409,39 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     @Test
     void filesAreQueuedOnlyOnSuccessfulCommitAndRemovedByDurableCleanup() {
         Fixture f = fixture();
-        var uploaded = deliverables.upload(f.member, f.team, new UploadDeliverableRequest(null, "파일", null), new MockMultipartFile("file", "data.txt", "text/plain", "원본".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
-        String key = jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, uploaded.id());
+        var uploaded = deliverableService.upload(f.member, f.team, new UploadDeliverableRequest(null, "파일", null), new MockMultipartFile("file", "data.txt", "text/plain", "원본".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        String key = jdbcTemplate.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, uploaded.id());
         var request = ready(f);
-        jdbc.execute("ALTER TABLE activity_logs ADD CONSTRAINT reject_team_delete_audit CHECK (action <> 'TEAM_DELETED')");
+        jdbcTemplate.execute("ALTER TABLE activity_logs ADD CONSTRAINT reject_team_delete_audit CHECK (action <> 'TEAM_DELETED')");
         try {
-            assertThatThrownBy(() -> teamDeletions.deleteTeam(f.leader, f.team, request.id(), request.version())).isInstanceOf(RuntimeException.class);
+            assertThatThrownBy(() -> teamDeletionService.deleteTeam(f.leader, f.team, request.id(), request.version())).isInstanceOf(RuntimeException.class);
         } finally {
-            jdbc.execute("ALTER TABLE activity_logs DROP CONSTRAINT reject_team_delete_audit");
+            jdbcTemplate.execute("ALTER TABLE activity_logs DROP CONSTRAINT reject_team_delete_audit");
         }
-        assertThat(files.exists(key)).isTrue();
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM teams WHERE id=?", Integer.class, f.team)).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM file_cleanup_jobs", Integer.class)).isZero();
-        teamDeletions.deleteTeam(f.leader, f.team, request.id(), request.version());
-        assertThat(files.exists(key)).isTrue();
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM file_cleanup_jobs", Integer.class)).isEqualTo(1);
-        cleanup.processDueFileCleanupJobs();
-        assertThat(files.exists(key)).isFalse();
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM file_cleanup_jobs", Integer.class)).isZero();
+        assertThat(localFileStore.exists(key)).isTrue();
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM teams WHERE id=?", Integer.class, f.team)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM file_cleanup_jobs", Integer.class)).isZero();
+        teamDeletionService.deleteTeam(f.leader, f.team, request.id(), request.version());
+        assertThat(localFileStore.exists(key)).isTrue();
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM file_cleanup_jobs", Integer.class)).isEqualTo(1);
+        fileCleanupService.processDueFileCleanupJobs();
+        assertThat(localFileStore.exists(key)).isFalse();
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM file_cleanup_jobs", Integer.class)).isZero();
     }
 
     @Test
     void concurrentConsentsDoNotLoseVotesOrVersionChanges() throws Exception {
         Fixture f = fixture();
-        var request = teamDeletions.createDeletionRequest(f.leader, f.team).response();
+        var request = teamDeletionService.createDeletionRequest(f.leader, f.team).response();
         var executor = Executors.newFixedThreadPool(2);
         CountDownLatch start = new CountDownLatch(1);
         try {
-            var first = executor.submit(() -> { start.await(); return teamDeletions.updateDeletionConsent(f.leader, request.id(), true); });
-            var second = executor.submit(() -> { start.await(); return teamDeletions.updateDeletionConsent(f.member, request.id(), true); });
+            var first = executor.submit(() -> { start.await(); return teamDeletionService.updateDeletionConsent(f.leader, request.id(), true); });
+            var second = executor.submit(() -> { start.await(); return teamDeletionService.updateDeletionConsent(f.member, request.id(), true); });
             start.countDown();
             first.get(10, TimeUnit.SECONDS);
             second.get(10, TimeUnit.SECONDS);
-            var result = teamDeletions.getDeletionRequest(f.leader, f.team);
+            var result = teamDeletionService.getDeletionRequest(f.leader, f.team);
             assertThat(result.members()).hasSize(2).allSatisfy(member -> assertThat(member.decision()).isEqualTo(TeamDeletionConsentDecision.AGREED));
             assertThat(result.version()).isEqualTo(2L);
             assertThat(result.canDelete()).isTrue();
@@ -455,16 +455,16 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         var request = ready(f);
         var executor = Executors.newSingleThreadExecutor();
         try {
-            var deletion = new TransactionTemplate(transactions).execute(status -> {
-                jdbc.queryForObject("SELECT id FROM spaces WHERE id=? FOR UPDATE", Long.class, f.space);
-                teamDeletions.updateDeletionConsent(f.member, request.id(), false);
+            var deletion = new TransactionTemplate(platformTransactionManager).execute(status -> {
+                jdbcTemplate.queryForObject("SELECT id FROM spaces WHERE id=? FOR UPDATE", Long.class, f.space);
+                teamDeletionService.updateDeletionConsent(f.member, request.id(), false);
                 var future = executor.submit(() -> assertCode(
-                        () -> teamDeletions.deleteTeam(f.leader, f.team, request.id(), request.version()), "TEAM_DELETION_REQUEST_CANCELLED"));
+                        () -> teamDeletionService.deleteTeam(f.leader, f.team, request.id(), request.version()), "TEAM_DELETION_REQUEST_CANCELLED"));
                 assertThatThrownBy(() -> future.get(250, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
                 return future;
             });
             deletion.get(10, TimeUnit.SECONDS);
-            assertThat(teamDeletions.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.CANCELLED);
+            assertThat(teamDeletionService.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.CANCELLED);
         } finally { executor.shutdownNow(); }
     }
 
@@ -474,15 +474,15 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         var request = ready(f);
         var executor = Executors.newSingleThreadExecutor();
         try {
-            var consent = new TransactionTemplate(transactions).execute(status -> {
-                teamDeletions.deleteTeam(f.leader, f.team, request.id(), request.version());
+            var consent = new TransactionTemplate(platformTransactionManager).execute(status -> {
+                teamDeletionService.deleteTeam(f.leader, f.team, request.id(), request.version());
                 var future = executor.submit(() -> assertCode(
-                        () -> teamDeletions.updateDeletionConsent(f.member, request.id(), false), "TEAM_DELETION_REQUEST_NOT_FOUND"));
+                        () -> teamDeletionService.updateDeletionConsent(f.member, request.id(), false), "TEAM_DELETION_REQUEST_NOT_FOUND"));
                 assertThatThrownBy(() -> future.get(250, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
                 return future;
             });
             consent.get(10, TimeUnit.SECONDS);
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM team_deletion_requests", Integer.class)).isZero();
+            assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM team_deletion_requests", Integer.class)).isZero();
         } finally { executor.shutdownNow(); }
     }
 
@@ -491,16 +491,16 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         Fixture f = fixture();
         long task = createTask(f);
         taskCommandService.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
-        var text = deliverables.create(f.member, f.team, new CreateDeliverableRequest(task, "텍스트", null, "내용"));
-        var file = deliverables.upload(f.member, f.team, new UploadDeliverableRequest(task, "파일", null), testFile());
-        var shared = deliverables.create(f.member, f.team, new CreateDeliverableRequest(null, "공용", null, "내용"));
+        var text = deliverableService.create(f.member, f.team, new CreateDeliverableRequest(task, "텍스트", null, "내용"));
+        var file = deliverableService.upload(f.member, f.team, new UploadDeliverableRequest(task, "파일", null), testFile());
+        var shared = deliverableService.create(f.member, f.team, new CreateDeliverableRequest(null, "공용", null, "내용"));
         long pendingTask = createTask(f);
         taskCommandService.updateTask(f.member, pendingTask, new UpdateTaskRequest(0L, null, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
-        deliverables.create(f.member, f.team, new CreateDeliverableRequest(pendingTask, "작업 결과", null, "작업 설명에 따른 결과를 작성했습니다."));
-        var request = teamDeletions.createDeletionRequest(f.leader, f.team).response();
+        deliverableService.create(f.member, f.team, new CreateDeliverableRequest(pendingTask, "작업 결과", null, "작업 설명에 따른 결과를 작성했습니다."));
+        var request = teamDeletionService.createDeletionRequest(f.leader, f.team).response();
         assertThat(request.workFrozen()).isTrue();
         assertThat(request.canDelete()).isFalse();
-        mvc.perform(get("/api/teams/{id}/deletion-request", f.team).with(as(f.member)))
+        mockMvc.perform(get("/api/teams/{id}/deletion-request", f.team).with(as(f.member)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.workFrozen").value(true))
                 .andExpect(jsonPath("$.members[0].decision").value("UNANSWERED"));
         var update = jsonMapper.readValue("{\"expectedVersion\":0,\"title\":\"수정\"}", UpdateDeliverableRequest.class);
@@ -510,45 +510,45 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                 () -> taskCommandService.updateTask(f.member, task, new UpdateTaskRequest(3L, null, null, null, null, null, TaskStatus.TODO, null, null)),
                 () -> taskCommandService.updateTask(f.member, task, new UpdateTaskRequest(3L, null, null, null, null, null, TaskStatus.DONE, null, null)),
                 () -> taskCommandService.deleteTask(f.leader, task, 3L),
-                () -> deliverables.create(f.member, f.team, new CreateDeliverableRequest(task, "자료", null, "내용")),
-                () -> deliverables.create(f.member, f.team, new CreateDeliverableRequest(null, "공용", null, "내용")),
-                () -> deliverables.upload(f.member, f.team, new UploadDeliverableRequest(task, "파일", null), testFile()),
-                () -> deliverables.upload(f.member, f.team, new UploadDeliverableRequest(null, "공용 파일", null), testFile()),
-                () -> deliverables.update(f.member, text.id(), update, null),
-                () -> deliverables.update(f.member, shared.id(), update, null),
-                () -> deliverables.update(f.leader, shared.id(), update, null),
-                () -> deliverables.update(f.member, file.id(), update, testFile()),
-                () -> deliverables.delete(f.member, text.id(), 0L),
-                () -> deliverables.delete(f.member, file.id(), 0L),
-                () -> deliverables.delete(f.member, shared.id(), 0L),
-                () -> deliverables.delete(f.leader, shared.id(), 0L));
+                () -> deliverableService.create(f.member, f.team, new CreateDeliverableRequest(task, "자료", null, "내용")),
+                () -> deliverableService.create(f.member, f.team, new CreateDeliverableRequest(null, "공용", null, "내용")),
+                () -> deliverableService.upload(f.member, f.team, new UploadDeliverableRequest(task, "파일", null), testFile()),
+                () -> deliverableService.upload(f.member, f.team, new UploadDeliverableRequest(null, "공용 파일", null), testFile()),
+                () -> deliverableService.update(f.member, text.id(), update, null),
+                () -> deliverableService.update(f.member, shared.id(), update, null),
+                () -> deliverableService.update(f.leader, shared.id(), update, null),
+                () -> deliverableService.update(f.member, file.id(), update, testFile()),
+                () -> deliverableService.delete(f.member, text.id(), 0L),
+                () -> deliverableService.delete(f.member, file.id(), 0L),
+                () -> deliverableService.delete(f.member, shared.id(), 0L),
+                () -> deliverableService.delete(f.leader, shared.id(), 0L));
         for (Runnable write : writes) assertCode(write, "TEAM_DELETION_IN_PROGRESS");
-        mvc.perform(patch("/api/tasks/{id}/contribution", task).with(as(f.member)).with(csrf())
+        mockMvc.perform(patch("/api/tasks/{id}/contribution", task).with(as(f.member)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expectedVersion\":3,\"contributionDescription\":\"동결 중 수행 설명 변경\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TEAM_DELETION_IN_PROGRESS"));
         assertThat(taskQueryService.getTasks(f.member, f.team)).hasSize(2);
         assertThat(taskQueryService.getTask(f.member, task).task().version()).isEqualTo(3L);
-        assertThat(deliverables.list(f.member, f.team, null, 0, 20)).hasSize(4);
-        try (var stream = deliverables.download(f.member, file.id()).stream()) { assertThat(stream.readAllBytes()).isNotEmpty(); }
-        var partial = teamDeletions.updateDeletionConsent(f.member, request.id(), true);
+        assertThat(deliverableService.list(f.member, f.team, null, 0, 20)).hasSize(4);
+        try (var stream = deliverableService.download(f.member, file.id()).stream()) { assertThat(stream.readAllBytes()).isNotEmpty(); }
+        var partial = teamDeletionService.updateDeletionConsent(f.member, request.id(), true);
         assertThat(partial.status()).isEqualTo(TeamDeletionRequestStatus.PENDING);
         assertThat(partial.workFrozen()).isTrue();
         assertCode(() -> createTask(f), "TEAM_DELETION_IN_PROGRESS");
-        var ready = teamDeletions.updateDeletionConsent(f.leader, request.id(), true);
+        var ready = teamDeletionService.updateDeletionConsent(f.leader, request.id(), true);
         assertThat(ready.status()).isEqualTo(TeamDeletionRequestStatus.READY);
         assertThat(ready.canDelete()).isTrue();
         assertThat(ready.workFrozen()).isTrue();
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM teams WHERE id=?", Integer.class, f.team)).isEqualTo(1);
-        assertThat(teamDeletions.updateDeletionConsent(f.member, request.id(), false).workFrozen()).isFalse();
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM teams WHERE id=?", Integer.class, f.team)).isEqualTo(1);
+        assertThat(teamDeletionService.updateDeletionConsent(f.member, request.id(), false).workFrozen()).isFalse();
         taskCommandService.updateTask(f.member, task, new UpdateTaskRequest(3L, "동결 해제 후 수정", null, null, null, null, null, null, null));
-        deliverables.delete(f.member, shared.id(), 0L);
+        deliverableService.delete(f.member, shared.id(), 0L);
     }
 
     @Test
     void theFirstNegativeResponseCancelsImmediatelyAndRequiresAFreshRequest() {
         Fixture f = fixture();
-        var request = teamDeletions.createDeletionRequest(f.leader, f.team).response();
-        var rejected = teamDeletions.updateDeletionConsent(f.member, request.id(), false);
+        var request = teamDeletionService.createDeletionRequest(f.leader, f.team).response();
+        var rejected = teamDeletionService.updateDeletionConsent(f.member, request.id(), false);
         assertThat(rejected.version()).isEqualTo(1L);
         assertThat(rejected.status()).isEqualTo(TeamDeletionRequestStatus.CANCELLED);
         assertThat(rejected.workFrozen()).isFalse();
@@ -557,10 +557,10 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                 .isEqualTo(TeamDeletionConsentDecision.REJECTED);
         assertThat(rejected.members().stream().filter(m -> m.userId().equals(f.leader)).findFirst().orElseThrow().decision())
                 .isEqualTo(TeamDeletionConsentDecision.UNANSWERED);
-        assertThat(teamDeletions.updateDeletionConsent(f.member, request.id(), false)).isEqualTo(rejected);
+        assertThat(teamDeletionService.updateDeletionConsent(f.member, request.id(), false)).isEqualTo(rejected);
         createTask(f);
-        assertCode(() -> teamDeletions.updateDeletionConsent(f.leader, request.id(), true), "TEAM_DELETION_REQUEST_CANCELLED");
-        var replacement = teamDeletions.createDeletionRequest(f.leader, f.team).response();
+        assertCode(() -> teamDeletionService.updateDeletionConsent(f.leader, request.id(), true), "TEAM_DELETION_REQUEST_CANCELLED");
+        var replacement = teamDeletionService.createDeletionRequest(f.leader, f.team).response();
         assertThat(replacement.id()).isNotEqualTo(request.id());
         assertThat(replacement.members()).allSatisfy(member -> assertThat(member.decision()).isEqualTo(TeamDeletionConsentDecision.UNANSWERED));
         assertThat(replacement.workFrozen()).isTrue();
@@ -570,17 +570,17 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     @Test
     void rolledBackRequestAndRejectionDoNotLeakFreezeState() {
         Fixture f = fixture();
-        assertThatThrownBy(() -> new TransactionTemplate(transactions).execute(status -> {
-            teamDeletions.createDeletionRequest(f.leader, f.team);
+        assertThatThrownBy(() -> new TransactionTemplate(platformTransactionManager).execute(status -> {
+            teamDeletionService.createDeletionRequest(f.leader, f.team);
             throw new IllegalStateException("rollback");
         })).isInstanceOf(IllegalStateException.class);
         long task = createTask(f);
-        var request = teamDeletions.createDeletionRequest(f.leader, f.team).response();
-        assertThatThrownBy(() -> new TransactionTemplate(transactions).execute(status -> {
-            teamDeletions.updateDeletionConsent(f.member, request.id(), false);
+        var request = teamDeletionService.createDeletionRequest(f.leader, f.team).response();
+        assertThatThrownBy(() -> new TransactionTemplate(platformTransactionManager).execute(status -> {
+            teamDeletionService.updateDeletionConsent(f.member, request.id(), false);
             throw new IllegalStateException("rollback");
         })).isInstanceOf(IllegalStateException.class);
-        var current = teamDeletions.getDeletionRequest(f.leader, f.team);
+        var current = teamDeletionService.getDeletionRequest(f.leader, f.team);
         assertThat(current.status()).isEqualTo(TeamDeletionRequestStatus.PENDING);
         assertThat(current.version()).isZero();
         assertThat(current.workFrozen()).isTrue();
@@ -591,12 +591,12 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     @Test
     void aNewlyApprovedMemberCannotVoteOnAnObsoleteMembershipScope() {
         Fixture f = fixture();
-        var request = teamDeletions.createDeletionRequest(f.leader, f.team).response();
+        var request = teamDeletionService.createDeletionRequest(f.leader, f.team).response();
         UUID newcomer = user();
-        spaceMembers.save(new SpaceMembership(f.space, newcomer, SpaceMemberRole.USER));
+        spaceMembershipRepository.save(new SpaceMembership(f.space, newcomer, SpaceMemberRole.USER));
         approveMember(f, newcomer);
-        assertCode(() -> teamDeletions.updateDeletionConsent(newcomer, request.id(), true), "TEAM_DELETION_REQUEST_INVALIDATED");
-        var current = teamDeletions.getDeletionRequest(f.leader, f.team);
+        assertCode(() -> teamDeletionService.updateDeletionConsent(newcomer, request.id(), true), "TEAM_DELETION_REQUEST_INVALIDATED");
+        var current = teamDeletionService.getDeletionRequest(f.leader, f.team);
         assertThat(current.status()).isEqualTo(TeamDeletionRequestStatus.INVALIDATED);
         assertThat(current.workFrozen()).isFalse();
         createTask(f);
@@ -609,12 +609,12 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         var executor = Executors.newFixedThreadPool(2);
         CountDownLatch changed = new CountDownLatch(1), release = new CountDownLatch(1), requesting = new CountDownLatch(1);
         try {
-            var work = executor.submit(() -> new TransactionTemplate(transactions).execute(status -> {
+            var work = executor.submit(() -> new TransactionTemplate(platformTransactionManager).execute(status -> {
                 taskCommandService.updateTask(f.member, task, new UpdateTaskRequest(0L, "진행 중 수정", null, null, null, null, null, null, null));
                 changed.countDown(); awaitLatch(release); return true;
             }));
             assertThat(changed.await(5, TimeUnit.SECONDS)).isTrue();
-            var creation = executor.submit(() -> { requesting.countDown(); return teamDeletions.createDeletionRequest(f.leader, f.team).response(); });
+            var creation = executor.submit(() -> { requesting.countDown(); return teamDeletionService.createDeletionRequest(f.leader, f.team).response(); });
             assertThat(requesting.await(5, TimeUnit.SECONDS)).isTrue();
             assertThatThrownBy(() -> creation.get(250, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
             release.countDown(); work.get(10, TimeUnit.SECONDS);
@@ -633,8 +633,8 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         var executor = Executors.newSingleThreadExecutor();
         CountDownLatch working = new CountDownLatch(1);
         try {
-            var work = new TransactionTemplate(transactions).execute(status -> {
-                teamDeletions.createDeletionRequest(f.leader, f.team);
+            var work = new TransactionTemplate(platformTransactionManager).execute(status -> {
+                teamDeletionService.createDeletionRequest(f.leader, f.team);
                 var future = executor.submit(() -> {
                     working.countDown();
                     assertCode(() -> taskCommandService.updateTask(f.member, task, new UpdateTaskRequest(0L, "수정", null, null, null, null, null, null, null)), "TEAM_DELETION_IN_PROGRESS");
@@ -651,43 +651,43 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("공용 TEXT·FILE 등록자는 본인 팀 탈퇴 후 자료를 보존하고 남은 팀원이 관리한다")
     void selfLeavePreservesCommonDeliverablesForRemainingMembers() throws Exception {
         Fixture f = fixture();
-        var common = deliverables.create(f.member, f.team, new CreateDeliverableRequest(null, "공용", null, "보존할 원문"));
-        var file = deliverables.upload(f.member, f.team, new UploadDeliverableRequest(null, "공용 파일", null), testFile());
-        var before = jdbc.queryForList("SELECT * FROM deliverables ORDER BY id");
-        String originalKey = jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, file.id());
+        var common = deliverableService.create(f.member, f.team, new CreateDeliverableRequest(null, "공용", null, "보존할 원문"));
+        var file = deliverableService.upload(f.member, f.team, new UploadDeliverableRequest(null, "공용 파일", null), testFile());
+        var before = jdbcTemplate.queryForList("SELECT * FROM deliverables ORDER BY id");
+        String originalKey = jdbcTemplate.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, file.id());
         var request = ready(f);
 
-        mvc.perform(delete("/api/teams/{id}/members/me", f.team).with(as(f.member)).with(csrf()))
+        mockMvc.perform(delete("/api/teams/{id}/members/me", f.team).with(as(f.member)).with(csrf()))
                 .andExpect(status().isNoContent()).andExpect(content().string(""));
 
-        assertThat(jdbc.queryForList("SELECT * FROM deliverables ORDER BY id")).isEqualTo(before);
-        assertThat(files.exists(originalKey)).isTrue();
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM file_cleanup_jobs", Integer.class)).isZero();
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM users WHERE id=?", Integer.class, f.member)).isOne();
-        assertThat(spaceMembers.existsBySpaceIdAndUserId(f.space, f.member)).isTrue();
-        assertThat(teamDeletions.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.INVALIDATED);
-        assertThat(teamDeletions.getDeletionRequest(f.leader, f.team).id()).isEqualTo(request.id());
-        mvc.perform(get("/api/teams/{id}/deliverables", f.team).with(as(f.member)))
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM deliverables ORDER BY id")).isEqualTo(before);
+        assertThat(localFileStore.exists(originalKey)).isTrue();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM file_cleanup_jobs", Integer.class)).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM users WHERE id=?", Integer.class, f.member)).isOne();
+        assertThat(spaceMembershipRepository.existsBySpaceIdAndUserId(f.space, f.member)).isTrue();
+        assertThat(teamDeletionService.getDeletionRequest(f.leader, f.team).status()).isEqualTo(TeamDeletionRequestStatus.INVALIDATED);
+        assertThat(teamDeletionService.getDeletionRequest(f.leader, f.team).id()).isEqualTo(request.id());
+        mockMvc.perform(get("/api/teams/{id}/deliverables", f.team).with(as(f.member)))
                 .andExpect(status().isForbidden());
-        assertCode(() -> deliverables.download(f.member, file.id()), "FORBIDDEN");
-        assertCode(() -> deliverables.delete(f.member, common.id(), 0L), "FORBIDDEN");
+        assertCode(() -> deliverableService.download(f.member, file.id()), "FORBIDDEN");
+        assertCode(() -> deliverableService.delete(f.member, common.id(), 0L), "FORBIDDEN");
         var update = jsonMapper.readValue("{\"expectedVersion\":0,\"text\":\"남은 팀원이 수정\"}", UpdateDeliverableRequest.class);
-        var updated = deliverables.update(f.leader, common.id(), update, null);
+        var updated = deliverableService.update(f.leader, common.id(), update, null);
         assertThat(updated.authorId()).isEqualTo(f.member);
         assertThat(updated.text()).isEqualTo("남은 팀원이 수정");
         var replacement = jsonMapper.readValue("{\"expectedVersion\":0}", UpdateDeliverableRequest.class);
-        var replaced = deliverables.update(f.leader, file.id(), replacement,
+        var replaced = deliverableService.update(f.leader, file.id(), replacement,
                 new MockMultipartFile("file", "replacement.txt", "text/plain", "공동 교체".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         assertThat(replaced.authorId()).isEqualTo(f.member);
-        try (var stream = deliverables.download(f.leader, file.id()).stream()) {
+        try (var stream = deliverableService.download(f.leader, file.id()).stream()) {
             assertThat(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("공동 교체");
         }
-        deliverables.delete(f.leader, updated.id(), updated.version());
-        deliverables.delete(f.leader, replaced.id(), replaced.version());
-        cleanup.processDueFileCleanupJobs();
-        assertThat(deliverables.list(f.leader, f.team, null, 0, 20)).isEmpty();
-        assertThat(files.exists(originalKey)).isFalse();
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM file_cleanup_jobs", Integer.class)).isZero();
+        deliverableService.delete(f.leader, updated.id(), updated.version());
+        deliverableService.delete(f.leader, replaced.id(), replaced.version());
+        fileCleanupService.processDueFileCleanupJobs();
+        assertThat(deliverableService.list(f.leader, f.team, null, 0, 20)).isEmpty();
+        assertThat(localFileStore.exists(originalKey)).isFalse();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM file_cleanup_jobs", Integer.class)).isZero();
     }
 
     @ParameterizedTest @EnumSource(value = TaskStatus.class, names = "DONE", mode = EnumSource.Mode.EXCLUDE)
@@ -695,18 +695,18 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     void assignedWorkStillBlocksSelfLeave(TaskStatus status) throws Exception {
         Fixture f = fixture();
         long taskId = createTask(f);
-        jdbc.update("UPDATE tasks SET status=?, completed_at=CASE WHEN ?='DONE' THEN now() ELSE NULL END WHERE id=?",
+        jdbcTemplate.update("UPDATE tasks SET status=?, completed_at=CASE WHEN ?='DONE' THEN now() ELSE NULL END WHERE id=?",
                 status.name(), status.name(), taskId);
-        deliverables.create(f.member, f.team, new CreateDeliverableRequest(null, "공용", null, "보존할 본문"));
-        var tasksBefore = jdbc.queryForList("SELECT * FROM tasks ORDER BY id");
-        var membersBefore = jdbc.queryForList("SELECT * FROM team_memberships ORDER BY id");
-        var deliverablesBefore = jdbc.queryForList("SELECT * FROM deliverables ORDER BY id");
-        mvc.perform(delete("/api/teams/{id}/members/me", f.team).with(as(f.member)).with(csrf()))
+        deliverableService.create(f.member, f.team, new CreateDeliverableRequest(null, "공용", null, "보존할 본문"));
+        var tasksBefore = jdbcTemplate.queryForList("SELECT * FROM tasks ORDER BY id");
+        var membersBefore = jdbcTemplate.queryForList("SELECT * FROM team_memberships ORDER BY id");
+        var deliverablesBefore = jdbcTemplate.queryForList("SELECT * FROM deliverables ORDER BY id");
+        mockMvc.perform(delete("/api/teams/{id}/members/me", f.team).with(as(f.member)).with(csrf()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TEAM_LEAVE_HAS_DEPENDENCIES"))
                 .andExpect(jsonPath("$.message").value("담당 작업을 먼저 정리해야 합니다."));
-        assertThat(jdbc.queryForList("SELECT * FROM tasks ORDER BY id")).isEqualTo(tasksBefore);
-        assertThat(jdbc.queryForList("SELECT * FROM team_memberships ORDER BY id")).isEqualTo(membersBefore);
-        assertThat(jdbc.queryForList("SELECT * FROM deliverables ORDER BY id")).isEqualTo(deliverablesBefore);
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM tasks ORDER BY id")).isEqualTo(tasksBefore);
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM team_memberships ORDER BY id")).isEqualTo(membersBefore);
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM deliverables ORDER BY id")).isEqualTo(deliverablesBefore);
     }
 
     @Test
@@ -714,21 +714,21 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         Fixture f = fixture();
         long task = createTask(f);
         UUID departing = user();
-        spaceMembers.save(new SpaceMembership(f.space, departing, SpaceMemberRole.USER));
+        spaceMembershipRepository.save(new SpaceMembership(f.space, departing, SpaceMemberRole.USER));
         approveMember(f, departing);
         var executor = Executors.newSingleThreadExecutor();
         CountDownLatch leaving = new CountDownLatch(1);
         try {
-            var leave = new TransactionTemplate(transactions).execute(status -> {
+            var leave = new TransactionTemplate(platformTransactionManager).execute(status -> {
                 taskCommandService.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, null, null,
                         List.of(new TaskAssigneeRequest(f.member, 50), new TaskAssigneeRequest(departing, 50)), null));
-                var future = executor.submit(() -> { leaving.countDown(); assertCode(() -> teamLeaves.leaveTeam(departing, f.team, null), "TEAM_LEAVE_HAS_DEPENDENCIES"); });
+                var future = executor.submit(() -> { leaving.countDown(); assertCode(() -> teamLeaveService.leaveTeam(departing, f.team, null), "TEAM_LEAVE_HAS_DEPENDENCIES"); });
                 awaitLatch(leaving);
                 assertThatThrownBy(() -> future.get(250, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
                 return future;
             });
             leave.get(10, TimeUnit.SECONDS);
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM team_memberships WHERE team_id=? AND user_id=?", Integer.class, f.team, departing)).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM team_memberships WHERE team_id=? AND user_id=?", Integer.class, f.team, departing)).isEqualTo(1);
         } finally { executor.shutdownNow(); }
     }
 
@@ -737,13 +737,13 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         Fixture f = fixture();
         long task = createTask(f);
         UUID departing = user();
-        spaceMembers.save(new SpaceMembership(f.space, departing, SpaceMemberRole.USER));
+        spaceMembershipRepository.save(new SpaceMembership(f.space, departing, SpaceMemberRole.USER));
         approveMember(f, departing);
         var executor = Executors.newSingleThreadExecutor();
         CountDownLatch assigning = new CountDownLatch(1);
         try {
-            var assignment = new TransactionTemplate(transactions).execute(status -> {
-                teamLeaves.leaveTeam(departing, f.team, null);
+            var assignment = new TransactionTemplate(platformTransactionManager).execute(status -> {
+                teamLeaveService.leaveTeam(departing, f.team, null);
                 var future = executor.submit(() -> {
                     assigning.countDown();
                     assertCode(() -> taskCommandService.updateTask(f.member, task, new UpdateTaskRequest(0L, null, null, null, null, null, null,
@@ -754,7 +754,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                 return future;
             });
             assignment.get(10, TimeUnit.SECONDS);
-            assertThat(jdbc.queryForObject("SELECT count(*) FROM task_assignments WHERE task_id=? AND user_id=?", Integer.class, task, departing)).isZero();
+            assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM task_assignments WHERE task_id=? AND user_id=?", Integer.class, task, departing)).isZero();
             assertThat(taskQueryService.getTask(f.member, task).task().version()).isZero();
         } finally { executor.shutdownNow(); }
     }
@@ -774,23 +774,23 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     private Fixture fixture() {
         UUID leader = user(), member = user();
         var now = LocalDateTime.now(ZoneOffset.ofHours(9));
-        Space space = spaces.createSpace(leader, "팀 계약", null, now.minusDays(1), now.plusDays(30));
-        spaces.updateTeamBuildingPeriod(leader, space.getId(), now.minusHours(1), now.plusDays(1), 0L);
-        spaceMembers.save(new SpaceMembership(space.getId(), member, SpaceMemberRole.USER));
-        long team = teams.createTeam(leader, space.getId(), "팀").id();
+        Space space = spaceService.createSpace(leader, "팀 계약", null, now.minusDays(1), now.plusDays(30));
+        spaceService.updateTeamBuildingPeriod(leader, space.getId(), now.minusHours(1), now.plusDays(1), 0L);
+        spaceMembershipRepository.save(new SpaceMembership(space.getId(), member, SpaceMemberRole.USER));
+        long team = teamService.createTeam(leader, space.getId(), "팀").id();
         Fixture f = new Fixture(leader, member, space.getId(), team);
         approveMember(f, member);
         return f;
     }
 
     private void approveMember(Fixture f, UUID member) {
-        long application = teams.apply(member, f.team).getId();
-        teams.decideApplication(f.leader, application, TeamMembershipStatus.APPROVED);
+        long application = teamService.apply(member, f.team).getId();
+        teamService.decideApplication(f.leader, application, TeamMembershipStatus.APPROVED);
     }
 
     private UUID user() {
         String subject = UUID.randomUUID().toString();
-        return auth.login(new GoogleIdentity(subject, subject+"@example.com", "사용자")).id();
+        return authService.login(new GoogleIdentity(subject, subject+"@example.com", "사용자")).id();
     }
 
     private long createTask(Fixture f) {
@@ -800,9 +800,9 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     private TeamDeletionRequestResponse ready(Fixture f) {
-        var request = teamDeletions.createDeletionRequest(f.leader, f.team).response();
-        teamDeletions.updateDeletionConsent(f.leader, request.id(), true);
-        return teamDeletions.updateDeletionConsent(f.member, request.id(), true);
+        var request = teamDeletionService.createDeletionRequest(f.leader, f.team).response();
+        teamDeletionService.updateDeletionConsent(f.leader, request.id(), true);
+        return teamDeletionService.updateDeletionConsent(f.member, request.id(), true);
     }
 
     private void assertCode(Runnable action, String code) {

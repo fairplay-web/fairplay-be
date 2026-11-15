@@ -22,13 +22,13 @@ import org.springframework.transaction.annotation.Transactional;
 public class ManagerDashboardMemberQueryService {
     private final SpaceRepository spaceRepository;
     private final MembershipAccess membershipAccess;
-    private final ManagerDashboardMemberRepository memberRepository;
+    private final ManagerDashboardMemberRepository managerDashboardMemberRepository;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<ManagerDashboardMemberResponse> getMembers(UUID managerId, Long spaceId) {
         Space space = spaceRepository.findById(spaceId).orElseThrow(SpaceException::spaceNotFound);
         membershipAccess.requireSpaceManager(spaceId, managerId);
-        return memberRepository.findParticipants(spaceId).stream()
+        return managerDashboardMemberRepository.findParticipants(spaceId).stream()
                 .map(participant -> memberResponse(participant, managerId, space))
                 .toList();
     }

@@ -14,7 +14,7 @@ import org.springframework.stereotype.Repository;
 @Repository
 @RequiredArgsConstructor
 public class MyTodoRepository {
-    private final JdbcTemplate jdbc;
+    private final JdbcTemplate jdbcTemplate;
 
     private static final String CURRENT_ITEMS = "WITH current_tasks AS (" + MyTaskRepository.CURRENT_TASKS + "), " + """
                 current_items AS (
@@ -38,12 +38,12 @@ public class MyTodoRepository {
                 """;
 
     public long count(UUID userId, LocalDateTime asOf) {
-        return jdbc.queryForObject(CURRENT_ITEMS + "SELECT COUNT(*) FROM current_items", Long.class,
+        return jdbcTemplate.queryForObject(CURRENT_ITEMS + "SELECT COUNT(*) FROM current_items", Long.class,
                 asOf, userId, userId, asOf);
     }
 
     public List<MyTodoResponse> find(UUID userId, LocalDateTime asOf, int size, long offset) {
-        return jdbc.query(CURRENT_ITEMS + """
+        return jdbcTemplate.query(CURRENT_ITEMS + """
                 SELECT * FROM current_items
                 ORDER BY due_at, CASE item_type WHEN 'TASK' THEN 0 ELSE 1 END, id
                 LIMIT ? OFFSET ?

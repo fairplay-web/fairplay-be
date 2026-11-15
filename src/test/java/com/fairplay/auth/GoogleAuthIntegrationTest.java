@@ -37,17 +37,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @AutoConfigureMockMvc
 class GoogleAuthIntegrationTest extends PostgresIntegrationTest {
-    @Autowired MockMvc mvc;
+    @Autowired MockMvc mockMvc;
     @Autowired JsonMapper jsonMapper;
-    @Autowired UserRepository users;
-    @Autowired JdbcTemplate jdbc;
-    @Autowired AuthService auth;
-    @Autowired JdbcIndexedSessionRepository sessions;
-    @MockitoBean GoogleOAuthClient google;
+    @Autowired UserRepository userRepository;
+    @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired AuthService authService;
+    @Autowired JdbcIndexedSessionRepository jdbcIndexedSessionRepository;
+    @MockitoBean GoogleOAuthClient googleOAuthClient;
 
     @BeforeEach
     void resetDatabase() {
-        when(google.authenticate("valid-code"))
+        when(googleOAuthClient.authenticate("valid-code"))
                 .thenReturn(new GoogleIdentity("subject-1", "user@example.com", "사용자"));
     }
 
@@ -60,35 +60,35 @@ class GoogleAuthIntegrationTest extends PostgresIntegrationTest {
         JsonNode user = jsonMapper.readTree(login.getResponse().getContentAsString());
         assertThat(user.has("pictureUrl")).isFalse();
         assertThat(user.has("googleSubject")).isFalse();
-        assertThat(users.count()).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT principal_name FROM spring_session WHERE principal_name IS NOT NULL", String.class))
+        assertThat(userRepository.count()).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("SELECT principal_name FROM spring_session WHERE principal_name IS NOT NULL", String.class))
                 .isEqualTo(user.get("id").asText());
-        mvc.perform(get("/api/me").cookie(authenticated)).andExpect(status().isOk())
+        mockMvc.perform(get("/api/me").cookie(authenticated)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(user.get("id").asText()));
-        mvc.perform(get("/api/me").cookie(before.cookie())).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/me").cookie(before.cookie())).andExpect(status().isUnauthorized());
 
         // The pre-login CSRF token must no longer authorize state-changing requests.
-        mvc.perform(post("/api/auth/logout").cookie(authenticated).header("X-CSRF-TOKEN", before.token()))
+        mockMvc.perform(post("/api/auth/logout").cookie(authenticated).header("X-CSRF-TOKEN", before.token()))
                 .andExpect(status().isForbidden());
         Csrf after = csrf(authenticated);
-        mvc.perform(post("/api/auth/logout").cookie(authenticated).header("X-CSRF-TOKEN", after.token()))
+        mockMvc.perform(post("/api/auth/logout").cookie(authenticated).header("X-CSRF-TOKEN", after.token()))
                 .andExpect(status().isNoContent()).andExpect(cookie().maxAge("FAIRPLAY_SESSION", 0));
-        mvc.perform(get("/api/me").cookie(authenticated)).andExpect(status().isUnauthorized());
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM spring_session WHERE principal_name IS NOT NULL", Long.class))
+        mockMvc.perform(get("/api/me").cookie(authenticated)).andExpect(status().isUnauthorized());
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM spring_session WHERE principal_name IS NOT NULL", Long.class))
                 .isZero();
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM spring_session_attributes", Long.class)).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM spring_session_attributes", Long.class)).isZero();
     }
 
     @Test
     void repeatLoginUpdatesProfileAndMeReadsLatestDatabaseState() throws Exception {
         Cookie first = login(csrf(null)).getResponse().getCookie("FAIRPLAY_SESSION");
-        UUID id = users.findByGoogleSubject("subject-1").orElseThrow().getId();
-        when(google.authenticate("valid-code"))
+        UUID id = userRepository.findByGoogleSubject("subject-1").orElseThrow().getId();
+        when(googleOAuthClient.authenticate("valid-code"))
                 .thenReturn(new GoogleIdentity("subject-1", "changed@example.com", "변경된 이름"));
         login(csrf(null));
-        assertThat(users.count()).isEqualTo(1);
-        assertThat(users.findByGoogleSubject("subject-1").orElseThrow().getId()).isEqualTo(id);
-        mvc.perform(get("/api/me").cookie(first)).andExpect(status().isOk())
+        assertThat(userRepository.count()).isEqualTo(1);
+        assertThat(userRepository.findByGoogleSubject("subject-1").orElseThrow().getId()).isEqualTo(id);
+        mockMvc.perform(get("/api/me").cookie(first)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.email").value("changed@example.com"))
                 .andExpect(jsonPath("$.name").value("변경된 이름"));
     }
@@ -99,7 +99,7 @@ class GoogleAuthIntegrationTest extends PostgresIntegrationTest {
         try {
             List<Callable<UserResponse>> calls = new ArrayList<>();
             for (int i = 0; i < 16; i++) {
-                calls.add(() -> auth.login(new GoogleIdentity("concurrent-subject", "same@example.com", "same")));
+                calls.add(() -> authService.login(new GoogleIdentity("concurrent-subject", "same@example.com", "same")));
             }
             var futures = executor.invokeAll(calls, 15, TimeUnit.SECONDS);
             List<UUID> ids = new ArrayList<>();
@@ -107,7 +107,7 @@ class GoogleAuthIntegrationTest extends PostgresIntegrationTest {
                 ids.add(future.get().id());
             }
             assertThat(ids.stream().distinct().count()).isEqualTo(1);
-            assertThat(users.count()).isEqualTo(1);
+            assertThat(userRepository.count()).isEqualTo(1);
         } finally {
             executor.shutdownNow();
         }
@@ -116,43 +116,43 @@ class GoogleAuthIntegrationTest extends PostgresIntegrationTest {
     @Test
     void expiredSessionIsRejectedAndCleanupRemovesAttributes() throws Exception {
         Cookie cookie = login(csrf(null)).getResponse().getCookie("FAIRPLAY_SESSION");
-        assertThat(jdbc.queryForObject("SELECT max_inactive_interval FROM spring_session", Integer.class)).isEqualTo(1800);
-        jdbc.update("UPDATE spring_session SET last_access_time = 0, expiry_time = 0");
-        mvc.perform(get("/api/me").cookie(cookie)).andExpect(status().isUnauthorized());
-        sessions.cleanUpExpiredSessions();
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM spring_session", Long.class)).isZero();
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM spring_session_attributes", Long.class)).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT max_inactive_interval FROM spring_session", Integer.class)).isEqualTo(1800);
+        jdbcTemplate.update("UPDATE spring_session SET last_access_time = 0, expiry_time = 0");
+        mockMvc.perform(get("/api/me").cookie(cookie)).andExpect(status().isUnauthorized());
+        jdbcIndexedSessionRepository.cleanUpExpiredSessions();
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM spring_session", Long.class)).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM spring_session_attributes", Long.class)).isZero();
     }
 
     @Test
     void deletedUserCannotUseExistingSession() throws Exception {
         Cookie cookie = login(csrf(null)).getResponse().getCookie("FAIRPLAY_SESSION");
-        users.deleteAll();
-        mvc.perform(get("/api/me").cookie(cookie)).andExpect(status().isUnauthorized())
+        userRepository.deleteAll();
+        mockMvc.perform(get("/api/me").cookie(cookie)).andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
     }
 
     @Test
     void invalidCodeDoesNotCreateUserOrAuthenticatedSession() throws Exception {
-        when(google.authenticate("bad-code")).thenThrow(
+        when(googleOAuthClient.authenticate("bad-code")).thenThrow(
                 new AuthException(HttpStatus.UNAUTHORIZED, "GOOGLE_AUTH_FAILED", "Google 로그인을 다시 시도해주세요."));
         Csrf csrf = csrf(null);
-        mvc.perform(post("/api/auth/google").cookie(csrf.cookie()).header("X-CSRF-TOKEN", csrf.token())
+        mockMvc.perform(post("/api/auth/google").cookie(csrf.cookie()).header("X-CSRF-TOKEN", csrf.token())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"bad-code\"}"))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("GOOGLE_AUTH_FAILED"));
-        assertThat(users.count()).isZero();
-        mvc.perform(get("/api/me").cookie(csrf.cookie())).andExpect(status().isUnauthorized());
+        assertThat(userRepository.count()).isZero();
+        mockMvc.perform(get("/api/me").cookie(csrf.cookie())).andExpect(status().isUnauthorized());
     }
 
     @Test
     void invalidRequestDoesNotCallGoogle() throws Exception {
         Csrf csrf = csrf(null);
         for (String body : List.of("{}", "{\"code\":\" \"}", "{invalid-json")) {
-            mvc.perform(post("/api/auth/google").cookie(csrf.cookie()).header("X-CSRF-TOKEN", csrf.token())
+            mockMvc.perform(post("/api/auth/google").cookie(csrf.cookie()).header("X-CSRF-TOKEN", csrf.token())
                             .contentType(MediaType.APPLICATION_JSON).content(body))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
-        verifyNoInteractions(google);
+        verifyNoInteractions(googleOAuthClient);
     }
 
     @Test
@@ -161,10 +161,10 @@ class GoogleAuthIntegrationTest extends PostgresIntegrationTest {
         Csrf token = csrf(session);
         for (org.springframework.http.HttpMethod method : List.of(
                 org.springframework.http.HttpMethod.PUT, org.springframework.http.HttpMethod.DELETE)) {
-            mvc.perform(request(method, "/api/me").cookie(session).header("Origin", "http://localhost:3000"))
+            mockMvc.perform(request(method, "/api/me").cookie(session).header("Origin", "http://localhost:3000"))
                     .andExpect(status().isForbidden())
                     .andExpect(jsonPath("$.code").value("INVALID_CSRF_TOKEN"));
-            mvc.perform(request(method, "/api/me").cookie(session).header("X-CSRF-TOKEN", token.token())
+            mockMvc.perform(request(method, "/api/me").cookie(session).header("X-CSRF-TOKEN", token.token())
                             .header("Origin", "http://localhost:3000"))
                     // No PUT/DELETE business endpoint is introduced in this phase. Reaching MVC proves the filters allow it.
                     .andExpect(status().isMethodNotAllowed())
@@ -174,7 +174,7 @@ class GoogleAuthIntegrationTest extends PostgresIntegrationTest {
     }
 
     private MvcResult login(Csrf csrf) throws Exception {
-        return mvc.perform(post("/api/auth/google").cookie(csrf.cookie()).header("X-CSRF-TOKEN", csrf.token())
+        return mockMvc.perform(post("/api/auth/google").cookie(csrf.cookie()).header("X-CSRF-TOKEN", csrf.token())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"valid-code\"}"))
                 .andExpect(status().isOk()).andReturn();
     }
@@ -184,7 +184,7 @@ class GoogleAuthIntegrationTest extends PostgresIntegrationTest {
         if (cookie != null) {
             request.cookie(cookie);
         }
-        MvcResult result = mvc.perform(request).andExpect(status().isOk()).andReturn();
+        MvcResult result = mockMvc.perform(request).andExpect(status().isOk()).andReturn();
         Cookie issued = result.getResponse().getCookie("FAIRPLAY_SESSION");
         return new Csrf(issued == null ? cookie : issued,
                 jsonMapper.readTree(result.getResponse().getContentAsString()).get("token").asText());

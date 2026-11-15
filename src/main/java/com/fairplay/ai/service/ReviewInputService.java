@@ -28,20 +28,20 @@ public class ReviewInputService {
     private final DeliverableRepository deliverableRepository;
     private final TaskRepository taskRepository;
     private final LocalFileStore localFileStore;
-    private final AiReviewProperties properties;
+    private final AiReviewProperties aiReviewProperties;
 
     public void validateSubmission(Long taskId) {
         List<Deliverable> materials = deliverableRepository.findByTaskIdOrderByIdAsc(taskId);
         if (materials.isEmpty()) throw AiReviewException.inputRequired();
-        if (materials.size() > properties.getMaxDeliverables()) throw AiReviewException.inputTooLarge();
+        if (materials.size() > aiReviewProperties.getMaxDeliverables()) throw AiReviewException.inputTooLarge();
         long totalBytes = 0;
         for (Deliverable material : materials) {
             if (material.getType() == DeliverableType.TEXT) totalBytes += material.getText().getBytes(StandardCharsets.UTF_8).length;
             else {
-                if (!properties.getSupportedExtensions().contains(extension(material))) throw AiReviewException.unsupportedFormat();
+                if (!aiReviewProperties.getSupportedExtensions().contains(extension(material))) throw AiReviewException.unsupportedFormat();
                 totalBytes += material.getSizeBytes();
             }
-            if (totalBytes > properties.getMaxInputBytes()) throw AiReviewException.inputTooLarge();
+            if (totalBytes > aiReviewProperties.getMaxInputBytes()) throw AiReviewException.inputTooLarge();
         }
     }
 
@@ -58,7 +58,7 @@ public class ReviewInputService {
                         DeliverableType.TEXT, material.getText(), null, null, null)
                     : readFile(material);
             totalBytes += source.type() == DeliverableType.TEXT ? source.text().getBytes(StandardCharsets.UTF_8).length : source.bytes().length;
-            if (sources.size() >= properties.getMaxDeliverables() || totalBytes > properties.getMaxInputBytes()) {
+            if (sources.size() >= aiReviewProperties.getMaxDeliverables() || totalBytes > aiReviewProperties.getMaxInputBytes()) {
                 throw new ReviewFailure(FailureCode.REVIEW_INPUT_CHANGED);
             }
             sources.add(source);
@@ -67,7 +67,7 @@ public class ReviewInputService {
     }
 
     private ReviewInput.Source readFile(Deliverable material) {
-        if (!properties.getSupportedExtensions().contains(extension(material))) {
+        if (!aiReviewProperties.getSupportedExtensions().contains(extension(material))) {
             throw new ReviewFailure(FailureCode.UNSUPPORTED_REVIEW_FORMAT, material.getId());
         }
         try (var stream = localFileStore.open(material.getFileKey())) {

@@ -69,11 +69,11 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
 
     @LocalServerPort int port;
     @Autowired JsonMapper jsonMapper;
-    @Autowired AiReviewWorker reviewWorker;
-    @Autowired EvaluationRoundLifecycleWorker roundWorker;
-    @Autowired FileCleanupService fileCleanup;
-    @MockitoBean GoogleOAuthClient google;
-    @MockitoBean OpenAiReviewClient reviewClient;
+    @Autowired AiReviewWorker aiReviewWorker;
+    @Autowired EvaluationRoundLifecycleWorker evaluationRoundLifecycleWorker;
+    @Autowired FileCleanupService fileCleanupService;
+    @MockitoBean GoogleOAuthClient googleOAuthClient;
+    @MockitoBean OpenAiReviewClient openAiReviewClient;
     @MockitoBean Clock clock;
     private final AtomicReference<Instant> time = new AtomicReference<>(START);
     private int requestCount;
@@ -84,7 +84,7 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         requestCount = 0;
         when(clock.getZone()).thenReturn(ZoneOffset.ofHours(9));
         when(clock.instant()).thenAnswer(ignored -> time.get());
-        when(reviewClient.review(any(), any())).thenAnswer(invocation -> {
+        when(openAiReviewClient.review(any(), any())).thenAnswer(invocation -> {
             ReviewInput input = invocation.getArgument(0);
             ReviewInput.Source source = input.sources().stream().filter(item -> item.text() != null).findFirst().orElseThrow();
             return jsonMapper.writeValueAsString(new ModelResult(Status.COMPLETED,
@@ -152,7 +152,7 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         String reviewPath = taskPath(taskId) + "/ai-review";
         manager.error("POST", reviewPath, null, 403, "FORBIDDEN");
         assertThat(member.post(reviewPath, null, 202).get("status").asText()).isEqualTo("PENDING");
-        reviewWorker.processOne();
+        aiReviewWorker.processOne();
         JsonNode feedback = member.get(reviewPath, 200);
         assertThat(feedback.get("status").asText()).isEqualTo("COMPLETED");
         assertThat(feedback.get("isCurrent").asBoolean()).isTrue();
@@ -184,20 +184,20 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         long midId = createRound(manager, spaceId, "MID", START.plusSeconds(3600), START.plusSeconds(7200));
         long finalId = createRound(manager, spaceId, "FINAL", START.plusSeconds(7200), START.plusSeconds(10800));
         time.set(START.plusSeconds(3600));
-        roundWorker.processScheduledRounds();
+        evaluationRoundLifecycleWorker.processScheduledRounds();
         assertThat(manager.get("/api/spaces/" + spaceId + "/evaluation-rounds", 200).get(0).get("participantCount").asInt()).isEqualTo(3);
         member.error("DELETE", "/api/teams/" + teamId + "/members/me", null, 409, "MEMBERSHIP_LOCKED");
         completePeerRound(List.of(leader, member, otherMember), midId);
         manager.error("GET", roundPath(midId) + "/teams/" + teamId + "/responses", null, 409, "ROUND_NOT_CLOSED");
         time.set(START.plusSeconds(7200));
-        roundWorker.processScheduledRounds();
+        evaluationRoundLifecycleWorker.processScheduledRounds();
         JsonNode midFeedback = member.get("/api/teams/" + teamId + "/mid-feedback", 200);
         assertThat(midFeedback.get("members")).hasSize(1);
         assertThat(midFeedback.get("members").get(0).get("userId").asText()).isEqualTo(member.id.toString());
         assertThat(manager.get("/api/teams/" + teamId + "/mid-feedback", 200).get("members")).hasSize(3);
         assertThat(manager.get(roundPath(midId) + "/teams/" + teamId + "/responses", 200).get("responses")).hasSize(6);
         member.error("GET", roundPath(midId) + "/teams/" + teamId + "/responses", null, 403, "FORBIDDEN");
-        roundWorker.processScheduledRounds();
+        evaluationRoundLifecycleWorker.processScheduledRounds();
         completePeerRound(List.of(leader, member, otherMember), finalId);
         String reportPath = "/api/teams/" + teamId + "/report";
         manager.error("POST", reportPath, null, 409, "REPORT_INPUT_INCOMPLETE");
@@ -208,7 +208,7 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
                 Map.of("expectedVersion", 1, "text", "마감 후 수정을 시도합니다."), 409, "TASK_WORK_CLOSED");
         member.error("POST", reviewPath, null, 409, "TASK_WORK_CLOSED");
         assertThat(member.get(reviewPath, 200).get("status").asText()).isEqualTo("COMPLETED");
-        roundWorker.processScheduledRounds();
+        evaluationRoundLifecycleWorker.processScheduledRounds();
 
         assertThat(member.get(reportPath, 200).isNull()).isTrue();
         JsonNode generated = manager.post(reportPath, null, 201);
@@ -268,7 +268,7 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
                 Map.of("expectedVersion", file.get("version").asLong()), replacement, 200);
         assertThat(successor.download("/api/deliverables/" + deliverableId + "/file")).isEqualTo(replacement);
         assertThat(storedFileCount()).isEqualTo(2);
-        fileCleanup.processDueFileCleanupJobs();
+        fileCleanupService.processDueFileCleanupJobs();
         assertThat(storedFileCount()).isEqualTo(1);
         colleague.patch(taskPath(taskId), completionBody(colleague, taskId), 200);
         assertThat(colleague.get(taskPath(taskId), 200).get("task").get("status").asText()).isEqualTo("DONE");
@@ -294,12 +294,12 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         successor.error("GET", taskPath(taskId), null, 404, "TASK_NOT_FOUND");
         assertThat(successor.get("/api/spaces/" + spaceId + "/teams", 200)).isEmpty();
         assertThat(manager.get("/api/spaces/" + spaceId + "/manager-dashboard", 200).get("totalTeamCount").asInt()).isZero();
-        fileCleanup.processDueFileCleanupJobs();
+        fileCleanupService.processDueFileCleanupJobs();
         assertThat(storedFileCount()).isZero();
     }
 
     private Actor login(String name) throws Exception {
-        when(google.authenticate(name + "-code")).thenReturn(new GoogleIdentity(name, name + "@example.com", name));
+        when(googleOAuthClient.authenticate(name + "-code")).thenReturn(new GoogleIdentity(name, name + "@example.com", name));
         Actor actor = new Actor(name);
         actor.refreshCsrf();
         String previousToken = actor.csrfToken;

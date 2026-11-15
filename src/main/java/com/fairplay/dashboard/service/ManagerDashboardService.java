@@ -37,7 +37,7 @@ public class ManagerDashboardService {
     private final SpaceRepository spaceRepository;
     private final TeamRepository teamRepository;
     private final MembershipAccess membershipAccess;
-    private final ManagerDashboardRepository dashboardRepository;
+    private final ManagerDashboardRepository managerDashboardRepository;
     private final Clock clock;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -50,10 +50,10 @@ public class ManagerDashboardService {
             if (!spaceId.equals(teamSpaceId)) throw ApiException.forbidden();
         }
 
-        SpaceTotals spaceTotals = dashboardRepository.summarizeSpace(spaceId);
+        SpaceTotals spaceTotals = managerDashboardRepository.summarizeSpace(spaceId);
         List<ManagerMemberOverview> members = selectedTeamId == null ? null
-                : dashboardRepository.summarizeMembers(selectedTeamId, asOf).stream().map(this::memberOverview).toList();
-        List<ManagerTeamOverview> teams = dashboardRepository.summarizeTeams(spaceId, selectedTeamId, asOf,
+                : managerDashboardRepository.summarizeMembers(selectedTeamId, asOf).stream().map(this::memberOverview).toList();
+        List<ManagerTeamOverview> teams = managerDashboardRepository.summarizeTeams(spaceId, selectedTeamId, asOf,
                 asOf.minusHours(48)).stream().map(totals -> teamOverview(totals, members)).toList();
         return new ManagerDashboardResponse(spaceId, space.getName(), selectedTeamId, asOf,
                 spaceTotals.getTotalTeamCount(), spaceTotals.getUnassignedCount(),
@@ -86,7 +86,7 @@ public class ManagerDashboardService {
 
     private List<RoundSubmissionAggregate> roundSubmissions(Long spaceId, Long selectedTeamId, LocalDateTime asOf) {
         Map<Long, List<RoundTeamTotals>> rounds = new LinkedHashMap<>();
-        for (RoundTeamTotals totals : dashboardRepository.summarizeRoundSubmissions(spaceId, selectedTeamId, asOf)) {
+        for (RoundTeamTotals totals : managerDashboardRepository.summarizeRoundSubmissions(spaceId, selectedTeamId, asOf)) {
             rounds.computeIfAbsent(totals.getRoundId(), ignored -> new ArrayList<>()).add(totals);
         }
         return rounds.values().stream().map(this::roundSubmission).toList();

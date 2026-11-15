@@ -33,10 +33,10 @@ public class SpaceMembershipRemovalService {
     private final SpaceMembershipRepository spaceMembershipRepository;
     private final MembershipAccess membershipAccess;
     private final TeamMembershipRepository teamMembershipRepository;
-    private final TeamTaskAssigneeRepository taskAssigneeRepository;
+    private final TeamTaskAssigneeRepository teamTaskAssigneeRepository;
     private final TeamRepository teamRepository;
     private final TeamLifecycleGuard teamLifecycleGuard;
-    private final ActivityLogService activityLogs;
+    private final ActivityLogService activityLogService;
     private final Clock clock;
 
     @Transactional
@@ -60,7 +60,7 @@ public class SpaceMembershipRemovalService {
             }
         }
         List<Long> teamIds = List.copyOf(lockedTeamsById.keySet());
-        if (!teamIds.isEmpty() && taskAssigneeRepository.findAssigneesByTeamIds(teamIds).stream()
+        if (!teamIds.isEmpty() && teamTaskAssigneeRepository.findAssigneesByTeamIds(teamIds).stream()
                 .anyMatch(assignee -> assignee.getUserId().equals(targetUserId))) {
             throw SpaceException.memberHasDependencies();
         }
@@ -76,7 +76,7 @@ public class SpaceMembershipRemovalService {
         teamMembershipRepository.deleteAll(teamMemberships);
         spaceMembershipRepository.delete(spaceMembership);
         spaceMembershipRepository.flush();
-        activityLogs.record(managerId, "SPACE_MEMBER_REMOVED", "SPACE_MEMBERSHIP", spaceMembership.getId(),
+        activityLogService.record(managerId, "SPACE_MEMBER_REMOVED", "SPACE_MEMBERSHIP", spaceMembership.getId(),
                 Map.of("spaceId", spaceId, "removedUserId", targetUserId, "role", spaceMembership.getRole(),
                         "affectedTeams", affectedTeams),
                 Map.of("spaceId", spaceId, "removedUserId", targetUserId, "removedTeamIds", teamIds),

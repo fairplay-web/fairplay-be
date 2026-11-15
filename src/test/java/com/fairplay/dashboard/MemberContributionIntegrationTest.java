@@ -86,19 +86,19 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
         @Bean @Primary Clock contributionClock() { return Clock.fixed(NOW.toInstant(ZoneOffset.ofHours(9)), ZoneOffset.ofHours(9)); }
     }
 
-    @Autowired MockMvc mvc;
+    @Autowired MockMvc mockMvc;
     @Autowired JsonMapper jsonMapper;
-    @Autowired JdbcTemplate jdbc;
-    @Autowired AuthService auth;
-    @Autowired SpaceService spaces;
-    @Autowired TeamService teams;
+    @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired AuthService authService;
+    @Autowired SpaceService spaceService;
+    @Autowired TeamService teamService;
     @Autowired TaskCommandService taskCommandService;
     @Autowired TaskQueryService taskQueryService;
-    @Autowired DeliverableService deliverables;
-    @Autowired TeamDeletionService deletion;
-    @Autowired SpaceMembershipRepository spaceMembers;
-    @Autowired TeamMembershipRepository teamMembers;
-    @Autowired PlatformTransactionManager transactions;
+    @Autowired DeliverableService deliverableService;
+    @Autowired TeamDeletionService teamDeletionService;
+    @Autowired SpaceMembershipRepository spaceMembershipRepository;
+    @Autowired TeamMembershipRepository teamMembershipRepository;
+    @Autowired PlatformTransactionManager platformTransactionManager;
 
     private record Fixture(UUID manager, UUID leader, UUID member, UUID colleague, Long spaceId, Long teamId) { }
 
@@ -116,15 +116,15 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
         describe(fixture.member(), shared, MY_DESCRIPTION);
         describe(fixture.colleague(), shared, OTHER_DESCRIPTION);
         DeliverableResponse text = text(fixture, shared);
-        DeliverableResponse file = deliverables.upload(fixture.member(), fixture.teamId(),
+        DeliverableResponse file = deliverableService.upload(fixture.member(), fixture.teamId(),
                 new UploadDeliverableRequest(shared, "보고서 파일", null),
                 new MockMultipartFile("file", "result.txt", "text/plain", ORIGINAL_TEXT.getBytes(StandardCharsets.UTF_8)));
         for (String taskStatus : List.of("IN_PROGRESS", "REVISING", "DONE")) {
             long taskId = createTask(fixture, Map.of(fixture.member(), 100));
-            jdbc.update("UPDATE tasks SET status=?, completed_at=CASE WHEN ?='DONE' THEN updated_at ELSE NULL END WHERE id=?", taskStatus, taskStatus, taskId);
+            jdbcTemplate.update("UPDATE tasks SET status=?, completed_at=CASE WHEN ?='DONE' THEN updated_at ELSE NULL END WHERE id=?", taskStatus, taskStatus, taskId);
         }
         createTask(fixture, Map.of(fixture.colleague(), 100));
-        deliverables.create(fixture.member(), fixture.teamId(),
+        deliverableService.create(fixture.member(), fixture.teamId(),
                 new CreateDeliverableRequest(null, "연결되지 않은 자료", null, ORIGINAL_TEXT));
         long version = taskQueryService.getTask(fixture.member(), shared).task().version();
 
@@ -167,8 +167,8 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
         long reassigned = createTask(fixture, Map.of(fixture.member(), 40, fixture.colleague(), 60));
         describe(fixture.member(), reassigned, MY_DESCRIPTION);
         Fixture other = fixture();
-        spaceMembers.save(new SpaceMembership(other.spaceId(), fixture.member(), SpaceMemberRole.USER));
-        teamMembers.save(new TeamMembership(other.teamId(), other.spaceId(), fixture.member(), TeamMembershipStatus.APPROVED));
+        spaceMembershipRepository.save(new SpaceMembership(other.spaceId(), fixture.member(), SpaceMemberRole.USER));
+        teamMembershipRepository.save(new TeamMembership(other.teamId(), other.spaceId(), fixture.member(), TeamMembershipStatus.APPROVED));
         createTask(other, Map.of(fixture.member(), 100));
         assertThat(response(fixture.manager(), fixture.teamId(), fixture.member())).hasSize(1);
 
@@ -192,8 +192,8 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
         long sameFirst = createTask(fixture, Map.of(fixture.member(), 100));
         long sameSecond = createTask(fixture, Map.of(fixture.member(), 100));
         long earlierWithHighestId = createTask(fixture, Map.of(fixture.member(), 100));
-        jdbc.update("UPDATE tasks SET created_at=? WHERE id=?", NOW.minusHours(1), older);
-        jdbc.update("UPDATE tasks SET created_at=? WHERE id=?", NOW.minusHours(2), earlierWithHighestId);
+        jdbcTemplate.update("UPDATE tasks SET created_at=? WHERE id=?", NOW.minusHours(1), older);
+        jdbcTemplate.update("UPDATE tasks SET created_at=? WHERE id=?", NOW.minusHours(2), earlierWithHighestId);
 
         // when / then
         assertThat(response(fixture.manager(), fixture.teamId(), fixture.member())).extracting(row -> row.get("taskId").asLong())
@@ -205,15 +205,15 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
         // given
         Fixture fixture = fixture(), other = fixture();
         UUID pending = addSpaceUser(fixture.spaceId(), "대기 사용자"), rejected = addSpaceUser(fixture.spaceId(), "거절 사용자");
-        teamMembers.save(new TeamMembership(fixture.teamId(), fixture.spaceId(), pending, TeamMembershipStatus.PENDING));
-        teamMembers.save(new TeamMembership(fixture.teamId(), fixture.spaceId(), rejected, TeamMembershipStatus.REJECTED));
+        teamMembershipRepository.save(new TeamMembership(fixture.teamId(), fixture.spaceId(), pending, TeamMembershipStatus.PENDING));
+        teamMembershipRepository.save(new TeamMembership(fixture.teamId(), fixture.spaceId(), rejected, TeamMembershipStatus.REJECTED));
         UUID spaceOnly = addSpaceUser(fixture.spaceId(), "미소속 사용자");
 
         // when / then
-        mvc.perform(get(path(fixture.teamId(), fixture.member()))).andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
-        for (String invalid : List.of("0", "-1", "invalid")) mvc.perform(get("/api/teams/" + invalid + "/members/" + fixture.member() + "/contributions")
+        mockMvc.perform(get(path(fixture.teamId(), fixture.member()))).andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+        for (String invalid : List.of("0", "-1", "invalid")) mockMvc.perform(get("/api/teams/" + invalid + "/members/" + fixture.member() + "/contributions")
                         .with(as(fixture.manager()))).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-        mvc.perform(get("/api/teams/" + fixture.teamId() + "/members/not-a-uuid/contributions").with(as(fixture.manager())))
+        mockMvc.perform(get("/api/teams/" + fixture.teamId() + "/members/not-a-uuid/contributions").with(as(fixture.manager())))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         for (UUID actor : List.of(fixture.leader(), fixture.member(), fixture.colleague(), pending, spaceOnly, other.manager())) {
             expectError(actor, fixture.teamId(), fixture.member(), 403, "FORBIDDEN");
@@ -234,16 +234,16 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
         response(fixture.manager(), fixture.teamId(), fixture.member());
 
         // when / then
-        mvc.perform(get("/api/tasks/" + task).with(as(fixture.manager()))).andExpect(status().isOk())
+        mockMvc.perform(get("/api/tasks/" + task).with(as(fixture.manager()))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.task.id").value(task))
                 .andExpect(jsonPath("$.task.completionBlockReason").value("NOT_ASSIGNEE"));
         String version = jsonMapper.writeValueAsString(Map.of("expectedVersion", 0, "title", "관리자 수정"));
-        mvc.perform(patch("/api/tasks/" + task).with(as(fixture.manager())).with(csrf()).contentType("application/json").content(version))
+        mockMvc.perform(patch("/api/tasks/" + task).with(as(fixture.manager())).with(csrf()).contentType("application/json").content(version))
                 .andExpect(status().isForbidden());
-        mvc.perform(patch("/api/tasks/" + task + "/contribution").with(as(fixture.manager())).with(csrf()).contentType("application/json")
+        mockMvc.perform(patch("/api/tasks/" + task + "/contribution").with(as(fixture.manager())).with(csrf()).contentType("application/json")
                         .content(jsonMapper.writeValueAsString(Map.of("expectedVersion", 0, "contributionDescription", "관리자가 대신 작성한 수행 설명입니다."))))
                 .andExpect(status().isForbidden());
-        mvc.perform(patch("/api/tasks/" + task).with(as(fixture.manager())).with(csrf()).contentType("application/json")
+        mockMvc.perform(patch("/api/tasks/" + task).with(as(fixture.manager())).with(csrf()).contentType("application/json")
                         .content("{\"expectedVersion\":0,\"status\":\"DONE\"}"))
                 .andExpect(status().isForbidden());
     }
@@ -255,9 +255,9 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
         long task = createTask(fixture, Map.of(fixture.member(), 100));
         describe(fixture.member(), task, MY_DESCRIPTION);
         text(fixture, task);
-        deletion.createDeletionRequest(fixture.leader(), fixture.teamId());
-        jdbc.update("UPDATE spaces SET membership_locked_at=? WHERE id=?", NOW, fixture.spaceId());
-        jdbc.update("INSERT INTO evaluation_rounds(space_id,type,status,opens_at,closes_at,version) VALUES(?,'FINAL','CLOSED',?,?,0)",
+        teamDeletionService.createDeletionRequest(fixture.leader(), fixture.teamId());
+        jdbcTemplate.update("UPDATE spaces SET membership_locked_at=? WHERE id=?", NOW, fixture.spaceId());
+        jdbcTemplate.update("INSERT INTO evaluation_rounds(space_id,type,status,opens_at,closes_at,version) VALUES(?,'FINAL','CLOSED',?,?,0)",
                 fixture.spaceId(), NOW.minusDays(2), NOW.minusDays(1));
         var before = workData();
 
@@ -310,23 +310,23 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
     }
 
     private void setWorkState(Fixture fixture, long task, long deliverable, boolean changed) {
-        new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
-            jdbc.update("UPDATE tasks SET title=?,status=?,weight=?,version=? WHERE id=?",
+        new TransactionTemplate(platformTransactionManager).executeWithoutResult(transaction -> {
+            jdbcTemplate.update("UPDATE tasks SET title=?,status=?,weight=?,version=? WHERE id=?",
                     changed ? "변경된 작업" : "기존 작업", changed ? "IN_PROGRESS" : "TODO", changed ? 5 : 3, changed ? 20 : 10, task);
-            jdbc.update("UPDATE task_assignments SET allocation_percent=?,contribution_description=?,contribution_updated_at=? WHERE task_id=? AND user_id=?",
+            jdbcTemplate.update("UPDATE task_assignments SET allocation_percent=?,contribution_description=?,contribution_updated_at=? WHERE task_id=? AND user_id=?",
                     changed ? 60 : 40, changed ? "변경된 수행 설명을 기록합니다." : MY_DESCRIPTION, NOW, task, fixture.member());
-            jdbc.update("UPDATE task_assignments SET allocation_percent=? WHERE task_id=? AND user_id=?", changed ? 40 : 60, task, fixture.colleague());
-            jdbc.update("UPDATE deliverables SET title=?,version=? WHERE id=?", changed ? "변경된 산출물" : "기존 산출물", changed ? 2 : 1, deliverable);
+            jdbcTemplate.update("UPDATE task_assignments SET allocation_percent=? WHERE task_id=? AND user_id=?", changed ? 40 : 60, task, fixture.colleague());
+            jdbcTemplate.update("UPDATE deliverables SET title=?,version=? WHERE id=?", changed ? "변경된 산출물" : "기존 산출물", changed ? 2 : 1, deliverable);
         });
     }
 
     private Fixture fixture() {
         UUID manager = user("관리자");
-        var space = spaces.createSpace(manager, "프로젝트", null, NOW.minusDays(1), NOW.plusDays(10));
-        spaces.updateTeamBuildingPeriod(manager, space.getId(), NOW.minusDays(1), NOW.plusDays(1), space.getVersion());
+        var space = spaceService.createSpace(manager, "프로젝트", null, NOW.minusDays(1), NOW.plusDays(10));
+        spaceService.updateTeamBuildingPeriod(manager, space.getId(), NOW.minusDays(1), NOW.plusDays(1), space.getVersion());
         UUID leader = addSpaceUser(space.getId(), "리더"), member = addSpaceUser(space.getId(), "팀원"), colleague = addSpaceUser(space.getId(), "팀원");
-        long team = teams.createTeam(leader, space.getId(), "팀").id();
-        for (UUID user : List.of(member, colleague)) teamMembers.save(new TeamMembership(team, space.getId(), user, TeamMembershipStatus.APPROVED));
+        long team = teamService.createTeam(leader, space.getId(), "팀").id();
+        for (UUID user : List.of(member, colleague)) teamMembershipRepository.save(new TeamMembership(team, space.getId(), user, TeamMembershipStatus.APPROVED));
 
         return new Fixture(manager, leader, member, colleague, space.getId(), team);
     }
@@ -345,20 +345,20 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
     }
 
     private DeliverableResponse text(Fixture fixture, long taskId) {
-        return deliverables.create(fixture.member(), fixture.teamId(), new CreateDeliverableRequest(taskId, "보고서 본문", null, ORIGINAL_TEXT));
+        return deliverableService.create(fixture.member(), fixture.teamId(), new CreateDeliverableRequest(taskId, "보고서 본문", null, ORIGINAL_TEXT));
     }
 
     private List<List<Map<String, Object>>> workData() {
         List<List<Map<String, Object>>> data = new ArrayList<>();
-        for (String table : List.of("tasks", "task_assignments", "deliverables", "evaluation_rounds", "activity_logs")) data.add(jdbc.queryForList("SELECT * FROM " + table + " ORDER BY id"));
+        for (String table : List.of("tasks", "task_assignments", "deliverables", "evaluation_rounds", "activity_logs")) data.add(jdbcTemplate.queryForList("SELECT * FROM " + table + " ORDER BY id"));
         return data;
     }
 
     private JsonNode response(UUID userId, long teamId, UUID targetId) throws Exception {
-        return jsonMapper.readTree(mvc.perform(get(path(teamId, targetId)).with(as(userId))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        return jsonMapper.readTree(mockMvc.perform(get(path(teamId, targetId)).with(as(userId))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
     }
     private void expectError(UUID userId, long teamId, UUID targetId, int httpStatus, String code) throws Exception {
-        mvc.perform(get(path(teamId, targetId)).with(as(userId))).andExpect(status().is(httpStatus)).andExpect(jsonPath("$.code").value(code));
+        mockMvc.perform(get(path(teamId, targetId)).with(as(userId))).andExpect(status().is(httpStatus)).andExpect(jsonPath("$.code").value(code));
     }
     private JsonNode task(JsonNode rows, long taskId) {
         for (JsonNode row : rows) if (row.get("taskId").asLong() == taskId) return row;
@@ -369,12 +369,12 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
     }
     private UUID addSpaceUser(Long spaceId, String name) {
         UUID user = user(name);
-        spaceMembers.save(new SpaceMembership(spaceId, user, SpaceMemberRole.USER));
+        spaceMembershipRepository.save(new SpaceMembership(spaceId, user, SpaceMemberRole.USER));
         return user;
     }
     private UUID user(String name) {
         String subject = "member-contribution-" + UUID.randomUUID();
-        return auth.login(new GoogleIdentity(subject, subject + "@example.invalid", name)).id();
+        return authService.login(new GoogleIdentity(subject, subject + "@example.invalid", name)).id();
     }
     private RequestPostProcessor as(UUID userId) {
         return authentication(UsernamePasswordAuthenticationToken.authenticated(userId.toString(), null, List.of(new SimpleGrantedAuthority("ROLE_USER"))));

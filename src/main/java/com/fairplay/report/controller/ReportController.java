@@ -28,7 +28,7 @@ import tools.jackson.databind.node.NullNode;
 @RequiredArgsConstructor
 public class ReportController {
     private final TeamReportService teamReportService;
-    private final ReportEvidenceService evidence;
+    private final ReportEvidenceService reportEvidenceService;
     private final SpaceReportService spaceReportService;
 
     @GetMapping("/spaces/{spaceId}/reports")
@@ -50,7 +50,7 @@ public class ReportController {
     @GetMapping("/teams/{teamId}/report/evidence")
     public ReportEvidenceResponse evidence(Principal principal, @Positive @PathVariable Long teamId,
                                            @RequestParam(required = false) UUID userId) {
-        return evidence.get(CurrentUser.id(principal), teamId, userId);
+        return reportEvidenceService.get(CurrentUser.id(principal), teamId, userId);
     }
 
     @PostMapping("/teams/{teamId}/report")

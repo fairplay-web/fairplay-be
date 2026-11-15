@@ -13,18 +13,18 @@ import org.springframework.stereotype.Component;
 @Component
 @RequiredArgsConstructor
 public class EvaluationRoundLifecycleWorker {
-    private final EvaluationRoundRepository rounds;
-    private final EvaluationRoundLifecycleService lifecycle;
+    private final EvaluationRoundRepository evaluationRoundRepository;
+    private final EvaluationRoundLifecycleService evaluationRoundLifecycleService;
     private final Clock clock;
 
     @Scheduled(fixedDelay = 30000)
     public void processScheduledRounds() {
-        for (long roundId : rounds.findExpiredOpenIds(LocalDateTime.now(clock))) {
-            processRound(roundId, lifecycle::closeExpiredRound);
+        for (long roundId : evaluationRoundRepository.findExpiredOpenIds(LocalDateTime.now(clock))) {
+            processRound(roundId, evaluationRoundLifecycleService::closeExpiredRound);
         }
         // MID 마감 커밋 이후 FINAL 시작을 판단하며, 각 회차 실패는 다른 회차로 전파하지 않는다.
-        for (long roundId : rounds.findDueDraftIds(LocalDateTime.now(clock))) {
-            processRound(roundId, lifecycle::openDueRound);
+        for (long roundId : evaluationRoundRepository.findDueDraftIds(LocalDateTime.now(clock))) {
+            processRound(roundId, evaluationRoundLifecycleService::openDueRound);
         }
     }
 

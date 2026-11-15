@@ -52,7 +52,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class ReportIntegrationTest extends ReportIntegrationSupport {
-    @Autowired TeamLeaveService teamLeaves;
+    @Autowired TeamLeaveService teamLeaveService;
 
     @Test @DisplayName("탈퇴자의 완료 작업 배분을 팀 합계에 유지하되 평가 대상에게 이전하지 않는다")
     void preservesDepartedContributionInReportDenominator() throws Exception {
@@ -62,7 +62,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         UUID departing = original.members().get(2);
         ReadyTask task = completeTask(original, 5, Map.of(leader, 30, departing, 70));
 
-        teamLeaves.leaveTeam(departing, original.teamId(), null);
+        teamLeaveService.leaveTeam(departing, original.teamId(), null);
 
         var detail = taskQueryService.getTask(leader, task.taskId());
         assertThat(detail.task().assignees()).anySatisfy(assignment -> {
@@ -83,8 +83,8 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         assertDecimal(member(report, leader).get("details").get("taskRatioPercent"), "30.0000");
         assertDecimal(member(report, leader).get("totalScore"), "60.0");
         publish(active, report.get("id").asLong());
-        mvc.perform(get(path(active.teamId())).with(as(departing))).andExpect(status().isForbidden());
-        mvc.perform(get(path(active.teamId()) + "/evidence").with(as(leader)))
+        mockMvc.perform(get(path(active.teamId())).with(as(departing))).andExpect(status().isForbidden());
+        mockMvc.perform(get(path(active.teamId()) + "/evidence").with(as(leader)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.workSummary.teamUnits").value(5));
     }
 
@@ -94,7 +94,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         UUID leader = original.leader();
         UUID departing = original.members().get(2);
         ReadyTask task = completeTask(original, 5, Map.of(departing, 100));
-        teamLeaves.leaveTeam(departing, original.teamId(), null);
+        teamLeaveService.leaveTeam(departing, original.teamId(), null);
 
         var detail = taskQueryService.getTask(leader, task.taskId());
         taskCommandService.updateTask(leader, task.taskId(), new UpdateTaskRequest(detail.task().version(), null, null,
@@ -115,7 +115,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         EvaluationRounds evaluation = finishRounds(fixture,
                 Map.of(first, new PeerScores(5, 4, 3, 4), second, new PeerScores(3, 2, 4, 3), third, score(3)),
                 Map.of(first, score(5), second, score(4), third, score(1)));
-        mvc.perform(get(path(fixture.teamId())).with(as(fixture.manager()))).andExpect(status().isOk()).andExpect(content().string("null"));
+        mockMvc.perform(get(path(fixture.teamId())).with(as(fixture.manager()))).andExpect(status().isOk()).andExpect(content().string("null"));
 
         JsonNode generated = generate(fixture);
 
@@ -140,21 +140,21 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         assertDecimal(details.get("midWeightedScore"), "8.0000");
         assertDecimal(details.get("finalWeightedScore"), "20.0000");
         assertDecimal(member(generated, third).get("details").get("taskRatioPercent"), "0.0000");
-        for (UUID userId : fixture.members()) mvc.perform(get(path(fixture.teamId())).with(as(userId)))
+        for (UUID userId : fixture.members()) mockMvc.perform(get(path(fixture.teamId())).with(as(userId)))
                 .andExpect(status().isOk()).andExpect(content().string("null"));
 
-        String snapshot = jdbc.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId());
+        String snapshot = jdbcTemplate.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId());
         assertThat(snapshot).doesNotContain(PRIVATE_REASON, PRIVATE_CONTRIBUTION, "evaluatorId", "reason", "text");
-        auth.login(new GoogleIdentity(fixture.prefix() + "-member0", "changed@example.com", "변경된 표시 이름"));
-        clock.set(clock.now().plusMinutes(1));
-        JsonNode reused = json(mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader()))
+        authService.login(new GoogleIdentity(fixture.prefix() + "-member0", "changed@example.com", "변경된 표시 이름"));
+        mutableClock.set(mutableClock.now().plusMinutes(1));
+        JsonNode reused = json(mockMvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader()))
                 .andExpect(status().isOk()).andReturn());
         assertThat(reused).isEqualTo(generated);
 
         JsonNode published = publish(fixture, generated.get("id").asLong());
         notificationWorker.deliverPending();
         for (UUID userId : fixture.members()) {
-            assertThat(notifications.list(userId, NotificationFilter.ALL, false, 100, null).items())
+            assertThat(notificationService.list(userId, NotificationFilter.ALL, false, 100, null).items())
                     .filteredOn(item -> item.type() == NotificationType.CONTRIBUTION_REPORT_PUBLISHED)
                     .singleElement().satisfies(item -> {
                         assertThat(item.target().id()).isEqualTo(generated.get("id").asLong());
@@ -165,22 +165,22 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         assertThat(member(published, first).get("name").asText()).isEqualTo(fixture.prefix() + "-member0");
         assertThat(published.get("publishedAt").isTextual()).isTrue();
         for (UUID userId : fixture.members()) {
-            JsonNode viewed = json(mvc.perform(get(path(fixture.teamId())).with(as(userId))).andExpect(status().isOk()).andReturn());
+            JsonNode viewed = json(mockMvc.perform(get(path(fixture.teamId())).with(as(userId))).andExpect(status().isOk()).andReturn());
             assertThat(viewed.get("members")).hasSize(1);
             assertThat(viewed.get("members").get(0)).isEqualTo(member(published, userId));
             assertThat(viewed.get("members").get(0).properties()).extracting(Map.Entry::getKey)
                     .containsExactlyInAnyOrder("userId", "name", "totalScore", "details");
             assertThat(viewed.toString()).doesNotContain(PRIVATE_REASON, PRIVATE_CONTRIBUTION, "evaluatorId", "scores");
         }
-        clock.set(clock.now().plusDays(1));
+        mutableClock.set(mutableClock.now().plusDays(1));
         assertThat(publish(fixture, generated.get("id").asLong())).isEqualTo(published);
         notificationWorker.deliverPending();
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM personal_notifications WHERE type='CONTRIBUTION_REPORT_PUBLISHED'",
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM personal_notifications WHERE type='CONTRIBUTION_REPORT_PUBLISHED'",
                 Integer.class)).isEqualTo(fixture.members().size());
-        assertThat(json(mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader()))
+        assertThat(json(mockMvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader()))
                 .andExpect(status().isOk()).andReturn())).isEqualTo(published);
-        assertThat(jdbc.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId())).isEqualTo(snapshot);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs WHERE target_type='CONTRIBUTION_REPORT'", Integer.class)).isEqualTo(2);
+        assertThat(jdbcTemplate.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId())).isEqualTo(snapshot);
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM activity_logs WHERE target_type='CONTRIBUTION_REPORT'", Integer.class)).isEqualTo(2);
     }
 
     @Test @DisplayName("리포트 생성과 공개 결과가 대시보드의 동일 팀 ID·상태에 반영된다")
@@ -190,18 +190,18 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         completeTask(fixture, 1, Map.of(fixture.leader(), 100));
         finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
         String endpoint = "/api/spaces/" + fixture.spaceId() + "/manager-dashboard";
-        JsonNode before = json(mvc.perform(get(endpoint).with(as(fixture.manager()))).andExpect(status().isOk()).andReturn());
+        JsonNode before = json(mockMvc.perform(get(endpoint).with(as(fixture.manager()))).andExpect(status().isOk()).andReturn());
         assertThat(before.get("teams").get(0).get("reportId").isNull()).isTrue();
         assertThat(before.get("teams").get(0).get("reportStatus").isNull()).isTrue();
 
         // when / then
         JsonNode generated = generate(fixture);
-        JsonNode unpublished = json(mvc.perform(get(endpoint).with(as(fixture.manager()))).andExpect(status().isOk()).andReturn());
+        JsonNode unpublished = json(mockMvc.perform(get(endpoint).with(as(fixture.manager()))).andExpect(status().isOk()).andReturn());
         assertThat(unpublished.get("teams").get(0).get("reportId")).isEqualTo(generated.get("id"));
         assertThat(unpublished.get("teams").get(0).get("reportStatus")).isEqualTo(generated.get("status"));
         JsonNode published = publish(fixture, generated.get("id").asLong());
         for (String suffix : List.of("", "?teamId=" + fixture.teamId())) {
-            JsonNode result = json(mvc.perform(get(endpoint + suffix).with(as(fixture.manager()))).andExpect(status().isOk()).andReturn());
+            JsonNode result = json(mockMvc.perform(get(endpoint + suffix).with(as(fixture.manager()))).andExpect(status().isOk()).andReturn());
             assertThat(result.get("teams").get(0).get("reportId")).isEqualTo(published.get("id"));
             assertThat(result.get("teams").get(0).get("reportStatus")).isEqualTo(published.get("status"));
         }
@@ -215,7 +215,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         String query = "?teamId=99999999&reportId=99999999&userId=" + fixture.leader() + "&expectedVersion=invalid";
         String body = "{\"taskPercent\":70,\"midPercent\":10,\"finalPercent\":20,\"teamId\":99999999,\"reportId\":99999999,\"status\":\"PUBLISHED\",\"members\":[]}";
 
-        JsonNode generated = json(mvc.perform(post(path(fixture.teamId()) + query).with(as(fixture.manager()))
+        JsonNode generated = json(mockMvc.perform(post(path(fixture.teamId()) + query).with(as(fixture.manager()))
                         .with(csrf().asHeader()).contentType("application/json").content(body))
                 .andExpect(status().isCreated()).andReturn());
 
@@ -223,21 +223,21 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         assertThat(generated.get("status").asText()).isEqualTo("UNPUBLISHED");
         assertThat(generated.get("members")).hasSize(2);
         assertThat(generated.get("evaluatedMemberCount").asInt()).isEqualTo(2);
-        mvc.perform(get(path(fixture.teamId()) + query).with(as(fixture.leader())).content(body))
+        mockMvc.perform(get(path(fixture.teamId()) + query).with(as(fixture.leader())).content(body))
                 .andExpect(status().isOk()).andExpect(content().string("null"));
-        assertThat(json(mvc.perform(get(path(fixture.teamId()) + query).with(as(fixture.manager())).content(body))
+        assertThat(json(mockMvc.perform(get(path(fixture.teamId()) + query).with(as(fixture.manager())).content(body))
                 .andExpect(status().isOk()).andReturn())).isEqualTo(generated);
-        mvc.perform(post(publishPath(generated.get("id").asLong()) + query).with(as(fixture.leader()))
+        mockMvc.perform(post(publishPath(generated.get("id").asLong()) + query).with(as(fixture.leader()))
                         .with(csrf().asHeader()).content(body))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
 
-        JsonNode published = json(mvc.perform(post(publishPath(generated.get("id").asLong()) + query)
+        JsonNode published = json(mockMvc.perform(post(publishPath(generated.get("id").asLong()) + query)
                         .with(as(fixture.manager())).with(csrf().asHeader()).contentType("application/json").content("ignored payload"))
                 .andExpect(status().isOk()).andReturn());
 
         assertThat(published.get("id")).isEqualTo(generated.get("id"));
         assertThat(published.get("status").asText()).isEqualTo("PUBLISHED");
-        JsonNode viewed = json(mvc.perform(get(path(fixture.teamId()) + query).with(as(fixture.leader())).content(body))
+        JsonNode viewed = json(mockMvc.perform(get(path(fixture.teamId()) + query).with(as(fixture.leader())).content(body))
                 .andExpect(status().isOk()).andReturn());
         assertThat(viewed.get("members")).hasSize(1);
         assertThat(viewed.get("members").get(0)).isEqualTo(member(published, fixture.leader()));
@@ -248,31 +248,31 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         Fixture fixture = fixture("access", 2);
         UUID outsider = user("outsider");
         UUID otherManager = user("other-manager");
-        spaces.createSpace(otherManager, "다른 스페이스", null, NOW, NOW.plusDays(10));
-        mvc.perform(get(path(fixture.teamId()))).andExpect(status().isUnauthorized());
-        mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager()))).andExpect(status().isForbidden())
+        spaceService.createSpace(otherManager, "다른 스페이스", null, NOW, NOW.plusDays(10));
+        mockMvc.perform(get(path(fixture.teamId()))).andExpect(status().isUnauthorized());
+        mockMvc.perform(post(path(fixture.teamId())).with(as(fixture.manager()))).andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("INVALID_CSRF_TOKEN"));
         for (UUID actor : List.of(fixture.leader(), outsider, otherManager)) {
-            mvc.perform(post(path(fixture.teamId())).with(as(actor)).with(csrf().asHeader()))
+            mockMvc.perform(post(path(fixture.teamId())).with(as(actor)).with(csrf().asHeader()))
                     .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
         }
-        for (UUID actor : List.of(outsider, otherManager)) mvc.perform(get(path(fixture.teamId())).with(as(actor)))
+        for (UUID actor : List.of(outsider, otherManager)) mockMvc.perform(get(path(fixture.teamId())).with(as(actor)))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
         for (String id : List.of("0", "-1", "invalid")) {
-            mvc.perform(get("/api/teams/" + id + "/report").with(as(fixture.manager()))).andExpect(status().isBadRequest());
-            mvc.perform(post("/api/reports/" + id + "/publish").with(as(fixture.manager())).with(csrf().asHeader())).andExpect(status().isBadRequest());
+            mockMvc.perform(get("/api/teams/" + id + "/report").with(as(fixture.manager()))).andExpect(status().isBadRequest());
+            mockMvc.perform(post("/api/reports/" + id + "/publish").with(as(fixture.manager())).with(csrf().asHeader())).andExpect(status().isBadRequest());
         }
-        mvc.perform(get(path(Long.MAX_VALUE)).with(as(fixture.manager()))).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TEAM_NOT_FOUND"));
-        mvc.perform(post("/api/reports/" + Long.MAX_VALUE + "/publish").with(as(fixture.manager())).with(csrf().asHeader()))
+        mockMvc.perform(get(path(Long.MAX_VALUE)).with(as(fixture.manager()))).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TEAM_NOT_FOUND"));
+        mockMvc.perform(post("/api/reports/" + Long.MAX_VALUE + "/publish").with(as(fixture.manager())).with(csrf().asHeader()))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("REPORT_NOT_FOUND"));
         completeTask(fixture, 1, Map.of(fixture.leader(), 100));
         finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
         JsonNode report = generate(fixture);
         for (UUID actor : List.of(fixture.leader(), outsider, otherManager)) {
-            mvc.perform(post(publishPath(report.get("id").asLong())).with(as(actor)).with(csrf().asHeader()))
+            mockMvc.perform(post(publishPath(report.get("id").asLong())).with(as(actor)).with(csrf().asHeader()))
                     .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
         }
-        assertThat(jdbc.queryForObject("SELECT status FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId())).isEqualTo("UNPUBLISHED");
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId())).isEqualTo("UNPUBLISHED");
     }
 
     @Test @DisplayName("MID·FINAL 회차가 없거나 아직 DB에 마감되지 않으면 리포트를 만들지 않는다")
@@ -283,12 +283,12 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         EvaluationRounds evaluation = openRounds(fixture, uniformScores(fixture, 3));
         submit(fixture, evaluation.finalRound(), uniformScores(fixture, 3), fixture.members());
         expectGenerationError(fixture, "REPORT_INPUT_INCOMPLETE");
-        clock.set(evaluation.finalRound().closesAt());
-        mvc.perform(get("/api/spaces/" + fixture.spaceId() + "/evaluation-rounds").with(as(fixture.manager())))
+        mutableClock.set(evaluation.finalRound().closesAt());
+        mockMvc.perform(get("/api/spaces/" + fixture.spaceId() + "/evaluation-rounds").with(as(fixture.manager())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[1].status").value("CLOSED"));
         expectGenerationError(fixture, "REPORT_INPUT_INCOMPLETE");
-        assertThat(jdbc.queryForObject("SELECT status FROM evaluation_rounds WHERE id=?", String.class, evaluation.finalRound().id())).isEqualTo("OPEN");
-        roundWorker.processScheduledRounds();
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM evaluation_rounds WHERE id=?", String.class, evaluation.finalRound().id())).isEqualTo("OPEN");
+        evaluationRoundLifecycleWorker.processScheduledRounds();
         generate(fixture);
     }
 
@@ -296,24 +296,24 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
     void separatesTeamSubmissionRequirements() throws Exception {
         Fixture fixture = fixture("submissions", 2);
         UUID otherLeader = user("other-leader"), otherMember = user("other-member");
-        for (UUID userId : List.of(otherLeader, otherMember)) spaceMembers.save(new SpaceMembership(fixture.spaceId(), userId, SpaceMemberRole.USER));
-        Long otherTeam = teams.createTeam(otherLeader, fixture.spaceId(), "다른 팀").id();
-        teamMembers.save(new TeamMembership(otherTeam, fixture.spaceId(), otherMember, TeamMembershipStatus.APPROVED));
+        for (UUID userId : List.of(otherLeader, otherMember)) spaceMembershipRepository.save(new SpaceMembership(fixture.spaceId(), userId, SpaceMemberRole.USER));
+        Long otherTeam = teamService.createTeam(otherLeader, fixture.spaceId(), "다른 팀").id();
+        teamMembershipRepository.save(new TeamMembership(otherTeam, fixture.spaceId(), otherMember, TeamMembershipStatus.APPROVED));
         completeTask(fixture, 1, Map.of(fixture.leader(), 100));
         EvaluationRounds evaluation = openRounds(fixture, uniformScores(fixture, 3));
         submit(fixture, evaluation.finalRound(), uniformScores(fixture, 3), List.of(fixture.leader()));
         // 미제출자에게 저장된 응답이 있어도 최종 제출과 같게 취급하지 않는다.
-        peers.saveResponse(fixture.members().get(1), evaluation.finalRound().id(), fixture.leader(), new SavePeerResponseRequest(score(3), null));
-        clock.set(evaluation.finalRound().closesAt());
-        roundWorker.processScheduledRounds();
+        peerEvaluationService.saveResponse(fixture.members().get(1), evaluation.finalRound().id(), fixture.leader(), new SavePeerResponseRequest(score(3), null));
+        mutableClock.set(evaluation.finalRound().closesAt());
+        evaluationRoundLifecycleWorker.processScheduledRounds();
         expectGenerationError(fixture, "REPORT_INPUT_INCOMPLETE");
 
         // 다른 팀은 두 회차 모두 미제출인 상태로, 제출을 마친 팀의 공개 독립성을 검증한다.
-        jdbc.update("UPDATE evaluation_round_participants SET submitted_at=? WHERE round_id=? AND team_id=? AND submitted_at IS NULL",
+        jdbcTemplate.update("UPDATE evaluation_round_participants SET submitted_at=? WHERE round_id=? AND team_id=? AND submitted_at IS NULL",
                 evaluation.finalRound().closesAt().minusSeconds(1), evaluation.finalRound().id(), fixture.teamId());
         JsonNode report = generate(fixture);
         publish(fixture, report.get("id").asLong());
-        mvc.perform(get(path(fixture.teamId())).with(as(otherLeader))).andExpect(status().isForbidden());
+        mockMvc.perform(get(path(fixture.teamId())).with(as(otherLeader))).andExpect(status().isForbidden());
     }
 
     @Test @DisplayName("MID·FINAL 고정 구성원이 다르거나 고정 인원이 부족하면 결과를 저장하지 않는다")
@@ -322,9 +322,9 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         completeTask(fixture, 1, Map.of(fixture.leader(), 100));
         EvaluationRounds evaluation = finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
         UUID removed = fixture.members().get(1);
-        jdbc.update("DELETE FROM evaluation_round_participants WHERE round_id=? AND user_id=?", evaluation.finalRound().id(), removed);
+        jdbcTemplate.update("DELETE FROM evaluation_round_participants WHERE round_id=? AND user_id=?", evaluation.finalRound().id(), removed);
         expectGenerationError(fixture, "REPORT_INPUT_INCOMPLETE");
-        jdbc.update("DELETE FROM evaluation_round_participants WHERE round_id=? AND user_id=?", evaluation.mid().id(), removed);
+        jdbcTemplate.update("DELETE FROM evaluation_round_participants WHERE round_id=? AND user_id=?", evaluation.mid().id(), removed);
         expectGenerationError(fixture, "TEAM_TOO_SMALL");
     }
 
@@ -345,16 +345,16 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         taskCommandService.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("미착수", "설명", 240, (NOW.plusDays(5)).minusDays(1), NOW.plusDays(5),
                 List.of(new TaskAssigneeRequest(fixture.members().get(2), 100))));
         EvaluationRounds evaluation = finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
-        jdbc.update("UPDATE tasks SET completed_at=? WHERE id=?", evaluation.finalRound().closesAt().minusSeconds(1), before.taskId());
-        jdbc.update("UPDATE tasks SET completed_at=? WHERE id=?", evaluation.finalRound().closesAt(), exact.taskId());
-        jdbc.update("UPDATE tasks SET completed_at=? WHERE id=?", evaluation.finalRound().closesAt().plusNanos(1000), after.taskId());
+        jdbcTemplate.update("UPDATE tasks SET completed_at=? WHERE id=?", evaluation.finalRound().closesAt().minusSeconds(1), before.taskId());
+        jdbcTemplate.update("UPDATE tasks SET completed_at=? WHERE id=?", evaluation.finalRound().closesAt(), exact.taskId());
+        jdbcTemplate.update("UPDATE tasks SET completed_at=? WHERE id=?", evaluation.finalRound().closesAt().plusNanos(1000), after.taskId());
 
         JsonNode report = generate(fixture);
 
         assertDecimal(member(report, fixture.members().get(0)).get("totalScore"), "88.0");
         assertDecimal(member(report, fixture.members().get(1)).get("totalScore"), "88.0");
         assertDecimal(member(report, fixture.members().get(2)).get("totalScore"), "18.0");
-        JsonNode snapshot = jsonMapper.readTree(jdbc.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId()));
+        JsonNode snapshot = jsonMapper.readTree(jdbcTemplate.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId()));
         assertThat(snapshot.get("tasks")).hasSize(2);
     }
 
@@ -364,24 +364,24 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         Fixture fixture = fixture("different-evaluators", 3);
         UUID first = fixture.members().get(0), second = fixture.members().get(1), third = fixture.members().get(2);
         completeTask(fixture, 1, Map.of(first, 100));
-        clock.set(NOW.plusHours(1));
-        EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.spaceId(),
-                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, clock.now(), clock.now().plusHours(1)));
-        EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.spaceId(),
+        mutableClock.set(NOW.plusHours(1));
+        EvaluationRoundResponse mid = evaluationRoundService.create(fixture.manager(), fixture.spaceId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, mutableClock.now(), mutableClock.now().plusHours(1)));
+        EvaluationRoundResponse finalRound = evaluationRoundService.create(fixture.manager(), fixture.spaceId(),
                 new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusHours(1)));
         processSchedulesAndGetRound(fixture.manager(), mid.id());
         submitByEvaluator(mid.id(), Map.of(
                 first, Map.of(second, new PeerScores(4, 3, 2, 3), third, score(5)),
                 second, Map.of(first, new PeerScores(5, 4, 3, 4), third, score(2)),
                 third, Map.of(first, new PeerScores(1, 2, 3, 2), second, new PeerScores(2, 3, 4, 3))));
-        clock.set(mid.closesAt());
+        mutableClock.set(mid.closesAt());
         processSchedulesAndGetRound(fixture.manager(), finalRound.id());
         submitByEvaluator(finalRound.id(), Map.of(
                 first, Map.of(second, score(1), third, score(3)),
                 second, Map.of(first, score(5), third, score(3)),
                 third, Map.of(first, score(4), second, score(2))));
-        clock.set(finalRound.closesAt());
-        roundWorker.processScheduledRounds();
+        mutableClock.set(finalRound.closesAt());
+        evaluationRoundLifecycleWorker.processScheduledRounds();
 
         // when
         JsonNode report = generate(fixture);
@@ -471,8 +471,8 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         var executor = Executors.newFixedThreadPool(2);
         try {
             CyclicBarrier start = new CyclicBarrier(2);
-            var first = executor.submit(() -> { start.await(); return mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader())).andReturn(); });
-            var second = executor.submit(() -> { start.await(); return mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader())).andReturn(); });
+            var first = executor.submit(() -> { start.await(); return mockMvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader())).andReturn(); });
+            var second = executor.submit(() -> { start.await(); return mockMvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader())).andReturn(); });
             MvcResult firstResult = first.get(10, TimeUnit.SECONDS), secondResult = second.get(10, TimeUnit.SECONDS);
             assertThat(List.of(firstResult.getResponse().getStatus(), secondResult.getResponse().getStatus())).containsExactlyInAnyOrder(201, 200);
             JsonNode firstReport = json(firstResult), secondReport = json(secondResult);
@@ -482,8 +482,8 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
             var publishFirst = executor.submit(() -> { publicationStart.await(); return publish(fixture, reportId); });
             var publishSecond = executor.submit(() -> { publicationStart.await(); return publish(fixture, reportId); });
             assertThat(publishFirst.get(10, TimeUnit.SECONDS)).isEqualTo(publishSecond.get(10, TimeUnit.SECONDS));
-            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM contribution_reports", Integer.class)).isEqualTo(1);
-            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs WHERE target_type='CONTRIBUTION_REPORT'", Integer.class)).isEqualTo(2);
+            assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM contribution_reports", Integer.class)).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM activity_logs WHERE target_type='CONTRIBUTION_REPORT'", Integer.class)).isEqualTo(2);
         } finally { executor.shutdownNow(); }
     }
 
@@ -494,19 +494,19 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         ReadyTask pending = readyTask(fixture, 3, Map.of(fixture.leader(), 100));
         EvaluationRounds evaluation = openRounds(fixture, uniformScores(fixture, 3));
         submit(fixture, evaluation.finalRound(), uniformScores(fixture, 3), fixture.members());
-        clock.set(evaluation.finalRound().closesAt().minusSeconds(1));
+        mutableClock.set(evaluation.finalRound().closesAt().minusSeconds(1));
         CountDownLatch completionStored = new CountDownLatch(1), commit = new CountDownLatch(1), generationStarted = new CountDownLatch(1);
         var executor = Executors.newFixedThreadPool(2);
         try {
-            var completion = executor.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
+            var completion = executor.submit(() -> new TransactionTemplate(platformTransactionManager).executeWithoutResult(transaction -> {
                 changeStatus(pending.assignee(), pending.taskId(), TaskStatus.DONE);
                 completionStored.countDown();
                 try { if (!commit.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("완료 커밋 대기 시간 초과"); }
                 catch (InterruptedException failure) { Thread.currentThread().interrupt(); throw new IllegalStateException(failure); }
             }));
             assertThat(completionStored.await(10, TimeUnit.SECONDS)).isTrue();
-            clock.set(evaluation.finalRound().closesAt());
-            roundWorker.processScheduledRounds();
+            mutableClock.set(evaluation.finalRound().closesAt());
+            evaluationRoundLifecycleWorker.processScheduledRounds();
             var generation = executor.submit(() -> { generationStarted.countDown(); return generate(fixture); });
             assertThat(generationStarted.await(10, TimeUnit.SECONDS)).isTrue();
             assertThatThrownBy(() -> generation.get(200, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
@@ -525,16 +525,16 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         EvaluationRounds evaluation = finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
         JsonNode generated = generate(fixture);
         Long reportId = generated.get("id").asLong();
-        jdbc.update("UPDATE evaluation_round_participants SET submitted_at=NULL WHERE round_id=? AND user_id=?", evaluation.finalRound().id(), fixture.leader());
-        var before = jdbc.queryForList("SELECT * FROM contribution_reports");
-        Integer activityCount = jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs", Integer.class);
+        jdbcTemplate.update("UPDATE evaluation_round_participants SET submitted_at=NULL WHERE round_id=? AND user_id=?", evaluation.finalRound().id(), fixture.leader());
+        var before = jdbcTemplate.queryForList("SELECT * FROM contribution_reports");
+        Integer activityCount = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM activity_logs", Integer.class);
 
-        mvc.perform(post(publishPath(reportId)).with(as(fixture.manager())).with(csrf().asHeader()))
+        mockMvc.perform(post(publishPath(reportId)).with(as(fixture.manager())).with(csrf().asHeader()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("REPORT_PUBLICATION_BLOCKED"));
 
-        assertThat(jdbc.queryForList("SELECT * FROM contribution_reports")).isEqualTo(before);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs", Integer.class)).isEqualTo(activityCount);
-        assertThat(json(mvc.perform(get(path(fixture.teamId())).with(as(fixture.manager()))).andExpect(status().isOk()).andReturn())).isEqualTo(generated);
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM contribution_reports")).isEqualTo(before);
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM activity_logs", Integer.class)).isEqualTo(activityCount);
+        assertThat(json(mockMvc.perform(get(path(fixture.teamId())).with(as(fixture.manager()))).andExpect(status().isOk()).andReturn())).isEqualTo(generated);
     }
 
     @Test @DisplayName("관리자가 지정한 비율을 계산·공개 근거로 보존하고 생성 후에는 변경할 수 없다")
@@ -545,7 +545,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         finishRounds(fixture,
                 Map.of(first, new PeerScores(5, 4, 3, 4), second, new PeerScores(3, 2, 4, 3), third, score(3)),
                 Map.of(first, score(5), second, score(4), third, score(1)));
-        mvc.perform(get("/api/spaces/{id}", fixture.spaceId()).with(as(fixture.manager())))
+        mockMvc.perform(get("/api/spaces/{id}", fixture.spaceId()).with(as(fixture.manager())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.reportWeights").value(nullValue()));
         String weights = "{\"taskPercent\":50,\"midPercent\":20,\"finalPercent\":30}";
 
@@ -558,15 +558,15 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         assertScoreDetails(generated);
         assertThat(member(generated, first).get("details").get("taskWeightedScore").decimalValue())
                 .isEqualByComparingTo("50.0000");
-        mvc.perform(get("/api/spaces/{id}", fixture.spaceId()).with(as(fixture.leader())))
+        mockMvc.perform(get("/api/spaces/{id}", fixture.spaceId()).with(as(fixture.leader())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.reportWeights.taskPercent").value(50));
         generateWithWeights(fixture, "{\"taskPercent\":70,\"midPercent\":10,\"finalPercent\":20}")
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("REPORT_WEIGHTS_LOCKED"));
-        assertThat(json(mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader()))
+        assertThat(json(mockMvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader()))
                 .andExpect(status().isOk()).andReturn())).isEqualTo(generated);
         JsonNode published = publish(fixture, generated.get("id").asLong());
         assertThat(published.get("weights")).isEqualTo(generated.get("weights"));
-        mvc.perform(get(path(fixture.teamId())).with(as(fixture.leader())))
+        mockMvc.perform(get(path(fixture.teamId())).with(as(fixture.leader())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.weights.finalPercent").value(30));
     }
 
@@ -586,7 +586,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         generateWithWeights(fixture, weights).andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
 
-        mvc.perform(get("/api/spaces/{id}", fixture.spaceId()).with(as(fixture.manager())))
+        mockMvc.perform(get("/api/spaces/{id}", fixture.spaceId()).with(as(fixture.manager())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.reportWeights").value(nullValue()));
     }
 
@@ -596,7 +596,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         String weights = "{\"taskPercent\":0,\"midPercent\":0,\"finalPercent\":100}";
         generateWithWeights(fixture, weights).andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("REPORT_INPUT_INCOMPLETE"));
-        mvc.perform(get("/api/spaces/{id}", fixture.spaceId()).with(as(fixture.manager())))
+        mockMvc.perform(get("/api/spaces/{id}", fixture.spaceId()).with(as(fixture.manager())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.reportWeights").value(nullValue()));
         finishRounds(fixture, uniformScores(fixture, 3),
                 Map.of(fixture.leader(), score(4), fixture.members().get(1), score(1)));
@@ -636,12 +636,12 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         completeTask(second, 1, Map.of(second.leader(), 100));
         String firstWeights = "{\"taskPercent\":80,\"midPercent\":20,\"finalPercent\":0}";
         String secondWeights = "{\"taskPercent\":0,\"midPercent\":100,\"finalPercent\":0}";
-        mvc.perform(post(path(first.teamId())).with(as(second.manager())).with(csrf().asHeader())
+        mockMvc.perform(post(path(first.teamId())).with(as(second.manager())).with(csrf().asHeader())
                         .contentType("application/json").content(firstWeights))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
         finishRounds(first, uniformScores(first, 3), uniformScores(first, 3));
         JsonNode firstReport = json(generateWithWeights(first, firstWeights).andExpect(status().isCreated()).andReturn());
-        mvc.perform(get("/api/spaces/{id}", second.spaceId()).with(as(second.manager())))
+        mockMvc.perform(get("/api/spaces/{id}", second.spaceId()).with(as(second.manager())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.reportWeights").value(nullValue()));
         finishRounds(second, uniformScores(second, 3), uniformScores(second, 3));
         JsonNode secondReport = json(generateWithWeights(second, secondWeights).andExpect(status().isCreated()).andReturn());
@@ -653,22 +653,22 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
     void sharesOneConfirmedPolicyAcrossConcurrentTeamReports() throws Exception {
         Fixture first = fixture("shared-weights", 2);
         List<UUID> otherMembers = List.of(user("shared-other-leader"), user("shared-other-member"));
-        otherMembers.forEach(userId -> spaceMembers.save(new SpaceMembership(first.spaceId(), userId, SpaceMemberRole.USER)));
-        Long otherTeamId = teams.createTeam(otherMembers.get(0), first.spaceId(), "다른 팀").id();
-        teamMembers.save(new TeamMembership(otherTeamId, first.spaceId(), otherMembers.get(1), TeamMembershipStatus.APPROVED));
+        otherMembers.forEach(userId -> spaceMembershipRepository.save(new SpaceMembership(first.spaceId(), userId, SpaceMemberRole.USER)));
+        Long otherTeamId = teamService.createTeam(otherMembers.get(0), first.spaceId(), "다른 팀").id();
+        teamMembershipRepository.save(new TeamMembership(otherTeamId, first.spaceId(), otherMembers.get(1), TeamMembershipStatus.APPROVED));
         Fixture second = new Fixture("shared-other", first.manager(), first.spaceId(), otherTeamId, otherMembers);
         completeTask(first, 1, Map.of(first.leader(), 100));
         completeTask(second, 1, Map.of(second.leader(), 100));
-        clock.set(NOW.plusHours(1));
-        var mid = rounds.create(first.manager(), first.spaceId(), new CreateEvaluationRoundRequest(EvaluationRoundType.MID, clock.now(), clock.now().plusHours(1)));
-        var finalRound = rounds.create(first.manager(), first.spaceId(), new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusHours(1)));
+        mutableClock.set(NOW.plusHours(1));
+        var mid = evaluationRoundService.create(first.manager(), first.spaceId(), new CreateEvaluationRoundRequest(EvaluationRoundType.MID, mutableClock.now(), mutableClock.now().plusHours(1)));
+        var finalRound = evaluationRoundService.create(first.manager(), first.spaceId(), new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusHours(1)));
         processSchedulesAndGetRound(first.manager(), mid.id());
         for (Fixture team : List.of(first, second)) submit(team, mid, uniformScores(team, 3), team.members());
-        clock.set(mid.closesAt());
+        mutableClock.set(mid.closesAt());
         processSchedulesAndGetRound(first.manager(), finalRound.id());
         for (Fixture team : List.of(first, second)) submit(team, finalRound, uniformScores(team, 3), team.members());
-        clock.set(finalRound.closesAt());
-        roundWorker.processScheduledRounds();
+        mutableClock.set(finalRound.closesAt());
+        evaluationRoundLifecycleWorker.processScheduledRounds();
         var executor = Executors.newFixedThreadPool(2);
         var start = new CyclicBarrier(2);
         try {
@@ -690,14 +690,14 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         } finally { executor.shutdownNow(); }
     }
     private ResultActions generateWithWeights(Fixture fixture, String weights) throws Exception {
-        return mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader())
+        return mockMvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader())
                 .contentType("application/json").content(weights));
     }
 
     private void expectGenerationError(Fixture fixture, String code) throws Exception {
-        mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader()))
+        mockMvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value(code));
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM contribution_reports", Integer.class)).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM contribution_reports", Integer.class)).isZero();
     }
 
     @ParameterizedTest @ValueSource(ints = {1, 5})
@@ -724,12 +724,12 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         Fixture fixture = fixture("required-submission", 2);
         completeTask(fixture, 1, Map.of(fixture.leader(), 100));
         EvaluationRounds rounds = finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
-        jdbc.update("UPDATE evaluation_round_participants SET submitted_at=null WHERE round_id=? AND user_id=?",
+        jdbcTemplate.update("UPDATE evaluation_round_participants SET submitted_at=null WHERE round_id=? AND user_id=?",
                 rounds.mid().id(), fixture.leader());
 
         generateWithWeights(fixture, "{\"taskPercent\":100,\"midPercent\":0,\"finalPercent\":0}")
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("REPORT_INPUT_INCOMPLETE"));
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM contribution_reports", Integer.class)).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM contribution_reports", Integer.class)).isZero();
     }
 
     @Test @DisplayName("원점수의 반올림 경계는 HALF_UP을 적용하고 다른 사람에게 점수를 분배하지 않는다")
@@ -739,7 +739,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         Map<UUID, PeerScores> mid = uniformScores(fixture, 3);
         EvaluationRounds rounds = finishRounds(fixture, mid, uniformScores(fixture, 3));
         UUID evaluator = fixture.members().get(1);
-        jdbc.update("UPDATE peer_evaluations SET scores_json=CAST(? AS jsonb) WHERE round_id=? AND evaluator_id=? AND target_id=?",
+        jdbcTemplate.update("UPDATE peer_evaluations SET scores_json=CAST(? AS jsonb) WHERE round_id=? AND evaluator_id=? AND target_id=?",
                 "{\"taskExecution\":4,\"responsibility\":3,\"collaboration\":3,\"communication\":3}",
                 rounds.mid().id(), evaluator, fixture.leader());
 

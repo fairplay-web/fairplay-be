@@ -18,10 +18,10 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional(propagation = Propagation.MANDATORY)
 public class BriefingEvents {
-    private final BriefingEventRepository eventRepository;
+    private final BriefingEventRepository briefingEventRepository;
 
     public void recordTaskCreated(UUID actorId, Task task, Map<UUID, Integer> assignments) {
-        eventRepository.insert(
+        briefingEventRepository.insert(
                 actorId,
                 task.getTeamId(),
                 "TASK",
@@ -42,7 +42,7 @@ public class BriefingEvents {
                     case REVISING -> BriefingEventType.TASK_REVISING;
                     default -> BriefingEventType.TASK_STATUS_CHANGED;
                 };
-        eventRepository.insert(
+        briefingEventRepository.insert(
                 actorId,
                 task.getTeamId(),
                 "TASK",
@@ -57,7 +57,7 @@ public class BriefingEvents {
     public void recordTaskDueChanged(
             UUID actorId, Task task, LocalDateTime previousDueAt, LocalDateTime occurredAt) {
         if (previousDueAt.equals(task.getDueAt())) return;
-        eventRepository.insert(
+        briefingEventRepository.insert(
                 actorId,
                 task.getTeamId(),
                 "TASK",
@@ -76,7 +76,7 @@ public class BriefingEvents {
             Map<UUID, Integer> currentAllocations,
             LocalDateTime occurredAt) {
         if (previousAllocations.equals(currentAllocations)) return;
-        eventRepository.insert(
+        briefingEventRepository.insert(
                 actorId,
                 task.getTeamId(),
                 "TASK",
@@ -97,7 +97,7 @@ public class BriefingEvents {
     }
 
     public void recordCommentAdded(Task task, TaskComment comment) {
-        eventRepository.insert(
+        briefingEventRepository.insert(
                 comment.getAuthorId(),
                 task.getTeamId(),
                 "TASK",
@@ -130,7 +130,7 @@ public class BriefingEvents {
             Deliverable deliverable,
             BriefingEventType type,
             LocalDateTime occurredAt) {
-        eventRepository.insert(
+        briefingEventRepository.insert(
                 actorId,
                 deliverable.getTeamId(),
                 "DELIVERABLE",

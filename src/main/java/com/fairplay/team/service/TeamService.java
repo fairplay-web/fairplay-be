@@ -44,10 +44,10 @@ public class TeamService {
     private final SpaceRepository spaceRepository;
     private final SpaceMembershipRepository spaceMembershipRepository;
     private final UserRepository userRepository;
-    private final ActivityLogService activityLogs;
+    private final ActivityLogService activityLogService;
     private final EvaluationWorkGuard evaluationWorkGuard;
     private final Clock clock;
-    private final NotificationEvents notifications;
+    private final NotificationEvents notificationEvents;
 
     @Transactional(readOnly = true)
     public List<Team> getTeams(UUID userId, Long spaceId) {
@@ -119,10 +119,10 @@ public class TeamService {
         application.decide(status, now);
         if (status == TeamMembershipStatus.APPROVED) team.incrementMembershipVersion();
         teamMembershipRepository.flush();
-        activityLogs.record(leaderId, "TEAM_APPLICATION_DECIDED", "TEAM_APPLICATION", applicationId,
+        activityLogService.record(leaderId, "TEAM_APPLICATION_DECIDED", "TEAM_APPLICATION", applicationId,
                 Map.of("teamId", team.getId(), "userId", application.getUserId(), "status", "PENDING"),
                 Map.of("teamId", team.getId(), "userId", application.getUserId(), "status", status.name()), now);
-        notifications.applicationDecided(leaderId, application.getUserId(), team.getId(), applicationId,
+        notificationEvents.applicationDecided(leaderId, application.getUserId(), team.getId(), applicationId,
                 status == TeamMembershipStatus.APPROVED);
         return application;
     }

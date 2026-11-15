@@ -45,20 +45,20 @@ public class OpenAiRagClient {
     public static final Duration GENERATION_TIMEOUT = Duration.ofSeconds(30);
     private static final String CHAT_MODEL = "gpt-6-luna";
     private static final int MAX_OUTPUT_TOKENS = 1024;
-    private final RagProperties properties;
-    private final RagPrompt prompt;
+    private final RagProperties ragProperties;
+    private final RagPrompt ragPrompt;
     private volatile Models models;
 
     private synchronized Models models() {
         if (models == null) {
-            if (!properties.isAvailable())
+            if (!ragProperties.isAvailable())
                 throw new RagProviderFailure(UNAVAILABLE, false, Duration.ZERO, null);
             var embedding =
                     OpenAiEmbeddingModel.builder()
                             .options(
                                     OpenAiEmbeddingOptions.builder()
-                                            .baseUrl(properties.getBaseUrl())
-                                            .apiKey(properties.getOpenaiApiKey())
+                                            .baseUrl(ragProperties.getBaseUrl())
+                                            .apiKey(ragProperties.getOpenaiApiKey())
                                             .model(EMBEDDING_MODEL)
                                             .dimensions(DIMENSIONS)
                                             .maxRetries(0)
@@ -70,7 +70,7 @@ public class OpenAiRagClient {
                                     OpenAiChatModel.builder()
                                             .options(chatOptions(GENERATION_TIMEOUT).build())
                                             .build())
-                            .defaultSystem(prompt.instructions())
+                            .defaultSystem(ragPrompt.instructions())
                             .build();
             models = new Models(embedding, chat);
         }
@@ -182,8 +182,8 @@ public class OpenAiRagClient {
 
     private OpenAiChatOptions.Builder chatOptions(Duration timeout) {
         return OpenAiChatOptions.builder()
-                .baseUrl(properties.getBaseUrl())
-                .apiKey(properties.getOpenaiApiKey())
+                .baseUrl(ragProperties.getBaseUrl())
+                .apiKey(ragProperties.getOpenaiApiKey())
                 .model(CHAT_MODEL)
                 .reasoningEffort("none")
                 .maxCompletionTokens(MAX_OUTPUT_TOKENS)
@@ -192,7 +192,7 @@ public class OpenAiRagClient {
                 .timeout(timeout)
                 .responseFormat(
                         OpenAiChatModel.ResponseFormat.builder()
-                                .jsonSchema(prompt.schema())
+                                .jsonSchema(ragPrompt.schema())
                                 .strict(true)
                                 .build());
     }

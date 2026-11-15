@@ -19,47 +19,52 @@ import org.springframework.stereotype.Component;
 @Component
 public class AiReviewWorker {
     private static final Logger log = LoggerFactory.getLogger(AiReviewWorker.class);
-    private final AiReviewExecutionService executionService;
-    private final ReviewInputService inputService;
-    private final ReviewResultValidator resultValidator;
-    private final OpenAiReviewClient reviewClient;
-    private final AiReviewProperties properties;
-    private final ThreadPoolTaskExecutor executor;
+    private final AiReviewExecutionService aiReviewExecutionService;
+    private final ReviewInputService reviewInputService;
+    private final ReviewResultValidator reviewResultValidator;
+    private final OpenAiReviewClient openAiReviewClient;
+    private final AiReviewProperties aiReviewProperties;
+    private final ThreadPoolTaskExecutor aiReviewExecutor;
 
-    public AiReviewWorker(AiReviewExecutionService executionService, ReviewInputService inputService, ReviewResultValidator resultValidator,
-                          OpenAiReviewClient reviewClient, AiReviewProperties properties, @Qualifier("aiReviewExecutor") ThreadPoolTaskExecutor executor) {
-        this.executionService = executionService;
-        this.inputService = inputService;
-        this.resultValidator = resultValidator;
-        this.reviewClient = reviewClient;
-        this.properties = properties;
-        this.executor = executor;
+    public AiReviewWorker(
+            AiReviewExecutionService aiReviewExecutionService,
+            ReviewInputService reviewInputService,
+            ReviewResultValidator reviewResultValidator,
+            OpenAiReviewClient openAiReviewClient,
+            AiReviewProperties aiReviewProperties,
+            @Qualifier("aiReviewExecutor") ThreadPoolTaskExecutor aiReviewExecutor) {
+        this.aiReviewExecutionService = aiReviewExecutionService;
+        this.reviewInputService = reviewInputService;
+        this.reviewResultValidator = reviewResultValidator;
+        this.openAiReviewClient = openAiReviewClient;
+        this.aiReviewProperties = aiReviewProperties;
+        this.aiReviewExecutor = aiReviewExecutor;
     }
 
     @EventListener(ApplicationReadyEvent.class)
-    public void recoverInterrupted() { executionService.recoverInterrupted(); }
+    public void recoverInterrupted() { aiReviewExecutionService.recoverInterrupted(); }
 
     @Scheduled(scheduler = "aiReviewScheduler", initialDelayString = "${app.ai-review.poll-delay:1000}",
             fixedDelayString = "${app.ai-review.poll-delay:1000}")
     public void dispatch() {
-        for (Long reviewId : executionService.expiredIds()) executionService.expireOne(reviewId);
-        if (!properties.isEnabled() || executor.getActiveCount() != 0) return;
-        try { executor.execute(this::processOne); }
+        for (Long reviewId : aiReviewExecutionService.expiredIds()) aiReviewExecutionService.expireOne(reviewId);
+        if (!aiReviewProperties.isEnabled() || aiReviewExecutor.getActiveCount() != 0) return;
+        try { aiReviewExecutor.execute(this::processOne); }
         catch (TaskRejectedException busy) { /* 다음 주기에 다시 확인하며 실행을 미리 선점하지 않는다. */ }
     }
 
     public boolean processOne() {
-        var execution = executionService.claim();
+        var execution = aiReviewExecutionService.claim();
         if (execution == null) return false;
         ReviewInput input;
-        try { input = inputService.load(execution.taskId()); }
-        catch (ReviewFailure failure) { executionService.failPreparation(execution, failure); return true; }
-        catch (RuntimeException failure) { logFailure(execution, failure); executionService.failPreparation(execution, new ReviewFailure(FailureCode.DOCUMENT_UNREADABLE)); return true; }
-        Duration timeout = executionService.authorizeCall(execution);
+        try { input = reviewInputService.load(execution.taskId()); }
+        catch (ReviewFailure failure) { aiReviewExecutionService.failPreparation(execution, failure); return true; }
+        catch (RuntimeException failure) { logFailure(execution, failure); aiReviewExecutionService.failPreparation(execution, new ReviewFailure(FailureCode.DOCUMENT_UNREADABLE)); return true; }
+        Duration timeout = aiReviewExecutionService.authorizeCall(execution);
         if (timeout == null) return true;
-        try { executionService.finish(execution, resultValidator.validate(reviewClient.review(input, timeout), input)); }
-        catch (ReviewFailure failure) { executionService.fail(execution, failure); }
-        catch (RuntimeException failure) { logFailure(execution, failure); executionService.fail(execution, new ReviewFailure(FailureCode.UPSTREAM_UNAVAILABLE)); }
+        try { aiReviewExecutionService.finish(execution, reviewResultValidator.validate(openAiReviewClient.review(input, timeout), input)); }
+        catch (ReviewFailure failure) { aiReviewExecutionService.fail(execution, failure); }
+        catch (RuntimeException failure) { logFailure(execution, failure); aiReviewExecutionService.fail(execution, new ReviewFailure(FailureCode.UPSTREAM_UNAVAILABLE)); }
         return true;
     }
 

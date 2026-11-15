@@ -23,10 +23,10 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional(propagation = Propagation.MANDATORY)
 class ReportWriter {
-    private final ContributionReportRepository reportRepository;
-    private final ReportInputService inputService;
-    private final ActivityLogService activityLogs;
-    private final NotificationEvents notifications;
+    private final ContributionReportRepository contributionReportRepository;
+    private final ReportInputService reportInputService;
+    private final ActivityLogService activityLogService;
+    private final NotificationEvents notificationEvents;
     private final Clock clock;
 
     ReportWeights confirmWeights(Space space, ReportWeights requestedWeights) {
@@ -37,8 +37,8 @@ class ReportWriter {
     }
 
     ContributionReport create(UUID actorId, Team team, ReportWeights weights) {
-        ReportSnapshot snapshot = inputService.calculateSnapshot(team, weights);
-        ContributionReport report = reportRepository.saveAndFlush(new ContributionReport(team.getId(), snapshot, now()));
+        ReportSnapshot snapshot = reportInputService.calculateSnapshot(team, weights);
+        ContributionReport report = contributionReportRepository.saveAndFlush(new ContributionReport(team.getId(), snapshot, now()));
         recordActivity(actorId, "CONTRIBUTION_REPORT_CREATED", report);
         return report;
     }
@@ -47,11 +47,11 @@ class ReportWriter {
         if (report.getStatus() == ReportStatus.PUBLISHED) return;
         report.publish(now());
         recordActivity(actorId, "CONTRIBUTION_REPORT_PUBLISHED", report);
-        notifications.reportPublished(actorId, report.getTeamId(), report.getId());
+        notificationEvents.reportPublished(actorId, report.getTeamId(), report.getId());
     }
 
     private void recordActivity(UUID actorId, String action, ContributionReport report) {
-        activityLogs.record(actorId, action, "CONTRIBUTION_REPORT", report.getId(), Map.of(),
+        activityLogService.record(actorId, action, "CONTRIBUTION_REPORT", report.getId(), Map.of(),
                 Map.of("teamId", report.getTeamId(), "status", report.getStatus().name(),
                         "weights", report.getSnapshot().weights()), now());
     }

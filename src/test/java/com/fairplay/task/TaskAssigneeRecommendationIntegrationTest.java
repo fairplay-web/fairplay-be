@@ -50,18 +50,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 class TaskAssigneeRecommendationIntegrationTest extends PostgresIntegrationTest {
-    @Autowired MockMvc mvc;
-    @Autowired JsonMapper mapper;
-    @Autowired JdbcTemplate jdbc;
+    @Autowired MockMvc mockMvc;
+    @Autowired JsonMapper jsonMapper;
+    @Autowired JdbcTemplate jdbcTemplate;
     @Autowired Clock clock;
-    @Autowired AuthService auth;
-    @Autowired SpaceService spaces;
-    @Autowired TeamService teams;
-    @Autowired TeamDeletionService deletions;
-    @Autowired SpaceMembershipRepository spaceMembers;
-    @Autowired TeamMembershipRepository teamMembers;
-    @Autowired TaskRepository tasks;
-    @Autowired TaskAssignmentRepository assignments;
+    @Autowired AuthService authService;
+    @Autowired SpaceService spaceService;
+    @Autowired TeamService teamService;
+    @Autowired TeamDeletionService teamDeletionService;
+    @Autowired SpaceMembershipRepository spaceMembershipRepository;
+    @Autowired TeamMembershipRepository teamMembershipRepository;
+    @Autowired TaskRepository taskRepository;
+    @Autowired TaskAssignmentRepository taskAssignmentRepository;
     private UUID manager;
     private List<UUID> members;
     private Long spaceId;
@@ -70,18 +70,18 @@ class TaskAssigneeRecommendationIntegrationTest extends PostgresIntegrationTest 
     @BeforeEach void prepareTeam() {
         manager = user("관리자");
         LocalDateTime now = LocalDateTime.now(clock);
-        var space = spaces.createSpace(manager, "추천 계약", null, now.minusDays(1), now.plusDays(60));
+        var space = spaceService.createSpace(manager, "추천 계약", null, now.minusDays(1), now.plusDays(60));
         spaceId = space.getId();
-        spaces.updateTeamBuildingPeriod(manager, spaceId, now.minusDays(1), now.plusDays(1), space.getVersion());
+        spaceService.updateTeamBuildingPeriod(manager, spaceId, now.minusDays(1), now.plusDays(1), space.getVersion());
         members = new ArrayList<>();
         for (String name : List.of("가", "나", "다", "라", "마")) {
             UUID member = user(name);
             members.add(member);
-            spaceMembers.save(new SpaceMembership(spaceId, member, SpaceMemberRole.USER));
+            spaceMembershipRepository.save(new SpaceMembership(spaceId, member, SpaceMemberRole.USER));
         }
-        teamId = teams.createTeam(members.getFirst(), spaceId, "추천 팀").id();
+        teamId = teamService.createTeam(members.getFirst(), spaceId, "추천 팀").id();
         for (UUID member : members.subList(1, members.size())) {
-            teamMembers.save(new TeamMembership(teamId, spaceId, member, TeamMembershipStatus.APPROVED));
+            teamMembershipRepository.save(new TeamMembership(teamId, spaceId, member, TeamMembershipStatus.APPROVED));
         }
     }
 
@@ -106,24 +106,24 @@ class TaskAssigneeRecommendationIntegrationTest extends PostgresIntegrationTest 
     @Test @DisplayName("다른 팀의 작업·대기·거절·탈퇴한 팀원을 제외하고 현재 배분과 삭제를 반영한다")
     void isolatesTeamsAndRecalculatesCurrentAssignments() throws Exception {
         long owned = task(teamId, 8, "TODO", Map.of(members.get(0), 100));
-        var otherTeam = teams.createTeam(manager, spaceId, "다른 팀");
+        var otherTeam = teamService.createTeam(manager, spaceId, "다른 팀");
         task(otherTeam.id(), 8, "TODO", Map.of(members.get(1), 100));
-        teamMembers.save(new TeamMembership(teamId, spaceId, user("0대기"), TeamMembershipStatus.PENDING));
-        teamMembers.save(new TeamMembership(teamId, spaceId, user("0거절"), TeamMembershipStatus.REJECTED));
-        jdbc.update("DELETE FROM team_memberships WHERE team_id=? AND user_id=?", teamId, members.get(2));
+        teamMembershipRepository.save(new TeamMembership(teamId, spaceId, user("0대기"), TeamMembershipStatus.PENDING));
+        teamMembershipRepository.save(new TeamMembership(teamId, spaceId, user("0거절"), TeamMembershipStatus.REJECTED));
+        jdbcTemplate.update("DELETE FROM team_memberships WHERE team_id=? AND user_id=?", teamId, members.get(2));
         assertThat(ids(read(recommend(members.get(1), "4").andExpect(status().isOk()))))
                 .containsExactly(members.get(1), members.get(3), members.get(4), members.get(0));
 
-        jdbc.update("UPDATE task_assignments SET user_id=? WHERE task_id=?", members.get(1), owned);
+        jdbcTemplate.update("UPDATE task_assignments SET user_id=? WHERE task_id=?", members.get(1), owned);
         assertThat(ids(read(recommend(members.get(0), "1").andExpect(status().isOk())))).containsExactly(members.get(0));
-        tasks.deleteById(owned);
+        taskRepository.deleteById(owned);
         assertThat(ids(read(recommend(members.get(0), "4").andExpect(status().isOk()))))
                 .containsExactly(members.get(0), members.get(1), members.get(3), members.get(4));
     }
 
     @Test @DisplayName("작업이 없거나 작업량·이름이 같으면 이름과 사용자 ID 순으로 안정적으로 선택한다")
     void breaksTiesByNameThenUserId() throws Exception {
-        jdbc.update("UPDATE users SET name='같은 이름' WHERE id=? OR id=?", members.get(0), members.get(1));
+        jdbcTemplate.update("UPDATE users SET name='같은 이름' WHERE id=? OR id=?", members.get(0), members.get(1));
         List<UUID> sameNames = members.subList(0, 2).stream().sorted(Comparator.comparing(UUID::toString)).toList();
         List<UUID> expected = new ArrayList<>(sameNames);
         expected.addAll(members.subList(2, 5));
@@ -139,12 +139,12 @@ class TaskAssigneeRecommendationIntegrationTest extends PostgresIntegrationTest 
 
     @Test @DisplayName("인원 누락·없는 팀·미인증·비팀원·관리자 단독 권한을 검사한다")
     void enforcesRequestAndMembershipBoundaries() throws Exception {
-        mvc.perform(get(endpoint()).with(as(members.getFirst()))).andExpect(status().isBadRequest());
-        mvc.perform(get(endpoint()).param("count", "1")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get(endpoint()).with(as(members.getFirst()))).andExpect(status().isBadRequest());
+        mockMvc.perform(get(endpoint()).param("count", "1")).andExpect(status().isUnauthorized());
         for (UUID outsider : List.of(manager, user("외부"))) {
             recommend(outsider, "1").andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
         }
-        mvc.perform(get("/api/teams/{id}/task-assignee-recommendations", Long.MAX_VALUE)
+        mockMvc.perform(get("/api/teams/{id}/task-assignee-recommendations", Long.MAX_VALUE)
                         .with(as(members.getFirst())).param("count", "1"))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TEAM_NOT_FOUND"));
     }
@@ -152,22 +152,22 @@ class TaskAssigneeRecommendationIntegrationTest extends PostgresIntegrationTest 
     @Test @DisplayName("1인 팀은 추천하지 않으며 팀빌딩 기간 종료는 기존 팀의 작업 추천을 막지 않는다")
     void followsMinimumMembersWithoutRestrictingTeamBuildingPeriod() throws Exception {
         LocalDateTime now = LocalDateTime.now(clock);
-        jdbc.update("UPDATE spaces SET team_building_opens_at=?,team_building_closes_at=? WHERE id=?",
+        jdbcTemplate.update("UPDATE spaces SET team_building_opens_at=?,team_building_closes_at=? WHERE id=?",
                 now.minusDays(2), now.minusDays(1), spaceId);
         recommend(members.getFirst(), "1").andExpect(status().isOk());
-        jdbc.update("DELETE FROM team_memberships WHERE team_id=? AND user_id<>?", teamId, members.getFirst());
+        jdbcTemplate.update("DELETE FROM team_memberships WHERE team_id=? AND user_id<>?", teamId, members.getFirst());
         recommend(members.getFirst(), "1").andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("INSUFFICIENT_TEAM_MEMBERS"));
     }
 
     @Test @DisplayName("FINAL 마감 이후와 유효 팀 삭제 동의 중에는 새 작업 담당자를 추천하지 않는다")
     void followsWorkClosureAndDeletionFreeze() throws Exception {
-        deletions.createDeletionRequest(members.getFirst(), teamId);
+        teamDeletionService.createDeletionRequest(members.getFirst(), teamId);
         recommend(members.getFirst(), "2").andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("TEAM_DELETION_IN_PROGRESS"));
-        jdbc.update("DELETE FROM team_deletion_requests WHERE team_id=?", teamId);
+        jdbcTemplate.update("DELETE FROM team_deletion_requests WHERE team_id=?", teamId);
         LocalDateTime now = LocalDateTime.now(clock);
-        jdbc.update("INSERT INTO evaluation_rounds(space_id,type,status,opens_at,closes_at) VALUES (?,'FINAL','OPEN',?,?)",
+        jdbcTemplate.update("INSERT INTO evaluation_rounds(space_id,type,status,opens_at,closes_at) VALUES (?,'FINAL','OPEN',?,?)",
                 spaceId, now.minusDays(2), now.minusDays(1));
         recommend(members.getFirst(), "2").andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("TASK_WORK_CLOSED"));
@@ -177,12 +177,12 @@ class TaskAssigneeRecommendationIntegrationTest extends PostgresIntegrationTest 
     void remainsReadOnlyAndAllowsManualSelectionBeforeCreation() throws Exception {
         assertThat(read(recommend(members.getFirst(), "1").andExpect(status().isOk())))
                 .isEqualTo(read(recommend(members.getFirst(), "1").andExpect(status().isOk())));
-        assertThat(tasks.count()).isZero();
-        assertThat(assignments.count()).isZero();
-        String body = mapper.writeValueAsString(Map.of("title", "추천 후 직접 조정", "description", "설명", "estimatedMinutes", 90,
+        assertThat(taskRepository.count()).isZero();
+        assertThat(taskAssignmentRepository.count()).isZero();
+        String body = jsonMapper.writeValueAsString(Map.of("title", "추천 후 직접 조정", "description", "설명", "estimatedMinutes", 90,
                 "startAt", LocalDateTime.now(clock).plusDays(1), "dueAt", LocalDateTime.now(clock).plusDays(2),
                 "assignees", List.of(Map.of("userId", members.get(1), "allocationPercent", 100))));
-        mvc.perform(post("/api/teams/{id}/tasks", teamId).with(as(members.getFirst())).with(csrf())
+        mockMvc.perform(post("/api/teams/{id}/tasks", teamId).with(as(members.getFirst())).with(csrf())
                         .contentType("application/json").content(body))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.assignees[0].userId").value(members.get(1).toString()));
         assertThat(ids(read(recommend(members.getFirst(), "1").andExpect(status().isOk())))).containsExactly(members.getFirst());
@@ -190,16 +190,16 @@ class TaskAssigneeRecommendationIntegrationTest extends PostgresIntegrationTest 
 
     private long task(Long targetTeamId, int weight, String status, Map<UUID, Integer> allocation) {
         LocalDateTime now = LocalDateTime.now(clock);
-        Task task = tasks.saveAndFlush(new Task(targetTeamId, "작업량 자료", "내용", weight, now, now.plusDays(3), now));
-        assignments.saveAllAndFlush(allocation.entrySet().stream().map(entry -> new TaskAssignment(task.getId(), entry.getKey(), entry.getValue())).toList());
-        jdbc.update("UPDATE tasks SET status=?,completed_at=? WHERE id=?", status, status.equals("DONE") ? now : null, task.getId());
+        Task task = taskRepository.saveAndFlush(new Task(targetTeamId, "작업량 자료", "내용", weight, now, now.plusDays(3), now));
+        taskAssignmentRepository.saveAllAndFlush(allocation.entrySet().stream().map(entry -> new TaskAssignment(task.getId(), entry.getKey(), entry.getValue())).toList());
+        jdbcTemplate.update("UPDATE tasks SET status=?,completed_at=? WHERE id=?", status, status.equals("DONE") ? now : null, task.getId());
         return task.getId();
     }
     private ResultActions recommend(UUID userId, String count) throws Exception {
-        return mvc.perform(get(endpoint()).with(as(userId)).param("count", count));
+        return mockMvc.perform(get(endpoint()).with(as(userId)).param("count", count));
     }
     private String endpoint() { return "/api/teams/" + teamId + "/task-assignee-recommendations"; }
-    private JsonNode read(ResultActions action) throws Exception { return mapper.readTree(action.andReturn().getResponse().getContentAsByteArray()); }
+    private JsonNode read(ResultActions action) throws Exception { return jsonMapper.readTree(action.andReturn().getResponse().getContentAsByteArray()); }
     private List<UUID> ids(JsonNode result) {
         List<UUID> ids = new ArrayList<>();
         result.forEach(row -> ids.add(UUID.fromString(row.get("userId").asText())));
@@ -210,6 +210,6 @@ class TaskAssigneeRecommendationIntegrationTest extends PostgresIntegrationTest 
     }
     private UUID user(String name) {
         String subject = UUID.randomUUID().toString();
-        return auth.login(new GoogleIdentity(subject, subject + "@example.com", name)).id();
+        return authService.login(new GoogleIdentity(subject, subject + "@example.com", name)).id();
     }
 }

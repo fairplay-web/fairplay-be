@@ -32,10 +32,10 @@ public class RagDocxReader {
     private static final int MAX_XML_BYTES = 2 * 1024 * 1024;
     private static final int MAX_PACKAGE_ENTRIES = 256;
     private static final Pattern HEADING_STYLE = Pattern.compile("heading([1-9])", Pattern.CASE_INSENSITIVE);
-    private final LocalFileStore files;
+    private final LocalFileStore localFileStore;
 
     ExtractedText read(String fileKey, int maxCharacters) {
-        try (var input = files.open(fileKey)) {
+        try (var input = localFileStore.open(fileKey)) {
             byte[] bytes = input.readNBytes(MAX_FILE_BYTES + 1);
             if (bytes.length > MAX_FILE_BYTES) throw limitExceeded();
             validatePackageSize(bytes);

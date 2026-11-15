@@ -29,13 +29,13 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional
 public class EvaluationRoundService {
-    private final EvaluationRoundRepository roundRepository;
-    private final EvaluationRoundParticipantRepository participantRepository;
+    private final EvaluationRoundRepository evaluationRoundRepository;
+    private final EvaluationRoundParticipantRepository evaluationRoundParticipantRepository;
     private final SpaceRepository spaceRepository;
     private final MembershipAccess membershipAccess;
     private final ActivityLogService activityLogService;
     private final Clock clock;
-    private final EvaluationRoundLifecycleService lifecycle;
+    private final EvaluationRoundLifecycleService evaluationRoundLifecycleService;
 
     public EvaluationRoundResponse create(UUID userId, Long spaceId, CreateEvaluationRoundRequest request) {
         Space space = lockSpace(spaceId);
@@ -43,10 +43,10 @@ public class EvaluationRoundService {
         LocalDateTime now = now();
         validateWindow(request.opensAt(), request.closesAt(), now);
         validateSchedule(space, request.type(), request.opensAt(), request.closesAt());
-        if (roundRepository.findBySpaceIdAndType(spaceId, request.type()).isPresent()) {
+        if (evaluationRoundRepository.findBySpaceIdAndType(spaceId, request.type()).isPresent()) {
             throw EvaluationException.roundConflict();
         }
-        EvaluationRound round = roundRepository.save(new EvaluationRound(
+        EvaluationRound round = evaluationRoundRepository.save(new EvaluationRound(
                 spaceId, request.type(), request.opensAt(), request.closesAt()));
         activityLogService.record(userId, "EVALUATION_ROUND_CREATED", "EVALUATION_ROUND", round.getId(), Map.of(),
                 Map.of("type", request.type().name(), "status", round.getStatus().name()), now);
@@ -57,7 +57,7 @@ public class EvaluationRoundService {
     public List<EvaluationRoundResponse> list(UUID userId, Long spaceId) {
         membershipAccess.requireSpaceMember(spaceId, userId);
         LocalDateTime asOf = now();
-        return roundRepository.findBySpaceIdOrderByOpensAtAscIdAsc(spaceId).stream()
+        return evaluationRoundRepository.findBySpaceIdOrderByOpensAtAscIdAsc(spaceId).stream()
                 .map(round -> loadRoundResponse(round, userId, asOf)).toList();
     }
 
@@ -74,7 +74,7 @@ public class EvaluationRoundService {
         }
         activityLogService.record(userId, "EVALUATION_ROUND_UPDATED", "EVALUATION_ROUND", round.getId(), Map.of(),
                 Map.of("status", round.getStatus().name()), now);
-        roundRepository.flush();
+        evaluationRoundRepository.flush();
         return loadRoundResponse(round, userId, now);
     }
 
@@ -98,23 +98,23 @@ public class EvaluationRoundService {
         if (type == EvaluationRoundType.MID) {
             if (space.getTeamBuildingClosesAt() == null) throw SpaceException.teamBuildingNotConfigured();
             if (opensAt.isBefore(space.getTeamBuildingClosesAt())) throw EvaluationException.scheduleConflict();
-            roundRepository.findBySpaceIdAndType(space.getId(), EvaluationRoundType.FINAL).ifPresent(finalRound -> {
+            evaluationRoundRepository.findBySpaceIdAndType(space.getId(), EvaluationRoundType.FINAL).ifPresent(finalRound -> {
                 if (finalRound.getOpensAt().isBefore(closesAt)) throw EvaluationException.scheduleConflict();
             });
         } else {
-            EvaluationRound mid = roundRepository.findBySpaceIdAndType(space.getId(), EvaluationRoundType.MID)
+            EvaluationRound mid = evaluationRoundRepository.findBySpaceIdAndType(space.getId(), EvaluationRoundType.MID)
                     .orElseThrow(EvaluationException::scheduleConflict);
             if (opensAt.isBefore(mid.getClosesAt())) throw EvaluationException.scheduleConflict();
         }
     }
 
     private EvaluationRoundResponse loadRoundResponse(EvaluationRound round, UUID userId, LocalDateTime asOf) {
-        EvaluationRoundParticipant participant = participantRepository
+        EvaluationRoundParticipant participant = evaluationRoundParticipantRepository
                 .findByRoundIdAndUserId(round.getId(), userId).orElse(null);
         SubmissionStatus status = participant == null ? SubmissionStatus.NOT_PARTICIPATING
                 : participant.getSubmittedAt() == null ? SubmissionStatus.NOT_SUBMITTED : SubmissionStatus.SUBMITTED;
-        return EvaluationRoundResponse.from(round, (int) participantRepository.countByRoundId(round.getId()), status, asOf,
-                lifecycle.startBlockReasons(round, asOf));
+        return EvaluationRoundResponse.from(round, (int) evaluationRoundParticipantRepository.countByRoundId(round.getId()), status, asOf,
+                evaluationRoundLifecycleService.startBlockReasons(round, asOf));
     }
 
     private Space lockSpace(Long spaceId) {
@@ -122,7 +122,7 @@ public class EvaluationRoundService {
     }
 
     private EvaluationRound lockRound(Long roundId) {
-        return roundRepository.findByIdForUpdate(roundId).orElseThrow(EvaluationException::roundNotFound);
+        return evaluationRoundRepository.findByIdForUpdate(roundId).orElseThrow(EvaluationException::roundNotFound);
     }
 
     private LocalDateTime now() {

@@ -81,21 +81,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest {
     private static final Instant START = Instant.parse("2026-10-20T03:00:00Z");
 
-    @Autowired MockMvc mvc;
+    @Autowired MockMvc mockMvc;
     @Autowired JsonMapper jsonMapper;
-    @Autowired AuthService auth;
-    @Autowired SpaceService spaces;
-    @Autowired SpaceMembershipRepository spaceMembers;
-    @Autowired TeamMembershipRepository teamMembers;
-    @Autowired TeamService teams;
-    @Autowired TeamDeletionService deletions;
+    @Autowired AuthService authService;
+    @Autowired SpaceService spaceService;
+    @Autowired SpaceMembershipRepository spaceMembershipRepository;
+    @Autowired TeamMembershipRepository teamMembershipRepository;
+    @Autowired TeamService teamService;
+    @Autowired TeamDeletionService teamDeletionService;
     @Autowired TaskCommandService taskCommandService;
-    @Autowired DeliverableService deliverables;
-    @Autowired EvaluationRoundService rounds;
-    @Autowired JdbcTemplate jdbc;
-    @Autowired PlatformTransactionManager transactions;
+    @Autowired DeliverableService deliverableService;
+    @Autowired EvaluationRoundService evaluationRoundService;
+    @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired PlatformTransactionManager platformTransactionManager;
     @MockitoBean Clock clock;
-    @MockitoBean GoogleOAuthClient google;
+    @MockitoBean GoogleOAuthClient googleOAuthClient;
     @LocalServerPort int port;
 
     UUID manager;
@@ -114,41 +114,41 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         leader = user();
         member = user();
         applicant = user();
-        var space = spaces.createSpace(manager, "신청 취소 계약", null, now().plusDays(1), now().plusDays(20));
+        var space = spaceService.createSpace(manager, "신청 취소 계약", null, now().plusDays(1), now().plusDays(20));
         spaceId = space.getId();
-        spaces.updateTeamBuildingPeriod(manager, spaceId, now().minusHours(1), now().plusHours(1), space.getVersion());
+        spaceService.updateTeamBuildingPeriod(manager, spaceId, now().minusHours(1), now().plusHours(1), space.getVersion());
         for (UUID userId : List.of(leader, member, applicant)) {
-            spaceMembers.save(new SpaceMembership(spaceId, userId, SpaceMemberRole.USER));
+            spaceMembershipRepository.save(new SpaceMembership(spaceId, userId, SpaceMemberRole.USER));
         }
-        teamId = teams.createTeam(leader, spaceId, "신청 취소 팀").id();
-        teams.decideApplication(leader, teams.apply(member, teamId).getId(), TeamMembershipStatus.APPROVED);
-        applicationId = teams.apply(applicant, teamId).getId();
+        teamId = teamService.createTeam(leader, spaceId, "신청 취소 팀").id();
+        teamService.decideApplication(leader, teamService.apply(member, teamId).getId(), TeamMembershipStatus.APPROVED);
+        applicationId = teamService.apply(applicant, teamId).getId();
     }
 
     @Test
     @DisplayName("본인 PENDING만 완전삭제하고 상세·목록·관리자 대기 집계는 다음 조회에 반영한다")
     void cancelsOwnPendingApplicationAndRefreshesReadModels() throws Exception {
-        Long otherTeamId = teams.createTeam(manager, spaceId, "다른 팀").id();
+        Long otherTeamId = teamService.createTeam(manager, spaceId, "다른 팀").id();
         UUID otherTeamApplicant = user();
-        spaceMembers.save(new SpaceMembership(spaceId, otherTeamApplicant, SpaceMemberRole.USER));
-        Long otherTeamApplication = teams.apply(otherTeamApplicant, otherTeamId).getId();
+        spaceMembershipRepository.save(new SpaceMembership(spaceId, otherTeamApplicant, SpaceMemberRole.USER));
+        Long otherTeamApplication = teamService.apply(otherTeamApplicant, otherTeamId).getId();
         UUID otherApplicant = user();
-        spaceMembers.save(new SpaceMembership(spaceId, otherApplicant, SpaceMemberRole.USER));
-        Long otherApplication = teams.apply(otherApplicant, teamId).getId();
+        spaceMembershipRepository.save(new SpaceMembership(spaceId, otherApplicant, SpaceMemberRole.USER));
+        Long otherApplication = teamService.apply(otherApplicant, teamId).getId();
         List<Map<String, Object>> approvedBefore = approvedMemberships();
         JsonNode before = dashboard();
         assertThat(before.get("pendingApplications").asInt()).isEqualTo(3);
 
         cancel(applicant);
 
-        assertThat(teamMembers.findById(applicationId)).isEmpty();
-        assertThat(teamMembers.findById(otherApplication)).isPresent();
-        assertThat(teamMembers.findById(otherTeamApplication)).isPresent();
+        assertThat(teamMembershipRepository.findById(applicationId)).isEmpty();
+        assertThat(teamMembershipRepository.findById(otherApplication)).isPresent();
+        assertThat(teamMembershipRepository.findById(otherTeamApplication)).isPresent();
         assertThat(approvedMemberships()).isEqualTo(approvedBefore);
-        mvc.perform(get("/api/teams/{id}", teamId).with(as(applicant)))
+        mockMvc.perform(get("/api/teams/{id}", teamId).with(as(applicant)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.myMembershipStatus").isEmpty())
                 .andExpect(jsonPath("$.canApply").value(true));
-        mvc.perform(get("/api/teams/{id}/applications", teamId).with(as(leader)))
+        mockMvc.perform(get("/api/teams/{id}/applications", teamId).with(as(leader)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].id").value(otherApplication));
         JsonNode after = dashboard();
@@ -157,81 +157,81 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
             assertThat(team.get("pendingApplications").asInt()).isEqualTo(1);
         }
         assertThat(after.get("unassignedCount")).isEqualTo(before.get("unassignedCount"));
-        mvc.perform(delete(path()).with(as(applicant)).with(csrf().asHeader()))
+        mockMvc.perform(delete(path()).with(as(applicant)).with(csrf().asHeader()))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("APPLICATION_NOT_FOUND"));
     }
 
     @Test
     @DisplayName("승인·거절된 신청의 취소는409이며 상태·소속·요청 시각을 보존한다")
     void preservesDecidedApplications() throws Exception {
-        teams.decideApplication(leader, applicationId, TeamMembershipStatus.REJECTED);
-        List<Map<String, Object>> before = jdbc.queryForList("SELECT * FROM team_memberships ORDER BY id");
+        teamService.decideApplication(leader, applicationId, TeamMembershipStatus.REJECTED);
+        List<Map<String, Object>> before = jdbcTemplate.queryForList("SELECT * FROM team_memberships ORDER BY id");
         for (UUID userId : List.of(leader, member, applicant)) {
-            mvc.perform(delete(path()).with(as(userId)).with(csrf().asHeader()))
+            mockMvc.perform(delete(path()).with(as(userId)).with(csrf().asHeader()))
                     .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("APPLICATION_ALREADY_DECIDED"));
         }
-        assertThat(jdbc.queryForList("SELECT * FROM team_memberships ORDER BY id")).isEqualTo(before);
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM team_memberships ORDER BY id")).isEqualTo(before);
     }
 
     @Test
     @DisplayName("리더·관리자·타인은 다른 신청을 취소하지 못하고 관리자의 본인 신청은 취소할 수 있다")
     void targetsOnlyTheSessionUser() throws Exception {
         UUID spaceUser = user();
-        spaceMembers.save(new SpaceMembership(spaceId, spaceUser, SpaceMemberRole.USER));
+        spaceMembershipRepository.save(new SpaceMembership(spaceId, spaceUser, SpaceMemberRole.USER));
         for (UUID userId : List.of(manager, spaceUser)) {
-            mvc.perform(delete(path()).with(as(userId)).with(csrf().asHeader()))
+            mockMvc.perform(delete(path()).with(as(userId)).with(csrf().asHeader()))
                     .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("APPLICATION_NOT_FOUND"));
         }
-        mvc.perform(delete(path()).with(as(leader)).with(csrf().asHeader()))
+        mockMvc.perform(delete(path()).with(as(leader)).with(csrf().asHeader()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("APPLICATION_ALREADY_DECIDED"));
-        Long managerApplication = teams.apply(manager, teamId).getId();
+        Long managerApplication = teamService.apply(manager, teamId).getId();
         cancel(manager);
-        assertThat(teamMembers.findById(managerApplication)).isEmpty();
-        assertThat(teamMembers.findById(applicationId)).isPresent();
+        assertThat(teamMembershipRepository.findById(managerApplication)).isEmpty();
+        assertThat(teamMembershipRepository.findById(applicationId)).isPresent();
     }
 
     @Test
     @DisplayName("팀 없음·스페이스 외부·본인 신청 없음을 순서대로 구분하고 세션·CSRF를 요구한다")
     void checksExistenceMembershipAndSecurity() throws Exception {
         UUID outsider = user();
-        mvc.perform(delete("/api/teams/{id}/applications/me", Long.MAX_VALUE).with(as(outsider)).with(csrf().asHeader()))
+        mockMvc.perform(delete("/api/teams/{id}/applications/me", Long.MAX_VALUE).with(as(outsider)).with(csrf().asHeader()))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TEAM_NOT_FOUND"));
-        mvc.perform(delete(path()).with(as(outsider)).with(csrf().asHeader()))
+        mockMvc.perform(delete(path()).with(as(outsider)).with(csrf().asHeader()))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
-        mvc.perform(delete(path()).with(csrf().asHeader()))
+        mockMvc.perform(delete(path()).with(csrf().asHeader()))
                 .andExpect(status().isUnauthorized()).andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
-        mvc.perform(delete(path()).with(as(applicant)))
+        mockMvc.perform(delete(path()).with(as(applicant)))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("INVALID_CSRF_TOKEN"));
-        mvc.perform(delete(path()).with(as(applicant)).with(csrf().asHeader().useInvalidToken()))
+        mockMvc.perform(delete(path()).with(as(applicant)).with(csrf().asHeader().useInvalidToken()))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("INVALID_CSRF_TOKEN"));
-        assertThat(teamMembers.findById(applicationId)).isPresent();
+        assertThat(teamMembershipRepository.findById(applicationId)).isPresent();
     }
 
     @Test
     @DisplayName("잘못된 팀 ID를 거절하고 신청을 보존한다")
     void rejectsInvalidTeamId() throws Exception {
         for (String invalidId : List.of("0", "-1", "abc", "9223372036854775808")) {
-            mvc.perform(delete("/api/teams/" + invalidId + "/applications/me").with(as(applicant)).with(csrf().asHeader()))
+            mockMvc.perform(delete("/api/teams/" + invalidId + "/applications/me").with(as(applicant)).with(csrf().asHeader()))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
-        assertThat(teamMembers.findById(applicationId)).isPresent();
+        assertThat(teamMembershipRepository.findById(applicationId)).isPresent();
     }
 
     @Test
     @DisplayName("추가 본문·쿼리를 무시하고 경로의 팀과 세션 사용자 본인의 신청만 취소한다")
     void ignoresExtraInputAndCancelsOnlySessionUsersApplication() throws Exception {
         UUID otherApplicant = user();
-        spaceMembers.save(new SpaceMembership(spaceId, otherApplicant, SpaceMemberRole.USER));
-        Long otherApplication = teams.apply(otherApplicant, teamId).getId();
+        spaceMembershipRepository.save(new SpaceMembership(spaceId, otherApplicant, SpaceMemberRole.USER));
+        Long otherApplication = teamService.apply(otherApplicant, teamId).getId();
 
-        mvc.perform(delete(path() + "?userId=" + member + "&applicationId=" + otherApplication + "&expectedVersion=invalid")
+        mockMvc.perform(delete(path() + "?userId=" + member + "&applicationId=" + otherApplication + "&expectedVersion=invalid")
                         .with(as(applicant)).with(csrf().asHeader()).contentType(MediaType.APPLICATION_JSON)
                         .content(jsonMapper.writeValueAsString(Map.of("userId", otherApplicant, "applicationId", otherApplication))))
                 .andExpect(status().isNoContent()).andExpect(content().string(""));
 
-        assertThat(teamMembers.findById(applicationId)).isEmpty();
-        assertThat(teamMembers.findById(otherApplication).orElseThrow().getStatus()).isEqualTo(TeamMembershipStatus.PENDING);
-        assertThat(teamMembers.findByTeamIdAndUserId(teamId, member).orElseThrow().getStatus())
+        assertThat(teamMembershipRepository.findById(applicationId)).isEmpty();
+        assertThat(teamMembershipRepository.findById(otherApplication).orElseThrow().getStatus()).isEqualTo(TeamMembershipStatus.PENDING);
+        assertThat(teamMembershipRepository.findByTeamIdAndUserId(teamId, member).orElseThrow().getStatus())
                 .isEqualTo(TeamMembershipStatus.APPROVED);
     }
 
@@ -243,26 +243,26 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
                 : periodStatus.equals("SCHEDULED") ? now().plusHours(1) : now().minusHours(2);
         LocalDateTime closesAt = periodStatus.equals("NOT_CONFIGURED") ? null
                 : periodStatus.equals("SCHEDULED") ? now().plusHours(2) : now().minusHours(1);
-        jdbc.update("UPDATE spaces SET team_building_opens_at=?,team_building_closes_at=? WHERE id=?", opensAt, closesAt, spaceId);
+        jdbcTemplate.update("UPDATE spaces SET team_building_opens_at=?,team_building_closes_at=? WHERE id=?", opensAt, closesAt, spaceId);
 
         cancel(applicant);
 
-        assertThat(teams.getTeamDetail(applicant, teamId).myMembershipStatus()).isNull();
-        assertThat(teams.getTeamDetail(applicant, teamId).canApply()).isTrue();
-        var reapplied = teams.apply(applicant, teamId);
-        assertThat(teams.applicationResponse(leader, reapplied).canApprove()).isTrue();
-        assertThat(teams.decideApplication(leader, reapplied.getId(), TeamMembershipStatus.APPROVED).getStatus())
+        assertThat(teamService.getTeamDetail(applicant, teamId).myMembershipStatus()).isNull();
+        assertThat(teamService.getTeamDetail(applicant, teamId).canApply()).isTrue();
+        var reapplied = teamService.apply(applicant, teamId);
+        assertThat(teamService.applicationResponse(leader, reapplied).canApprove()).isTrue();
+        assertThat(teamService.decideApplication(leader, reapplied.getId(), TeamMembershipStatus.APPROVED).getStatus())
                 .isEqualTo(TeamMembershipStatus.APPROVED);
     }
 
     @Test
     @DisplayName("취소 후 기간 내 재신청은 새 ID와 요청 시각으로 대기하며 결정 시각은 비어 있다")
     void createsNewApplicationWhenReapplying() throws Exception {
-        LocalDateTime requestedAt = teamMembers.findById(applicationId).orElseThrow().getRequestedAt();
+        LocalDateTime requestedAt = teamMembershipRepository.findById(applicationId).orElseThrow().getRequestedAt();
         cancel(applicant);
         when(clock.instant()).thenReturn(START.plusSeconds(60));
 
-        var reapplied = teams.apply(applicant, teamId);
+        var reapplied = teamService.apply(applicant, teamId);
 
         assertThat(reapplied.getId()).isNotEqualTo(applicationId);
         assertThat(reapplied.getStatus()).isEqualTo(TeamMembershipStatus.PENDING);
@@ -273,42 +273,42 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
     @Test
     @DisplayName("대기 신청이 있으면 다른 팀 신청과 팀 생성을409로 차단하고 취소 후 다른 팀에 신청할 수 있다")
     void requiresCancellationBeforeApplyingToAnotherTeam() throws Exception {
-        Long secondTeam = teams.createTeam(manager, spaceId, "다른 팀").id();
-        mvc.perform(get("/api/teams/{id}", secondTeam).with(as(applicant)))
+        Long secondTeam = teamService.createTeam(manager, spaceId, "다른 팀").id();
+        mockMvc.perform(get("/api/teams/{id}", secondTeam).with(as(applicant)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.myMembershipStatus").isEmpty())
                 .andExpect(jsonPath("$.canApply").value(false));
-        mvc.perform(post("/api/teams/{id}/applications", secondTeam).with(as(applicant)).with(csrf().asHeader()))
+        mockMvc.perform(post("/api/teams/{id}/applications", secondTeam).with(as(applicant)).with(csrf().asHeader()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("APPLICATION_CONFLICT"));
-        mvc.perform(post("/api/spaces/{id}/teams", spaceId).with(as(applicant)).with(csrf().asHeader())
+        mockMvc.perform(post("/api/spaces/{id}/teams", spaceId).with(as(applicant)).with(csrf().asHeader())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"새 팀\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("APPLICATION_CONFLICT"));
-        assertThat(teamMembers.findById(applicationId).orElseThrow().getStatus()).isEqualTo(TeamMembershipStatus.PENDING);
-        assertThat(teamMembers.findByTeamIdAndUserId(secondTeam, applicant)).isEmpty();
+        assertThat(teamMembershipRepository.findById(applicationId).orElseThrow().getStatus()).isEqualTo(TeamMembershipStatus.PENDING);
+        assertThat(teamMembershipRepository.findByTeamIdAndUserId(secondTeam, applicant)).isEmpty();
 
         cancel(applicant);
 
-        mvc.perform(get("/api/teams/{id}", secondTeam).with(as(applicant)))
+        mockMvc.perform(get("/api/teams/{id}", secondTeam).with(as(applicant)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.canApply").value(true));
-        mvc.perform(post("/api/teams/{id}/applications", secondTeam).with(as(applicant)).with(csrf().asHeader()))
+        mockMvc.perform(post("/api/teams/{id}/applications", secondTeam).with(as(applicant)).with(csrf().asHeader()))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("PENDING"));
-        assertThat(teams.getTeamDetail(applicant, teamId).canApply()).isFalse();
+        assertThat(teamService.getTeamDetail(applicant, teamId).canApply()).isFalse();
     }
 
     @Test
     @DisplayName("다른 팀에 대기 신청이 있으면 거절된 신청의 재신청도 차단하고 기존 거절 정보를 유지한다")
     void blocksReapplicationUntilPendingApplicationIsCancelled() throws Exception {
-        Long secondTeam = teams.createTeam(manager, spaceId, "다른 팀").id();
-        teams.decideApplication(leader, applicationId, TeamMembershipStatus.REJECTED);
-        var rejectedBefore = jdbc.queryForList("SELECT * FROM team_memberships WHERE id=?", applicationId);
-        teams.apply(applicant, secondTeam);
+        Long secondTeam = teamService.createTeam(manager, spaceId, "다른 팀").id();
+        teamService.decideApplication(leader, applicationId, TeamMembershipStatus.REJECTED);
+        var rejectedBefore = jdbcTemplate.queryForList("SELECT * FROM team_memberships WHERE id=?", applicationId);
+        teamService.apply(applicant, secondTeam);
 
-        mvc.perform(post("/api/teams/{id}/applications", teamId).with(as(applicant)).with(csrf().asHeader()))
+        mockMvc.perform(post("/api/teams/{id}/applications", teamId).with(as(applicant)).with(csrf().asHeader()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("APPLICATION_CONFLICT"));
 
-        assertThat(jdbc.queryForList("SELECT * FROM team_memberships WHERE id=?", applicationId)).isEqualTo(rejectedBefore);
-        assertThat(teams.getTeamDetail(applicant, teamId).canApply()).isFalse();
-        teams.cancelApplication(applicant, secondTeam);
-        var reapplied = teams.apply(applicant, teamId);
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM team_memberships WHERE id=?", applicationId)).isEqualTo(rejectedBefore);
+        assertThat(teamService.getTeamDetail(applicant, teamId).canApply()).isFalse();
+        teamService.cancelApplication(applicant, secondTeam);
+        var reapplied = teamService.apply(applicant, teamId);
         assertThat(reapplied.getId()).isEqualTo(applicationId);
         assertThat(reapplied.getStatus()).isEqualTo(TeamMembershipStatus.PENDING);
         assertThat(reapplied.getDecidedAt()).isNull();
@@ -319,51 +319,51 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
     void allowsTeamCreationAfterCancellation() throws Exception {
         cancel(applicant);
 
-        var created = teams.createTeam(applicant, spaceId, "직접 만든 팀");
+        var created = teamService.createTeam(applicant, spaceId, "직접 만든 팀");
 
         assertThat(created.myMembershipStatus()).isEqualTo(TeamMembershipStatus.APPROVED);
-        assertThat(outcome(() -> teams.apply(applicant, teamId))).isEqualTo("ALREADY_TEAM_MEMBER");
-        assertThat(teams.getTeamDetail(applicant, teamId).canApply()).isFalse();
+        assertThat(outcome(() -> teamService.apply(applicant, teamId))).isEqualTo("ALREADY_TEAM_MEMBER");
+        assertThat(teamService.getTeamDetail(applicant, teamId).canApply()).isFalse();
     }
 
     @Test
     @DisplayName("스페이스가 다르면 각각 신청할 수 있고 한쪽 취소는 다른 스페이스의 신청을 유지한다")
     void keepsApplicationsIndependentAcrossSpaces() throws Exception {
-        var otherSpace = spaces.createSpace(manager, "다른 스페이스", null, now().plusDays(1), now().plusDays(20));
-        spaces.updateTeamBuildingPeriod(manager, otherSpace.getId(), now().minusHours(1), now().plusHours(1), otherSpace.getVersion());
-        spaceMembers.save(new SpaceMembership(otherSpace.getId(), applicant, SpaceMemberRole.USER));
-        Long otherTeam = teams.createTeam(manager, otherSpace.getId(), "다른 스페이스 팀").id();
-        Long otherApplication = teams.apply(applicant, otherTeam).getId();
+        var otherSpace = spaceService.createSpace(manager, "다른 스페이스", null, now().plusDays(1), now().plusDays(20));
+        spaceService.updateTeamBuildingPeriod(manager, otherSpace.getId(), now().minusHours(1), now().plusHours(1), otherSpace.getVersion());
+        spaceMembershipRepository.save(new SpaceMembership(otherSpace.getId(), applicant, SpaceMemberRole.USER));
+        Long otherTeam = teamService.createTeam(manager, otherSpace.getId(), "다른 스페이스 팀").id();
+        Long otherApplication = teamService.apply(applicant, otherTeam).getId();
 
         cancel(applicant);
 
-        assertThat(teamMembers.findById(otherApplication).orElseThrow().getStatus()).isEqualTo(TeamMembershipStatus.PENDING);
-        assertThat(teams.getTeamDetail(applicant, teamId).canApply()).isTrue();
-        assertThat(teams.getTeamDetail(applicant, otherTeam).canApply()).isFalse();
+        assertThat(teamMembershipRepository.findById(otherApplication).orElseThrow().getStatus()).isEqualTo(TeamMembershipStatus.PENDING);
+        assertThat(teamService.getTeamDetail(applicant, teamId).canApply()).isTrue();
+        assertThat(teamService.getTeamDetail(applicant, otherTeam).canApply()).isFalse();
     }
 
     @Test
     @DisplayName("취소 확정을 기다리던 다른 팀 신청은 잠금 해제 후 새 대기 신청 하나로 생성된다")
     void appliesToAnotherTeamAfterConcurrentCancellation() throws Exception {
-        Long secondTeam = teams.createTeam(manager, spaceId, "다른 팀").id();
+        Long secondTeam = teamService.createTeam(manager, spaceId, "다른 팀").id();
 
-        String result = commitFirstThenRun(() -> teams.cancelApplication(applicant, teamId),
-                () -> teams.apply(applicant, secondTeam));
+        String result = commitFirstThenRun(() -> teamService.cancelApplication(applicant, teamId),
+                () -> teamService.apply(applicant, secondTeam));
 
         assertThat(result).isEqualTo("OK");
-        assertThat(teamMembers.findById(applicationId)).isEmpty();
-        assertThat(teamMembers.findByTeamIdAndUserId(secondTeam, applicant).orElseThrow().getStatus())
+        assertThat(teamMembershipRepository.findById(applicationId)).isEmpty();
+        assertThat(teamMembershipRepository.findByTeamIdAndUserId(secondTeam, applicant).orElseThrow().getStatus())
                 .isEqualTo(TeamMembershipStatus.PENDING);
     }
 
     @Test
     @DisplayName("MID 구성 확정·FINAL 마감 후에도 취소하며 고정 참여자·작업·산출물·팀 구성을 보존한다")
     void cancelsAfterMidAndFinalWithoutChangingProjectData() throws Exception {
-        teams.apply(manager, teamId);
+        teamService.apply(manager, teamId);
         createWork();
-        var mid = rounds.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.MID,
+        var mid = evaluationRoundService.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.MID,
                 now().plusHours(2), now().plusHours(3)));
-        var finalRound = rounds.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL,
+        var finalRound = evaluationRoundService.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL,
                 now().plusHours(4), now().plusHours(5)));
         when(clock.instant()).thenReturn(mid.opensAt().toInstant(ZoneOffset.ofHours(9)));
         processSchedulesAndGetRound(manager, mid.id());
@@ -372,8 +372,8 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         cancel(applicant);
 
         assertThat(preservedData()).isEqualTo(beforeMidCancellation);
-        assertThat(teams.getTeamDetail(applicant, teamId).canApply()).isFalse();
-        assertThat(outcome(() -> teams.apply(applicant, teamId))).isEqualTo("MEMBERSHIP_LOCKED");
+        assertThat(teamService.getTeamDetail(applicant, teamId).canApply()).isFalse();
+        assertThat(outcome(() -> teamService.apply(applicant, teamId))).isEqualTo("MEMBERSHIP_LOCKED");
         when(clock.instant()).thenReturn(finalRound.opensAt().toInstant(ZoneOffset.ofHours(9)));
         processSchedulesAndGetRound(manager, finalRound.id());
         when(clock.instant()).thenReturn(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)));
@@ -382,48 +382,48 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         cancel(manager);
 
         assertThat(preservedData()).isEqualTo(beforeFinalCancellation);
-        assertThat(teams.getTeamDetail(manager, teamId).canApply()).isFalse();
+        assertThat(teamService.getTeamDetail(manager, teamId).canApply()).isFalse();
     }
 
     @Test
     @DisplayName("팀 삭제 전원 동의 중에도 대기 신청만 취소하고 기존 동의와 삭제 가능 상태를 유지한다")
     void preservesTeamDeletionConsent() throws Exception {
         createWork();
-        var request = deletions.createDeletionRequest(leader, teamId).response();
-        deletions.updateDeletionConsent(leader, request.id(), true);
-        deletions.updateDeletionConsent(member, request.id(), true);
-        var ready = deletions.getDeletionRequest(leader, teamId);
+        var request = teamDeletionService.createDeletionRequest(leader, teamId).response();
+        teamDeletionService.updateDeletionConsent(leader, request.id(), true);
+        teamDeletionService.updateDeletionConsent(member, request.id(), true);
+        var ready = teamDeletionService.getDeletionRequest(leader, teamId);
         assertThat(ready.canDelete()).isTrue();
         Map<String, List<Map<String, Object>>> before = preservedData();
 
         cancel(applicant);
 
         assertThat(preservedData()).isEqualTo(before);
-        assertThat(deletions.getDeletionRequest(leader, teamId)).isEqualTo(ready);
+        assertThat(teamDeletionService.getDeletionRequest(leader, teamId)).isEqualTo(ready);
     }
 
     @ParameterizedTest
     @EnumSource(value = TeamMembershipStatus.class, names = {"APPROVED", "REJECTED"})
     @DisplayName("취소가 먼저 확정되면 대기하던 승인·거절은404이고 승인 소속이 생기지 않는다")
     void cancellationWinsOverDecision(TeamMembershipStatus decision) throws Exception {
-        String result = commitFirstThenRun(() -> teams.cancelApplication(applicant, teamId),
-                () -> teams.decideApplication(leader, applicationId, decision));
+        String result = commitFirstThenRun(() -> teamService.cancelApplication(applicant, teamId),
+                () -> teamService.decideApplication(leader, applicationId, decision));
 
         assertThat(result).isEqualTo("APPLICATION_NOT_FOUND");
-        assertThat(teamMembers.findById(applicationId)).isEmpty();
-        assertThat(teamMembers.countByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED)).isEqualTo(2);
+        assertThat(teamMembershipRepository.findById(applicationId)).isEmpty();
+        assertThat(teamMembershipRepository.countByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED)).isEqualTo(2);
     }
 
     @ParameterizedTest
     @EnumSource(value = TeamMembershipStatus.class, names = {"APPROVED", "REJECTED"})
     @DisplayName("승인·거절이 먼저 확정되면 취소는409이며 결정된 소속을 보존한다")
     void decisionWinsOverCancellation(TeamMembershipStatus decision) throws Exception {
-        String result = commitFirstThenRun(() -> teams.decideApplication(leader, applicationId, decision),
-                () -> teams.cancelApplication(applicant, teamId));
+        String result = commitFirstThenRun(() -> teamService.decideApplication(leader, applicationId, decision),
+                () -> teamService.cancelApplication(applicant, teamId));
 
         assertThat(result).isEqualTo("APPLICATION_ALREADY_DECIDED");
-        assertThat(teamMembers.findById(applicationId).orElseThrow().getStatus()).isEqualTo(decision);
-        assertThat(teamMembers.countByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED))
+        assertThat(teamMembershipRepository.findById(applicationId).orElseThrow().getStatus()).isEqualTo(decision);
+        assertThat(teamMembershipRepository.countByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED))
                 .isEqualTo(decision == TeamMembershipStatus.APPROVED ? 3 : 2);
     }
 
@@ -433,7 +433,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         CyclicBarrier start = new CyclicBarrier(2);
         Callable<String> cancellation = () -> {
             start.await(10, TimeUnit.SECONDS);
-            return outcome(() -> teams.cancelApplication(applicant, teamId));
+            return outcome(() -> teamService.cancelApplication(applicant, teamId));
         };
         var executor = Executors.newFixedThreadPool(2);
         try {
@@ -444,39 +444,39 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         } finally {
             executor.shutdownNow();
         }
-        assertThat(teamMembers.findById(applicationId)).isEmpty();
+        assertThat(teamMembershipRepository.findById(applicationId)).isEmpty();
     }
 
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     @DisplayName("팀 삭제와 취소가 경합하면 먼저 확정된 결과에 맞게 성공 또는 팀 없음으로 처리한다")
     void serializesTeamDeletionAndCancellation(boolean deletionFirst) throws Exception {
-        var request = deletions.createDeletionRequest(leader, teamId).response();
-        deletions.updateDeletionConsent(leader, request.id(), true);
-        var ready = deletions.updateDeletionConsent(member, request.id(), true);
-        Runnable deletion = () -> deletions.deleteTeam(leader, teamId, ready.id(), ready.version());
-        Runnable cancellation = () -> teams.cancelApplication(applicant, teamId);
+        var request = teamDeletionService.createDeletionRequest(leader, teamId).response();
+        teamDeletionService.updateDeletionConsent(leader, request.id(), true);
+        var ready = teamDeletionService.updateDeletionConsent(member, request.id(), true);
+        Runnable deletion = () -> teamDeletionService.deleteTeam(leader, teamId, ready.id(), ready.version());
+        Runnable cancellation = () -> teamService.cancelApplication(applicant, teamId);
 
         String result = deletionFirst ? commitFirstThenRun(deletion, cancellation)
                 : commitFirstThenRun(cancellation, deletion);
 
         assertThat(result).isEqualTo(deletionFirst ? "TEAM_NOT_FOUND" : "OK");
-        assertThat(jdbc.queryForObject("SELECT count(*) FROM teams WHERE id=?", Long.class, teamId)).isZero();
-        assertThat(teamMembers.findById(applicationId)).isEmpty();
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM teams WHERE id=?", Long.class, teamId)).isZero();
+        assertThat(teamMembershipRepository.findById(applicationId)).isEmpty();
     }
 
     @Test
     @DisplayName("실제 HTTP 세션과 CSRF로 추가 본문을 무시하고 신청·취소·재신청을 처리한다")
     void runsCancellationOverHttpWithSessionAndCsrf() throws Exception {
         String identity = UUID.randomUUID().toString();
-        when(google.authenticate("cancel-login")).thenReturn(new GoogleIdentity(identity, identity + "@example.com", "HTTP 신청자"));
+        when(googleOAuthClient.authenticate("cancel-login")).thenReturn(new GoogleIdentity(identity, identity + "@example.com", "HTTP 신청자"));
         HttpClient client = HttpClient.newBuilder().cookieHandler(new CookieManager(null, CookiePolicy.ACCEPT_ALL))
                 .connectTimeout(Duration.ofSeconds(5)).build();
         String token = jsonMapper.readTree(http(client, "GET", "/api/auth/csrf", null, null, 200).body()).get("token").asText();
         JsonNode login = jsonMapper.readTree(http(client, "POST", "/api/auth/google", "{\"code\":\"cancel-login\"}", token, 200).body());
         token = jsonMapper.readTree(http(client, "GET", "/api/auth/csrf", null, null, 200).body()).get("token").asText();
         UUID httpUser = UUID.fromString(login.get("id").asText());
-        spaceMembers.save(new SpaceMembership(spaceId, httpUser, SpaceMemberRole.USER));
+        spaceMembershipRepository.save(new SpaceMembership(spaceId, httpUser, SpaceMemberRole.USER));
         JsonNode application = jsonMapper.readTree(http(client, "POST", "/api/teams/" + teamId + "/applications", null, token, 201).body());
         http(client, "DELETE", path(), null, null, 403);
 
@@ -516,11 +516,11 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         CountDownLatch started = new CountDownLatch(1);
         AtomicInteger waitingBackend = new AtomicInteger();
         try {
-            var waiting = new TransactionTemplate(transactions).execute(transaction -> {
+            var waiting = new TransactionTemplate(platformTransactionManager).execute(transaction -> {
                 first.run();
                 var future = executor.submit(() -> outcome(() ->
-                        new TransactionTemplate(transactions).executeWithoutResult(waitingTransaction -> {
-                            waitingBackend.set(jdbc.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                        new TransactionTemplate(platformTransactionManager).executeWithoutResult(waitingTransaction -> {
+                            waitingBackend.set(jdbcTemplate.queryForObject("SELECT pg_backend_pid()", Integer.class));
                             started.countDown();
                             second.run();
                         })));
@@ -530,7 +530,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
                     Thread.currentThread().interrupt();
                     throw new IllegalStateException(failure);
                 }
-                await().atMost(Duration.ofSeconds(5)).until(() -> Boolean.TRUE.equals(jdbc.queryForObject(
+                await().atMost(Duration.ofSeconds(5)).until(() -> Boolean.TRUE.equals(jdbcTemplate.queryForObject(
                         "SELECT cardinality(pg_blocking_pids(?)) > 0", Boolean.class, waitingBackend.get())));
                 return future;
             });
@@ -543,32 +543,32 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
     private void createWork() {
         var task = taskCommandService.createTask(member, teamId, new CreateTaskRequest("분석 보고서", "설문 결과를 정리합니다.", 30,
                 now(), now().plusDays(1), List.of(new TaskAssigneeRequest(member, 100))));
-        deliverables.create(member, teamId, new CreateDeliverableRequest(task.id(), "분석 결과", null, "정리한 설문 결과"));
+        deliverableService.create(member, teamId, new CreateDeliverableRequest(task.id(), "분석 결과", null, "정리한 설문 결과"));
     }
 
     private Map<String, List<Map<String, Object>>> preservedData() {
-        return Map.of("spaces", jdbc.queryForList("SELECT * FROM spaces ORDER BY id"),
-                "teams", jdbc.queryForList("SELECT * FROM teams ORDER BY id"),
+        return Map.of("spaces", jdbcTemplate.queryForList("SELECT * FROM spaces ORDER BY id"),
+                "teams", jdbcTemplate.queryForList("SELECT * FROM teams ORDER BY id"),
                 "approved", approvedMemberships(),
-                "participants", jdbc.queryForList("SELECT * FROM evaluation_round_participants ORDER BY id"),
-                "tasks", jdbc.queryForList("SELECT * FROM tasks ORDER BY id"),
-                "deliverables", jdbc.queryForList("SELECT * FROM deliverables ORDER BY id"),
-                "requests", jdbc.queryForList("SELECT * FROM team_deletion_requests ORDER BY id"),
-                "consents", jdbc.queryForList("SELECT * FROM team_deletion_consents ORDER BY request_id,user_id"));
+                "participants", jdbcTemplate.queryForList("SELECT * FROM evaluation_round_participants ORDER BY id"),
+                "tasks", jdbcTemplate.queryForList("SELECT * FROM tasks ORDER BY id"),
+                "deliverables", jdbcTemplate.queryForList("SELECT * FROM deliverables ORDER BY id"),
+                "requests", jdbcTemplate.queryForList("SELECT * FROM team_deletion_requests ORDER BY id"),
+                "consents", jdbcTemplate.queryForList("SELECT * FROM team_deletion_consents ORDER BY request_id,user_id"));
     }
 
     private List<Map<String, Object>> approvedMemberships() {
-        return jdbc.queryForList("SELECT * FROM team_memberships WHERE status='APPROVED' ORDER BY id");
+        return jdbcTemplate.queryForList("SELECT * FROM team_memberships WHERE status='APPROVED' ORDER BY id");
     }
 
     private JsonNode dashboard() throws Exception {
-        String json = mvc.perform(get("/api/spaces/{id}/manager-dashboard", spaceId).with(as(manager)))
+        String json = mockMvc.perform(get("/api/spaces/{id}/manager-dashboard", spaceId).with(as(manager)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         return jsonMapper.readTree(json);
     }
 
     private void cancel(UUID userId) throws Exception {
-        mvc.perform(delete(path()).with(as(userId)).with(csrf().asHeader()))
+        mockMvc.perform(delete(path()).with(as(userId)).with(csrf().asHeader()))
                 .andExpect(status().isNoContent()).andExpect(content().string(""));
     }
 
@@ -578,7 +578,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
 
     private UUID user() {
         String subject = UUID.randomUUID().toString();
-        return auth.login(new GoogleIdentity(subject, subject + "@example.com", "회원")).id();
+        return authService.login(new GoogleIdentity(subject, subject + "@example.com", "회원")).id();
     }
 
     private RequestPostProcessor as(UUID userId) {

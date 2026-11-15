@@ -14,7 +14,7 @@ import org.springframework.stereotype.Repository;
 @RequiredArgsConstructor
 public class NotificationRepository {
     private static final String PROJECTION = NotificationQuery.projection("personal_notifications");
-    private final JdbcTemplate jdbc;
+    private final JdbcTemplate jdbcTemplate;
 
     public List<NotificationResponse> find(UUID userId, NotificationFilter filter, boolean accessibleOnly,
             NotificationCursor.Position cursor, int limit) {
@@ -29,25 +29,25 @@ public class NotificationRepository {
         }
         sql.append(" ORDER BY created_at DESC,id DESC LIMIT ?");
         arguments.add(limit);
-        return jdbc.query(sql.toString(), NotificationRepository::response, arguments.toArray());
+        return jdbcTemplate.query(sql.toString(), NotificationRepository::response, arguments.toArray());
     }
 
     public long unreadCount(UUID userId) {
-        return jdbc.queryForObject("SELECT COUNT(*) FROM (" + PROJECTION
+        return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM (" + PROJECTION
                 + ") item WHERE recipient_id=? AND accessible IS TRUE AND read_at IS NULL", Long.class, userId);
     }
 
     public boolean read(UUID userId, long id, LocalDateTime now) {
-        int changed = jdbc.update("UPDATE personal_notifications SET read_at=? WHERE id=? AND recipient_id=? AND read_at IS NULL",
+        int changed = jdbcTemplate.update("UPDATE personal_notifications SET read_at=? WHERE id=? AND recipient_id=? AND read_at IS NULL",
                 now, id, userId);
-        return changed == 1 || Boolean.TRUE.equals(jdbc.queryForObject(
+        return changed == 1 || Boolean.TRUE.equals(jdbcTemplate.queryForObject(
                 "SELECT EXISTS(SELECT 1 FROM personal_notifications WHERE id=? AND recipient_id=?)",
                 Boolean.class, id, userId));
     }
 
     public void readAll(UUID userId, LocalDateTime now) {
         // One statement snapshot excludes rows which commit later, even if they reserved an earlier identity value.
-        jdbc.update("WITH eligible AS MATERIALIZED (SELECT id FROM (" + PROJECTION + """
+        jdbcTemplate.update("WITH eligible AS MATERIALIZED (SELECT id FROM (" + PROJECTION + """
                 ) item WHERE recipient_id=? AND accessible IS TRUE AND read_at IS NULL)
                 UPDATE personal_notifications notification SET read_at=? FROM eligible
                 WHERE notification.id=eligible.id AND notification.recipient_id=? AND notification.read_at IS NULL

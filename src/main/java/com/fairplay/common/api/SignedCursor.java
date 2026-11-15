@@ -17,7 +17,7 @@ public class SignedCursor {
     private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
     private static final Base64.Decoder DECODER = Base64.getUrlDecoder();
 
-    private final JdbcTemplate jdbc;
+    private final JdbcTemplate jdbcTemplate;
 
     public String encode(String payload) {
         byte[] bytes = payload.getBytes(StandardCharsets.UTF_8);
@@ -40,7 +40,7 @@ public class SignedCursor {
     }
 
     private byte[] sign(byte[] payload) {
-        byte[] secret = jdbc.queryForObject(
+        byte[] secret = jdbcTemplate.queryForObject(
                 "SELECT secret FROM personal_notification_cursor_key WHERE id=1", byte[].class);
         try {
             Mac mac = Mac.getInstance(HMAC_ALGORITHM);

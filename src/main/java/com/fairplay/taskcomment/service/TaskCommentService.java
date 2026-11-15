@@ -37,7 +37,7 @@ public class TaskCommentService {
     private final MembershipAccess membershipAccess;
     private final TeamLifecycleGuard teamLifecycleGuard;
     private final Clock clock;
-    private final NotificationEvents notifications;
+    private final NotificationEvents notificationEvents;
     private final BriefingEvents briefingEvents;
 
     @Transactional(readOnly = true)
@@ -54,7 +54,7 @@ public class TaskCommentService {
         membershipAccess.requireApprovedTeamMember(task.getTeamId(), userId);
         teamLifecycleGuard.requireWorkUnlocked(task.getTeamId());
         TaskComment comment = taskCommentRepository.saveAndFlush(new TaskComment(taskId, userId, content, now()));
-        notifications.commentCreated(userId, task.getTeamId(), taskId, comment.getId());
+        notificationEvents.commentCreated(userId, task.getTeamId(), taskId, comment.getId());
         briefingEvents.recordCommentAdded(task, comment);
         return TaskCommentResponse.from(comment, authorName(userId));
     }
@@ -79,7 +79,7 @@ public class TaskCommentService {
         membershipAccess.requireApprovedTeamMember(task.getTeamId(), userId);
         requireAuthor(comment, userId);
         teamLifecycleGuard.requireWorkUnlocked(task.getTeamId());
-        notifications.cancelComment(commentId);
+        notificationEvents.cancelComment(commentId);
         taskCommentRepository.delete(comment);
         taskCommentRepository.flush();
     }
