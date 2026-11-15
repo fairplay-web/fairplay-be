@@ -35,7 +35,7 @@ public class SpaceMembershipRemovalService {
     private final TeamMembershipRepository teamMembershipRepository;
     private final TeamTaskAssigneeRepository taskAssigneeRepository;
     private final TeamRepository teamRepository;
-    private final TeamLifecycleGuard lifecycleGuard;
+    private final TeamLifecycleGuard teamLifecycleGuard;
     private final ActivityLogService activityLogs;
     private final Clock clock;
 
@@ -86,7 +86,7 @@ public class SpaceMembershipRemovalService {
     private Map<Long, Team> lockTeams(List<TeamMembership> memberships) {
         Map<Long, Team> lockedTeamsById = new LinkedHashMap<>();
         for (TeamMembership membership : memberships) {
-            lifecycleGuard.acquireExclusiveTeamLock(membership.getTeamId());
+            teamLifecycleGuard.acquireExclusiveTeamLock(membership.getTeamId());
             lockedTeamsById.put(membership.getTeamId(), teamRepository.findByIdForUpdate(membership.getTeamId())
                     .orElseThrow(TeamException::teamNotFound));
         }

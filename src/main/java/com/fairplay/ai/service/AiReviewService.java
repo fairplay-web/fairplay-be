@@ -28,7 +28,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class AiReviewService {
     private final TaskRepository taskRepository;
     private final TaskAiReviewRepository reviewRepository;
-    private final TeamLifecycleGuard lifecycleGuard;
+    private final TeamLifecycleGuard teamLifecycleGuard;
     private final AiReviewPolicy reviewPolicy;
     private final ReviewInputService inputService;
     private final AiReviewProperties properties;
@@ -38,7 +38,7 @@ public class AiReviewService {
     public record Submission(AiReviewResponse response, boolean created) {}
 
     public Submission request(UUID userId, Long taskId) {
-        lifecycleGuard.acquireSharedTeamLockForTask(taskId);
+        teamLifecycleGuard.acquireSharedTeamLockForTask(taskId);
         Task task = taskRepository.findByIdForUpdate(taskId).orElseThrow(TaskException::notFound);
         reviewPolicy.requireAssignee(task, userId);
         reviewPolicy.requireExecutable(task);
@@ -60,7 +60,7 @@ public class AiReviewService {
     }
 
     public AiReviewResponse get(UUID userId, Long taskId) {
-        lifecycleGuard.acquireSharedTeamLockForTask(taskId);
+        teamLifecycleGuard.acquireSharedTeamLockForTask(taskId);
         Task task = taskRepository.findByIdForUpdate(taskId).orElseThrow(TaskException::notFound);
         reviewPolicy.requireAssignee(task, userId);
         TaskAiReview review = reviewRepository.findByTaskId(taskId).orElseThrow(AiReviewException::notFound);

@@ -33,7 +33,7 @@ public class SpaceReportService {
     private final TeamRepository teamRepository;
     private final ContributionReportRepository reportRepository;
     private final MembershipAccess membershipAccess;
-    private final TeamLifecycleGuard lifecycleGuard;
+    private final TeamLifecycleGuard teamLifecycleGuard;
     private final ReportInputService inputService;
     private final ReportWriter reportWriter;
 
@@ -82,7 +82,7 @@ public class SpaceReportService {
         List<Team> currentTeams = orderedTeams(spaceId);
         if (currentTeams.isEmpty()) throw ReportException.teamsEmpty();
         // 팀 생성·삭제는 스페이스 잠금과 직렬화하고 모든 팀 게이트를 같은 순서로 획득한다.
-        currentTeams.forEach(team -> lifecycleGuard.acquireExclusiveTeamLock(team.getId()));
+        currentTeams.forEach(team -> teamLifecycleGuard.acquireExclusiveTeamLock(team.getId()));
         return currentTeams;
     }
 

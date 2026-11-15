@@ -39,7 +39,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class TeamService {
     private final TeamRepository teamRepository;
     private final TeamMembershipRepository teamMembershipRepository;
-    private final TeamLifecycleGuard lifecycleGuard;
+    private final TeamLifecycleGuard teamLifecycleGuard;
     private final MembershipAccess membershipAccess;
     private final SpaceRepository spaceRepository;
     private final SpaceMembershipRepository spaceMembershipRepository;
@@ -104,7 +104,7 @@ public class TeamService {
         Space space = lockSpace(spaceId);
         TeamMembership application = teamMembershipRepository.findById(applicationId)
                 .orElseThrow(TeamException::applicationNotFound);
-        if (status == TeamMembershipStatus.APPROVED) lifecycleGuard.acquireExclusiveTeamLock(application.getTeamId());
+        if (status == TeamMembershipStatus.APPROVED) teamLifecycleGuard.acquireExclusiveTeamLock(application.getTeamId());
         Team team = status == TeamMembershipStatus.APPROVED
                 ? teamRepository.findByIdForUpdate(application.getTeamId()).orElseThrow(TeamException::teamNotFound)
                 : getTeam(application.getTeamId());

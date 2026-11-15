@@ -60,8 +60,8 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceService spaces;
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamService teams;
-    @Autowired TaskCommandService tasks;
-    @Autowired TaskQueryService taskQueries;
+    @Autowired TaskCommandService taskCommandService;
+    @Autowired TaskQueryService taskQueryService;
     @Autowired TeamDeletionService deletions;
     @MockitoBean Clock clock;
 
@@ -113,7 +113,7 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].content").value("첫 댓글\n내용"))
                 .andExpect(jsonPath("$[1].content").value("두 번째 댓글"));
-        TaskResponse unchanged = taskQueries.getTask(member, task.id()).task();
+        TaskResponse unchanged = taskQueryService.getTask(member, task.id()).task();
         assertThat(unchanged.version()).isEqualTo(version);
         assertThat(unchanged.updatedAt().toString()).isEqualTo(beforeUpdatedAt);
         assertThat(firstCommentId).contains("첫 댓글");
@@ -176,13 +176,13 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
     }
 
     private TaskResponse createTask(TaskStatus status) {
-        TaskResponse task = tasks.createTask(member, teamId, new CreateTaskRequest("댓글 대상", "댓글 API를 확인하는 작업입니다.", 30,
+        TaskResponse task = taskCommandService.createTask(member, teamId, new CreateTaskRequest("댓글 대상", "댓글 API를 확인하는 작업입니다.", 30,
                 now(), now().plusDays(1), List.of(new TaskAssigneeRequest(member, 100))));
         if (status == TaskStatus.TODO) return task;
-        TaskResponse inProgress = tasks.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null,
+        TaskResponse inProgress = taskCommandService.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null,
                 null, null, null, TaskStatus.IN_PROGRESS, null, null));
         if (status == TaskStatus.IN_PROGRESS) return inProgress;
-        return tasks.updateTask(member, task.id(), new UpdateTaskRequest(inProgress.version(), null, null,
+        return taskCommandService.updateTask(member, task.id(), new UpdateTaskRequest(inProgress.version(), null, null,
                 null, null, null, TaskStatus.REVISING, null, null));
     }
 

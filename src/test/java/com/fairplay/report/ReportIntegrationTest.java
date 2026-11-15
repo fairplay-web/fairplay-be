@@ -64,7 +64,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
 
         teamLeaves.leaveTeam(departing, original.teamId(), null);
 
-        var detail = taskQueries.getTask(leader, task.taskId());
+        var detail = taskQueryService.getTask(leader, task.taskId());
         assertThat(detail.task().assignees()).anySatisfy(assignment -> {
             assertThat(assignment.userId()).isEqualTo(departing);
             assertThat(assignment.allocationPercent()).isEqualTo(70);
@@ -96,11 +96,11 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         ReadyTask task = completeTask(original, 5, Map.of(departing, 100));
         teamLeaves.leaveTeam(departing, original.teamId(), null);
 
-        var detail = taskQueries.getTask(leader, task.taskId());
-        tasks.updateTask(leader, task.taskId(), new UpdateTaskRequest(detail.task().version(), null, null,
+        var detail = taskQueryService.getTask(leader, task.taskId());
+        taskCommandService.updateTask(leader, task.taskId(), new UpdateTaskRequest(detail.task().version(), null, null,
                 null, null, null, TaskStatus.REVISING, List.of(new TaskAssigneeRequest(leader, 100)), null));
 
-        var reopened = taskQueries.getTask(leader, task.taskId());
+        var reopened = taskQueryService.getTask(leader, task.taskId());
         assertThat(reopened.task().status()).isEqualTo(TaskStatus.REVISING);
         assertThat(reopened.task().assignees()).singleElement()
                 .satisfies(assignment -> assertThat(assignment.userId()).isEqualTo(leader));
@@ -342,7 +342,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         ReadyTask exact = completeTask(fixture, 1, Map.of(fixture.members().get(1), 100));
         ReadyTask after = completeTask(fixture, 8, Map.of(fixture.members().get(2), 100));
         readyTask(fixture, 8, Map.of(fixture.members().get(2), 100));
-        tasks.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("미착수", "설명", 240, (NOW.plusDays(5)).minusDays(1), NOW.plusDays(5),
+        taskCommandService.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("미착수", "설명", 240, (NOW.plusDays(5)).minusDays(1), NOW.plusDays(5),
                 List.of(new TaskAssigneeRequest(fixture.members().get(2), 100))));
         EvaluationRounds evaluation = finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
         jdbc.update("UPDATE tasks SET completed_at=? WHERE id=?", evaluation.finalRound().closesAt().minusSeconds(1), before.taskId());
@@ -411,7 +411,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         ReadyTask pending = readyTask(fixture, 1, Map.of(first, 100));
         changeStatus(first, pending.taskId(), TaskStatus.DONE);
         changeStatus(first, pending.taskId(), TaskStatus.REVISING);
-        tasks.updateTask(first, pending.taskId(), new UpdateTaskRequest(taskQueries.getTask(first, pending.taskId()).task().version(),
+        taskCommandService.updateTask(first, pending.taskId(), new UpdateTaskRequest(taskQueryService.getTask(first, pending.taskId()).task().version(),
                 null, null, 90, null, null, null, null, null));
         changeStatus(first, pending.taskId(), TaskStatus.DONE);
         completeTask(fixture, 1, Map.of(second, 100));

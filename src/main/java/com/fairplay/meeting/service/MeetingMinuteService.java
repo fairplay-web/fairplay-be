@@ -42,7 +42,7 @@ public class MeetingMinuteService {
     private final TeamMembershipRepository memberships;
     private final UserRepository users;
     private final MembershipAccess membershipAccess;
-    private final TeamLifecycleGuard lifecycle;
+    private final TeamLifecycleGuard teamLifecycleGuard;
     private final Clock clock;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -60,9 +60,9 @@ public class MeetingMinuteService {
     }
 
     public MeetingMinuteResponse create(UUID userId, Long teamId, CreateMeetingMinuteRequest request) {
-        lifecycle.acquireSharedTeamLock(teamId);
+        teamLifecycleGuard.acquireSharedTeamLock(teamId);
         requireMember(teamId, userId);
-        lifecycle.requireWorkUnlocked(teamId);
+        teamLifecycleGuard.requireWorkUnlocked(teamId);
         validateContent(request.getTitle(), request.getMeetingAt(), request.getAgenda(), request.getContent(), request.getDecisions());
         Set<UUID> attendees = validateAttendees(teamId, request.getAttendeeIds(), Set.of());
         MeetingMinute minute = minutes.saveAndFlush(new MeetingMinute(teamId, userId, request.getTitle(), request.getMeetingAt(),
@@ -95,10 +95,10 @@ public class MeetingMinuteService {
 
     private MeetingMinute lockMinute(UUID userId, Long id, long expectedVersion) {
         Long teamId = minutes.findTeamIdById(id).orElseThrow(MeetingMinuteException::notFound);
-        lifecycle.acquireSharedTeamLock(teamId);
+        teamLifecycleGuard.acquireSharedTeamLock(teamId);
         MeetingMinute minute = minutes.findByIdForUpdate(id).orElseThrow(MeetingMinuteException::notFound);
         membershipAccess.requireApprovedTeamMember(teamId, userId);
-        lifecycle.requireWorkUnlocked(teamId);
+        teamLifecycleGuard.requireWorkUnlocked(teamId);
         if (minute.getVersion() != expectedVersion) throw MeetingMinuteException.versionConflict();
         return minute;
     }

@@ -26,7 +26,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class AiReviewExecutionService {
     private final TaskAiReviewRepository reviewRepository;
     private final TaskRepository taskRepository;
-    private final TeamLifecycleGuard lifecycleGuard;
+    private final TeamLifecycleGuard teamLifecycleGuard;
     private final AiReviewPolicy reviewPolicy;
     private final AiReviewProperties properties;
     private final Clock clock;
@@ -133,7 +133,7 @@ public class AiReviewExecutionService {
         if (taskId == null) return null;
         Long teamId = taskRepository.findTeamIdById(taskId).orElse(null);
         if (teamId == null) return null;
-        lifecycleGuard.acquireSharedTeamLock(teamId);
+        teamLifecycleGuard.acquireSharedTeamLock(teamId);
         Task task = taskRepository.findByIdForUpdate(taskId).orElse(null);
         if (task == null) return null;
         return reviewRepository.findById(reviewId).map(review -> new LockedReview(task, review)).orElse(null);

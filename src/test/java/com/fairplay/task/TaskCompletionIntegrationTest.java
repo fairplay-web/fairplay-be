@@ -69,8 +69,8 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceService spaces;
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamService teams;
-    @Autowired TaskCommandService tasks;
-    @Autowired TaskQueryService taskQueries;
+    @Autowired TaskCommandService taskCommandService;
+    @Autowired TaskQueryService taskQueryService;
     @Autowired DeliverableService deliverables;
     @Autowired TeamDeletionService deletions;
     @Autowired MyWorkSummaryService summaries;
@@ -135,9 +135,9 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
         TaskResponse reopened = transition(member, task.id(), TaskStatus.REVISING);
         assertThat(reopened.completedAt()).isNull();
         assertThat(reopened.title()).isEqualTo(task.title());
-        assertThat(taskQueries.getTask(member, task.id()).contributions()).singleElement()
+        assertThat(taskQueryService.getTask(member, task.id()).contributions()).singleElement()
                 .satisfies(contribution -> assertThat(contribution.contributionDescription()).isNotBlank());
-        assertThat(taskQueries.getTask(member, task.id()).deliverableSummary()).hasSize(1);
+        assertThat(taskQueryService.getTask(member, task.id()).deliverableSummary()).hasSize(1);
         assertThat(summaries.getMyWorkSummary(member, teamId).teamDoneWeight()).isZero();
         change(member, task.id(), Map.of("expectedVersion", reopened.version(), "title", "보완한 결과"))
                 .andExpect(status().isOk());
@@ -212,17 +212,17 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("담당 변경은 유지자의 수행 설명을 보존하고 신규 담당자는 빈 설명으로 시작한다")
     void preservesDescriptionsForRetainedAssignees() throws Exception {
         TaskResponse task = ready();
-        String description = taskQueries.getTask(member, task.id()).contributions().get(0).contributionDescription();
-        tasks.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null, null, null, null, null,
+        String description = taskQueryService.getTask(member, task.id()).contributions().get(0).contributionDescription();
+        taskCommandService.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null, null, null, null, null,
                 List.of(new TaskAssigneeRequest(member, 50), new TaskAssigneeRequest(colleague, 50)), null));
-        assertThat(taskQueries.getTask(member, task.id()).contributions()).filteredOn(value -> value.userId().equals(member))
+        assertThat(taskQueryService.getTask(member, task.id()).contributions()).filteredOn(value -> value.userId().equals(member))
                 .singleElement().satisfies(value -> assertThat(value.contributionDescription()).isEqualTo(description));
-        assertThat(taskQueries.getTask(member, task.id()).contributions()).filteredOn(value -> value.userId().equals(colleague))
+        assertThat(taskQueryService.getTask(member, task.id()).contributions()).filteredOn(value -> value.userId().equals(colleague))
                 .singleElement().satisfies(value -> assertThat(value.contributionDescription()).isNull());
         assertThat(current(task.id()).completionBlockReason()).isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
-        tasks.updateTask(leader, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, null, null, null, null,
+        taskCommandService.updateTask(leader, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, null, null, null, null,
                 List.of(new TaskAssigneeRequest(colleague, 100)), null));
-        assertThat(taskQueries.getTask(colleague, task.id()).contributions()).singleElement()
+        assertThat(taskQueryService.getTask(colleague, task.id()).contributions()).singleElement()
                 .satisfies(value -> assertThat(value.userId()).isEqualTo(colleague));
     }
 
@@ -255,7 +255,7 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
         var executor = Executors.newFixedThreadPool(2);
         Callable<String> complete = () -> {
             start.await(5, TimeUnit.SECONDS);
-            try { tasks.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null, null, null, null, TaskStatus.DONE, null, null)); return "DONE"; }
+            try { taskCommandService.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null, null, null, null, TaskStatus.DONE, null, null)); return "DONE"; }
             catch (ApiException failure) { return failure.getCode(); }
         };
         try {
@@ -269,14 +269,14 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("마지막 산출물 삭제와 완료가 경합해도 산출물 없는 완료 작업을 만들지 않는다")
     void serializesLastDeliverableRemovalWithCompletion() throws Exception {
         TaskResponse task = ready();
-        var material = taskQueries.getTask(member, task.id()).deliverableSummary().get(0);
+        var material = taskQueryService.getTask(member, task.id()).deliverableSummary().get(0);
         CountDownLatch start = new CountDownLatch(1);
         var executor = Executors.newFixedThreadPool(2);
         try {
             var completion = executor.submit(() -> {
                 start.await(5, TimeUnit.SECONDS);
                 try {
-                    tasks.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null, null, null, null, TaskStatus.DONE, null, null));
+                    taskCommandService.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null, null, null, null, TaskStatus.DONE, null, null));
                     return "DONE";
                 } catch (ApiException failure) { return failure.getCode(); }
             });
@@ -290,7 +290,7 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
             String removalResult = removal.get(10, TimeUnit.SECONDS);
             if (completionResult.equals("DONE")) {
                 assertThat(removalResult).isEqualTo("TASK_LOCKED");
-                assertThat(taskQueries.getTask(member, task.id()).deliverableSummary()).hasSize(1);
+                assertThat(taskQueryService.getTask(member, task.id()).deliverableSummary()).hasSize(1);
             } else {
                 assertThat(completionResult).isEqualTo("VERSION_CONFLICT");
                 assertThat(removalResult).isEqualTo("DELETED");
@@ -305,7 +305,7 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
         return current(task.id());
     }
     private TaskResponse create(UUID... assignees) {
-        return tasks.createTask(member, teamId, new CreateTaskRequest("결과 정리", "작업 내용을 보고서로 정리합니다.", 90,
+        return taskCommandService.createTask(member, teamId, new CreateTaskRequest("결과 정리", "작업 내용을 보고서로 정리합니다.", 90,
                 now(), now().plusDays(1), java.util.Arrays.stream(assignees)
                         .map(id -> new TaskAssigneeRequest(id, 100 / assignees.length)).toList()));
     }
@@ -313,9 +313,9 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
         deliverables.create(member, teamId, new CreateDeliverableRequest(taskId, "결과", null, "작업 결과를 정리했습니다."));
     }
     private TaskResponse transition(UUID actor, Long taskId, TaskStatus target) {
-        return tasks.updateTask(actor, taskId, new UpdateTaskRequest(current(taskId).version(), null, null, null, null, null, target, null, null));
+        return taskCommandService.updateTask(actor, taskId, new UpdateTaskRequest(current(taskId).version(), null, null, null, null, null, target, null, null));
     }
-    private TaskResponse current(Long taskId) { return taskQueries.getTask(member, taskId).task(); }
+    private TaskResponse current(Long taskId) { return taskQueryService.getTask(member, taskId).task(); }
     private ResultActions change(UUID actor, Long taskId, Map<String, ?> body) throws Exception {
         return mvc.perform(patch("/api/tasks/{taskId}", taskId).with(as(actor)).with(csrf()).contentType("application/json").content(jsonMapper.writeValueAsString(body)));
     }

@@ -80,7 +80,7 @@ class MyWorkSummaryIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamService teams;
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
-    @Autowired TaskCommandService tasks;
+    @Autowired TaskCommandService taskCommandService;
     @Autowired DeliverableService deliverables;
     @Autowired TeamDeletionService deletion;
     @Autowired PlatformTransactionManager transactions;
@@ -313,7 +313,7 @@ class MyWorkSummaryIntegrationTest extends PostgresIntegrationTest {
 
     private long createTask(Fixture fixture, int weight, String taskStatus, Map<UUID, Integer> allocation) {
         var assignees = allocation.entrySet().stream().map(entry -> new TaskAssigneeRequest(entry.getKey(), entry.getValue())).toList();
-        var task = tasks.createTask(fixture.member(), fixture.teamId(), new CreateTaskRequest("집계 작업", "결과를 작성합니다.",
+        var task = taskCommandService.createTask(fixture.member(), fixture.teamId(), new CreateTaskRequest("집계 작업", "결과를 작성합니다.",
                 weight * 30, AS_OF.minusDays(1), AS_OF.plusDays(5), assignees));
         // 조회 계약에 필요한 저장 상태를 준비한다. 완료 전이 자체는 별도 흐름 테스트에서 검증한다.
         jdbc.update("UPDATE tasks SET status=?, completed_at=CASE WHEN ?='DONE' THEN updated_at ELSE NULL END WHERE id=?", taskStatus, taskStatus, task.id());

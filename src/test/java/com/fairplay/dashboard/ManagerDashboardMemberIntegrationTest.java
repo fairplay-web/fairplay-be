@@ -90,12 +90,12 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamLeaveService teamLeaves;
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
-    @Autowired ManagerDashboardMemberQueryService members;
-    @Autowired SpaceMembershipRemovalService membershipRemoval;
-    @Autowired TaskCommandService tasks;
+    @Autowired ManagerDashboardMemberQueryService managerDashboardMemberQueryService;
+    @Autowired SpaceMembershipRemovalService spaceMembershipRemovalService;
+    @Autowired TaskCommandService taskCommandService;
     @Autowired HomePreferencesService preferences;
     @Autowired TeamDeletionService deletion;
-    @Autowired TeamLifecycleGuard lifecycle;
+    @Autowired TeamLifecycleGuard teamLifecycleGuard;
     @Autowired EvaluationRoundService rounds;
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager transactions;
@@ -201,14 +201,14 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
     void reapplicationWithCompletedWorkBlocksRemoval(TeamMembershipStatus status) throws Exception {
         // given
         long taskId = createTask(member);
-        var started = tasks.updateTask(member, taskId,
+        var started = taskCommandService.updateTask(member, taskId,
                 new UpdateTaskRequest(0L, null, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
         var contribution = new UpdateTaskContributionRequest();
         contribution.setExpectedVersion(started.version());
         contribution.setContributionDescription("완료 작업에서 맡은 부분을 기록했습니다.");
-        var saved = tasks.updateContribution(member, taskId, contribution);
+        var saved = taskCommandService.updateContribution(member, taskId, contribution);
         storedDeliverable(taskId, member);
-        tasks.updateTask(member, taskId,
+        taskCommandService.updateTask(member, taskId,
                 new UpdateTaskRequest(saved.version(), null, null, null, null, null, TaskStatus.DONE, null, null));
         teamLeaves.leaveTeam(member, teamId, null);
         assertThat(find(httpMembers(), member).get("canRemove").asBoolean()).isTrue();
@@ -428,7 +428,7 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
                 + "FOR EACH ROW EXECUTE FUNCTION reject_member_removal_audit()");
         try {
             // when / then
-            assertThatThrownBy(() -> membershipRemoval.removeMember(manager, spaceId, member)).isInstanceOf(RuntimeException.class);
+            assertThatThrownBy(() -> spaceMembershipRemovalService.removeMember(manager, spaceId, member)).isInstanceOf(RuntimeException.class);
             assertThat(databaseState()).isEqualTo(before);
             assertThat(deletion.getDeletionRequest(leader, teamId).status().name()).isEqualTo("PENDING");
         } finally {
@@ -443,14 +443,14 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
         CountDownLatch commitWork = new CountDownLatch(1);
         try (var executor = Executors.newFixedThreadPool(2)) {
             var writing = executor.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
-                lifecycle.acquireSharedTeamLock(teamId);
+                teamLifecycleGuard.acquireSharedTeamLock(teamId);
                 createTask(member);
                 workSaved.countDown();
                 await(commitWork);
             }));
             try {
                 assertThat(workSaved.await(10, TimeUnit.SECONDS)).isTrue();
-                var removing = executor.submit(() -> errorCode(() -> membershipRemoval.removeMember(manager, spaceId, member)));
+                var removing = executor.submit(() -> errorCode(() -> spaceMembershipRemovalService.removeMember(manager, spaceId, member)));
                 commitWork.countDown();
                 writing.get(15, TimeUnit.SECONDS);
                 assertThat(removing.get(15, TimeUnit.SECONDS)).isEqualTo("SPACE_MEMBER_HAS_DEPENDENCIES");
@@ -468,7 +468,7 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
         CountDownLatch commitRemoval = new CountDownLatch(1);
         try (var executor = Executors.newFixedThreadPool(2)) {
             var removing = executor.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
-                membershipRemoval.removeMember(manager, spaceId, member);
+                spaceMembershipRemovalService.removeMember(manager, spaceId, member);
                 removed.countDown();
                 await(commitRemoval);
             }));
@@ -496,7 +496,7 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
                 for (int iteration = 0; iteration < 60; iteration++) {
                     boolean hasWork = iteration % 2 == 0;
                     new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
-                        lifecycle.acquireSharedTeamLock(teamId);
+                        teamLifecycleGuard.acquireSharedTeamLock(teamId);
                         jdbc.update("UPDATE task_assignments SET user_id=? WHERE task_id=?", hasWork ? member : leader, taskId);
                         jdbc.update("UPDATE teams SET name=? WHERE id=?", hasWork ? "업무 있음" : "업무 없음", teamId);
                     });
@@ -505,7 +505,7 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
             });
             assertThat(writingStarted.await(10, TimeUnit.SECONDS)).isTrue();
             for (int iteration = 0; iteration < 60; iteration++) {
-                ManagerDashboardMemberResponse response = members.getMembers(manager, spaceId).stream()
+                ManagerDashboardMemberResponse response = managerDashboardMemberQueryService.getMembers(manager, spaceId).stream()
                         .filter(participant -> participant.userId().equals(member)).findFirst().orElseThrow();
                 assertThat(response.canRemove()).isEqualTo(response.team().teamName().equals("업무 없음"));
             }
@@ -520,7 +520,7 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
         CountDownLatch commitRemoval = new CountDownLatch(1);
         try (var executor = Executors.newFixedThreadPool(2)) {
             var removing = executor.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
-                membershipRemoval.removeMember(manager, spaceId, applicant);
+                spaceMembershipRemovalService.removeMember(manager, spaceId, applicant);
                 removed.countDown();
                 await(commitRemoval);
             }));
@@ -554,7 +554,7 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
             }));
             try {
                 assertThat(opened.await(10, TimeUnit.SECONDS)).isTrue();
-                var removing = executor.submit(() -> errorCode(() -> membershipRemoval.removeMember(manager, spaceId, member)));
+                var removing = executor.submit(() -> errorCode(() -> spaceMembershipRemovalService.removeMember(manager, spaceId, member)));
                 commitOpening.countDown();
                 opening.get(15, TimeUnit.SECONDS);
                 assertThat(removing.get(15, TimeUnit.SECONDS)).isEqualTo("MEMBERSHIP_LOCKED");
@@ -583,7 +583,7 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
     }
 
     private long createTask(UUID assignee) {
-        return tasks.createTask(leader, teamId, new CreateTaskRequest("담당 작업", "수행 설명", 30,
+        return taskCommandService.createTask(leader, teamId, new CreateTaskRequest("담당 작업", "수행 설명", 30,
                 NOW.minusDays(1), NOW.plusDays(1), List.of(new TaskAssigneeRequest(assignee, 100)))).id();
     }
 

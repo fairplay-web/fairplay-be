@@ -27,24 +27,24 @@ import tools.jackson.databind.node.NullNode;
 @RequestMapping("/api")
 @RequiredArgsConstructor
 public class ReportController {
-    private final TeamReportService reports;
+    private final TeamReportService teamReportService;
     private final ReportEvidenceService evidence;
-    private final SpaceReportService spaceReports;
+    private final SpaceReportService spaceReportService;
 
     @GetMapping("/spaces/{spaceId}/reports")
     public SpaceReportResponse management(Principal principal, @Positive @PathVariable Long spaceId) {
-        return spaceReports.get(CurrentUser.id(principal), spaceId);
+        return spaceReportService.get(CurrentUser.id(principal), spaceId);
     }
 
     @PostMapping("/spaces/{spaceId}/reports")
     public SpaceReportResponse generateAll(Principal principal, @Positive @PathVariable Long spaceId,
                                          @RequestBody(required = false) ReportWeights weights) {
-        return spaceReports.generate(CurrentUser.id(principal), spaceId, weights);
+        return spaceReportService.generate(CurrentUser.id(principal), spaceId, weights);
     }
 
     @PostMapping("/spaces/{spaceId}/reports/publish")
     public SpaceReportResponse publishAll(Principal principal, @Positive @PathVariable Long spaceId) {
-        return spaceReports.publish(CurrentUser.id(principal), spaceId);
+        return spaceReportService.publish(CurrentUser.id(principal), spaceId);
     }
 
     @GetMapping("/teams/{teamId}/report/evidence")
@@ -56,18 +56,18 @@ public class ReportController {
     @PostMapping("/teams/{teamId}/report")
     public ResponseEntity<ReportResponse> generate(Principal principal, @Positive @PathVariable Long teamId,
                                                  @RequestBody(required = false) ReportWeights weights) {
-        var creation = reports.generate(CurrentUser.id(principal), teamId, weights);
+        var creation = teamReportService.generate(CurrentUser.id(principal), teamId, weights);
         return ResponseEntity.status(creation.created() ? HttpStatus.CREATED : HttpStatus.OK).body(creation.response());
     }
 
     @GetMapping("/teams/{teamId}/report")
     public ResponseEntity<?> get(Principal principal, @Positive @PathVariable Long teamId) {
-        ReportResponse report = reports.get(CurrentUser.id(principal), teamId);
+        ReportResponse report = teamReportService.get(CurrentUser.id(principal), teamId);
         return ResponseEntity.ok(report == null ? NullNode.getInstance() : report);
     }
 
     @PostMapping("/reports/{reportId}/publish")
     public ReportResponse publish(Principal principal, @Positive @PathVariable Long reportId) {
-        return reports.publish(CurrentUser.id(principal), reportId);
+        return teamReportService.publish(CurrentUser.id(principal), reportId);
     }
 }

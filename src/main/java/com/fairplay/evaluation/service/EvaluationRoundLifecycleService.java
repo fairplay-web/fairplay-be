@@ -36,7 +36,7 @@ public class EvaluationRoundLifecycleService {
     private final ActivityLogService activities;
     private final NotificationEvents notifications;
     private final Clock clock;
-    private final TeamLifecycleGuard teamGuard;
+    private final TeamLifecycleGuard teamLifecycleGuard;
     private final MidFeedbackWorkSnapshotRepository workSnapshots;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -51,7 +51,7 @@ public class EvaluationRoundLifecycleService {
         List<Long> teamIds = participants.findByRoundIdOrderByUserIdAsc(round.getId()).stream()
                 .map(EvaluationRoundParticipant::getTeamId).distinct().sorted().toList();
         // 마감 전에 쓰기를 시작한 트랜잭션까지 커밋한 뒤 이력을 읽는다.
-        teamIds.forEach(teamGuard::acquireExclusiveTeamLock);
+        teamIds.forEach(teamLifecycleGuard::acquireExclusiveTeamLock);
         teamIds.forEach(teamId -> workSnapshots.saveTeam(round.getId(), teamId, round.getClosesAt()));
         round.recordWorkSnapshot();
     }

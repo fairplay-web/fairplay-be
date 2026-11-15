@@ -86,8 +86,8 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamDeletionService teamDeletions;
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
-    @Autowired TaskCommandService tasks;
-    @Autowired TaskQueryService taskQueries;
+    @Autowired TaskCommandService taskCommandService;
+    @Autowired TaskQueryService taskQueryService;
     @Autowired DeliverableService deliverables;
     @Autowired TaskRepository taskRepository;
     @Autowired SpaceRepository spaceRepository;
@@ -131,7 +131,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     void rejectsInvalidEstimatedTime() throws Exception {
         Fixture fixture = fixture();
         TaskResponse task = create(fixture, fixture.member());
-        TaskResponse original = taskQueries.getTask(fixture.member(), task.id()).task();
+        TaskResponse original = taskQueryService.getTask(fixture.member(), task.id()).task();
         for (String minutes : List.of("0", "-30", "15", "31", "45", "2147483647")) {
             mvc.perform(post("/api/teams/{id}/tasks", fixture.team().id()).with(as(fixture.member())).with(csrf())
                             .contentType(MediaType.APPLICATION_JSON)
@@ -148,14 +148,14 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
             change(fixture.member(), task.id(), "{\"expectedVersion\":0,\"estimatedMinutes\":" + minutes + "}")
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
-        assertThat(taskQueries.getTask(fixture.member(), task.id()).task()).isEqualTo(original);
+        assertThat(taskQueryService.getTask(fixture.member(), task.id()).task()).isEqualTo(original);
     }
 
     @Test
     @DisplayName("예상 시간 수정에는 현재 수정 권한·완료 잠금을 적용하고 공동 담당 배분으로 개인 작업량을 계산한다")
     void updatesEstimatedTimeAndApportionsTotalEffort() throws Exception {
         Fixture fixture = fixture();
-        var task = tasks.createTask(fixture.member(), fixture.team().id(),
+        var task = taskCommandService.createTask(fixture.member(), fixture.team().id(),
                 new CreateTaskRequest("공동 작업", "각자 한 시간씩 수행", 120,
                         LocalDateTime.of(2026, 10, 3, 21, 0), LocalDateTime.of(2026, 10, 10, 21, 0),
                         List.of(new TaskAssigneeRequest(fixture.member(), 50), new TaskAssigneeRequest(fixture.leader(), 50))));
@@ -175,7 +175,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         jdbc.update("UPDATE tasks SET status='DONE', completed_at=? WHERE id=?", LocalDateTime.of(2026,10,4,12,0), task.id());
         change(fixture.member(), task.id(), "{\"expectedVersion\":1,\"estimatedMinutes\":240}")
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_LOCKED"));
-        assertThat(taskQueries.getTask(fixture.member(), task.id()).task().estimatedMinutes()).isEqualTo(180);
+        assertThat(taskQueryService.getTask(fixture.member(), task.id()).task().estimatedMinutes()).isEqualTo(180);
     }
 
     private String estimatedTaskBody(Fixture fixture, int estimatedMinutes) {
@@ -214,7 +214,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
             createScheduled(fixture, start, "2026-10-10T09:00:00")
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
-        assertThat(taskQueries.getTasks(fixture.member(), fixture.team().id())).isEmpty();
+        assertThat(taskQueryService.getTasks(fixture.member(), fixture.team().id())).isEmpty();
         createScheduled(fixture, "\"startAt\":\"2026-01-01T09:00:00\",", "2026-01-01T09:00:00")
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.startAt").value("2026-01-01T09:00:00"));
     }
@@ -225,11 +225,11 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         Fixture fixture = fixture();
         TaskResponse task = create(fixture, fixture.member());
         long logs = taskLogCount(task.id());
-        TaskResponse before = taskQueries.getTask(fixture.member(), task.id()).task();
+        TaskResponse before = taskQueryService.getTask(fixture.member(), task.id()).task();
         for (String fields : List.of("\"startAt\":\"2026-01-02T09:00:00\"", "\"dueAt\":\"2025-12-30T09:00:00\"")) {
             change(fixture.member(), task.id(), "{\"expectedVersion\":0,\"title\":\"저장하지 않을 제목\"," + fields + "}")
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-            assertThat(taskQueries.getTask(fixture.member(), task.id()).task()).isEqualTo(before);
+            assertThat(taskQueryService.getTask(fixture.member(), task.id()).task()).isEqualTo(before);
             assertThat(taskLogCount(task.id())).isEqualTo(logs);
         }
         change(fixture.member(), task.id(), """
@@ -272,7 +272,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         String plannedStart = jsonMapper.writeValueAsString(task.startAt()).replace("\"", "");
         change(fixture.member(), task.id(), "{\"expectedVersion\":0,\"title\":\"일정 유지\"}")
                 .andExpect(status().isOk()).andExpect(jsonPath("$.startAt").value(plannedStart));
-        assertThat(taskQueries.getTask(fixture.member(), task.id()).task().startAt().toInstant(ZoneOffset.ofHours(9)))
+        assertThat(taskQueryService.getTask(fixture.member(), task.id()).task().startAt().toInstant(ZoneOffset.ofHours(9)))
                 .isEqualTo(task.startAt().toInstant(ZoneOffset.ofHours(9)));
         mvc.perform(get("/api/teams/" + fixture.team().id() + "/members/" + fixture.member() + "/contributions")
                         .with(as(fixture.manager())))
@@ -350,7 +350,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         change(f.leader(), task.id(), """
                 {"expectedVersion":0,"status":"IN_PROGRESS","assignees":[{"userId":"%s","allocationPercent":100}]}
                 """.formatted(f.leader())).andExpect(status().isForbidden());
-        assertThat(taskQueries.getTask(f.leader(), task.id()).task()).isEqualTo(task);
+        assertThat(taskQueryService.getTask(f.leader(), task.id()).task()).isEqualTo(task);
         assertThat(taskLogCount(task.id())).isZero();
     }
 
@@ -369,7 +369,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
                     .andExpect(status().isForbidden());
             remove(actor, task.id(), "0").andExpect(status().isForbidden());
         }
-        assertThat(taskQueries.getTask(f.leader(), task.id()).task()).isEqualTo(task);
+        assertThat(taskQueryService.getTask(f.leader(), task.id()).task()).isEqualTo(task);
     }
 
     @Test
@@ -397,7 +397,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.contributions[0].contributionDescription").value("조사 내용을 분석하고 보고서로 정리했습니다."));
         mvc.perform(get("/api/tasks/{taskId}", task.id()).with(as(f.colleague())))
                 .andExpect(status().isOk());
-        assertThat(taskQueries.getTask(f.manager(), task.id())).isEqualTo(taskQueries.getTask(f.colleague(), task.id()));
+        assertThat(taskQueryService.getTask(f.manager(), task.id())).isEqualTo(taskQueryService.getTask(f.colleague(), task.id()));
     }
 
     @Test
@@ -445,7 +445,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         mvc.perform(get("/api/teams/{teamId}/task-assignee-recommendations", f.team().id()).param("count", "1")
                         .with(as(f.manager())))
                 .andExpect(status().isForbidden());
-        assertThat(taskQueries.getTask(f.leader(), task.id()).task()).isEqualTo(task);
+        assertThat(taskQueryService.getTask(f.leader(), task.id()).task()).isEqualTo(task);
     }
 
     @Test
@@ -513,13 +513,13 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         Fixture f = fixture();
         TaskResponse task = create(f, f.leader(), f.colleague());
         change(f.leader(), task.id(), "{\"expectedVersion\":0,\"title\":\"최신\"}").andExpect(status().isOk());
-        TaskResponse latest = taskQueries.getTask(f.leader(), task.id()).task();
+        TaskResponse latest = taskQueryService.getTask(f.leader(), task.id()).task();
         change(f.leader(), task.id(), "{\"expectedVersion\":0,\"title\":\"이전\"}")
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
         remove(f.leader(), task.id(), "0").andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
 
-        assertThat(taskQueries.getTask(f.leader(), task.id()).task()).isEqualTo(latest);
+        assertThat(taskQueryService.getTask(f.leader(), task.id()).task()).isEqualTo(latest);
         assertThat(taskLogCount(task.id())).isEqualTo(1);
     }
 
@@ -529,10 +529,10 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         Fixture f = fixture();
         TaskResponse task = create(f, f.member());
         List<String> results = concurrently(
-                () -> outcome(() -> tasks.updateTask(f.leader(), task.id(), update(0, "첫 수정", f.member()))),
-                () -> outcome(() -> tasks.updateTask(f.leader(), task.id(), update(0, "둘째 수정", f.otherMember()))));
+                () -> outcome(() -> taskCommandService.updateTask(f.leader(), task.id(), update(0, "첫 수정", f.member()))),
+                () -> outcome(() -> taskCommandService.updateTask(f.leader(), task.id(), update(0, "둘째 수정", f.otherMember()))));
         assertThat(results).containsExactlyInAnyOrder("OK", "VERSION_CONFLICT");
-        TaskResponse latest = taskQueries.getTask(f.leader(), task.id()).task();
+        TaskResponse latest = taskQueryService.getTask(f.leader(), task.id()).task();
         assertThat(latest.version()).isEqualTo(1);
         assertThat(latest.assignees()).hasSize(1);
         assertThat(taskLogCount(task.id())).isEqualTo(1);
@@ -544,8 +544,8 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         Fixture f = fixture();
         TaskResponse task = create(f, f.member());
         List<String> results = concurrently(
-                () -> outcome(() -> tasks.updateTask(f.leader(), task.id(), update(0, "수정", f.member()))),
-                () -> outcome(() -> tasks.deleteTask(f.leader(), task.id(), 0L)));
+                () -> outcome(() -> taskCommandService.updateTask(f.leader(), task.id(), update(0, "수정", f.member()))),
+                () -> outcome(() -> taskCommandService.deleteTask(f.leader(), task.id(), 0L)));
         assertThat(results).contains("OK");
         assertThat(results.stream().filter("OK"::equals).count()).isEqualTo(1);
         assertThat(results.stream().filter(value -> !value.equals("OK")).toList())
@@ -563,10 +563,10 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = create(f, f.member());
         jdbc.execute("ALTER TABLE activity_logs ADD CONSTRAINT reject_task_update CHECK (action <> 'TASK_UPDATED')");
         try {
-            assertThatThrownBy(() -> tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(0L,
+            assertThatThrownBy(() -> taskCommandService.updateTask(f.leader(), task.id(), new UpdateTaskRequest(0L,
                     "롤백", null, null, null, null, null, List.of(new TaskAssigneeRequest(f.otherMember(), 100)), null)))
                     .isInstanceOf(RuntimeException.class);
-            assertThat(taskQueries.getTask(f.leader(), task.id()).task()).isEqualTo(task);
+            assertThat(taskQueryService.getTask(f.leader(), task.id()).task()).isEqualTo(task);
             assertThat(taskLogCount(task.id())).isZero();
         } finally {
             jdbc.execute("ALTER TABLE activity_logs DROP CONSTRAINT reject_task_update");
@@ -580,14 +580,14 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = create(f, f.member());
         assertThat(task.lastActivityAt()).isEqualTo(task.createdAt());
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
-        TaskResponse noOp = tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(0L, task.title(), null, null, null, null, null, null, null));
+        TaskResponse noOp = taskCommandService.updateTask(f.leader(), task.id(), new UpdateTaskRequest(0L, task.title(), null, null, null, null, null, null, null));
         assertThat(noOp.version()).isEqualTo(1);
         assertThat(noOp.lastActivityAt()).isEqualTo(task.lastActivityAt());
         assertThat(noOp.updatedAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
-        TaskResponse changed = tasks.updateTask(f.leader(), task.id(), new UpdateTaskRequest(1L, "새 제목", null, null, null, null, null, null, null));
+        TaskResponse changed = taskCommandService.updateTask(f.leader(), task.id(), new UpdateTaskRequest(1L, "새 제목", null, null, null, null, null, null, null));
         assertThat(changed.lastActivityAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
         when(clock.instant()).thenReturn(NOW.plusSeconds(120));
-        assertThat(taskQueries.getTask(f.member(), task.id()).task().lastActivityAt()).isEqualTo(changed.lastActivityAt());
+        assertThat(taskQueryService.getTask(f.member(), task.id()).task().lastActivityAt()).isEqualTo(changed.lastActivityAt());
         String before = jdbc.queryForObject("SELECT before_json::text FROM activity_logs WHERE action='TASK_UPDATED'"
                 + " AND target_id=? ORDER BY id DESC LIMIT 1", String.class, task.id());
         assertThat(before).contains("title", "version", "taskId", "teamId").doesNotContain("description", "dueAt", "assignees");
@@ -610,7 +610,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         change(f.leader(), task.id(), """
                 {"expectedVersion":0,"assignees":[{"userId":"%s","allocationPercent":70}]}
                 """.formatted(f.member())).andExpect(status().isBadRequest());
-        assertThat(taskQueries.getTask(f.leader(), task.id()).task()).isEqualTo(task);
+        assertThat(taskQueryService.getTask(f.leader(), task.id()).task()).isEqualTo(task);
         assertThat(taskLogCount(task.id())).isZero();
     }
 
@@ -620,7 +620,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         Fixture f = fixture();
         TaskResponse first = create(f, f.member());
         TaskResponse second = create(f, f.leader());
-        assertThat(taskQueries.getTasks(f.member(), f.team().id())).extracting(TaskResponse::id)
+        assertThat(taskQueryService.getTasks(f.member(), f.team().id())).extracting(TaskResponse::id)
                 .containsExactly(second.id(), first.id());
         mvc.perform(get("/api/tasks/" + first.id()).with(as(f.member())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.task.id").value(first.id()))
@@ -641,7 +641,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         CreateTaskRequest request = new CreateTaskRequest("작업", "설명", 30,
                 (LocalDateTime.parse("2026-01-01T09:00:00")).minusDays(1),
                 LocalDateTime.parse("2026-01-01T09:00:00"), List.of(new TaskAssigneeRequest(f.manager(), 100)));
-        assertThatThrownBy(() -> tasks.createTask(f.manager(), solo.id(), request))
+        assertThatThrownBy(() -> taskCommandService.createTask(f.manager(), solo.id(), request))
                 .isInstanceOf(ApiException.class).extracting("code").isEqualTo("INSUFFICIENT_TEAM_MEMBERS");
         assertThat(teams.getTeamDetail(f.manager(), solo.id()).canCreateTask()).isFalse();
         UUID pendingUser = user("solo-pending");
@@ -651,7 +651,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         spaceMembers.save(new SpaceMembership(f.space().getId(), rejectedUser, SpaceMemberRole.USER));
         TeamMembership rejected = teams.apply(rejectedUser, solo.id());
         teams.decideApplication(f.manager(), rejected.getId(), TeamMembershipStatus.REJECTED);
-        assertThatThrownBy(() -> tasks.createTask(f.manager(), solo.id(), request))
+        assertThatThrownBy(() -> taskCommandService.createTask(f.manager(), solo.id(), request))
                 .isInstanceOf(ApiException.class).extracting("code").isEqualTo("INSUFFICIENT_TEAM_MEMBERS");
         assertThat(teams.getTeamDetail(f.manager(), solo.id()).approvedMemberCount()).isEqualTo(1);
         assertThat(teams.getTeamDetail(pendingUser, solo.id()).canCreateTask()).isFalse();
@@ -662,7 +662,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         assertThat(teams.getTeamDetail(f.manager(), solo.id()).canCreateTask()).isTrue();
         assertThat(teams.getTeamDetail(pendingUser, solo.id()).canCreateTask()).isTrue();
         assertThat(teams.getTeamDetail(rejectedUser, solo.id()).canCreateTask()).isFalse();
-        assertThat(tasks.createTask(f.manager(), solo.id(), request).id()).isNotNull();
+        assertThat(taskCommandService.createTask(f.manager(), solo.id(), request).id()).isNotNull();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM tasks", Long.class)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM task_assignments", Long.class)).isEqualTo(1);
     }
@@ -692,8 +692,8 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
                 teamRepository.findByIdForUpdate(f.team().id()).orElseThrow();
                 var writes = pool.submit(() -> {
                     TaskResponse task = create(f, f.member());
-                    tasks.updateTask(f.leader(), task.id(), update(0, "수정", f.member()));
-                    tasks.deleteTask(f.leader(), task.id(), 1L);
+                    taskCommandService.updateTask(f.leader(), task.id(), update(0, "수정", f.member()));
+                    taskCommandService.deleteTask(f.leader(), task.id(), 1L);
                     return jdbc.queryForObject("SELECT COUNT(*) FROM tasks WHERE id=?", Long.class, task.id());
                 });
                 try {
@@ -717,14 +717,14 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         try {
             new TransactionTemplate(transactions).executeWithoutResult(tx -> {
                 taskRepository.findByIdForUpdate(first.id()).orElseThrow();
-                var edit = pool.submit(() -> tasks.updateTask(f.member(), second.id(), update(0, "다른 작업", f.member())));
+                var edit = pool.submit(() -> taskCommandService.updateTask(f.member(), second.id(), update(0, "다른 작업", f.member())));
                 try {
                     assertThat(edit.get(5, TimeUnit.SECONDS).version()).isEqualTo(1L);
                 } catch (Exception exception) {
                     throw new IllegalStateException("다른 작업의 수정이 잠금을 기다리면 안 됩니다", exception);
                 }
             });
-            assertThat(taskQueries.getTask(f.leader(), first.id()).task()).isEqualTo(first);
+            assertThat(taskQueryService.getTask(f.leader(), first.id()).task()).isEqualTo(first);
         } finally {
             pool.shutdownNow();
         }
@@ -756,7 +756,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     private TaskResponse create(Fixture f, UUID... assignees) {
-        return tasks.createTask(f.leader(), f.team().id(), new CreateTaskRequest("작업", "설명", 90,
+        return taskCommandService.createTask(f.leader(), f.team().id(), new CreateTaskRequest("작업", "설명", 90,
                 (LocalDateTime.parse("2026-01-01T09:00:00")).minusDays(1),
                 LocalDateTime.parse("2026-01-01T09:00:00"), IntStream.range(0, assignees.length)
                 .mapToObj(i -> new TaskAssigneeRequest(assignees[i], i == assignees.length - 1

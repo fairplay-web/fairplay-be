@@ -89,10 +89,10 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamService teams;
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
-    @Autowired TaskCommandService tasks;
+    @Autowired TaskCommandService taskCommandService;
     @Autowired DeliverableService deliverables;
     @Autowired TeamDeletionService deletion;
-    @Autowired ManagerDashboardService dashboard;
+    @Autowired ManagerDashboardService managerDashboardService;
     @Autowired JdbcTemplate jdbc;
     @Autowired PlatformTransactionManager transactions;
     @Autowired EvaluationRoundService rounds;
@@ -398,7 +398,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         Fixture otherSpace = fixture();
         createTask(otherSpace, 8, "DONE", Map.of(otherSpace.member(), 100));
 
-        ManagerDashboardResponse result = dashboard.getDashboard(fixture.manager(), fixture.spaceId(), null);
+        ManagerDashboardResponse result = managerDashboardService.getDashboard(fixture.manager(), fixture.spaceId(), null);
 
         assertThat(result.spaceName()).isEqualTo("관리자 현황 공간");
         assertThat(result.asOf()).isEqualTo(AS_OF);
@@ -440,7 +440,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         UUID rejected = addSpaceUser(fixture.spaceId(), "거절된 사용자");
         addMembership(fixture, rejected, TeamMembershipStatus.REJECTED);
 
-        ManagerDashboardResponse result = dashboard.getDashboard(fixture.manager(), fixture.spaceId(), fixture.teamId());
+        ManagerDashboardResponse result = managerDashboardService.getDashboard(fixture.manager(), fixture.spaceId(), fixture.teamId());
 
         assertThat(result.teamId()).isEqualTo(fixture.teamId());
         assertThat(result.teams()).hasSize(1);
@@ -484,8 +484,8 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         addMembership(otherSpace, rejected, TeamMembershipStatus.APPROVED);
         jdbc.update("UPDATE spaces SET team_building_closes_at=? WHERE id=?", AS_OF.minusSeconds(1), fixture.spaceId());
 
-        ManagerDashboardResponse all = dashboard.getDashboard(fixture.manager(), fixture.spaceId(), null);
-        ManagerDashboardResponse selected = dashboard.getDashboard(fixture.manager(), fixture.spaceId(), fixture.teamId());
+        ManagerDashboardResponse all = managerDashboardService.getDashboard(fixture.manager(), fixture.spaceId(), null);
+        ManagerDashboardResponse selected = managerDashboardService.getDashboard(fixture.manager(), fixture.spaceId(), fixture.teamId());
 
         assertThat(all.totalTeamCount()).isEqualTo(2);
         assertThat(all.unassignedCount()).isEqualTo(5);
@@ -507,7 +507,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
             }
         }
 
-        ManagerDashboardResponse result = dashboard.getDashboard(fixture.manager(), fixture.spaceId(), fixture.teamId());
+        ManagerDashboardResponse result = managerDashboardService.getDashboard(fixture.manager(), fixture.spaceId(), fixture.teamId());
 
         assertThat(result.overdueTaskCount()).isEqualTo(3);
         assertThat(result.staleTaskCount()).isEqualTo(4);
@@ -522,7 +522,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         long space = spaces.createSpace(manager, "빈 공간", null, AS_OF, AS_OF.plusDays(10)).getId();
         addSpaceUser(space, "미소속 사용자");
 
-        ManagerDashboardResponse result = dashboard.getDashboard(manager, space, null);
+        ManagerDashboardResponse result = managerDashboardService.getDashboard(manager, space, null);
 
         assertThat(result.totalTeamCount()).isZero();
         assertThat(result.unassignedCount()).isEqualTo(1);
@@ -538,7 +538,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         createTask(fixture, 1, "DONE", Map.of(fixture.member(), 100));
         for (int weight : List.of(8, 8, 8, 5, 2)) createTask(fixture, weight, "TODO", Map.of(fixture.member(), 100));
 
-        assertThat(dashboard.getDashboard(fixture.manager(), fixture.spaceId(), null).teams().get(0).completionRate())
+        assertThat(managerDashboardService.getDashboard(fixture.manager(), fixture.spaceId(), null).teams().get(0).completionRate())
                 .isEqualByComparingTo("3.13");
     }
 
@@ -546,12 +546,12 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     void enforcesSpaceManagerAndSelectedTeamScope() {
         Fixture fixture = fixture();
         Fixture other = fixture();
-        assertError(() -> dashboard.getDashboard(fixture.member(), fixture.spaceId(), null), "FORBIDDEN", 403);
-        assertError(() -> dashboard.getDashboard(other.manager(), fixture.spaceId(), null), "FORBIDDEN", 403);
-        assertError(() -> dashboard.getDashboard(fixture.manager(), fixture.spaceId(), other.teamId()), "FORBIDDEN", 403);
-        assertError(() -> dashboard.getDashboard(fixture.manager(), Long.MAX_VALUE, null), "SPACE_NOT_FOUND", 404);
-        assertError(() -> dashboard.getDashboard(fixture.manager(), fixture.spaceId(), Long.MAX_VALUE), "TEAM_NOT_FOUND", 404);
-        assertError(() -> dashboard.getDashboard(fixture.member(), fixture.spaceId(), Long.MAX_VALUE), "FORBIDDEN", 403);
+        assertError(() -> managerDashboardService.getDashboard(fixture.member(), fixture.spaceId(), null), "FORBIDDEN", 403);
+        assertError(() -> managerDashboardService.getDashboard(other.manager(), fixture.spaceId(), null), "FORBIDDEN", 403);
+        assertError(() -> managerDashboardService.getDashboard(fixture.manager(), fixture.spaceId(), other.teamId()), "FORBIDDEN", 403);
+        assertError(() -> managerDashboardService.getDashboard(fixture.manager(), Long.MAX_VALUE, null), "SPACE_NOT_FOUND", 404);
+        assertError(() -> managerDashboardService.getDashboard(fixture.manager(), fixture.spaceId(), Long.MAX_VALUE), "TEAM_NOT_FOUND", 404);
+        assertError(() -> managerDashboardService.getDashboard(fixture.member(), fixture.spaceId(), Long.MAX_VALUE), "FORBIDDEN", 403);
     }
 
     @Test @DisplayName("삭제 동결·구성 고정 중에도 읽으며 인원 조건과 실제 업무 가능 여부를 구분한다")
@@ -563,7 +563,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         List<Map<String, Object>> before = jdbc.queryForList("SELECT version, updated_at, last_activity_at FROM tasks WHERE team_id=?", fixture.teamId());
         long logCount = jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class);
 
-        ManagerDashboardResponse result = dashboard.getDashboard(fixture.manager(), fixture.spaceId(), fixture.teamId());
+        ManagerDashboardResponse result = managerDashboardService.getDashboard(fixture.manager(), fixture.spaceId(), fixture.teamId());
 
         assertThat(result.teams().get(0).hasMinimumMembers()).isTrue();
         assertThat(result.teams().get(0).totalTaskCount()).isEqualTo(1);
@@ -593,7 +593,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
             var reader = executor.submit(() -> {
                 start.await(5, TimeUnit.SECONDS);
                 for (int iteration = 0; iteration < 30; iteration++) {
-                    ManagerDashboardResponse result = dashboard.getDashboard(fixture.manager(), fixture.spaceId(), fixture.teamId());
+                    ManagerDashboardResponse result = managerDashboardService.getDashboard(fixture.manager(), fixture.spaceId(), fixture.teamId());
                     ManagerTeamOverview team = result.teams().get(0);
                     ManagerMemberOverview member = member(team, fixture.member());
                     if (team.doneTaskCount() == 1) {
@@ -660,7 +660,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     private long createTask(Fixture fixture, int weight, String status, Map<UUID, Integer> allocation) {
         List<TaskAssigneeRequest> assignees = allocation.entrySet().stream()
                 .map(entry -> new TaskAssigneeRequest(entry.getKey(), entry.getValue())).toList();
-        long task = tasks.createTask(fixture.member(), fixture.teamId(), new CreateTaskRequest("작업 집계", "수행 결과를 작성합니다.",
+        long task = taskCommandService.createTask(fixture.member(), fixture.teamId(), new CreateTaskRequest("작업 집계", "수행 결과를 작성합니다.",
                 weight * 30, AS_OF.minusDays(1), AS_OF.plusDays(3), assignees)).id();
         jdbc.update("UPDATE tasks SET status=?, completed_at=CASE WHEN ?='DONE' THEN updated_at ELSE NULL END WHERE id=?", status, status, task);
         return task;

@@ -56,7 +56,7 @@ public class TeamLeaveService {
     private final BriefingEvents briefingEvents;
     private final UserRepository userRepository;
     private final NotificationEvents notifications;
-    private final TeamLifecycleGuard lifecycleGuard;
+    private final TeamLifecycleGuard teamLifecycleGuard;
     private final MembershipAccess membershipAccess;
     private final SpaceRepository spaceRepository;
     private final ActivityLogService activityLogs;
@@ -104,7 +104,7 @@ public class TeamLeaveService {
 
     private void leave(UUID userId, Long teamId, UUID nextLeaderId, UUID bulkRecipient, List<Handoff> handoffs) {
         Space space = lockTeamSpace(teamId);
-        lifecycleGuard.acquireExclusiveTeamLock(teamId);
+        teamLifecycleGuard.acquireExclusiveTeamLock(teamId);
         Team team = teamRepository.findByIdForUpdate(teamId).orElseThrow(TeamException::teamNotFound);
         membershipAccess.requireApprovedTeamMember(teamId, userId);
         space.requireMembershipUnlocked();

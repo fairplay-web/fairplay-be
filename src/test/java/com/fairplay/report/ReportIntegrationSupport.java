@@ -87,8 +87,8 @@ abstract class ReportIntegrationSupport extends PostgresIntegrationTest {
     @Autowired AuthService auth;
     @Autowired SpaceService spaces;
     @Autowired TeamService teams;
-    @Autowired TaskCommandService tasks;
-    @Autowired TaskQueryService taskQueries;
+    @Autowired TaskCommandService taskCommandService;
+    @Autowired TaskQueryService taskQueryService;
     @Autowired DeliverableService deliverables;
     @Autowired EvaluationRoundService rounds;
     @Autowired PeerEvaluationService peers;
@@ -120,15 +120,15 @@ abstract class ReportIntegrationSupport extends PostgresIntegrationTest {
 
     ReadyTask readyTask(Fixture fixture, int weight, Map<UUID, Integer> allocation) {
         UUID assignee = allocation.keySet().iterator().next();
-        var task = tasks.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("결과 작성", "결과를 정리합니다.", weight * 30,
+        var task = taskCommandService.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("결과 작성", "결과를 정리합니다.", weight * 30,
                 NOW.plusDays(4), NOW.plusDays(5), allocation.entrySet().stream()
                         .map(entry -> new TaskAssigneeRequest(entry.getKey(), entry.getValue())).toList()));
         deliverables.create(assignee, fixture.teamId(), new CreateDeliverableRequest(task.id(), "산출물", null, "완료 산출물 본문"));
         for (UUID userId : allocation.keySet()) {
             var request = new UpdateTaskContributionRequest();
-            request.setExpectedVersion(taskQueries.getTask(userId, task.id()).task().version());
+            request.setExpectedVersion(taskQueryService.getTask(userId, task.id()).task().version());
             request.setContributionDescription(PRIVATE_CONTRIBUTION);
-            tasks.updateContribution(userId, task.id(), request);
+            taskCommandService.updateContribution(userId, task.id(), request);
         }
         changeStatus(assignee, task.id(), TaskStatus.IN_PROGRESS);
         return new ReadyTask(task.id(), assignee);
@@ -141,7 +141,7 @@ abstract class ReportIntegrationSupport extends PostgresIntegrationTest {
     }
 
     void changeStatus(UUID assignee, Long taskId, TaskStatus status) {
-        tasks.updateTask(assignee, taskId, new UpdateTaskRequest(taskQueries.getTask(assignee, taskId).task().version(),
+        taskCommandService.updateTask(assignee, taskId, new UpdateTaskRequest(taskQueryService.getTask(assignee, taskId).task().version(),
                 null, null, null, null, null, status, null, null));
     }
 

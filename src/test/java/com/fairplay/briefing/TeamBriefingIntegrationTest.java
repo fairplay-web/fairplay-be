@@ -74,7 +74,7 @@ class TeamBriefingIntegrationTest extends PostgresIntegrationTest {
     @Autowired TaskAssignmentRepository assignments;
     @MockitoBean Clock clock;
     @Autowired TaskCommandService taskCommandService;
-    @Autowired TaskQueryService taskQueries;
+    @Autowired TaskQueryService taskQueryService;
     @Autowired TaskCommentService comments;
     @Autowired DeliverableService deliverables;
     @Autowired TeamBriefingWorker publisher;
@@ -182,7 +182,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
                 leader,
                 taskId,
                 new UpdateTaskRequest(
-                        taskQueries.getTask(leader, taskId).task().version(),
+                        taskQueryService.getTask(leader, taskId).task().version(),
                         null,
                         null,
                         null,
@@ -191,7 +191,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
                         TaskStatus.IN_PROGRESS,
                         null, null));
         var description = new UpdateTaskContributionRequest();
-        description.setExpectedVersion(taskQueries.getTask(leader, taskId).task().version());
+        description.setExpectedVersion(taskQueryService.getTask(leader, taskId).task().version());
         description.setContributionDescription("요구한 문서를 작성하고 결과를 검증했습니다.");
         taskCommandService.updateContribution(leader, taskId, description);
         deliverables.create(
@@ -202,7 +202,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
                 leader,
                 taskId,
                 new UpdateTaskRequest(
-                        taskQueries.getTask(leader, taskId).task().version(),
+                        taskQueryService.getTask(leader, taskId).task().version(),
                         null,
                         null,
                         null,
@@ -219,7 +219,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
                 leader,
                 taskId,
                 new UpdateTaskRequest(
-                        taskQueries.getTask(leader, taskId).task().version(),
+                        taskQueryService.getTask(leader, taskId).task().version(),
                         null,
                         null,
                         null,

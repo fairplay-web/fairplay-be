@@ -68,8 +68,8 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamService teams;
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
-    @Autowired TaskCommandService tasks;
-    @Autowired MyTaskService myTasks;
+    @Autowired TaskCommandService taskCommandService;
+    @Autowired MyTaskService myTaskService;
     @Autowired MyTodoService todos;
     @Autowired EvaluationRoundService rounds;
     @Autowired PeerEvaluationService peers;
@@ -126,7 +126,7 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
         for (int page : List.of(0, 1, 2, 3, Integer.MAX_VALUE)) {
             assertThat(todos.list(member, page, 2).totalCount()).isEqualTo(5);
         }
-        assertThat(myTasks.list(member, 0, 100)).containsExactly(
+        assertThat(myTaskService.list(member, 0, 100)).containsExactly(
                 result.get(0).task(), result.get(1).task(), result.getLast().task());
     }
 
@@ -216,7 +216,7 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
         var item = todos.list(member, 0, 20).items().getFirst();
         assertThat(item.isOverdue()).isTrue();
         assertThat(item.task().workRestrictionReasons()).containsExactly("TASK_WORK_CLOSED");
-        assertThat(item.task()).isEqualTo(myTasks.list(member, 0, 20).getFirst());
+        assertThat(item.task()).isEqualTo(myTaskService.list(member, 0, 20).getFirst());
         jdbc.update("UPDATE tasks SET status='DONE',completed_at=? WHERE id=?", now(), taskId);
         assertThat(todos.list(member, 0, 20).items()).isEmpty();
         jdbc.update("UPDATE tasks SET status='REVISING',completed_at=NULL WHERE id=?", taskId);
@@ -390,7 +390,7 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
     }
 
     private long task(Fixture target, String title, LocalDateTime dueAt) {
-        return tasks.createTask(leader, target.teamId(), new CreateTaskRequest(title, "설명", 30,
+        return taskCommandService.createTask(leader, target.teamId(), new CreateTaskRequest(title, "설명", 30,
                 dueAt.minusDays(1), dueAt, List.of(new TaskAssigneeRequest(member, 100)))).id();
     }
 

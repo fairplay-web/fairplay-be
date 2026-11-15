@@ -78,14 +78,14 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamService teams;
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
-    @Autowired TaskCommandService tasks;
-    @Autowired TaskQueryService taskQueries;
+    @Autowired TaskCommandService taskCommandService;
+    @Autowired TaskQueryService taskQueryService;
     @Autowired DeliverableService deliverables;
-    @Autowired MyTaskService myTasks;
+    @Autowired MyTaskService myTaskService;
     @Autowired TaskCommentService comments;
     @Autowired NotificationService notifications;
     @Autowired NotificationWorker worker;
-    @Autowired NotificationOutboxDeliveryService delivery;
+    @Autowired NotificationOutboxDeliveryService notificationOutboxDeliveryService;
     @Autowired NotificationReminderService reminders;
     @Autowired EvaluationRoundService rounds;
     @Autowired PeerEvaluationService peers;
@@ -128,33 +128,33 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
         spaceMembers.save(new SpaceMembership(anotherSpace,leader,SpaceMemberRole.USER));
         long anotherTeam=teams.createTeam(member,anotherSpace,"다른 공간 팀").id();
         teamMembers.save(new TeamMembership(anotherTeam,anotherSpace,leader,TeamMembershipStatus.APPROVED,now()));
-        var other=tasks.createTask(member,anotherTeam,request("다른 공간",Map.of(member,100),now().plusDays(1)));
-        var listed=myTasks.list(member,0,20);
+        var other=taskCommandService.createTask(member,anotherTeam,request("다른 공간",Map.of(member,100),now().plusDays(1)));
+        var listed=myTaskService.list(member,0,20);
         assertThat(listed).extracting(item->item.taskId()).containsExactly(second.id(),third.id(),other.id(),first.id());
         assertThat(listed).extracting(item->item.isOverdue()).containsExactly(true,false,false,false);
-        assertThat(myTasks.list(manager,0,20)).isEmpty();
-        assertThat(myTasks.list(member,Integer.MAX_VALUE,100)).isEmpty();
+        assertThat(myTaskService.list(manager,0,20)).isEmpty();
+        assertThat(myTaskService.list(member,Integer.MAX_VALUE,100)).isEmpty();
         mvc.perform(get("/api/me/tasks").with(as(member)).param("userId",leader.toString()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(4))
                 .andExpect(jsonPath("$[0].myAllocationPercent").value(50))
                 .andExpect(jsonPath("$[0].isOverdue").value(true))
                 .andExpect(jsonPath("$[0].workRestrictionReasons").isArray())
                 .andExpect(jsonPath("$[0].startAt").isString()).andExpect(jsonPath("$[0].description").doesNotExist());
-        assertThat(myTasks.list(member,1,2)).extracting(item->item.taskId()).containsExactly(other.id(),first.id());
+        assertThat(myTaskService.list(member,1,2)).extracting(item->item.taskId()).containsExactly(other.id(),first.id());
     }
 
     @Test @DisplayName("완료·재수정·담당 제외·스페이스와 팀 소속 상실은 현재 할 일 범위에 반영한다")
     void refreshesCurrentScope() {
         var task=task("현재 담당",Map.of(member,100),now());
         jdbc.update("UPDATE tasks SET status='DONE',completed_at=? WHERE id=?",now(),task.id());
-        assertThat(myTasks.list(member,0,20)).isEmpty();
+        assertThat(myTaskService.list(member,0,20)).isEmpty();
         jdbc.update("UPDATE tasks SET status='REVISING',completed_at=NULL WHERE id=?",task.id());
-        assertThat(myTasks.list(member,0,20)).hasSize(1);
+        assertThat(myTaskService.list(member,0,20)).hasSize(1);
         jdbc.update("DELETE FROM space_memberships WHERE user_id=? AND space_id=?",member,spaceId);
-        assertThat(myTasks.list(member,0,20)).isEmpty();
+        assertThat(myTaskService.list(member,0,20)).isEmpty();
         spaceMembers.save(new SpaceMembership(spaceId,member,SpaceMemberRole.USER));
         jdbc.update("DELETE FROM team_memberships WHERE user_id=? AND team_id=?",member,teamId);
-        assertThat(myTasks.list(member,0,20)).isEmpty();
+        assertThat(myTaskService.list(member,0,20)).isEmpty();
     }
 
     @Test @DisplayName("FINAL·삭제 동결·최소 인원 미달에도 미완료 작업을 표시하고 제한 사유를 구분한다")
@@ -164,7 +164,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
         deletions.createDeletionRequest(leader,teamId);
         jdbc.update("INSERT INTO evaluation_rounds(space_id,type,status,opens_at,closes_at) VALUES(?,'FINAL','DRAFT',?,?)",
                 spaceId,now().minusDays(2),now().minusDays(1));
-        assertThat(myTasks.list(leader,0,20).getFirst().workRestrictionReasons()).containsExactly(
+        assertThat(myTaskService.list(leader,0,20).getFirst().workRestrictionReasons()).containsExactly(
                 "TEAM_DELETION_IN_PROGRESS","TASK_WORK_CLOSED","INSUFFICIENT_TEAM_MEMBERS");
     }
 
@@ -174,31 +174,31 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
         worker.deliverPending(); worker.deliverPending();
         assertThat(list(member)).extracting(NotificationResponse::type).containsExactly(NotificationType.TASK_ASSIGNED);
         assertThat(list(leader)).isEmpty();
-        var updated=tasks.updateTask(leader,task.id(),update(Map.of("expectedVersion",0,"title","이름만 수정")));
-        updated=tasks.updateTask(leader,task.id(),update(Map.of("expectedVersion",updated.version(),"dueAt",task.dueAt().plusNanos(1))));
+        var updated=taskCommandService.updateTask(leader,task.id(),update(Map.of("expectedVersion",0,"title","이름만 수정")));
+        updated=taskCommandService.updateTask(leader,task.id(),update(Map.of("expectedVersion",updated.version(),"dueAt",task.dueAt().plusNanos(1))));
         worker.deliverPending();
         assertThat(list(member)).hasSize(1);
-        updated=tasks.updateTask(leader,task.id(),update(Map.of("expectedVersion",updated.version(),"dueAt",now().plusDays(2),
+        updated=taskCommandService.updateTask(leader,task.id(),update(Map.of("expectedVersion",updated.version(),"dueAt",now().plusDays(2),
                 "assignees",List.of(Map.of("userId",member,"allocationPercent",50),Map.of("userId",colleague,"allocationPercent",50)))));
         worker.deliverPending();
         assertThat(list(member)).extracting(NotificationResponse::type).containsExactly(NotificationType.TASK_UPDATED,NotificationType.TASK_ASSIGNED);
         assertThat(list(colleague)).extracting(NotificationResponse::type).containsExactly(NotificationType.TASK_ASSIGNED);
-        updated=tasks.updateTask(leader,task.id(),update(Map.of("expectedVersion",updated.version(),"assignees",
+        updated=taskCommandService.updateTask(leader,task.id(),update(Map.of("expectedVersion",updated.version(),"assignees",
                 List.of(Map.of("userId",colleague,"allocationPercent",100)))));
         worker.deliverPending();
         assertThat(list(member).getFirst().type()).isEqualTo(NotificationType.TASK_UNASSIGNED);
-        tasks.updateTask(leader,task.id(),update(Map.of("expectedVersion",updated.version(),"assignees",
+        taskCommandService.updateTask(leader,task.id(),update(Map.of("expectedVersion",updated.version(),"assignees",
                 List.of(Map.of("userId",member,"allocationPercent",100)))));
         worker.deliverPending();
         assertThat(list(member).getFirst().type()).isEqualTo(NotificationType.TASK_ASSIGNED);
-        assertThat(myTasks.list(member,0,20)).hasSize(1);
+        assertThat(myTaskService.list(member,0,20)).hasSize(1);
     }
 
     @Test @DisplayName("담당자 한 명이 완료·재수정·재완료하면 다른 현재 담당자에게 사건별로 한 번 알린다")
     void notifiesOtherAssigneesOfCompletionAndRevision() {
         var task = readyJointTask();
         assertThat(list(member)).isEmpty();
-        var completed = tasks.updateTask(member, task.id(), update(Map.of("expectedVersion", task.version(), "status", "DONE")));
+        var completed = taskCommandService.updateTask(member, task.id(), update(Map.of("expectedVersion", task.version(), "status", "DONE")));
         worker.deliverPending();
         worker.deliverPending();
 
@@ -215,13 +215,13 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
         assertThat(list(leader)).isEmpty();
         assertThat(list(manager)).isEmpty();
 
-        var revising = tasks.updateTask(member, task.id(), update(Map.of("expectedVersion", completed.version(), "status", "REVISING")));
+        var revising = taskCommandService.updateTask(member, task.id(), update(Map.of("expectedVersion", completed.version(), "status", "REVISING")));
         worker.deliverPending();
         assertThat(list(colleague).getFirst().type()).isEqualTo(NotificationType.TASK_REVISING);
-        var unchanged = tasks.updateTask(member, task.id(), update(Map.of("expectedVersion", revising.version(), "status", "REVISING")));
+        var unchanged = taskCommandService.updateTask(member, task.id(), update(Map.of("expectedVersion", revising.version(), "status", "REVISING")));
         worker.deliverPending();
         assertThat(list(colleague)).hasSize(2);
-        tasks.updateTask(colleague, task.id(), update(Map.of("expectedVersion", unchanged.version(), "status", "DONE")));
+        taskCommandService.updateTask(colleague, task.id(), update(Map.of("expectedVersion", unchanged.version(), "status", "DONE")));
         worker.deliverPending();
         assertThat(list(member)).extracting(NotificationResponse::type).containsExactly(NotificationType.TASK_COMPLETED);
         assertThat(list(colleague)).hasSize(2);
@@ -230,22 +230,22 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("실패하거나 롤백한 완료 요청은 작업 상태와 완료 알림을 함께 보존한다")
     void doesNotNotifyFailedOrRolledBackCompletion() {
         var task = task("미완료", Map.of(member, 50, colleague, 50), now().plusDays(1));
-        var progress = tasks.updateTask(member, task.id(), update(Map.of("expectedVersion", task.version(), "status", "IN_PROGRESS")));
+        var progress = taskCommandService.updateTask(member, task.id(), update(Map.of("expectedVersion", task.version(), "status", "IN_PROGRESS")));
         worker.deliverPending();
         jdbc.update("DELETE FROM personal_notifications");
-        assertCode(() -> tasks.updateTask(member, progress.id(), update(Map.of("expectedVersion", progress.version(), "status", "DONE"))),
+        assertCode(() -> taskCommandService.updateTask(member, progress.id(), update(Map.of("expectedVersion", progress.version(), "status", "DONE"))),
                 "CONTRIBUTION_DESCRIPTION_REQUIRED");
         worker.deliverPending();
         assertThat(list(colleague)).isEmpty();
 
         var ready = readyJointTask();
         new TransactionTemplate(transactionManager).executeWithoutResult(transaction -> {
-            tasks.updateTask(member, ready.id(), update(Map.of("expectedVersion", ready.version(), "status", "DONE")));
+            taskCommandService.updateTask(member, ready.id(), update(Map.of("expectedVersion", ready.version(), "status", "DONE")));
             transaction.setRollbackOnly();
         });
         worker.deliverPending();
-        assertThat(taskQueries.getTask(member, ready.id()).task().status().name()).isEqualTo("IN_PROGRESS");
-        assertThat(taskQueries.getTask(member, ready.id()).task().version()).isEqualTo(ready.version());
+        assertThat(taskQueryService.getTask(member, ready.id()).task().status().name()).isEqualTo("IN_PROGRESS");
+        assertThat(taskQueryService.getTask(member, ready.id()).task().version()).isEqualTo(ready.version());
         assertThat(list(colleague)).isEmpty();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM personal_notification_outbox WHERE type IN ('TASK_COMPLETED','TASK_REVISING')", Long.class)).isZero();
     }
@@ -253,7 +253,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("완료 알림은 전달·조회 시 접근 권한을 확인하고 삭제 작업의 제목을 숨긴다")
     void protectsCompletedTaskNotificationsAfterAccessChanges() {
         var task = readyJointTask();
-        tasks.updateTask(member, task.id(), update(Map.of("expectedVersion", task.version(), "status", "DONE")));
+        taskCommandService.updateTask(member, task.id(), update(Map.of("expectedVersion", task.version(), "status", "DONE")));
         worker.deliverPending();
         assertThat(notifications.unreadCount(colleague)).isEqualTo(1);
         teamLeaves.leaveTeam(colleague, teamId, null);
@@ -263,28 +263,28 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
             assertThat(item.target()).isNull();
         });
         assertThat(notifications.unreadCount(colleague)).isZero();
-        var current = taskQueries.getTask(member, task.id()).task();
-        var revising = tasks.updateTask(member, task.id(), update(Map.of("expectedVersion", current.version(), "status", "REVISING",
+        var current = taskQueryService.getTask(member, task.id()).task();
+        var revising = taskCommandService.updateTask(member, task.id(), update(Map.of("expectedVersion", current.version(), "status", "REVISING",
                 "assignees", List.of(Map.of("userId", member, "allocationPercent", 100)))));
         worker.deliverPending();
         assertThat(list(colleague)).hasSize(1);
-        tasks.deleteTask(leader, task.id(), revising.version());
+        taskCommandService.deleteTask(leader, task.id(), revising.version());
         assertThat(list(colleague).getFirst().accessible()).isFalse();
     }
 
     private TaskResponse readyJointTask() {
         var task = task("공동 작업", Map.of(member, 50, colleague, 50), now().plusDays(1));
-        var progress = tasks.updateTask(member, task.id(), update(Map.of("expectedVersion", task.version(), "status", "IN_PROGRESS")));
+        var progress = taskCommandService.updateTask(member, task.id(), update(Map.of("expectedVersion", task.version(), "status", "IN_PROGRESS")));
         for (UUID assignee : List.of(member, colleague)) {
             var description = json.readValue(json.writeValueAsString(Map.of("expectedVersion", progress.version(),
                     "contributionDescription", "담당 범위의 결과를 작성하고 확인했습니다.")), UpdateTaskContributionRequest.class);
-            tasks.updateContribution(assignee, task.id(), description);
-            progress = taskQueries.getTask(member, task.id()).task();
+            taskCommandService.updateContribution(assignee, task.id(), description);
+            progress = taskQueryService.getTask(member, task.id()).task();
         }
         deliverables.create(member, teamId, new CreateDeliverableRequest(task.id(), "작업 결과", null, "완료한 공동 작업의 산출물"));
         worker.deliverPending();
         jdbc.update("DELETE FROM personal_notifications");
-        return taskQueries.getTask(member, task.id()).task();
+        return taskQueryService.getTask(member, task.id()).task();
     }
 
     @Test @DisplayName("댓글 최초 작성만 담당자에게 알리고 수정·자기 댓글에는 새 알림을 만들지 않는다")
@@ -331,7 +331,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
         notifications.read(member,redacted.id());
         assertThat(list(member).getFirst().readAt()).isNotNull();
         teamMembers.save(new TeamMembership(teamId,spaceId,member,TeamMembershipStatus.APPROVED,now()));
-        tasks.deleteTask(leader,task.id(),0L);
+        taskCommandService.deleteTask(leader,task.id(),0L);
         assertThat(list(member).getFirst().accessible()).isFalse();
     }
 
@@ -351,7 +351,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
         assertThat(notifications.list(member,NotificationFilter.UNREAD,true,5,unread.nextCursor()).items()).hasSize(5);
         assertThat(notifications.unreadCount(member)).isEqualTo(7);
         long target=list(member).getFirst().target().id();
-        tasks.deleteTask(leader,target,0L);
+        taskCommandService.deleteTask(leader,target,0L);
         assertThat(notifications.list(member,NotificationFilter.ALL,true,5,null).items()).hasSize(5);
         assertThat(notifications.unreadCount(member)).isEqualTo(6);
     }
@@ -371,7 +371,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
         notifications.read(member,id); notifications.readAll(member); notifications.readAll(member);
         assertThat(list(member).getFirst().readAt()).isEqualTo(readAt);
-        assertThat(myTasks.list(member,0,20)).hasSize(1);
+        assertThat(myTaskService.list(member,0,20)).hasSize(1);
         mvc.perform(get("/api/me/notifications/unread-count").with(as(member)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.unreadCount").value(0));
         mvc.perform(post("/api/me/notifications/read-all").with(as(member)).with(csrf()))
@@ -384,20 +384,20 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("같은 알림 사건을 여러 전달자가 동시에 처리해도 수신자당 한 건만 저장한다")
     void concurrentDeliveryIsIdempotent() throws Exception {
         task("동시 전달",Map.of(member,100),now());
-        var candidate=delivery.pending().getFirst();
+        var candidate=notificationOutboxDeliveryService.pending().getFirst();
         try (var executor=Executors.newFixedThreadPool(2)) {
-            var first=executor.submit(()->delivery.deliver(candidate));
-            var second=executor.submit(()->delivery.deliver(candidate));
+            var first=executor.submit(()->notificationOutboxDeliveryService.deliver(candidate));
+            var second=executor.submit(()->notificationOutboxDeliveryService.deliver(candidate));
             first.get(10,TimeUnit.SECONDS); second.get(10,TimeUnit.SECONDS);
         }
-        delivery.deliver(candidate);
+        notificationOutboxDeliveryService.deliver(candidate);
         assertThat(list(member)).hasSize(1);
     }
 
     @Test @DisplayName("전달 전 작업 삭제와 전원 동의 팀 삭제는 예약 전달을 취소하고 과거 알림의 원문을 가린다")
     void cancelsPendingDeliveryOnTaskAndTeamDeletion() {
         var deleted=task("삭제할 작업",Map.of(member,100),now());
-        tasks.deleteTask(leader,deleted.id(),0L);
+        taskCommandService.deleteTask(leader,deleted.id(),0L);
         worker.deliverPending(); assertThat(list(member)).isEmpty();
         task("이미 전달한 작업",Map.of(member,100),now()); worker.deliverPending();
         task("아직 전달하지 않은 작업",Map.of(member,100),now());
@@ -408,7 +408,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
         worker.deliverPending();
         assertThat(list(member)).hasSize(1).allSatisfy(item->assertThat(item.accessible()).isFalse());
         assertThat(notifications.unreadCount(member)).isZero();
-        assertThat(myTasks.list(member,0,20)).isEmpty();
+        assertThat(myTaskService.list(member,0,20)).isEmpty();
     }
 
     @Test @DisplayName("업무 롤백은 작업과 알림 생성 요청을 함께 취소한다")
@@ -417,7 +417,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
             task("롤백",Map.of(member,100),now()); status.setRollbackOnly(); return null;
         });
         worker.deliverPending();
-        assertThat(myTasks.list(member,0,20)).isEmpty();
+        assertThat(myTaskService.list(member,0,20)).isEmpty();
         assertThat(list(member)).isEmpty();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM personal_notification_outbox",Long.class)).isZero();
     }
@@ -431,7 +431,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
             jdbc.execute("DROP TRIGGER reject_notification_149 ON personal_notifications");
             jdbc.execute("DROP FUNCTION reject_notification_149()");
         }
-        assertThat(myTasks.list(member,0,20)).hasSize(1); assertThat(list(member)).isEmpty();
+        assertThat(myTaskService.list(member,0,20)).hasSize(1); assertThat(list(member)).isEmpty();
         when(clock.instant()).thenReturn(NOW.plusSeconds(31));
         worker.deliverPending(); worker.deliverPending();
         assertThat(list(member)).hasSize(1);
@@ -554,7 +554,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
         return auth.login(new GoogleIdentity(subject,subject+"@example.com",name)).id();
     }
     private TaskResponse task(String title,Map<UUID,Integer> assignments,LocalDateTime dueAt) {
-        return tasks.createTask(leader,teamId,request(title,assignments,dueAt));
+        return taskCommandService.createTask(leader,teamId,request(title,assignments,dueAt));
     }
     private CreateTaskRequest request(String title,Map<UUID,Integer> assignments,LocalDateTime dueAt) {
         return new CreateTaskRequest(title,"업무 계약 검증",90,dueAt.minusDays(1),dueAt,

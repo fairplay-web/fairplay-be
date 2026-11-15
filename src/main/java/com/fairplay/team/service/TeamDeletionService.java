@@ -55,7 +55,7 @@ public class TeamDeletionService {
     private final TaskRepository taskRepository;
     private final DeliverableRepository deliverableRepository;
     private final FileCleanupService fileCleanupService;
-    private final TeamLifecycleGuard lifecycleGuard;
+    private final TeamLifecycleGuard teamLifecycleGuard;
     private final MembershipAccess membershipAccess;
     private final SpaceRepository spaceRepository;
     private final UserRepository userRepository;
@@ -64,7 +64,7 @@ public class TeamDeletionService {
 
     public DeletionRequestCreation createDeletionRequest(UUID userId, Long teamId) {
         Space space = lockTeamSpace(teamId);
-        lifecycleGuard.acquireExclusiveTeamLock(teamId);
+        teamLifecycleGuard.acquireExclusiveTeamLock(teamId);
         Team team = teamRepository.findByIdForUpdate(teamId).orElseThrow(TeamException::teamNotFound);
         membershipAccess.requireTeamLeader(team, userId);
         space.requireMembershipUnlocked();
@@ -98,7 +98,7 @@ public class TeamDeletionService {
     public TeamDeletionRequestResponse updateDeletionConsent(UUID userId, Long requestId, boolean agree) {
         Long teamId = deletionRequestRepository.findTeamIdById(requestId).orElseThrow(TeamException::deletionRequestNotFound);
         Space space = lockSpace(teamRepository.findSpaceIdById(teamId).orElseThrow(TeamException::deletionRequestNotFound));
-        lifecycleGuard.acquireExclusiveTeamLock(teamId);
+        teamLifecycleGuard.acquireExclusiveTeamLock(teamId);
         Team team = teamRepository.findByIdForUpdate(teamId).orElseThrow(TeamException::deletionRequestNotFound);
         TeamDeletionRequest request = deletionRequestRepository.findByIdForUpdate(requestId)
                 .orElseThrow(TeamException::deletionRequestNotFound);
@@ -125,7 +125,7 @@ public class TeamDeletionService {
 
     public void deleteTeam(UUID userId, Long teamId, Long requestId, Long expectedVersion) {
         Space space = lockTeamSpace(teamId);
-        lifecycleGuard.acquireExclusiveTeamLock(teamId);
+        teamLifecycleGuard.acquireExclusiveTeamLock(teamId);
         Team team = teamRepository.findByIdForUpdate(teamId).orElseThrow(TeamException::teamNotFound);
         membershipAccess.requireTeamLeader(team, userId);
         space.requireMembershipUnlocked();

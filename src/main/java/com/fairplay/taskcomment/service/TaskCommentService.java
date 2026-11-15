@@ -35,7 +35,7 @@ public class TaskCommentService {
     private final TaskRepository taskRepository;
     private final UserRepository userRepository;
     private final MembershipAccess membershipAccess;
-    private final TeamLifecycleGuard lifecycleGuard;
+    private final TeamLifecycleGuard teamLifecycleGuard;
     private final Clock clock;
     private final NotificationEvents notifications;
     private final BriefingEvents briefingEvents;
@@ -49,10 +49,10 @@ public class TaskCommentService {
 
     public TaskCommentResponse create(UUID userId, Long taskId, CreateTaskCommentRequest request) {
         String content = normalizeContent(request.content());
-        lifecycleGuard.acquireSharedTeamLockForTask(taskId);
+        teamLifecycleGuard.acquireSharedTeamLockForTask(taskId);
         Task task = lockTask(taskId);
         membershipAccess.requireApprovedTeamMember(task.getTeamId(), userId);
-        lifecycleGuard.requireWorkUnlocked(task.getTeamId());
+        teamLifecycleGuard.requireWorkUnlocked(task.getTeamId());
         TaskComment comment = taskCommentRepository.saveAndFlush(new TaskComment(taskId, userId, content, now()));
         notifications.commentCreated(userId, task.getTeamId(), taskId, comment.getId());
         briefingEvents.recordCommentAdded(task, comment);
@@ -66,7 +66,7 @@ public class TaskCommentService {
         Task task = locked.task();
         membershipAccess.requireApprovedTeamMember(task.getTeamId(), userId);
         requireAuthor(comment, userId);
-        lifecycleGuard.requireWorkUnlocked(task.getTeamId());
+        teamLifecycleGuard.requireWorkUnlocked(task.getTeamId());
         comment.revise(content, now());
         taskCommentRepository.flush();
         return TaskCommentResponse.from(comment, authorName(comment.getAuthorId()));
@@ -78,7 +78,7 @@ public class TaskCommentService {
         Task task = locked.task();
         membershipAccess.requireApprovedTeamMember(task.getTeamId(), userId);
         requireAuthor(comment, userId);
-        lifecycleGuard.requireWorkUnlocked(task.getTeamId());
+        teamLifecycleGuard.requireWorkUnlocked(task.getTeamId());
         notifications.cancelComment(commentId);
         taskCommentRepository.delete(comment);
         taskCommentRepository.flush();
@@ -86,7 +86,7 @@ public class TaskCommentService {
 
     private LockedComment lockCommentForWrite(Long commentId) {
         Long taskId = taskCommentRepository.findTaskIdById(commentId).orElseThrow(TaskCommentException::notFound);
-        lifecycleGuard.acquireSharedTeamLockForTask(taskId, TaskCommentException::notFound);
+        teamLifecycleGuard.acquireSharedTeamLockForTask(taskId, TaskCommentException::notFound);
         Task task = lockTask(taskId);
         TaskComment comment = taskCommentRepository.findByIdForUpdate(commentId).orElseThrow(TaskCommentException::notFound);
         return new LockedComment(task, comment);

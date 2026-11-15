@@ -91,13 +91,13 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamService teams;
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
-    @Autowired TaskCommandService tasks;
-    @Autowired TaskQueryService taskQueries;
+    @Autowired TaskCommandService taskCommandService;
+    @Autowired TaskQueryService taskQueryService;
     @Autowired TaskRepository taskRepository;
     @Autowired TeamRepository teamRepository;
     @Autowired DeliverableService service;
-    @Autowired ManagerDashboardMemberQueryService dashboardMembers;
-    @Autowired SpaceMembershipRemovalService membershipRemoval;
+    @Autowired ManagerDashboardMemberQueryService managerDashboardMemberQueryService;
+    @Autowired SpaceMembershipRemovalService spaceMembershipRemovalService;
     @Autowired DeliverableRepository repository;
     @Autowired FilePreparationService preparation;
     @Autowired FileCleanupService cleanup;
@@ -164,19 +164,19 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
         var updated = service.update(f.other, d.id(), patchDto("{\"expectedVersion\":0,\"text\":\"공동 수정\"}"), null);
         assertThat(updated.authorId()).isEqualTo(f.member); assertThat(updated.version()).isEqualTo(1);
-        var detail = taskQueries.getTask(f.member, task.id());
+        var detail = taskQueryService.getTask(f.member, task.id());
         assertThat(detail.deliverableSummary()).hasSize(1); assertThat(detail.task().version()).isEqualTo(2);
         assertThat(detail.task().lastActivityAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
         code(() -> service.update(f.leader, d.id(), patchDto("{\"expectedVersion\":1,\"title\":\"리더\"}"), null), "FORBIDDEN");
         service.delete(f.other, d.id(), 1L);
-        assertThat(taskQueries.getTask(f.member, task.id()).deliverableSummary()).isEmpty();
-        assertThat(taskQueries.getTask(f.member, task.id()).task().version()).isEqualTo(3);
+        assertThat(taskQueryService.getTask(f.member, task.id()).deliverableSummary()).isEmpty();
+        assertThat(taskQueryService.getTask(f.member, task.id()).task().version()).isEqualTo(3);
     }
 
     @Test @DisplayName("등록자가 담당 배분에서 제외되면 산출물 수정·삭제 권한도 잃는다")
     void formerAuthorLosesWriteRights() {
         var task = task(f.member, f.other); var d = create(f.member, task.id(), "결과", "내용");
-        tasks.updateTask(f.member, task.id(), new UpdateTaskRequest(1L, null, null, null, null, null, null,
+        taskCommandService.updateTask(f.member, task.id(), new UpdateTaskRequest(1L, null, null, null, null, null, null,
                 List.of(new TaskAssigneeRequest(f.other, 100)), null));
         code(() -> service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"수정\"}"), null), "FORBIDDEN");
         code(() -> service.delete(f.member, d.id(), 0L), "FORBIDDEN");
@@ -278,9 +278,9 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         String fileKey = repository.findById(file.id()).orElseThrow().getFileKey();
 
         // when
-        assertThat(dashboardMembers.getMembers(f.manager, spaceId)).filteredOn(row -> row.userId().equals(f.member))
+        assertThat(managerDashboardMemberQueryService.getMembers(f.manager, spaceId)).filteredOn(row -> row.userId().equals(f.member))
                 .singleElement().satisfies(row -> assertThat(row.canRemove()).isTrue());
-        membershipRemoval.removeMember(f.manager, spaceId, f.member);
+        spaceMembershipRemovalService.removeMember(f.manager, spaceId, f.member);
 
         // then
         assertThat(service.list(f.other, f.team, null, 0, 20)).isEqualTo(before);
@@ -323,7 +323,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
             var replacing = executor.submit(() -> outcome(() -> service.update(f.other, original.id(),
                     patchDto("{\"expectedVersion\":0}"), text("new.txt", "새 파일"))));
             assertThat(prepared.await(10, TimeUnit.SECONDS)).isTrue();
-            membershipRemoval.removeMember(f.manager, spaceId, f.other);
+            spaceMembershipRemovalService.removeMember(f.manager, spaceId, f.other);
             continueReplacement.countDown();
             assertThat(replacing.get(10, TimeUnit.SECONDS)).isEqualTo("FORBIDDEN");
             assertThat(service.list(f.member, f.team, null, 0, 20)).containsExactly(original);
@@ -365,7 +365,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
         var changed = service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"제목\"}"), null);
         assertThat(changed.version()).isEqualTo(1); assertThat(changed.updatedAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
-        var t = taskQueries.getTask(f.member, task.id()).task();
+        var t = taskQueryService.getTask(f.member, task.id()).task();
         assertThat(t.version()).isEqualTo(2); assertThat(t.updatedAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
         assertThat(t.lastActivityAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW);
         code(() -> service.delete(f.member, d.id(), 0L), "VERSION_CONFLICT");
@@ -446,7 +446,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         var task = task(f.member); var d = upload(f.member, task.id(), text("same.txt", "같은 내용"));
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
         service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0}"), text("same.txt", replacementText));
-        assertThat(taskQueries.getTask(f.member, task.id()).task().lastActivityAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
+        assertThat(taskQueryService.getTask(f.member, task.id()).task().lastActivityAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
         assertThat(jobCount()).isEqualTo(1); cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isZero();
         try (var stream = service.download(f.member, d.id()).stream()) { assertThat(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo(replacementText); }
         catch (java.io.IOException e) { throw new IllegalStateException(e); }
@@ -520,7 +520,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     void taskDeletionCleansLinkedOnly() {
         var task = task(f.member); var d = upload(f.member, task.id(), text("linked.txt", "내용"));
         create(f.member, task.id(), "텍스트", "내용"); var unlinked = upload(f.member, null, text("team.txt", "자료"));
-        tasks.deleteTask(f.leader, task.id(), 2L);
+        taskCommandService.deleteTask(f.leader, task.id(), 2L);
         assertThat(repository.existsById(d.id())).isFalse(); assertThat(repository.existsById(unlinked.id())).isTrue();
         assertThat(jobCount()).isEqualTo(1); cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isZero();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM activity_logs WHERE action LIKE '%DELIVERABLE%DELET%'", Integer.class)).isZero();
@@ -590,7 +590,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         var task = task(f.member); var d = upload(f.member, task.id(), text("linked.txt", "내용"));
         String key = jdbc.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, d.id());
         new TransactionTemplate(transactions).executeWithoutResult(tx -> {
-            tasks.deleteTask(f.leader, task.id(), 1L); tx.setRollbackOnly();
+            taskCommandService.deleteTask(f.leader, task.id(), 1L); tx.setRollbackOnly();
         });
         assertThat(repository.existsById(d.id())).isTrue(); assertThat(taskRepository.existsById(task.id())).isTrue();
         assertThat(jobCount()).isZero(); cleanup.processDueFileCleanupJobs(); assertThat(files.exists(key)).isTrue();
@@ -686,7 +686,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     }
     private LocalDateTime at(String value) { return LocalDateTime.parse(value); }
     private TaskResponse task(UUID... users) {
-        return tasks.createTask(f.leader, f.team, new CreateTaskRequest("작업", "설명", 90, (at("2026-10-10T09:00:00")).minusDays(1), at("2026-10-10T09:00:00"),
+        return taskCommandService.createTask(f.leader, f.team, new CreateTaskRequest("작업", "설명", 90, (at("2026-10-10T09:00:00")).minusDays(1), at("2026-10-10T09:00:00"),
                 java.util.stream.IntStream.range(0, users.length).mapToObj(i -> new TaskAssigneeRequest(users[i], 100/users.length)).toList()));
     }
     private DeliverableResponse create(UUID user, Long taskId, String title, String content) { return service.create(user, f.team,
