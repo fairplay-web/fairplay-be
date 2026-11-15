@@ -28,11 +28,18 @@
 ## 5. 개발 원칙, 코드 스타일, 설계
 
 - YAGNI를 지킨다. 현재 요구를 충족하는 가장 읽기 쉬운 해결책을 우선하고, 필요성이 확인되지 않은 fallback·일반화·확장 포인트는 미룬다. 성능, 안정성, 유지보수성은 실제 사용 경로를 기준으로 판단한다.
-- 가능한 경우 FQCN 대신 `import`를 사용한다. 변수와 메서드는 대상·역할·동작이 드러나게 이름을 짓고, 의미를 추측해야 하는 축약어나 단일 문자 변수는 피한다. boolean 변수는 `hasNextPage`, `isExpired`처럼 조건을 드러내고 메서드명은 즉시 실행과 예약처럼 서로 다른 동작을 구분한다.
+- 가능한 경우 FQCN 대신 `import`를 사용한다.
 - 예외 조건은 Guard Clause로 먼저 처리하고, 잘못된 요청은 계약에 정해진 오류로 처리한다. 복잡한 조건은 업무 의미를 드러내는 이름으로 분리한다. 주석은 결정 이유와 제약, 주의점이 코드만으로 드러나기 어려울 때 작성한다.
 - 메서드는 한 가지 목적에 집중하고 추상화 수준을 일정하게 유지한다. 관련 매개변수는 업무상 하나로 묶을 필요가 있을 때 객체로 만든다. boolean 매개변수로 서로 다른 동작을 선택한다면 동작별 메서드 분리를 먼저 검토한다.
 - Controller는 HTTP 요청·응답과 입력 형식 검증을, Service는 업무 흐름·트랜잭션·업무 권한 검증을, Repository는 데이터 접근을 담당하는 것을 기본으로 한다. 공통 인증·인가는 기존 보안 구조를 따른다. Entity는 자신의 상태 전이 규칙을 관리하고 `approve()`, `reject()`처럼 의도가 드러나는 메서드로 상태를 바꾼다.
 - 클래스와 Service는 책임과 변경 이유를 기준으로 나눈다. 인터페이스·Mapper·별도 Service는 책임 분리나 복잡도 감소에 필요한 경우에 도입한다. 단순한 DTO 변환은 생성자나 `from()`을 사용한다.
+
+### 명명 규칙
+
+- 클래스와 파일은 담당 업무와 범위가 드러나게 이름을 짓는다. 예를 들어 팀 리포트 서비스는 `TeamReportService`, 관리자 참여자 조회 서비스는 `ManagerDashboardMemberQueryService`로 표현한다.
+- 운영 코드와 테스트의 주입 필드는 타입명의 lower camel case를 기본으로 한다. `TaskCommandService taskCommandService`, `TeamReportService teamReportService`처럼 작성한다. 같은 타입의 빈이 여러 역할을 맡으면 `ragIndexExecutor`, `ragQuestionExecutor`처럼 역할을 이름에 드러내고 기존 `@Qualifier`가 가리키는 빈을 유지한다.
+- 지역 변수는 담고 있는 값과 필요한 기준 시점 또는 키를 표현한다. 작업 목록은 `tasks`, ID로 찾는 작업 맵은 `tasksById`, 변경 전 배정은 `previousAssignments`처럼 작성한다. 의미를 추측해야 하는 축약어나 단일 문자 변수는 피한다.
+- 메서드명은 `acquireSharedTeamLock()`처럼 호출 효과를 드러내고 즉시 실행과 예약처럼 서로 다른 동작을 구분한다. boolean 변수명은 `hasNextPage`, `isDeletionRequestCurrent`처럼 판정 조건을 드러낸다.
 
 ## 6. 예외 처리, 리팩토링, 리뷰
 
