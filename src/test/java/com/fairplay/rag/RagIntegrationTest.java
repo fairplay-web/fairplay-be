@@ -28,6 +28,7 @@ import com.fairplay.support.PostgresIntegrationTest;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamDeletionService;
+import com.fairplay.team.service.TeamApplicationService;
 import com.fairplay.team.service.TeamService;
 
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -83,6 +84,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceService spaceService;
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
     @Autowired TeamService teamService;
+    @Autowired TeamApplicationService teamApplicationService;
     @Autowired TeamMembershipRepository teamMembershipRepository;
     @Autowired DeliverableService deliverableService;
     @Autowired RagIndexWorker ragIndexWorker;
@@ -127,9 +129,9 @@ class RagIntegrationTest extends PostgresIntegrationTest {
             spaceMembershipRepository.save(new SpaceMembership(spaceId, id, SpaceMemberRole.USER));
         teamId = teamService.createTeam(leader, spaceId, "자료 팀").id();
         for (UUID id : List.of(member, colleague))
-            teamService.decideApplication(
-                    leader, teamService.apply(id, teamId).getId(), TeamMembershipStatus.APPROVED);
-        teamService.apply(pending, teamId);
+            teamApplicationService.decideApplication(
+                    leader, teamApplicationService.apply(id, teamId).getId(), TeamMembershipStatus.APPROVED);
+        teamApplicationService.apply(pending, teamId);
         when(openAiRagClient.embed(anyList(), any())).thenAnswer(call -> vectors(call.getArgument(0)));
         when(openAiRagClient.answer(anyString(), any())).thenReturn(ANSWER);
         when(openAiRagClient.rerank(anyString(), anyString(), anyString(), any())).thenAnswer(call -> {

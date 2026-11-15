@@ -14,6 +14,7 @@ import com.fairplay.support.PostgresIntegrationTest;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.service.TeamDeletionService;
 import com.fairplay.team.service.TeamLeaveService;
+import com.fairplay.team.service.TeamApplicationService;
 import com.fairplay.team.service.TeamService;
 import com.fairplay.teamhome.dto.CalendarEventRequest;
 import com.fairplay.teamhome.dto.CalendarEventResponse;
@@ -71,6 +72,7 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceService spaceService;
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
     @Autowired TeamService teamService;
+    @Autowired TeamApplicationService teamApplicationService;
     @Autowired TeamLeaveService teamLeaveService;
     @Autowired TeamDeletionService teamDeletionService;
     @Autowired EvaluationRoundService evaluationRoundService;
@@ -98,9 +100,9 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
         }
         teamId = teamService.createTeam(leader, spaceId, "팀 홈").id();
         for (UUID userId : List.of(member, colleague)) {
-            teamService.decideApplication(leader, teamService.apply(userId, teamId).getId(), TeamMembershipStatus.APPROVED);
+            teamApplicationService.decideApplication(leader, teamApplicationService.apply(userId, teamId).getId(), TeamMembershipStatus.APPROVED);
         }
-        teamService.apply(pending, teamId);
+        teamApplicationService.apply(pending, teamId);
     }
 
     @Test @DisplayName("팀원 모두가 타인의 일정을 수정·삭제하며 한국 시간과 원본 작성자를 유지한다")
@@ -334,7 +336,7 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
         mockMvc.perform(delete("/api/calendar-events/{id}", created.id()).with(as(member)).with(csrf())
                         .param("expectedVersion", "0")).andExpect(status().isForbidden());
         assertThat(calendarEventService.update(colleague, created.id(), update(0, request)).authorId()).isEqualTo(member);
-        teamService.decideApplication(leader, teamService.apply(member, teamId).getId(), TeamMembershipStatus.APPROVED);
+        teamApplicationService.decideApplication(leader, teamApplicationService.apply(member, teamId).getId(), TeamMembershipStatus.APPROVED);
         assertThat(homePreferencesService.get(member, teamId).memo()).isEmpty();
         assertThat(homePreferencesService.get(member, teamId).widgets()).hasSize(3);
     }
@@ -416,7 +418,7 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
         assertThat(outcomes).contains("left");
         assertThat(outcomes.stream().filter(value -> !value.equals("left"))).allMatch(value ->
                 value.equals("saved") || value.equals("FORBIDDEN"));
-        teamService.decideApplication(leader, teamService.apply(member, teamId).getId(), TeamMembershipStatus.APPROVED);
+        teamApplicationService.decideApplication(leader, teamApplicationService.apply(member, teamId).getId(), TeamMembershipStatus.APPROVED);
         assertThat(homePreferencesService.get(member, teamId).memo()).isEmpty();
     }
 
@@ -455,7 +457,7 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
     }
 
     private UUID pendingAfterCancellation() {
-        teamService.cancelApplication(pending, teamId);
+        teamApplicationService.cancelApplication(pending, teamId);
         return pending;
     }
 

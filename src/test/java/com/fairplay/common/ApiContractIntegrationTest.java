@@ -10,6 +10,7 @@ import com.fairplay.space.service.SpaceService;
 import com.fairplay.support.PostgresIntegrationTest;
 import com.fairplay.team.dto.response.TeamDetailResponse;
 import com.fairplay.team.entity.TeamMembershipStatus;
+import com.fairplay.team.service.TeamApplicationService;
 import com.fairplay.team.service.TeamService;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -45,6 +46,7 @@ class ApiContractIntegrationTest extends PostgresIntegrationTest {
     @Autowired AuthService authService;
     @Autowired SpaceService spaceService;
     @Autowired TeamService teamService;
+    @Autowired TeamApplicationService teamApplicationService;
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
 
     @Test
@@ -145,7 +147,7 @@ class ApiContractIntegrationTest extends PostgresIntegrationTest {
         spaceMembershipRepository.save(new SpaceMembership(space.getId(), leader, SpaceMemberRole.USER));
         spaceMembershipRepository.save(new SpaceMembership(space.getId(), applicant, SpaceMemberRole.USER));
         TeamDetailResponse team = teamService.createTeam(leader, space.getId(), "팀");
-        long application = teamService.apply(applicant, team.id()).getId();
+        long application = teamApplicationService.apply(applicant, team.id()).getId();
         mockMvc.perform(get("/api/teams/" + team.id() + "/tasks").with(as(manager)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
         mockMvc.perform(get("/api/teams/" + team.id() + "/tasks").with(as(applicant)))
@@ -155,7 +157,9 @@ class ApiContractIntegrationTest extends PostgresIntegrationTest {
                             .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"APPROVED\"}"))
                     .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
         }
-        teamService.decideApplication(leader, application, TeamMembershipStatus.REJECTED);
+        mockMvc.perform(patch("/api/team-applications/" + application).with(as(leader)).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"REJECTED\"}"))
+                .andExpect(status().isNoContent());
         mockMvc.perform(get("/api/teams/" + team.id() + "/tasks").with(as(applicant)))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
     }
@@ -167,7 +171,7 @@ class ApiContractIntegrationTest extends PostgresIntegrationTest {
         Space space = space(leader);
         spaceMembershipRepository.save(new SpaceMembership(space.getId(), applicant, SpaceMemberRole.USER));
         TeamDetailResponse team = teamService.createTeam(leader, space.getId(), "팀");
-        long application = teamService.apply(applicant, team.id()).getId();
+        long application = teamApplicationService.apply(applicant, team.id()).getId();
         mockMvc.perform(post("/api/teams/999999/applications").with(as(applicant)).with(csrf()))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TEAM_NOT_FOUND"));
         mockMvc.perform(post("/api/teams/" + team.id() + "/applications").with(as(applicant)).with(csrf()))
@@ -181,7 +185,7 @@ class ApiContractIntegrationTest extends PostgresIntegrationTest {
         mockMvc.perform(patch("/api/team-applications/" + application).with(as(leader)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"PENDING\"}"))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-        teamService.decideApplication(leader, application, TeamMembershipStatus.REJECTED);
+        teamApplicationService.decideApplication(leader, application, TeamMembershipStatus.REJECTED);
         mockMvc.perform(patch("/api/team-applications/" + application).with(as(leader)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"APPROVED\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("APPLICATION_ALREADY_DECIDED"));

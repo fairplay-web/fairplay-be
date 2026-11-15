@@ -33,6 +33,7 @@ import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamDeletionService;
 import com.fairplay.team.service.TeamLeaveService;
+import com.fairplay.team.service.TeamApplicationService;
 import com.fairplay.team.service.TeamService;
 import java.time.Clock;
 import java.time.Instant;
@@ -76,6 +77,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
     @Autowired AuthService authService;
     @Autowired SpaceService spaceService;
     @Autowired TeamService teamService;
+    @Autowired TeamApplicationService teamApplicationService;
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
     @Autowired TeamMembershipRepository teamMembershipRepository;
     @Autowired TaskCommandService taskCommandService;
@@ -439,14 +441,14 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
 
     @Test @DisplayName("가입 반려·동일 행 재신청 후 승인은 별도 사건이며 신청자는 팀 소속 없이도 결과를 본다")
     void notifiesApplicationDecisionsWithoutApprovedMembershipRequirement() {
-        var application=teamService.apply(outsider,teamId);
-        teamService.decideApplication(leader,application.getId(),TeamMembershipStatus.REJECTED);
+        var application=teamApplicationService.apply(outsider,teamId);
+        teamApplicationService.decideApplication(leader,application.getId(),TeamMembershipStatus.REJECTED);
         notificationWorker.deliverPending();
         assertThat(list(outsider).getFirst().type()).isEqualTo(NotificationType.TEAM_APPLICATION_REJECTED);
         assertThat(list(outsider).getFirst().accessible()).isTrue();
-        var repeated=teamService.apply(outsider,teamId);
+        var repeated=teamApplicationService.apply(outsider,teamId);
         assertThat(repeated.getId()).isEqualTo(application.getId());
-        teamService.decideApplication(leader,repeated.getId(),TeamMembershipStatus.APPROVED);
+        teamApplicationService.decideApplication(leader,repeated.getId(),TeamMembershipStatus.APPROVED);
         notificationWorker.deliverPending();
         assertThat(list(outsider)).extracting(NotificationResponse::type).containsExactly(
                 NotificationType.TEAM_APPLICATION_APPROVED,NotificationType.TEAM_APPLICATION_REJECTED);

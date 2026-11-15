@@ -336,10 +336,11 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
     }
 
     private void joinTeam(Actor leader, Actor applicant, long teamId) throws Exception {
-        JsonNode application = applicant.post("/api/teams/" + teamId + "/applications", null, 201);
+        applicant.post("/api/teams/" + teamId + "/applications", null, 204);
+        JsonNode application = leader.get("/api/teams/" + teamId + "/applications", 200).get(0);
         assertThat(application.get("status").asText()).isEqualTo("PENDING");
         applicant.error("GET", taskList(teamId), null, 403, "FORBIDDEN");
-        leader.patch("/api/team-applications/" + application.get("id").asLong(), Map.of("status", "APPROVED"), 200);
+        leader.patch("/api/team-applications/" + application.get("id").asLong(), Map.of("status", "APPROVED"), 204);
     }
 
     private Map<String, Object> taskBody(Actor firstAssignee, Actor... otherAssignees) {

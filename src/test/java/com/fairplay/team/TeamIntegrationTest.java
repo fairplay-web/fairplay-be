@@ -1,7 +1,6 @@
 package com.fairplay.team;
 
 import com.fairplay.auth.oauth.GoogleIdentity;
-import com.fairplay.auth.repository.UserRepository;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.space.entity.Space;
 import com.fairplay.space.entity.SpaceMemberRole;
@@ -13,6 +12,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -23,7 +23,6 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -32,6 +31,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -42,7 +42,6 @@ class TeamIntegrationTest extends PostgresIntegrationTest {
     @Autowired MockMvc mockMvc;
     @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbcTemplate;
-    @Autowired UserRepository userRepository;
     @Autowired AuthService authService;
     @Autowired SpaceService spaceService;
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
@@ -55,7 +54,9 @@ class TeamIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
-    void spaceMemberCanCreateAndJoinWithoutUserIdHeader() throws Exception {
+    @DisplayName("가입 신청과 승인은 본문 없이 성공하고 결정과 감사 및 알림을 저장한다")
+    void applicationCommandsReturnNoContentAndPersistDecision() throws Exception {
+        // given
         UUID leaderId = createUser("leader");
         UUID applicantId = createUser("applicant");
         Space space = createSpace(leaderId);
@@ -64,20 +65,34 @@ class TeamIntegrationTest extends PostgresIntegrationTest {
         ));
 
         long teamId = createTeam(leaderId, space.getId());
-        long applicationId = apply(applicantId, teamId);
-
+        // when
+        mockMvc.perform(post("/api/teams/{teamId}/applications", teamId)
+                        .with(authenticated(applicantId)).with(csrf()))
+                .andExpect(status().isNoContent()).andExpect(content().string(""));
+        String applications = mockMvc.perform(get("/api/teams/{teamId}/applications", teamId)
+                        .with(authenticated(leaderId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("PENDING"))
+                .andReturn().getResponse().getContentAsString();
+        long applicationId = jsonMapper.readTree(applications).get(0).get("id").asLong();
         mockMvc.perform(patch("/api/team-applications/{applicationId}", applicationId)
                         .with(authenticated(leaderId)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"APPROVED\"}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("APPROVED"));
+                .andExpect(status().isNoContent()).andExpect(content().string(""));
 
-
+        // then
         mockMvc.perform(get("/api/spaces/{spaceId}/teams", space.getId()).with(authenticated(applicantId)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(teamId))
                 .andExpect(jsonPath("$[0].leaderId").value(leaderId.toString()));
-
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM team_memberships WHERE id=?", String.class, applicationId)).isEqualTo("APPROVED");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM activity_logs WHERE action='TEAM_APPLICATION_DECIDED' AND target_id=?",
+                Long.class, applicationId)).isEqualTo(1L);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM personal_notification_outbox WHERE type='TEAM_APPLICATION_APPROVED' AND target_id=?",
+                Long.class, applicationId)).isEqualTo(1L);
     }
 
     private UUID createUser(String subject) {
@@ -104,14 +119,6 @@ class TeamIntegrationTest extends PostgresIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"공정한 팀\"}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         return jsonMapper.readTree(response).get("id").asLong();
-    }
-
-    private long apply(UUID applicantId, long teamId) throws Exception {
-        String response = mockMvc.perform(post("/api/teams/{teamId}/applications", teamId)
-                        .with(authenticated(applicantId)).with(csrf()))
-                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
-        JsonNode body = jsonMapper.readTree(response);
-        return body.get("id").asLong();
     }
 
     private RequestPostProcessor authenticated(UUID userId) {

@@ -16,6 +16,7 @@ import com.fairplay.task.service.TaskCommandService;
 import com.fairplay.task.service.TaskQueryService;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.service.TeamDeletionService;
+import com.fairplay.team.service.TeamApplicationService;
 import com.fairplay.team.service.TeamService;
 import java.time.Clock;
 import java.time.Instant;
@@ -60,6 +61,7 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceService spaceService;
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
     @Autowired TeamService teamService;
+    @Autowired TeamApplicationService teamApplicationService;
     @Autowired TaskCommandService taskCommandService;
     @Autowired TaskQueryService taskQueryService;
     @Autowired TeamDeletionService teamDeletionService;
@@ -87,7 +89,7 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
         }
         teamId = teamService.createTeam(leader, space.getId(), "댓글 팀").id();
         for (UUID userId : List.of(member, colleague)) {
-            teamService.decideApplication(leader, teamService.apply(userId, teamId).getId(), TeamMembershipStatus.APPROVED);
+            teamApplicationService.decideApplication(leader, teamApplicationService.apply(userId, teamId).getId(), TeamMembershipStatus.APPROVED);
         }
     }
 

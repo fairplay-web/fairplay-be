@@ -153,7 +153,7 @@ PUT·DELETE의 CORS 허용이 해당 업무 API 구현을 의미하지는 않습
 
 ## 스페이스·팀 계약 — 2단계
 
-신규 경로는 다음과 같습니다. 읽기 요청은 사용자 세션, 기간 변경은 해당 MANAGER의 세션과 CSRF 토큰이 필요합니다.
+스페이스·팀 API는 사용자 세션이 필요하며, 변경 요청에는 CSRF 토큰도 필요합니다.
 
 | 경로 | 권한 |
 | --- | --- |
@@ -162,6 +162,11 @@ PUT·DELETE의 CORS 허용이 해당 업무 API 구현을 의미하지는 않습
 | `GET /api/teams/{teamId}` | 해당 스페이스 회원 |
 | `GET /api/teams/{teamId}/members` | 해당 팀 APPROVED 또는 스페이스 MANAGER |
 | `GET /api/teams/{teamId}/applications?status=PENDING` | 해당 팀리더, PENDING/APPROVED/REJECTED 필터 |
+| `POST /api/teams/{teamId}/applications` | 해당 스페이스 회원 |
+| `PATCH /api/team-applications/{applicationId}` | 해당 팀리더. 본문 `{"status":"APPROVED"}` 또는 `{"status":"REJECTED"}` |
+| `DELETE /api/teams/{teamId}/applications/me` | 해당 스페이스 회원. 본인의 대기 신청 취소 |
+
+- 가입 신청·재신청, 승인·거절, 취소가 성공하면 모두 본문 없이 `204 No Content`를 반환합니다. 팀리더는 신청 목록에서 신청 ID와 상태를 확인할 수 있습니다.
 
 - 스페이스 생성 요청·응답과 DB의 `status=PUBLIC/PRIVATE`를 제거했습니다.
   생성 요청에는 팀빌딩 기간을 받지 않으며, 생성 직후 기간은 null이고 상태는 `NOT_CONFIGURED`입니다.

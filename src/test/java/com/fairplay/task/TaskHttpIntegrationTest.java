@@ -68,11 +68,13 @@ class TaskHttpIntegrationTest extends PostgresIntegrationTest {
         assertThat(leader.request("GET", "/api/teams/" + team, null, 200).get("canCreateTask").asBoolean()).isFalse();
         assertThat(leader.request("POST", "/api/teams/" + team + "/tasks", soloTask, 409).get("code").asText())
                 .isEqualTo("INSUFFICIENT_TEAM_MEMBERS");
-        String application = member.request("POST", "/api/teams/" + team + "/applications", "{}", 201).get("id").asText();
+        member.request("POST", "/api/teams/" + team + "/applications", "{}", 204);
+        String application = leader.request("GET", "/api/teams/" + team + "/applications", null, 200)
+                .get(0).get("id").asText();
         assertThat(leader.request("POST", "/api/teams/" + team + "/tasks", soloTask, 409).get("code").asText())
                 .isEqualTo("INSUFFICIENT_TEAM_MEMBERS");
         assertThat(leader.request("GET", "/api/teams/" + team + "/tasks", null, 200)).isEmpty();
-        leader.request("PATCH", "/api/team-applications/" + application, "{\"status\":\"APPROVED\"}", 200);
+        leader.request("PATCH", "/api/team-applications/" + application, "{\"status\":\"APPROVED\"}", 204);
         assertThat(member.request("GET", "/api/teams/" + team, null, 200).get("canCreateTask").asBoolean()).isTrue();
 
         JsonNode task = member.request("POST", "/api/teams/" + team + "/tasks", """

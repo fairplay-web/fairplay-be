@@ -37,6 +37,7 @@ import com.fairplay.task.service.TaskQueryService;
 import com.fairplay.team.dto.response.TeamDetailResponse;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
+import com.fairplay.team.service.TeamApplicationService;
 import com.fairplay.team.service.TeamService;
 import java.time.Clock;
 import java.time.Instant;
@@ -94,6 +95,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     @Autowired DeliverableService deliverableService;
     @Autowired SpaceService spaceService;
     @Autowired TeamService teamService;
+    @Autowired TeamApplicationService teamApplicationService;
     @Autowired AuthService authService;
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
     @Autowired TaskCommandService taskCommandService;
@@ -542,8 +544,8 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         evaluationRoundService.update(fixture.manager(), draft.id(), new UpdateEvaluationRoundRequest(NOW.plusHours(2), draft.closesAt(), draft.version()));
         var currentSpace = spaceService.getSpace(fixture.manager(), fixture.space().getId());
         spaceService.updateTeamBuildingPeriod(fixture.manager(), fixture.space().getId(), NOW.minusDays(1), NOW.plusHours(2), currentSpace.version());
-        var application = teamService.apply(extraMember, smallTeam.id());
-        teamService.decideApplication(extraLeader, application.getId(), TeamMembershipStatus.APPROVED);
+        var application = teamApplicationService.apply(extraMember, smallTeam.id());
+        teamApplicationService.decideApplication(extraLeader, application.getId(), TeamMembershipStatus.APPROVED);
         mutableClock.set(NOW.plusHours(2));
 
         EvaluationRoundResponse opened = processSchedulesAndGetRound(fixture.manager(), draft.id());
@@ -717,8 +719,8 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         spaceMembershipRepository.save(new SpaceMembership(space.getId(), leader, SpaceMemberRole.USER));
         spaceMembershipRepository.save(new SpaceMembership(space.getId(), member, SpaceMemberRole.USER));
         TeamDetailResponse team = teamService.createTeam(leader, space.getId(), "팀");
-        TeamMembership application = teamService.apply(member, team.id());
-        teamService.decideApplication(leader, application.getId(), TeamMembershipStatus.APPROVED);
+        TeamMembership application = teamApplicationService.apply(member, team.id());
+        teamApplicationService.decideApplication(leader, application.getId(), TeamMembershipStatus.APPROVED);
         return new Fixture(manager, leader, member, space, team);
     }
 
