@@ -20,10 +20,10 @@ import java.util.List;
 public class RagPdfReader {
     private static final int MAX_PDF_BYTES = 10 * 1024 * 1024;
     private static final int MAX_PDF_PAGES = 100;
-    private final LocalFileStore files;
+    private final LocalFileStore localFileStore;
 
     List<PageText> readPages(String fileKey, int maxCharacters) {
-        try (var input = files.open(fileKey)) {
+        try (var input = localFileStore.open(fileKey)) {
             byte[] bytes = input.readNBytes(MAX_PDF_BYTES + 1);
             if (bytes.length > MAX_PDF_BYTES) throw new DocumentFailure(FailureCode.DOCUMENT_LIMIT_EXCEEDED);
             try (var document = Loader.loadPDF(bytes)) {

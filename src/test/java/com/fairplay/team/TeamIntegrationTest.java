@@ -39,17 +39,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class TeamIntegrationTest extends PostgresIntegrationTest {
 
-    @Autowired MockMvc mvc;
+    @Autowired MockMvc mockMvc;
     @Autowired JsonMapper jsonMapper;
-    @Autowired JdbcTemplate jdbc;
-    @Autowired UserRepository users;
-    @Autowired AuthService auth;
+    @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired UserRepository userRepository;
+    @Autowired AuthService authService;
     @Autowired SpaceService spaceService;
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
 
     @Test
     void teamApisRequireAnAuthenticatedSession() throws Exception {
-        mvc.perform(post("/api/spaces/1/teams").with(csrf())
+        mockMvc.perform(post("/api/spaces/1/teams").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"테스트 팀\"}"))
                 .andExpect(status().isUnauthorized());
     }
@@ -66,14 +66,14 @@ class TeamIntegrationTest extends PostgresIntegrationTest {
         long teamId = createTeam(leaderId, space.getId());
         long applicationId = apply(applicantId, teamId);
 
-        mvc.perform(patch("/api/team-applications/{applicationId}", applicationId)
+        mockMvc.perform(patch("/api/team-applications/{applicationId}", applicationId)
                         .with(authenticated(leaderId)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"APPROVED\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("APPROVED"));
 
 
-        mvc.perform(get("/api/spaces/{spaceId}/teams", space.getId()).with(authenticated(applicantId)))
+        mockMvc.perform(get("/api/spaces/{spaceId}/teams", space.getId()).with(authenticated(applicantId)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(teamId))
                 .andExpect(jsonPath("$[0].leaderId").value(leaderId.toString()));
@@ -81,7 +81,7 @@ class TeamIntegrationTest extends PostgresIntegrationTest {
     }
 
     private UUID createUser(String subject) {
-        return auth.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id();
+        return authService.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id();
     }
 
     private Space createSpace(UUID leaderId) {
@@ -99,7 +99,7 @@ class TeamIntegrationTest extends PostgresIntegrationTest {
     }
 
     private long createTeam(UUID leaderId, long spaceId) throws Exception {
-        String response = mvc.perform(post("/api/spaces/{spaceId}/teams", spaceId)
+        String response = mockMvc.perform(post("/api/spaces/{spaceId}/teams", spaceId)
                         .with(authenticated(leaderId)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"공정한 팀\"}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
@@ -107,7 +107,7 @@ class TeamIntegrationTest extends PostgresIntegrationTest {
     }
 
     private long apply(UUID applicantId, long teamId) throws Exception {
-        String response = mvc.perform(post("/api/teams/{teamId}/applications", teamId)
+        String response = mockMvc.perform(post("/api/teams/{teamId}/applications", teamId)
                         .with(authenticated(applicantId)).with(csrf()))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         JsonNode body = jsonMapper.readTree(response);

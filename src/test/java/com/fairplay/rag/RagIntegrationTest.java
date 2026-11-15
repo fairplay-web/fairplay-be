@@ -77,24 +77,24 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         registry.add("app.deliverables.storage-root", storageRoot::toString);
     }
 
-    @Autowired MockMvc mvc;
+    @Autowired MockMvc mockMvc;
     @Autowired JsonMapper jsonMapper;
-    @Autowired AuthService auth;
-    @Autowired SpaceService spaces;
-    @Autowired SpaceMembershipRepository spaceMembers;
-    @Autowired TeamService teams;
-    @Autowired TeamMembershipRepository memberships;
-    @Autowired DeliverableService deliverables;
-    @Autowired RagIndexWorker worker;
-    @Autowired RagIndexService indexes;
-    @Autowired RagQuestionService rag;
-    @Autowired RagPrompt prompt;
-    @Autowired RagKeywordIndexService keywordIndex;
+    @Autowired AuthService authService;
+    @Autowired SpaceService spaceService;
+    @Autowired SpaceMembershipRepository spaceMembershipRepository;
+    @Autowired TeamService teamService;
+    @Autowired TeamMembershipRepository teamMembershipRepository;
+    @Autowired DeliverableService deliverableService;
+    @Autowired RagIndexWorker ragIndexWorker;
+    @Autowired RagIndexService ragIndexService;
+    @Autowired RagQuestionService ragQuestionService;
+    @Autowired RagPrompt ragPrompt;
+    @Autowired RagKeywordIndexService ragKeywordIndexService;
     @Autowired JdbcTemplate jdbcTemplate;
-    @Autowired RagProperties properties;
-    @Autowired TeamDeletionService deletions;
-    @MockitoBean OpenAiRagClient client;
-    @MockitoSpyBean RagKoreanKeywords keywords;
+    @Autowired RagProperties ragProperties;
+    @Autowired TeamDeletionService teamDeletionService;
+    @MockitoBean OpenAiRagClient openAiRagClient;
+    @MockitoSpyBean RagKoreanKeywords ragKoreanKeywords;
     @MockitoBean Clock clock;
     AtomicReference<Instant> instant = new AtomicReference<>(Instant.parse("2026-10-23T03:00:00Z"));
     UUID manager, leader, member, colleague, pending;
@@ -111,28 +111,28 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void prepare() {
         when(clock.instant()).thenAnswer(call -> instant.get());
         when(clock.getZone()).thenReturn(ZoneOffset.ofHours(9));
-        properties.setEnabled(true);
-        properties.setOpenaiApiKey("test-key");
+        ragProperties.setEnabled(true);
+        ragProperties.setOpenaiApiKey("test-key");
         manager = user();
         leader = user();
         member = user();
         colleague = user();
         pending = user();
         var space =
-                spaces.createSpace(manager, "RAG 계약", null, now().minusDays(1), now().plusDays(30));
+                spaceService.createSpace(manager, "RAG 계약", null, now().minusDays(1), now().plusDays(30));
         spaceId = space.getId();
-        spaces.updateTeamBuildingPeriod(
+        spaceService.updateTeamBuildingPeriod(
                 manager, spaceId, now().minusHours(1), now().plusDays(1), space.getVersion());
         for (UUID id : List.of(leader, member, colleague, pending))
-            spaceMembers.save(new SpaceMembership(spaceId, id, SpaceMemberRole.USER));
-        teamId = teams.createTeam(leader, spaceId, "자료 팀").id();
+            spaceMembershipRepository.save(new SpaceMembership(spaceId, id, SpaceMemberRole.USER));
+        teamId = teamService.createTeam(leader, spaceId, "자료 팀").id();
         for (UUID id : List.of(member, colleague))
-            teams.decideApplication(
-                    leader, teams.apply(id, teamId).getId(), TeamMembershipStatus.APPROVED);
-        teams.apply(pending, teamId);
-        when(client.embed(anyList(), any())).thenAnswer(call -> vectors(call.getArgument(0)));
-        when(client.answer(anyString(), any())).thenReturn(ANSWER);
-        when(client.rerank(anyString(), anyString(), anyString(), any())).thenAnswer(call -> {
+            teamService.decideApplication(
+                    leader, teamService.apply(id, teamId).getId(), TeamMembershipStatus.APPROVED);
+        teamService.apply(pending, teamId);
+        when(openAiRagClient.embed(anyList(), any())).thenAnswer(call -> vectors(call.getArgument(0)));
+        when(openAiRagClient.answer(anyString(), any())).thenReturn(ANSWER);
+        when(openAiRagClient.rerank(anyString(), anyString(), anyString(), any())).thenAnswer(call -> {
             var groups = jsonMapper.readTree((String) call.getArgument(2)).path("groups");
             var ids = groups.properties().stream().limit(5).map(Map.Entry::getKey).toList();
             return jsonMapper.writeValueAsString(Map.of("groupIds", ids));
@@ -142,15 +142,15 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @Test
     @DisplayName("준비 자료가 없으면 모델과 무관하게 자료 없음으로 응답하고 비활성 상태도 조회한다")
     void noReadySourcesAndDisabledStatus() throws Exception {
-        when(client.embed(anyList(), any())).thenThrow(new AssertionError("준비 자료가 없으면 호출 불가"));
+        when(openAiRagClient.embed(anyList(), any())).thenThrow(new AssertionError("준비 자료가 없으면 호출 불가"));
         ask(leader)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reason").value("NO_READY_SOURCES"));
-        properties.setEnabled(false);
+        ragProperties.setEnabled(false);
         ask(leader)
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("RAG_UNAVAILABLE"));
-        mvc.perform(get(statusPath()).with(as(leader)))
+        mockMvc.perform(get(statusPath()).with(as(leader)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.enabled").value(false));
     }
@@ -160,10 +160,10 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void permissionsAndHttpInputs() throws Exception {
         for (UUID id : List.of(pending, user())) {
             ask(id).andExpect(status().isForbidden());
-            mvc.perform(get(statusPath()).with(as(id))).andExpect(status().isForbidden());
+            mockMvc.perform(get(statusPath()).with(as(id))).andExpect(status().isForbidden());
         }
-        mvc.perform(get(statusPath())).andExpect(status().isUnauthorized());
-        mvc.perform(
+        mockMvc.perform(get(statusPath())).andExpect(status().isUnauthorized());
+        mockMvc.perform(
                         post(questionPath())
                                 .with(as(leader))
                                 .contentType(MediaType.APPLICATION_JSON)
@@ -183,7 +183,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                         "{\"question\":null}",
                         "{\"question\":\" \"}",
                         jsonMapper.writeValueAsString(Map.of("question", "가".repeat(1001))))) {
-            mvc.perform(
+            mockMvc.perform(
                             post(questionPath())
                                     .with(as(leader))
                                     .with(csrf())
@@ -192,7 +192,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
-        mvc.perform(
+        mockMvc.perform(
                         post(questionPath())
                                 .with(as(leader))
                                 .with(csrf())
@@ -204,14 +204,14 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                                                         "  " + "가".repeat(1000) + "  "))))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reason").value("NO_READY_SOURCES"));
-        mvc.perform(get(statusPath()).with(as(leader)).param("page", "-1"))
+        mockMvc.perform(get(statusPath()).with(as(leader)).param("page", "-1"))
                 .andExpect(status().isBadRequest());
-        mvc.perform(get("/api/teams/999999999/rag/index-status").with(as(leader)))
+        mockMvc.perform(get("/api/teams/999999999/rag/index-status").with(as(leader)))
                 .andExpect(status().isNotFound());
-        memberships.save(
+        teamMembershipRepository.save(
                 new com.fairplay.team.entity.TeamMembership(
                         teamId, spaceId, manager, TeamMembershipStatus.APPROVED, now()));
-        mvc.perform(get(statusPath()).with(as(manager))).andExpect(status().isOk());
+        mockMvc.perform(get(statusPath()).with(as(manager))).andExpect(status().isOk());
     }
 
     @Test
@@ -219,7 +219,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void groundedAnswerAndServerOwnedSources() throws Exception {
         var source = text(TEXT);
         ready();
-        mvc.perform(
+        mockMvc.perform(
                         post(questionPath())
                                 .with(as(member))
                                 .with(csrf())
@@ -241,14 +241,14 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void indexStatusPagination() throws Exception {
         text(TEXT);
         text("홍보비는 5만 원입니다.");
-        deliverables.upload(
+        deliverableService.upload(
                 leader,
                 teamId,
                 new UploadDeliverableRequest(null, "PowerPoint", null),
                 new MockMultipartFile(
                         "file", "note.pptx", "application/octet-stream", new byte[]{'P', 'K', 3, 4}));
-        worker.processOne();
-        mvc.perform(get(statusPath()).with(as(member)).param("size", "1"))
+        ragIndexWorker.processOne();
+        mockMvc.perform(get(statusPath()).with(as(member)).param("size", "1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.readyCount").value(1))
                 .andExpect(jsonPath("$.preparingCount").value(1))
@@ -266,7 +266,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         ready();
         answerUsingQuote(quote, groundedAnswer(quote, "행사 예산은 300달러입니다."));
 
-        mvc.perform(post(questionPath()).with(as(member)).with(csrf())
+        mockMvc.perform(post(questionPath()).with(as(member)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"question\":\"행사 예산은 얼마야?\"}"))
                 .andExpect(status().isOk())
@@ -276,17 +276,17 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.references[0].quote").value(quote));
 
         String sourcePath = "/api/teams/" + teamId + "/rag/sources/" + source.id();
-        mvc.perform(get(sourcePath).with(as(member)).param("expectedVersion", "0").param("pageNumber", "2"))
+        mockMvc.perform(get(sourcePath).with(as(member)).param("expectedVersion", "0").param("pageNumber", "2"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.pageNumber").value(2))
                 .andExpect(jsonPath("$.content").value(quote));
-        mvc.perform(get(sourcePath).with(as(member)).param("expectedVersion", "0"))
+        mockMvc.perform(get(sourcePath).with(as(member)).param("expectedVersion", "0"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.pageNumber").value(2));
-        mvc.perform(get(sourcePath).with(as(member)).param("expectedVersion", "0").param("pageNumber", "1"))
+        mockMvc.perform(get(sourcePath).with(as(member)).param("expectedVersion", "0").param("pageNumber", "1"))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("RAG_SOURCE_PAGE_NOT_FOUND"));
-        mvc.perform(get(sourcePath).with(as(member)).param("expectedVersion", "1").param("pageNumber", "2"))
+        mockMvc.perform(get(sourcePath).with(as(member)).param("expectedVersion", "1").param("pageNumber", "2"))
                 .andExpect(status().isConflict());
     }
 
@@ -294,12 +294,12 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("텍스트가 없는 PDF는 검색 준비에 실패하고 원본 파일은 다운로드할 수 있다")
     void keepsPdfOriginalWhenNoTextCanBeIndexed() throws Exception {
         var source = uploadPdf("");
-        worker.processOne();
-        mvc.perform(get(statusPath()).with(as(member)))
+        ragIndexWorker.processOne();
+        mockMvc.perform(get(statusPath()).with(as(member)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].status").value("FAILED"))
                 .andExpect(jsonPath("$.items[0].failureCode").value("EMPTY_TEXT"));
-        mvc.perform(get("/api/deliverables/" + source.id() + "/file").with(as(member)))
+        mockMvc.perform(get("/api/deliverables/" + source.id() + "/file").with(as(member)))
                 .andExpect(status().isOk())
                 .andExpect(content().contentType("application/pdf"));
     }
@@ -319,7 +319,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 }
             }
             document.save(bytes);
-            return deliverables.upload(leader, teamId, new UploadDeliverableRequest(null, "PDF 자료", null),
+            return deliverableService.upload(leader, teamId, new UploadDeliverableRequest(null, "PDF 자료", null),
                     new MockMultipartFile("file", "notes.PDF", "application/pdf", bytes.toByteArray()));
         }
     }
@@ -338,7 +338,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
             table.getRow(0).getCell(0).setText("장소");
             table.getRow(0).getCell(1).setText("학생회관 301호");
             document.write(bytes);
-            source = deliverables.upload(leader, teamId, new UploadDeliverableRequest(null, "운영 계획", null),
+            source = deliverableService.upload(leader, teamId, new UploadDeliverableRequest(null, "운영 계획", null),
                     new MockMultipartFile("file", "plan.DOCX", "application/octet-stream", bytes.toByteArray()));
         }
 
@@ -353,27 +353,27 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.references[0].pageNumber").isEmpty())
                 .andExpect(jsonPath("$.references[0].quote").value(quote));
         String sourcePath = "/api/teams/" + teamId + "/rag/sources/" + source.id();
-        mvc.perform(get(sourcePath).with(as(member)).param("expectedVersion", "0"))
+        mockMvc.perform(get(sourcePath).with(as(member)).param("expectedVersion", "0"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.content").value("행사 운영\n\n오리엔테이션은 오후에 진행합니다.\n\n" + quote))
                 .andExpect(jsonPath("$.pageNumber").isEmpty());
-        mvc.perform(get(sourcePath).with(as(member)).param("expectedVersion", "0").param("pageNumber", "1"))
+        mockMvc.perform(get(sourcePath).with(as(member)).param("expectedVersion", "0").param("pageNumber", "1"))
                 .andExpect(status().isBadRequest());
-        mvc.perform(get(sourcePath).with(as(member)).param("expectedVersion", "1"))
+        mockMvc.perform(get(sourcePath).with(as(member)).param("expectedVersion", "1"))
                 .andExpect(status().isConflict());
     }
 
     @Test
     @DisplayName("손상된 DOCX는 검색 준비만 실패하고 팀 자료에서 다운로드할 수 있다")
     void invalidDocxRemainsDownloadable() throws Exception {
-        var source = deliverables.upload(leader, teamId, new UploadDeliverableRequest(null, "Word 자료", null),
+        var source = deliverableService.upload(leader, teamId, new UploadDeliverableRequest(null, "Word 자료", null),
                 new MockMultipartFile("file", "invalid.docx", "application/octet-stream", new byte[]{'P', 'K', 3, 4}));
-        worker.processOne();
-        mvc.perform(get(statusPath()).with(as(member)))
+        ragIndexWorker.processOne();
+        mockMvc.perform(get(statusPath()).with(as(member)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].status").value("FAILED"))
                 .andExpect(jsonPath("$.items[0].failureCode").value("INVALID_TEXT"));
-        mvc.perform(get("/api/deliverables/" + source.id() + "/file").with(as(member)))
+        mockMvc.perform(get("/api/deliverables/" + source.id() + "/file").with(as(member)))
                 .andExpect(status().isOk());
     }
 
@@ -381,7 +381,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("MD 원문의 제목 경로와 정규화한 줄 범위를 출처에 제공한다")
     void markdownSourceLocation() throws Exception {
         var file =
-                deliverables.upload(
+                deliverableService.upload(
                         leader,
                         teamId,
                         new UploadDeliverableRequest(null, "회의록", null),
@@ -394,7 +394,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         ready();
         answerUsingQuote(TEXT, ANSWER);
         String response =
-                mvc.perform(
+                mockMvc.perform(
                                 post(questionPath())
                                         .with(as(leader))
                                         .with(csrf())
@@ -427,7 +427,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 jsonMapper.convertValue(
                         Map.of("expectedVersion", 0, "title", "수정된 제목"),
                         UpdateDeliverableRequest.class);
-        deliverables.update(leader, source.id(), update, null);
+        deliverableService.update(leader, source.id(), update, null);
         ask(leader)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reason").value("NO_READY_SOURCES"));
@@ -442,11 +442,11 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void removalExcludesSources() throws Exception {
         var source = text(TEXT);
         ready();
-        deliverables.delete(leader, source.id(), 0L);
+        deliverableService.delete(leader, source.id(), 0L);
         ask(leader)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reason").value("NO_READY_SOURCES"));
-        mvc.perform(get(statusPath()).with(as(leader)))
+        mockMvc.perform(get(statusPath()).with(as(leader)))
                 .andExpect(jsonPath("$.totalElements").value(0));
     }
 
@@ -455,12 +455,12 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void distinguishesNoEvidenceAndNoMatch() throws Exception {
         text(TEXT);
         ready();
-        when(client.answer(anyString(), any())).thenReturn(UNKNOWN);
+        when(openAiRagClient.answer(anyString(), any())).thenReturn(UNKNOWN);
         ask(leader)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reason").value("NO_EVIDENCE"))
                 .andExpect(jsonPath("$.references").isEmpty());
-        when(client.embed(anyList(), any())).thenReturn(List.of(vector(-1)));
+        when(openAiRagClient.embed(anyList(), any())).thenReturn(List.of(vector(-1)));
         ask(leader, "주차 요금은?")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reason").value("NO_RELEVANT_SOURCES"));
@@ -479,7 +479,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                         ANSWER + " {}",
                         ANSWER.replace("\"unanswered\":[]", "\"unanswered\":[123]"),
                         ANSWER.replace("\"answer\":\"전체 행사 예산은 30만 원입니다.\"", "\"answer\":123"))) {
-            when(client.answer(anyString(), any())).thenReturn(bad);
+            when(openAiRagClient.answer(anyString(), any())).thenReturn(bad);
             ask(leader)
                     .andExpect(status().isBadGateway())
                     .andExpect(jsonPath("$.code").value("RAG_INVALID_RESPONSE"));
@@ -493,7 +493,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void documentedStatusCanBeAnswered(String documentedStatus) throws Exception {
         var source = text(documentedStatus);
         ready();
-        when(client.answer(anyString(), any()))
+        when(openAiRagClient.answer(anyString(), any()))
                 .thenReturn(groundedAnswer(documentedStatus, documentedStatus));
 
         ask(member, "문서에는 어떤 상태로 기록되어 있어?")
@@ -512,7 +512,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         String content = "행사 예산은 30만 원이다. 담당자는 아직 정하지 않았다.";
         text(content);
         ready();
-        when(client.answer(anyString(), any()))
+        when(openAiRagClient.answer(anyString(), any()))
                 .thenReturn(groundedAnswer(content, "행사 예산은 30만 원이고 담당자는 아직 미정입니다."));
 
         ask(member, "행사 예산과 담당자를 알려줘")
@@ -530,7 +530,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         ready();
         ObjectNode answer = (ObjectNode) jsonMapper.readTree(ANSWER);
         answer.set("unanswered", jsonMapper.valueToTree(List.of("다른 팀의 예산이 없어 두 팀을 비교할 수 없습니다.")));
-        when(client.answer(anyString(), any())).thenReturn(jsonMapper.writeValueAsString(answer));
+        when(openAiRagClient.answer(anyString(), any())).thenReturn(jsonMapper.writeValueAsString(answer));
 
         ask(member, "이 팀과 다른 팀의 예산을 비교해 줘")
                 .andExpect(status().isOk())
@@ -547,7 +547,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         text(TEXT);
         ready();
         var reference = Map.of("sourceId", "S1", "quote", TEXT);
-        when(client.answer(anyString(), any()))
+        when(openAiRagClient.answer(anyString(), any()))
                 .thenReturn(
                         jsonMapper.writeValueAsString(
                                 Map.of(
@@ -590,7 +590,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
             parts.add(
                     jsonMapper.valueToTree(
                             Map.of("answer", "추가 사실입니다.", "references", references)));
-            when(client.answer(anyString(), any()))
+            when(openAiRagClient.answer(anyString(), any()))
                     .thenReturn(jsonMapper.writeValueAsString(answer));
             ask(member)
                     .andExpect(status().isBadGateway())
@@ -606,7 +606,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         text(TEXT);
         ready();
         var reference = Map.of("sourceId", "S1", "quote", TEXT);
-        when(client.answer(anyString(), any()))
+        when(openAiRagClient.answer(anyString(), any()))
                 .thenReturn(
                         jsonMapper.writeValueAsString(
                                 Map.of(
@@ -644,14 +644,14 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         String content = "설문은 익명으로 수집한다.\n이름·학번·전화번호는 받지 않는다.";
         var source = text(content);
         ready();
-        when(client.answer(anyString(), any()))
+        when(openAiRagClient.answer(anyString(), any()))
                 .thenReturn(groundedAnswer(content, "설문은 익명이며 이름·학번·전화번호를 받지 않습니다."));
         ask(member, "설문에서 개인정보를 받아?")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
                 .andExpect(jsonPath("$.references[0].quote").value(content));
 
-        when(client.answer(anyString(), any()))
+        when(openAiRagClient.answer(anyString(), any()))
                 .thenReturn(groundedAnswer(content.replace('\n', ' '), "설문은 익명입니다."));
         ask(member, "설문에서 개인정보를 받아?")
                 .andExpect(status().isBadGateway())
@@ -664,14 +664,14 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         text(TEXT);
         var second = text(TEXT);
         ready();
-        when(client.answer(anyString(), any()))
+        when(openAiRagClient.answer(anyString(), any()))
                 .thenAnswer(
                         call -> {
                             var update =
                                     jsonMapper.convertValue(
                                             Map.of("expectedVersion", 0, "text", "변경된 본문"),
                                             UpdateDeliverableRequest.class);
-                            deliverables.update(leader, second.id(), update, null);
+                            deliverableService.update(leader, second.id(), update, null);
                             return ANSWER;
                         });
         ask(leader)
@@ -684,11 +684,11 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void rejectsLostMembership() throws Exception {
         text(TEXT);
         ready();
-        when(client.answer(anyString(), any()))
+        when(openAiRagClient.answer(anyString(), any()))
                 .thenAnswer(
                         call -> {
-                            memberships.delete(
-                                    memberships
+                            teamMembershipRepository.delete(
+                                    teamMembershipRepository
                                             .findByTeamIdAndUserId(teamId, member)
                                             .orElseThrow());
                             return ANSWER;
@@ -700,21 +700,21 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("늦게 완료된 이전 원문 준비는 수정된 자료를 준비 완료로 덮어쓰지 않는다")
     void lateIndexCompletionCannotRestoreOldVersion() throws Exception {
         var source = text(TEXT);
-        when(client.embed(anyList(), any()))
+        when(openAiRagClient.embed(anyList(), any()))
                 .thenAnswer(
                         call -> {
                             var update =
                                     jsonMapper.convertValue(
                                             Map.of("expectedVersion", 0, "text", TEXT + " 수정"),
                                             UpdateDeliverableRequest.class);
-                            deliverables.update(leader, source.id(), update, null);
+                            deliverableService.update(leader, source.id(), update, null);
                             return vectors(call.getArgument(0));
                         });
-        worker.processOne();
-        mvc.perform(get(statusPath()).with(as(leader)))
+        ragIndexWorker.processOne();
+        mockMvc.perform(get(statusPath()).with(as(leader)))
                 .andExpect(jsonPath("$.items[0].deliverableVersion").value(1))
                 .andExpect(jsonPath("$.items[0].status").value("PREPARING"));
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
         ready();
         ask(leader)
                 .andExpect(status().isOk())
@@ -725,51 +725,51 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("인덱싱 기술 재시도는 제공자 지연과 최대 두 번을 준수한다")
     void transientIndexRetriesAreBounded() throws Exception {
         text(TEXT);
-        when(client.embed(anyList(), any()))
+        when(openAiRagClient.embed(anyList(), any()))
                 .thenThrow(
                         new RagProviderFailure(
                                 RagProviderFailure.Kind.UNAVAILABLE,
                                 true,
                                 Duration.ofSeconds(20),
                                 null));
-        assertThat(worker.processOne()).isTrue();
+        assertThat(ragIndexWorker.processOne()).isTrue();
         advance(19);
-        assertThat(worker.processOne()).isFalse();
+        assertThat(ragIndexWorker.processOne()).isFalse();
         advance(1);
-        assertThat(worker.processOne()).isTrue();
+        assertThat(ragIndexWorker.processOne()).isTrue();
         advance(59);
-        assertThat(worker.processOne()).isFalse();
+        assertThat(ragIndexWorker.processOne()).isFalse();
         advance(1);
-        assertThat(worker.processOne()).isTrue();
-        mvc.perform(get(statusPath()).with(as(leader)))
+        assertThat(ragIndexWorker.processOne()).isTrue();
+        mockMvc.perform(get(statusPath()).with(as(leader)))
                 .andExpect(jsonPath("$.items[0].status").value("FAILED"))
                 .andExpect(jsonPath("$.items[0].failureCode").value("UPSTREAM_UNAVAILABLE"));
         advance(600);
-        assertThat(worker.processOne()).isFalse();
+        assertThat(ragIndexWorker.processOne()).isFalse();
     }
 
     @Test
     @DisplayName("실행 기한 초과와 중단 복구 이후의 응답은 준비 완료로 저장하지 않는다")
     void expiredAndInterruptedIndexesStayFailed() throws Exception {
         text(TEXT);
-        when(client.embed(anyList(), any()))
+        when(openAiRagClient.embed(anyList(), any()))
                 .thenAnswer(
                         call -> {
                             advance(120);
                             return vectors(call.getArgument(0));
                         });
-        worker.processOne();
-        mvc.perform(get(statusPath()).with(as(leader)))
+        ragIndexWorker.processOne();
+        mockMvc.perform(get(statusPath()).with(as(leader)))
                 .andExpect(jsonPath("$.items[0].failureCode").value("INDEX_TIMEOUT"));
         text(TEXT);
-        when(client.embed(anyList(), any()))
+        when(openAiRagClient.embed(anyList(), any()))
                 .thenAnswer(
                         call -> {
-                            indexes.recoverInterrupted();
+                            ragIndexService.recoverInterrupted();
                             return vectors(call.getArgument(0));
                         });
-        worker.processOne();
-        mvc.perform(get(statusPath()).with(as(leader)))
+        ragIndexWorker.processOne();
+        mockMvc.perform(get(statusPath()).with(as(leader)))
                 .andExpect(jsonPath("$.items[0].failureCode").value("INDEX_INTERRUPTED"));
     }
 
@@ -777,7 +777,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("지원 문서의 한도를 넘으면 부분 인덱싱 없이 실패하지만 원본은 유지한다")
     void documentLimitsDoNotBreakOriginals() throws Exception {
         var source =
-                deliverables.upload(
+                deliverableService.upload(
                         leader,
                         teamId,
                         new UploadDeliverableRequest(null, "긴 문서", null),
@@ -789,9 +789,9 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                                         .repeat(100001)
                                         .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         ready();
-        mvc.perform(get(statusPath()).with(as(leader)))
+        mockMvc.perform(get(statusPath()).with(as(leader)))
                 .andExpect(jsonPath("$.items[0].failureCode").value("DOCUMENT_LIMIT_EXCEEDED"));
-        assertThat(deliverables.list(leader, teamId, null, 0, 20))
+        assertThat(deliverableService.list(leader, teamId, null, 0, 20))
                 .extracting(DeliverableResponse::id)
                 .contains(source.id());
     }
@@ -816,7 +816,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         ready();
         var entered = new CountDownLatch(2);
         var release = new CountDownLatch(1);
-        when(client.answer(anyString(), any()))
+        when(openAiRagClient.answer(anyString(), any()))
                 .thenAnswer(
                         call -> {
                             entered.countDown();
@@ -825,8 +825,8 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                             return ANSWER;
                         });
         try (var calls = Executors.newVirtualThreadPerTaskExecutor()) {
-            var first = calls.submit(() -> rag.answer(leader, teamId, "예산"));
-            var second = calls.submit(() -> rag.answer(member, teamId, "예산"));
+            var first = calls.submit(() -> ragQuestionService.answer(leader, teamId, "예산"));
+            var second = calls.submit(() -> ragQuestionService.answer(member, teamId, "예산"));
             try {
                 assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
                 ask(leader)
@@ -853,7 +853,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
             doThrow(
                             new RagProviderFailure(
                                     RagProviderFailure.Kind.TIMEOUT, false, Duration.ZERO, null))
-                    .when(client)
+                    .when(openAiRagClient)
                     .embed(anyList(), any());
             ask(leader)
                     .andExpect(status().isGatewayTimeout())
@@ -866,10 +866,10 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("다른 팀 자료가 먼저 등록되어 검색 상위를 차지해도 선택 팀 안에서 top-k를 계산한다")
     void filtersTeamBeforeTopK() throws Exception {
         UUID otherLeader = user();
-        spaceMembers.save(new SpaceMembership(spaceId, otherLeader, SpaceMemberRole.USER));
-        long otherTeam = teams.createTeam(otherLeader, spaceId, "다른 팀").id();
+        spaceMembershipRepository.save(new SpaceMembership(spaceId, otherLeader, SpaceMemberRole.USER));
+        long otherTeam = teamService.createTeam(otherLeader, spaceId, "다른 팀").id();
         for (int index = 0; index < 25; index++)
-            deliverables.create(
+            deliverableService.create(
                     otherLeader,
                     otherTeam,
                     new CreateDeliverableRequest(
@@ -883,7 +883,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                             assertThat(jsonMapper.readTree(body).path("sources").size()).isEqualTo(1);
                             return ANSWER;
                         })
-                .when(client)
+                .when(openAiRagClient)
                 .answer(anyString(), any());
         ask(leader)
                 .andExpect(status().isOk())
@@ -896,9 +896,9 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         String definition = "cancellation_reason VARCHAR(300)";
         var source = text(definition);
         text("cancellation_reason_extra VARCHAR(999)");
-        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        doReturn(List.of(vector(-1))).when(openAiRagClient).embed(anyList(), any());
         ready();
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
         doAnswer(
                         call -> {
                             var sources =
@@ -908,7 +908,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                                     .isEqualTo(definition);
                             return groundedAnswer(definition, "300자입니다.");
                         })
-                .when(client)
+                .when(openAiRagClient)
                 .answer(anyString(), any());
         for (String question :
                 List.of(
@@ -931,10 +931,10 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void koreanKeywordsDoNotRequireQuotationMarks() throws Exception {
         String policy = "참가 취소 정책은 행사 3일 전까지입니다.";
         var source = text(policy);
-        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        doReturn(List.of(vector(-1))).when(openAiRagClient).embed(anyList(), any());
         ready();
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
-        when(client.answer(anyString(), any())).thenReturn(groundedAnswer(policy, policy));
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
+        when(openAiRagClient.answer(anyString(), any())).thenReturn(groundedAnswer(policy, policy));
         for (String question : List.of("참가 취소 정책 기준은?", "\"참가 취소 정책\" 기준은?")) {
             ask(member, question)
                     .andExpect(status().isOk())
@@ -952,10 +952,10 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("조사와 질문 표현을 제외한 한국어 핵심어로 벡터 거리 밖 원문을 찾아 인용한다")
     void koreanQuestionsRetrieveEvidenceOutsideVectorThreshold(String question, String content) throws Exception {
         var source = text(content);
-        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        doReturn(List.of(vector(-1))).when(openAiRagClient).embed(anyList(), any());
         ready();
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
-        when(client.answer(anyString(), any())).thenReturn(groundedAnswer(content, content));
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
+        when(openAiRagClient.answer(anyString(), any())).thenReturn(groundedAnswer(content, content));
         ask(member, question)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
@@ -971,10 +971,10 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         doAnswer(call -> {
             List<String> texts = call.getArgument(0);
             return texts.stream().map(text -> vector(-1)).toList();
-        }).when(client).embed(anyList(), any());
+        }).when(openAiRagClient).embed(anyList(), any());
         ready();
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
-        when(client.answer(anyString(), any())).thenAnswer(call -> {
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
+        when(openAiRagClient.answer(anyString(), any())).thenAnswer(call -> {
             JsonNode input = jsonMapper.readTree((String) call.getArgument(0));
             assertThat(input.path("groups").size()).isEqualTo(1);
             return groundedAnswer(content, content);
@@ -988,10 +988,10 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("같은 본문이 많아도 질문과 제목이 일치한 문서의 대표 출처를 우선 전달한다")
     void matchingTitleKeepsItsDocumentWithinSourceLimit() throws Exception {
         for (int index = 0; index < 7; index++) text(TEXT);
-        var source = deliverables.create(leader, teamId, new CreateDeliverableRequest(
+        var source = deliverableService.create(leader, teamId, new CreateDeliverableRequest(
                 null, "학생회관", null, TEXT));
         ready();
-        when(client.answer(anyString(), any())).thenAnswer(call -> {
+        when(openAiRagClient.answer(anyString(), any())).thenAnswer(call -> {
             JsonNode input = jsonMapper.readTree((String) call.getArgument(0));
             assertThat(input.path("groups").size()).isEqualTo(1);
             assertThat(input.path("sources").size()).isEqualTo(5);
@@ -1004,7 +1004,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
                 .andExpect(jsonPath("$.references[0].quote").value(TEXT));
         doReturn(groundedAnswer("학생회관", "학생회관입니다."))
-                .when(client).answer(anyString(), any());
+                .when(openAiRagClient).answer(anyString(), any());
         ask(member, "학생회관?")
                 .andExpect(status().isBadGateway())
                 .andExpect(jsonPath("$.code").value("RAG_INVALID_RESPONSE"));
@@ -1014,9 +1014,9 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("복합어 구성 단어 일부를 제외해야 할 때는 나머지 단어만으로 일치시키지 않는다")
     void compoundDoesNotMatchAfterDroppingShortComponent() throws Exception {
         text("전시 안내는 금요일에 배포합니다.");
-        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        doReturn(List.of(vector(-1))).when(openAiRagClient).embed(anyList(), any());
         ready();
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
         ask(member, "전시관?").andExpect(status().isOk())
                 .andExpect(jsonPath("$.reason").value("NO_RELEVANT_SOURCES"));
     }
@@ -1030,10 +1030,10 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         doAnswer(call -> {
             List<String> texts = call.getArgument(0);
             return texts.stream().map(text -> vector(-1)).toList();
-        }).when(client).embed(anyList(), any());
+        }).when(openAiRagClient).embed(anyList(), any());
         ready();
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
-        when(client.answer(anyString(), any())).thenReturn(groundedAnswer(content, content));
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
+        when(openAiRagClient.answer(anyString(), any())).thenReturn(groundedAnswer(content, content));
         ask(member, "학생회관 환불 신청은?").andExpect(status().isOk())
                 .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()));
     }
@@ -1043,16 +1043,16 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("TEXT와 MD의 뒤쪽 청크도 절 제목으로 검색하고 제목 경로와 원래 인용 위치를 제공한다")
     void koreanHeadingPathFindsBodyWithoutChangingCitation(String format) throws Exception {
         String body = "# 학생회관\n\n" + "가".repeat(1000) + "\n\n" + TEXT;
-        var source = format.equals("TEXT") ? text(body) : deliverables.upload(leader, teamId,
+        var source = format.equals("TEXT") ? text(body) : deliverableService.upload(leader, teamId,
                 new UploadDeliverableRequest(null, "운영 안내", null),
                 new MockMultipartFile("file", "guide.md", "text/markdown",
                         body.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         doAnswer(call -> {
             List<String> texts = call.getArgument(0);
             return texts.stream().map(text -> vector(-1)).toList();
-        }).when(client).embed(anyList(), any());
+        }).when(openAiRagClient).embed(anyList(), any());
         ready();
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
         answerUsingQuote(TEXT, ANSWER);
         ask(member, "학생회관?").andExpect(status().isOk())
                 .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()))
@@ -1068,10 +1068,10 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         String content = "행사 장소와 예산, 장비, 홍보, 설문, 발표, 준비물은 회의에서 논의했습니다.\n"
                 + "보증금 환급은 시설 담당자에게 문의합니다.";
         var source = text(content);
-        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        doReturn(List.of(vector(-1))).when(openAiRagClient).embed(anyList(), any());
         ready();
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
-        when(client.answer(anyString(), any())).thenReturn(groundedAnswer(content, content));
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
+        when(openAiRagClient.answer(anyString(), any())).thenReturn(groundedAnswer(content, content));
         ask(member, "보증금 환급은?").andExpect(status().isOk())
                 .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()));
     }
@@ -1081,17 +1081,17 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void keywordGroupScoreUsesBestIndividualSource() throws Exception {
         String shared = "접수는 담당자에게 문의합니다.";
         for (String title : List.of("환불", "일정", "환불", "환불", "환불", "환불"))
-            deliverables.create(leader, teamId, new CreateDeliverableRequest(
+            deliverableService.create(leader, teamId, new CreateDeliverableRequest(
                     null, title, null, shared));
         String content = "환불 일정은 월요일입니다.";
         var source = text(content);
         doAnswer(call -> {
             List<String> texts = call.getArgument(0);
             return texts.stream().map(text -> vector(-1)).toList();
-        }).when(client).embed(anyList(), any());
+        }).when(openAiRagClient).embed(anyList(), any());
         ready();
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
-        when(client.answer(anyString(), any())).thenAnswer(call -> {
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
+        when(openAiRagClient.answer(anyString(), any())).thenAnswer(call -> {
             JsonNode input = jsonMapper.readTree((String) call.getArgument(0));
             assertThat(input.path("groups").path("G1").path("content").asString()).isEqualTo(content);
             return groundedAnswer(content, content);
@@ -1105,7 +1105,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("기존 자료의 한국어 토큰 재구축은 원문·위치·벡터·준비 상태를 유지하며 외부 호출 없이 완료한다")
     void keywordRebuildPreservesExistingEvidenceAndEmbedding() throws Exception {
         var source = text(TEXT);
-        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        doReturn(List.of(vector(-1))).when(openAiRagClient).embed(anyList(), any());
         ready();
         jdbcTemplate.update(
                 "UPDATE rag_chunks SET keyword_rule_version=0,korean_body_tokens='{}',"
@@ -1116,17 +1116,17 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                     + " id,source_version,content,heading_path::text,start_line,end_line,embedding::text"
                     + " FROM rag_chunks WHERE deliverable_id=? ORDER BY ordinal";
         var original = jdbcTemplate.queryForList(query, source.id());
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
         ask(member)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reason").value("NO_RELEVANT_SOURCES"));
-        doThrow(new AssertionError("토큰 재구축에 외부 호출은 필요하지 않음")).when(client).embed(anyList(), any());
-        keywordIndex.rebuildBatch();
+        doThrow(new AssertionError("토큰 재구축에 외부 호출은 필요하지 않음")).when(openAiRagClient).embed(anyList(), any());
+        ragKeywordIndexService.rebuildBatch();
         assertThat(jdbcTemplate.queryForList(query, source.id())).isEqualTo(original);
-        mvc.perform(get(statusPath()).with(as(member)))
+        mockMvc.perform(get(statusPath()).with(as(member)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.readyCount").value(1));
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
         ask(member)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()));
@@ -1137,13 +1137,13 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void missingKoreanTermsKeepOtherSearchRoutes() throws Exception {
         String content = "refund_policy: 행사 3일 전까지 취소할 수 있습니다.";
         var source = text(content);
-        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        doReturn(List.of(vector(-1))).when(openAiRagClient).embed(anyList(), any());
         ready();
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
-        when(client.answer(anyString(), any())).thenReturn(groundedAnswer(content, content));
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
+        when(openAiRagClient.answer(anyString(), any())).thenReturn(groundedAnswer(content, content));
         ask(member, "refund_policy?").andExpect(status().isOk())
                 .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()));
-        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        doReturn(List.of(vector(-1))).when(openAiRagClient).embed(anyList(), any());
         ask(member, "무엇인가요?").andExpect(status().isOk())
                 .andExpect(jsonPath("$.references[0].deliverableId").value(source.id()));
     }
@@ -1158,14 +1158,14 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         doAnswer(call -> {
             var request = jsonMapper.readValue(jsonMapper.writeValueAsString(
                     Map.of("expectedVersion", 0, "text", changed)), UpdateDeliverableRequest.class);
-            deliverables.update(leader, source.id(), request, null);
+            deliverableService.update(leader, source.id(), request, null);
             return call.callRealMethod();
-        }).when(keywords).documentTokens(TEXT);
-        keywordIndex.rebuildBatch();
+        }).when(ragKoreanKeywords).documentTokens(TEXT);
+        ragKeywordIndexService.rebuildBatch();
         ask(member).andExpect(status().isOk())
                 .andExpect(jsonPath("$.reason").value("NO_READY_SOURCES"));
         ready();
-        doReturn(groundedAnswer(changed, changed)).when(client).answer(anyString(), any());
+        doReturn(groundedAnswer(changed, changed)).when(openAiRagClient).answer(anyString(), any());
         ask(member, "장비 반납은?").andExpect(status().isOk())
                 .andExpect(jsonPath("$.references[0].deliverableVersion").value(1))
                 .andExpect(jsonPath("$.references[0].quote").value(changed));
@@ -1178,10 +1178,10 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         var shared = text(policy);
         float[] fartherEmbedding = vector(1);
         fartherEmbedding[1] = 1;
-        doReturn(List.of(fartherEmbedding)).when(client).embed(anyList(), any());
+        doReturn(List.of(fartherEmbedding)).when(openAiRagClient).embed(anyList(), any());
         ready();
         text("다른 행사 안내입니다.");
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
         ready();
         doAnswer(
                         call -> {
@@ -1192,7 +1192,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                                     .isEqualTo(shared.id());
                             return groundedAnswer(policy, "행사 3일 전까지입니다.");
                         })
-                .when(client)
+                .when(openAiRagClient)
                 .answer(anyString(), any());
         ask(member, "refund_policy 기간은?")
                 .andExpect(status().isOk())
@@ -1203,13 +1203,13 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("두 경로의 후보에서 재순위화가 선택한 의미 근거로 답변한다")
     void answerUsesRerankedEvidence() throws Exception {
         for (int index = 0; index < 6; index++) text("policy_code 정책 항목 " + index);
-        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        doReturn(List.of(vector(-1))).when(openAiRagClient).embed(anyList(), any());
         ready();
         String evidence = "별도의 의미 근거입니다.";
         text(evidence);
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
         ready();
-        when(client.rerank(anyString(), anyString(), anyString(), any())).thenAnswer(call -> {
+        when(openAiRagClient.rerank(anyString(), anyString(), anyString(), any())).thenAnswer(call -> {
             var body = jsonMapper.readTree((String) call.getArgument(2));
             var candidates = new ArrayList<>(body.path("groups").properties());
             assertThat(candidates).hasSize(7);
@@ -1217,7 +1217,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
             return jsonMapper.writeValueAsString(Map.of("groupIds",
                     candidates.stream().limit(5).map(Map.Entry::getKey).toList()));
         });
-        when(client.answer(anyString(), any())).thenReturn(groundedAnswer(evidence, evidence));
+        when(openAiRagClient.answer(anyString(), any())).thenReturn(groundedAnswer(evidence, evidence));
         ask(member, "policy_code?").andExpect(status().isOk())
                 .andExpect(jsonPath("$.answer").value(evidence));
     }
@@ -1230,7 +1230,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void invalidRerankFailsQuestion(String response) throws Exception {
         text(TEXT);
         ready();
-        when(client.rerank(anyString(), anyString(), anyString(), any())).thenReturn(response);
+        when(openAiRagClient.rerank(anyString(), anyString(), anyString(), any())).thenReturn(response);
         ask(member).andExpect(status().isBadGateway())
                 .andExpect(jsonPath("$.code").value("RAG_INVALID_RESPONSE"));
     }
@@ -1243,7 +1243,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         String removedContent = "삭제될 별도 예산 자료입니다.";
         var removed = text(removedContent);
         ready();
-        when(client.rerank(anyString(), anyString(), anyString(), any())).thenAnswer(call -> {
+        when(openAiRagClient.rerank(anyString(), anyString(), anyString(), any())).thenAnswer(call -> {
             var groups = jsonMapper.readTree((String) call.getArgument(2)).path("groups");
             assertThat(groups.size()).isEqualTo(7);
             if (removeDuringRerank) jdbcTemplate.update("DELETE FROM deliverables WHERE id=?", removed.id());
@@ -1252,7 +1252,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                             .filter(entry -> !entry.getValue().path("content").asString().equals(removedContent))
                             .limit(5).map(Map.Entry::getKey).toList()));
         });
-        when(client.answer(anyString(), any())).thenAnswer(call -> {
+        when(openAiRagClient.answer(anyString(), any())).thenAnswer(call -> {
             jdbcTemplate.update("DELETE FROM deliverables WHERE id=?", removed.id());
             return UNKNOWN;
         });
@@ -1264,10 +1264,10 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("키워드 후보도 팀 조건을 먼저 적용하고 다른 팀의 같은 키워드를 전달하지 않는다")
     void keywordSearchKeepsTeamScopeBeforeCandidateLimit() throws Exception {
         UUID otherLeader = user();
-        spaceMembers.save(new SpaceMembership(spaceId, otherLeader, SpaceMemberRole.USER));
-        long otherTeam = teams.createTeam(otherLeader, spaceId, "다른 자료 팀").id();
+        spaceMembershipRepository.save(new SpaceMembership(spaceId, otherLeader, SpaceMemberRole.USER));
+        long otherTeam = teamService.createTeam(otherLeader, spaceId, "다른 자료 팀").id();
         for (int index = 0; index < 20; index++)
-            deliverables.create(
+            deliverableService.create(
                     otherLeader,
                     otherTeam,
                     new CreateDeliverableRequest(
@@ -1277,16 +1277,16 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                             "room_code 비공개 " + index));
         String content = "room_code 는 A101입니다.";
         var own = text(content);
-        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        doReturn(List.of(vector(-1))).when(openAiRagClient).embed(anyList(), any());
         ready();
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
         doAnswer(
                         call -> {
                             String body = call.getArgument(0);
                             assertThat(body).doesNotContain("비공개");
                             return groundedAnswer(content, "A101입니다.");
                         })
-                .when(client)
+                .when(openAiRagClient)
                 .answer(anyString(), any());
         ask(member, "room_code 는?")
                 .andExpect(status().isOk())
@@ -1298,19 +1298,19 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void changedKeywordSourceInvalidatesAnswer() throws Exception {
         String content = "refund_policy 기간은 행사 3일 전까지입니다.";
         var source = text(content);
-        doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        doReturn(List.of(vector(-1))).when(openAiRagClient).embed(anyList(), any());
         ready();
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
         doAnswer(
                         call -> {
                             var update =
                                     jsonMapper.convertValue(
                                             Map.of("expectedVersion", 0, "text", "기간 변경"),
                                             UpdateDeliverableRequest.class);
-                            deliverables.update(leader, source.id(), update, null);
+                            deliverableService.update(leader, source.id(), update, null);
                             return groundedAnswer(content, "행사 3일 전까지입니다.");
                         })
-                .when(client)
+                .when(openAiRagClient)
                 .answer(anyString(), any());
         ask(member, "refund_policy 기간은?")
                 .andExpect(status().isConflict())
@@ -1343,14 +1343,14 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                                             distinctContents.get(3));
                             return ANSWER;
                         })
-                .when(client)
+                .when(openAiRagClient)
                 .answer(anyString(), any());
         ask(member)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.references[0].deliverableId").value(representative.id()))
                 .andExpect(jsonPath("$.references[0].deliverableVersion").value(0))
                 .andExpect(jsonPath("$.references[0].quote").value(TEXT));
-        mvc.perform(get(statusPath()).with(as(member)))
+        mockMvc.perform(get(statusPath()).with(as(member)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.readyCount").value(9))
                 .andExpect(jsonPath("$.totalElements").value(9));
@@ -1378,7 +1378,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                             assertThat(new LinkedHashSet<>(deliveredContents)).containsExactlyElementsOf(contents);
                             return UNKNOWN;
                         })
-                .when(client)
+                .when(openAiRagClient)
                 .answer(anyString(), any());
         ask(member).andExpect(status().isOk());
     }
@@ -1389,10 +1389,10 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         text(TEXT);
         float[] fartherEmbedding = vector(1);
         fartherEmbedding[1] = 1;
-        doReturn(List.of(fartherEmbedding)).when(client).embed(anyList(), any());
+        doReturn(List.of(fartherEmbedding)).when(openAiRagClient).embed(anyList(), any());
         ready();
         var closer = text(TEXT);
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
         ready();
         doAnswer(
                         call -> {
@@ -1403,7 +1403,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                                     .isEqualTo(closer.id());
                             return ANSWER;
                         })
-                .when(client)
+                .when(openAiRagClient)
                 .answer(anyString(), any());
         ask(leader)
                 .andExpect(status().isOk())
@@ -1424,7 +1424,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
             modelLimitations.add("자료에서 확인할 수 없는 항목 " + index);
         ObjectNode answer = (ObjectNode) jsonMapper.readTree(ANSWER);
         answer.set("unanswered", jsonMapper.valueToTree(modelLimitations));
-        when(client.answer(anyString(), any())).thenReturn(jsonMapper.writeValueAsString(answer));
+        when(openAiRagClient.answer(anyString(), any())).thenReturn(jsonMapper.writeValueAsString(answer));
 
         var response = ask(member).andExpect(status().isOk()).andReturn().getResponse();
         JsonNode body = jsonMapper.readTree(response.getContentAsString());
@@ -1451,7 +1451,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void unavailableAnswerHasNoSourceListLimitation() throws Exception {
         for (int index = 0; index < 6; index++) text(TEXT);
         ready();
-        when(client.answer(anyString(), any())).thenReturn(UNKNOWN);
+        when(openAiRagClient.answer(anyString(), any())).thenReturn(UNKNOWN);
 
         ask(member)
                 .andExpect(status().isOk())
@@ -1468,7 +1468,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         ObjectNode answer = (ObjectNode) jsonMapper.readTree(ANSWER);
         answer.set(
                 "unanswered", jsonMapper.valueToTree(List.of("한계1", "한계2", "한계3", "한계4", "한계5")));
-        when(client.answer(anyString(), any())).thenReturn(jsonMapper.writeValueAsString(answer));
+        when(openAiRagClient.answer(anyString(), any())).thenReturn(jsonMapper.writeValueAsString(answer));
 
         ask(member)
                 .andExpect(status().isBadGateway())
@@ -1485,10 +1485,10 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 "refund_policy 장소는 학생회관입니다.", "refund_policy 행사는 금요일입니다.",
                 "refund_policy 신청은 무료입니다.");
         distinct.forEach(this::text);
-        if (keywordOnly) doReturn(List.of(vector(-1))).when(client).embed(anyList(), any());
+        if (keywordOnly) doReturn(List.of(vector(-1))).when(openAiRagClient).embed(anyList(), any());
         ready();
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
-        when(client.answer(anyString(), any())).thenAnswer(call -> {
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
+        when(openAiRagClient.answer(anyString(), any())).thenAnswer(call -> {
             JsonNode input = jsonMapper.readTree((String) call.getArgument(0));
             var bodies = new ArrayList<String>();
             for (JsonNode group : input.path("groups")) bodies.add(group.path("content").asString());
@@ -1509,24 +1509,24 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         String keywordWinner = "refund_policy alpha_code 기간은 3일입니다.";
         float[] farther = vector(1);
         farther[1] = 1;
-        doReturn(List.of(farther)).when(client).embed(anyList(), any());
+        doReturn(List.of(farther)).when(openAiRagClient).embed(anyList(), any());
         text(keywordWinner);
         ready();
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
         String vectorWinner = "refund_policy 규정입니다.";
         text(vectorWinner);
         ready();
-        when(client.answer(anyString(), any())).thenAnswer(call -> {
+        when(openAiRagClient.answer(anyString(), any())).thenAnswer(call -> {
             JsonNode groups = jsonMapper.readTree((String) call.getArgument(0)).path("groups");
             assertThat(groups.path("G1").path("content").asString()).isEqualTo(vectorWinner);
             assertThat(groups.path("G2").path("content").asString()).isEqualTo(keywordWinner);
             return UNKNOWN;
         });
         ask(member, "refund_policy alpha_code 규정은?").andExpect(status().isOk());
-        doReturn(List.of(farther)).when(client).embed(anyList(), any());
+        doReturn(List.of(farther)).when(openAiRagClient).embed(anyList(), any());
         for (int index = 0; index < 25; index++) text(keywordWinner);
         ready();
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
         ask(member, "refund_policy alpha_code 규정은?").andExpect(status().isOk());
     }
 
@@ -1536,7 +1536,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         var first = uploadBudget("프로젝트 A");
         var second = uploadBudget("프로젝트 B");
         ready();
-        when(client.answer(anyString(), any())).thenAnswer(call -> {
+        when(openAiRagClient.answer(anyString(), any())).thenAnswer(call -> {
             JsonNode input = jsonMapper.readTree((String) call.getArgument(0));
             var matchingGroups = new ArrayList<String>();
             for (var entry : input.path("groups").properties()) {
@@ -1572,19 +1572,19 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("한 문서의 반복 구간이 다른 문서의 대표 출처를 밀어내지 않고 그 문서를 인용할 수 있다")
     void repeatedLocationsPreserveOtherDocument(boolean keywordOnly) throws Exception {
         String section = "## 예산\n\nrefund_policy " + TEXT;
-        var repeated = deliverables.create(leader, teamId, new CreateDeliverableRequest(
+        var repeated = deliverableService.create(leader, teamId, new CreateDeliverableRequest(
                 null, "프로젝트 A", null,
                 String.join("\n\n", Collections.nCopies(6, section))));
-        var other = deliverables.create(leader, teamId, new CreateDeliverableRequest(
+        var other = deliverableService.create(leader, teamId, new CreateDeliverableRequest(
                 null, "프로젝트 B", null, section));
         if (keywordOnly)
             doAnswer(call -> {
                 List<String> texts = call.getArgument(0);
                 return texts.stream().map(text -> vector(-1)).toList();
-            }).when(client).embed(anyList(), any());
+            }).when(openAiRagClient).embed(anyList(), any());
         ready();
-        doAnswer(call -> vectors(call.getArgument(0))).when(client).embed(anyList(), any());
-        when(client.answer(anyString(), any())).thenAnswer(call -> {
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
+        when(openAiRagClient.answer(anyString(), any())).thenAnswer(call -> {
             JsonNode input = jsonMapper.readTree((String) call.getArgument(0));
             assertThat(input.path("groups").size()).isEqualTo(1);
             assertThat(input.path("groups").path("G1").path("content").asString()).isEqualTo(section);
@@ -1621,13 +1621,13 @@ class RagIntegrationTest extends PostgresIntegrationTest {
             String section = "## 정책 " + group + "\n\n" + TEXT;
             int documentCount = group == 0 ? 1 : 5;
             for (int document = 0; document < documentCount; document++) {
-                deliverables.create(leader, teamId, new CreateDeliverableRequest(
+                deliverableService.create(leader, teamId, new CreateDeliverableRequest(
                         null, "그룹 " + group + " 문서 " + document, null,
                         document == 0 ? String.join("\n\n", Collections.nCopies(6, section)) : section));
             }
         }
         ready();
-        when(client.answer(anyString(), any())).thenAnswer(call -> {
+        when(openAiRagClient.answer(anyString(), any())).thenAnswer(call -> {
             JsonNode input = jsonMapper.readTree((String) call.getArgument(0));
             assertThat(input.path("groups").size()).isEqualTo(5);
             assertThat(input.path("sources").size()).isEqualTo(20);
@@ -1647,8 +1647,8 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         text(TEXT);
         var duplicate = text(TEXT);
         ready();
-        when(client.answer(anyString(), any())).thenAnswer(call -> {
-            deliverables.delete(leader, duplicate.id(), 0L);
+        when(openAiRagClient.answer(anyString(), any())).thenAnswer(call -> {
+            deliverableService.delete(leader, duplicate.id(), 0L);
             return ANSWER;
         });
         ask(member).andExpect(status().isConflict())
@@ -1661,12 +1661,12 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         for (int group = 0; group < 5; group++) {
             String content = "본문" + group + "가".repeat(697);
             for (int copy = 0; copy < 8; copy++) {
-                deliverables.create(leader, teamId, new CreateDeliverableRequest(null,
+                deliverableService.create(leader, teamId, new CreateDeliverableRequest(null,
                         "제".repeat(100), null, content));
             }
         }
         ready();
-        when(client.answer(anyString(), any())).thenAnswer(call -> {
+        when(openAiRagClient.answer(anyString(), any())).thenAnswer(call -> {
             String body = call.getArgument(0);
             JsonNode input = jsonMapper.readTree(body);
             assertThat(input.path("groups").size()).isEqualTo(5);
@@ -1682,7 +1682,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
             }
             assertThat(characters).isBetween(1, 5000);
             assertThat(jsonMapper.writeValueAsBytes(List.of(
-                    Map.of("role", "system", "content", prompt.instructions()),
+                    Map.of("role", "system", "content", ragPrompt.instructions()),
                     Map.of("role", "user", "content", body))).length).isLessThanOrEqualTo(32768);
             return UNKNOWN;
         });
@@ -1690,7 +1690,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     }
 
     private DeliverableResponse uploadBudget(String title) {
-        return deliverables.upload(leader, teamId,
+        return deliverableService.upload(leader, teamId,
                 new UploadDeliverableRequest(null, title, null),
                 new MockMultipartFile("file", "budget.md", "text/markdown",
                         ("# " + title + "\n\n## 서문\n\n서문 " + title + "\n\n## 예산\n\n" + TEXT)
@@ -1702,8 +1702,8 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void singleRemainingMemberCanRead() throws Exception {
         text(TEXT);
         ready();
-        memberships.delete(memberships.findByTeamIdAndUserId(teamId, member).orElseThrow());
-        memberships.delete(memberships.findByTeamIdAndUserId(teamId, colleague).orElseThrow());
+        teamMembershipRepository.delete(teamMembershipRepository.findByTeamIdAndUserId(teamId, member).orElseThrow());
+        teamMembershipRepository.delete(teamMembershipRepository.findByTeamIdAndUserId(teamId, colleague).orElseThrow());
         ask(leader).andExpect(status().isOk()).andExpect(jsonPath("$.answerable").value(true));
     }
 
@@ -1713,23 +1713,23 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         var source = text(TEXT);
         doAnswer(
                         call -> {
-                            deliverables.delete(leader, source.id(), 0L);
+                            deliverableService.delete(leader, source.id(), 0L);
                             return vectors(call.getArgument(0));
                         })
-                .when(client)
+                .when(openAiRagClient)
                 .embed(anyList(), any());
-        worker.processOne();
+        ragIndexWorker.processOne();
         ask(leader)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reason").value("NO_READY_SOURCES"));
-        mvc.perform(get(statusPath()).with(as(leader)))
+        mockMvc.perform(get(statusPath()).with(as(leader)))
                 .andExpect(jsonPath("$.totalElements").value(0));
     }
 
     @Test
     @DisplayName("긴 제목 경로 때문에 모델 입력에 후보 하나도 담을 수 없으면 크기 오류로 안내한다")
     void oversizedContextIsExplicit() throws Exception {
-        deliverables.upload(
+        deliverableService.upload(
                 leader,
                 teamId,
                 new UploadDeliverableRequest(null, "큰 제목 경로", null),
@@ -1750,22 +1750,22 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void teamDeletionLifecycle() throws Exception {
         text(TEXT);
         ready();
-        var request = deletions.createDeletionRequest(leader, teamId).response();
+        var request = teamDeletionService.createDeletionRequest(leader, teamId).response();
         ask(member).andExpect(status().isOk());
         for (UUID userId : List.of(leader, member, colleague))
-            deletions.updateDeletionConsent(userId, request.id(), true);
-        var current = deletions.getDeletionRequest(leader, teamId);
-        deletions.deleteTeam(leader, teamId, current.id(), current.version());
+            teamDeletionService.updateDeletionConsent(userId, request.id(), true);
+        var current = teamDeletionService.getDeletionRequest(leader, teamId);
+        teamDeletionService.deleteTeam(leader, teamId, current.id(), current.version());
         ask(leader)
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("TEAM_NOT_FOUND"));
-        mvc.perform(get(statusPath()).with(as(leader))).andExpect(status().isNotFound());
+        mockMvc.perform(get(statusPath()).with(as(leader))).andExpect(status().isNotFound());
     }
 
     @Test
     @DisplayName("MD의 밑줄 제목을 경로로 제공하고 코드 블록의 제목 문법을 경로로 사용하지 않는다")
     void markdownSetextAndFences() throws Exception {
-        deliverables.upload(
+        deliverableService.upload(
                 leader,
                 teamId,
                 new UploadDeliverableRequest(null, "제목 문맥", null),
@@ -1785,7 +1785,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                                     return ANSWER.replace("S1", entry.getKey());
                             throw new AssertionError("본문 근거 없음");
                         })
-                .when(client)
+                .when(openAiRagClient)
                 .answer(anyString(), any());
         ask(leader)
                 .andExpect(status().isOk())
@@ -1803,7 +1803,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                         + quote
                         + "\n```\n\n설명은 유지합니다.\n\n## 다른 절\n\n별개 내용입니다.";
         var source =
-                deliverables.upload(
+                deliverableService.upload(
                         leader,
                         teamId,
                         new UploadDeliverableRequest(
@@ -1889,7 +1889,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                                                     List.of()));
                             throw new AssertionError("등록한 원문 구절 없음");
                         })
-                .when(client)
+                .when(openAiRagClient)
                 .answer(anyString(), any());
         ask(member).andExpect(status().isOk());
     }
@@ -1913,7 +1913,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         StringBuilder content = new StringBuilder();
         for (int index = 1; index <= 201; index++)
             content.append("## 절 ").append(index).append("\n\n각 절의 독립 정책입니다.\n\n");
-        deliverables.upload(
+        deliverableService.upload(
                 leader,
                 teamId,
                 new UploadDeliverableRequest(null, "많은 절", null),
@@ -1923,7 +1923,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                         "text/markdown",
                         content.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         ready();
-        mvc.perform(get(statusPath()).with(as(leader)))
+        mockMvc.perform(get(statusPath()).with(as(leader)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].status").value("FAILED"))
                 .andExpect(jsonPath("$.items[0].failureCode").value("DOCUMENT_LIMIT_EXCEEDED"));
@@ -1935,7 +1935,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @Test
     @DisplayName("자료 관리자에게 검색부터 원본 다운로드까지 허용하고 변경된 버전과 댓글은 차단한다")
     void managerSourceAccessAndVersionContract() throws Exception {
-        var source = deliverables.upload(leader, teamId, new UploadDeliverableRequest(null, "예산 파일", null),
+        var source = deliverableService.upload(leader, teamId, new UploadDeliverableRequest(null, "예산 파일", null),
                 new MockMultipartFile("file", "budget.txt", "text/plain", TEXT.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         ready();
         var body = ask(manager).andExpect(status().isOk())
@@ -1947,26 +1947,26 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         String citedVersion = reference.path("deliverableVersion").asString();
         String originalPath = reference.path("sourceUrl").asString();
         String sourcePath = "/api/teams/" + teamId + "/rag/sources/" + source.id();
-        mvc.perform(get(sourcePath).param("expectedVersion", citedVersion).with(as(manager))).andExpect(status().isOk());
-        mvc.perform(get(originalPath).param("expectedVersion", citedVersion).with(as(manager))).andExpect(status().isOk());
-        mvc.perform(get(statusPath()).with(as(manager))).andExpect(status().isOk());
-        mvc.perform(get("/api/deliverables/{id}", source.id()).with(as(manager))).andExpect(status().isOk());
+        mockMvc.perform(get(sourcePath).param("expectedVersion", citedVersion).with(as(manager))).andExpect(status().isOk());
+        mockMvc.perform(get(originalPath).param("expectedVersion", citedVersion).with(as(manager))).andExpect(status().isOk());
+        mockMvc.perform(get(statusPath()).with(as(manager))).andExpect(status().isOk());
+        mockMvc.perform(get("/api/deliverables/{id}", source.id()).with(as(manager))).andExpect(status().isOk());
         var task = jdbcTemplate.queryForObject("""
                 INSERT INTO tasks(team_id,title,description,weight,start_at,due_at,status,created_at,updated_at,last_activity_at)
                 VALUES (?,'권한 확인','권한 확인',1,?,?,'TODO',?,?,?) RETURNING id
                 """, Long.class, teamId, now(), now().plusDays(1), now(), now(), now());
-        mvc.perform(get("/api/tasks/{id}/comments", task).with(as(manager))).andExpect(status().isForbidden());
+        mockMvc.perform(get("/api/tasks/{id}/comments", task).with(as(manager))).andExpect(status().isForbidden());
         jdbcTemplate.update("UPDATE deliverables SET version=version+1 WHERE id=?", source.id());
-        mvc.perform(get(originalPath).param("expectedVersion", citedVersion).with(as(manager)))
+        mockMvc.perform(get(originalPath).param("expectedVersion", citedVersion).with(as(manager)))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("RAG_SOURCE_CHANGED"));
-        mvc.perform(get(sourcePath).param("expectedVersion", citedVersion).with(as(manager)))
+        mockMvc.perform(get(sourcePath).param("expectedVersion", citedVersion).with(as(manager)))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("RAG_SOURCE_CHANGED"));
-        spaceMembers.delete(spaceMembers.findBySpaceIdAndUserId(spaceId, manager).orElseThrow());
+        spaceMembershipRepository.delete(spaceMembershipRepository.findBySpaceIdAndUserId(spaceId, manager).orElseThrow());
         ask(manager).andExpect(status().isForbidden());
     }
 
     private DeliverableResponse text(String content) {
-        return deliverables.create(
+        return deliverableService.create(
                 leader,
                 teamId,
                 new CreateDeliverableRequest(
@@ -1994,12 +1994,12 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                                     return answer.replace("S1", entry.getKey());
                             throw new AssertionError("등록한 원문 구절이 전달되지 않음");
                         })
-                .when(client)
+                .when(openAiRagClient)
                 .answer(anyString(), any());
     }
 
     private void ready() {
-        for (int count = 0; count < 100 && worker.processOne(); count++) {}
+        for (int count = 0; count < 100 && ragIndexWorker.processOne(); count++) {}
     }
 
     private List<float[]> vectors(List<String> texts) {
@@ -2018,7 +2018,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
 
     private org.springframework.test.web.servlet.ResultActions ask(UUID userId, String question)
             throws Exception {
-        return mvc.perform(
+        return mockMvc.perform(
                 post(questionPath())
                         .with(as(userId))
                         .with(csrf())
@@ -2055,7 +2055,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
 
     private UUID user() {
         String subject = UUID.randomUUID().toString();
-        return auth.login(new GoogleIdentity(subject, subject + "@example.com", "팀원")).id();
+        return authService.login(new GoogleIdentity(subject, subject + "@example.com", "팀원")).id();
     }
 
     private LocalDateTime now() {

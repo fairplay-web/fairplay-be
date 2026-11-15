@@ -22,17 +22,17 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Component
 public class GoogleOAuthClient {
-    private final RestClient restClient;
-    private final JwtDecoder idTokenDecoder;
-    private final GoogleOAuthProperties properties;
+    private final RestClient googleRestClient;
+    private final JwtDecoder googleIdTokenDecoder;
+    private final GoogleOAuthProperties googleOAuthProperties;
     private final JsonMapper jsonMapper;
 
-    public GoogleOAuthClient(@Qualifier("googleRestClient") RestClient restClient,
-            @Qualifier("googleIdTokenDecoder") JwtDecoder idTokenDecoder,
-            GoogleOAuthProperties properties, JsonMapper jsonMapper) {
-        this.restClient = restClient;
-        this.idTokenDecoder = idTokenDecoder;
-        this.properties = properties;
+    public GoogleOAuthClient(@Qualifier("googleRestClient") RestClient googleRestClient,
+            @Qualifier("googleIdTokenDecoder") JwtDecoder googleIdTokenDecoder,
+            GoogleOAuthProperties googleOAuthProperties, JsonMapper jsonMapper) {
+        this.googleRestClient = googleRestClient;
+        this.googleIdTokenDecoder = googleIdTokenDecoder;
+        this.googleOAuthProperties = googleOAuthProperties;
         this.jsonMapper = jsonMapper;
     }
 
@@ -53,15 +53,15 @@ public class GoogleOAuthClient {
     private MultiValueMap<String, String> createTokenExchangeForm(String code) {
         MultiValueMap<String, String> tokenExchangeForm = new LinkedMultiValueMap<>();
         tokenExchangeForm.add("code", code);
-        tokenExchangeForm.add("client_id", properties.clientId());
-        tokenExchangeForm.add("client_secret", properties.clientSecret());
-        tokenExchangeForm.add("redirect_uri", properties.redirectUri());
+        tokenExchangeForm.add("client_id", googleOAuthProperties.clientId());
+        tokenExchangeForm.add("client_secret", googleOAuthProperties.clientSecret());
+        tokenExchangeForm.add("redirect_uri", googleOAuthProperties.redirectUri());
         tokenExchangeForm.add("grant_type", "authorization_code");
         return tokenExchangeForm;
     }
 
     private JsonNode exchangeAuthorizationCode(MultiValueMap<String, String> tokenExchangeForm) {
-        return restClient.post().uri("https://oauth2.googleapis.com/token")
+        return googleRestClient.post().uri("https://oauth2.googleapis.com/token")
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED).body(tokenExchangeForm)
                 .retrieve()
                 .onStatus(status -> status.isError(), (request, errorResponse) ->
@@ -96,7 +96,7 @@ public class GoogleOAuthClient {
     }
 
     private GoogleIdentity decodeIdentity(String idToken) {
-        Jwt token = idTokenDecoder.decode(idToken);
+        Jwt token = googleIdTokenDecoder.decode(idToken);
         String name = token.getClaimAsString("name");
         return new GoogleIdentity(token.getSubject(), token.getClaimAsString("email"), name == null ? "" : name);
     }

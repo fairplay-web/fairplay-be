@@ -42,13 +42,13 @@ public class ReportEvidenceService {
     private final TeamRepository teamRepository;
     private final SpaceMembershipRepository spaceMembershipRepository;
     private final MembershipAccess membershipAccess;
-    private final ContributionReportRepository reportRepository;
+    private final ContributionReportRepository contributionReportRepository;
     private final TaskRepository taskRepository;
-    private final TaskAssignmentRepository assignmentRepository;
+    private final TaskAssignmentRepository taskAssignmentRepository;
     private final DeliverableRepository deliverableRepository;
 
-    private record CurrentEvidence(Map<Long, Task> tasks, Map<Long, TaskAssignment> assignments,
-                                   Map<Long, List<ReportMaterial>> materials) { }
+    private record CurrentEvidence(Map<Long, Task> tasksById, Map<Long, TaskAssignment> assignmentsByTaskId,
+                                   Map<Long, List<ReportMaterial>> materialsByTaskId) { }
 
     public ReportEvidenceResponse get(UUID viewerId, Long teamId, UUID requestedUserId) {
         UUID targetId = requestedUserId == null ? viewerId : requestedUserId;
@@ -72,22 +72,22 @@ public class ReportEvidenceService {
             membershipAccess.requireApprovedTeamMember(teamId, viewerId);
             if (!viewerId.equals(targetId)) throw ApiException.forbidden();
         }
-        return reportRepository.findByTeamId(teamId)
+        return contributionReportRepository.findByTeamId(teamId)
                 .filter(candidate -> isManager || candidate.getStatus() == ReportStatus.PUBLISHED)
                 .orElseThrow(ReportException::notFound);
     }
 
     private CurrentEvidence loadCurrentEvidence(Long teamId, UUID targetId, List<CompletedTask> includedTasks) {
         List<Long> taskIds = includedTasks.stream().map(CompletedTask::taskId).toList();
-        Map<Long, Task> currentTasks = taskRepository.findAllById(taskIds).stream()
+        Map<Long, Task> tasksById = taskRepository.findAllById(taskIds).stream()
                 .filter(task -> teamId.equals(task.getTeamId())).collect(Collectors.toMap(Task::getId, Function.identity()));
-        Map<Long, TaskAssignment> currentAssignments = assignmentRepository.findByTaskIdInOrderByIdAsc(taskIds).stream()
+        Map<Long, TaskAssignment> assignmentsByTaskId = taskAssignmentRepository.findByTaskIdInOrderByIdAsc(taskIds).stream()
                 .filter(assignment -> targetId.equals(assignment.getUserId()))
                 .collect(Collectors.toMap(TaskAssignment::getTaskId, Function.identity()));
-        Map<Long, List<ReportMaterial>> materials = taskIds.isEmpty() ? Map.of()
+        Map<Long, List<ReportMaterial>> materialsByTaskId = taskIds.isEmpty() ? Map.of()
                 : deliverableRepository.findReportMaterials(teamId, taskIds).stream()
                         .collect(Collectors.groupingBy(ReportMaterial::getTaskId));
-        return new CurrentEvidence(currentTasks, currentAssignments, materials);
+        return new CurrentEvidence(tasksById, assignmentsByTaskId, materialsByTaskId);
     }
 
     private TaskEvidence buildTaskEvidence(CompletedTask task, UUID targetId, CurrentEvidence current) {
@@ -99,10 +99,10 @@ public class ReportEvidenceService {
     }
 
     private CurrentTask buildCurrentTask(Long taskId, CurrentEvidence current) {
-        Task task = current.tasks().get(taskId);
+        Task task = current.tasksById().get(taskId);
         if (task == null) return new CurrentTask("MISSING", null, null, null, null, List.of());
-        TaskAssignment assignment = current.assignments().get(taskId);
-        List<Material> materials = current.materials().getOrDefault(taskId, List.of()).stream()
+        TaskAssignment assignment = current.assignmentsByTaskId().get(taskId);
+        List<Material> materials = current.materialsByTaskId().getOrDefault(taskId, List.of()).stream()
                 .map(material -> new Material(material.getId(), material.getTitle(), material.getType(),
                         material.getVersion(), material.getUpdatedAt())).toList();
         return new CurrentTask("AVAILABLE", task.getTitle(), assignment == null ? null : assignment.getContributionDescription(),

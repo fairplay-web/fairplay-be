@@ -18,7 +18,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Repository
 @RequiredArgsConstructor
 public class BriefingRepository {
-    private final NamedParameterJdbcTemplate jdbc;
+    private final NamedParameterJdbcTemplate namedParameterJdbcTemplate;
     private final JsonMapper jsonMapper;
 
     public record Checkpoint(long position, LocalDateTime lastReadAt) {}
@@ -45,7 +45,7 @@ public class BriefingRepository {
             LocalDateTime dueAt) {}
 
     public Checkpoint findCheckpoint(UUID userId, long teamId) {
-        return jdbc
+        return namedParameterJdbcTemplate
                 .query(
                         """
 SELECT position,last_read_at FROM team_briefing_checkpoints WHERE user_id=:userId AND team_id=:teamId
@@ -61,7 +61,7 @@ SELECT position,last_read_at FROM team_briefing_checkpoints WHERE user_id=:userI
     }
 
     public long latestPublishedPosition() {
-        return jdbc.queryForObject(
+        return namedParameterJdbcTemplate.queryForObject(
                 "SELECT COALESCE(MAX(position),0) FROM team_briefing_events", Map.of(), Long.class);
     }
 
@@ -73,7 +73,7 @@ SELECT position,last_read_at FROM team_briefing_checkpoints WHERE user_id=:userI
                         .addValue("afterPosition", afterPosition)
                         .addValue("throughPosition", throughPosition)
                         .addValue("firstVisitSince", firstVisitSince, Types.TIMESTAMP);
-        return jdbc.query(
+        return namedParameterJdbcTemplate.query(
                 """
 SELECT event.position,event.target_type,event.target_id,event.event_type,event.comment_id,
        event.occurred_at,event.event_data::text,COALESCE(task.title,material.title) AS current_title,
@@ -109,7 +109,7 @@ ORDER BY event.position
     }
 
     public void saveWindow(Window window) {
-        jdbc.update(
+        namedParameterJdbcTemplate.update(
                 """
 INSERT INTO team_briefing_windows(token,user_id,team_id,after_position,through_position,as_of,expires_at)
 VALUES (:token,:userId,:teamId,:afterPosition,:throughPosition,:asOf,:expiresAt)
@@ -118,7 +118,7 @@ VALUES (:token,:userId,:teamId,:afterPosition,:throughPosition,:asOf,:expiresAt)
     }
 
     public Window findWindow(UUID token) {
-        return jdbc
+        return namedParameterJdbcTemplate
                 .query(
                         "SELECT * FROM team_briefing_windows WHERE token=:token",
                         Map.of("token", token),
@@ -137,7 +137,7 @@ VALUES (:token,:userId,:teamId,:afterPosition,:throughPosition,:asOf,:expiresAt)
     }
 
     public void acknowledge(Window window) {
-        jdbc.update(
+        namedParameterJdbcTemplate.update(
                 """
 INSERT INTO team_briefing_checkpoints(user_id,team_id,position,last_read_at)
 VALUES (:userId,:teamId,:throughPosition,:asOf)
@@ -149,7 +149,7 @@ ON CONFLICT(user_id,team_id) DO UPDATE SET
     }
 
     public Map<String, Long> findItemReadPositions(UUID userId, long teamId) {
-        return jdbc.query(
+        return namedParameterJdbcTemplate.query(
                 "SELECT item_id,position FROM team_briefing_item_reads WHERE user_id=:userId AND team_id=:teamId",
                 Map.of("userId", userId, "teamId", teamId),
                 rows -> {
@@ -160,7 +160,7 @@ ON CONFLICT(user_id,team_id) DO UPDATE SET
     }
 
     public void acknowledgeItem(Window window, String itemId) {
-        jdbc.update(
+        namedParameterJdbcTemplate.update(
                 """
 INSERT INTO team_briefing_item_reads(user_id,team_id,item_id,position)
 VALUES (:userId,:teamId,:itemId,:throughPosition)

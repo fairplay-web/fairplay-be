@@ -35,11 +35,11 @@ public class AnnouncementService {
     private static final List<String> MUTABLE_FIELDS = List.of("title", "content", "pinned");
 
     private final AnnouncementRepository announcementRepository;
-    private final AnnouncementAttachmentRepository attachmentRepository;
+    private final AnnouncementAttachmentRepository announcementAttachmentRepository;
     private final SpaceRepository spaceRepository;
     private final UserRepository userRepository;
     private final MembershipAccess membershipAccess;
-    private final ActivityLogService activityLogs;
+    private final ActivityLogService activityLogService;
     private final Clock clock;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -61,7 +61,7 @@ public class AnnouncementService {
         requireSpaceManager(spaceId, userId);
         LocalDateTime now = LocalDateTime.now(clock);
         Announcement announcement = announcementRepository.saveAndFlush(new Announcement(spaceId, userId, request, now));
-        activityLogs.record(userId, "ANNOUNCEMENT_CREATED", "ANNOUNCEMENT", announcement.getId(), Map.of(),
+        activityLogService.record(userId, "ANNOUNCEMENT_CREATED", "ANNOUNCEMENT", announcement.getId(), Map.of(),
                 auditSnapshot(announcement), now);
         return response(announcement);
     }
@@ -75,7 +75,7 @@ public class AnnouncementService {
         LocalDateTime now = LocalDateTime.now(clock);
         announcement.revise(request, now);
         announcementRepository.flush();
-        activityLogs.record(userId, "ANNOUNCEMENT_UPDATED", "ANNOUNCEMENT", announcement.getId(), before,
+        activityLogService.record(userId, "ANNOUNCEMENT_UPDATED", "ANNOUNCEMENT", announcement.getId(), before,
                 auditSnapshot(announcement), now);
         return response(announcement);
     }
@@ -86,7 +86,7 @@ public class AnnouncementService {
         requireSpaceManager(spaceId, userId);
         requireVersion(announcement, expectedVersion);
         LocalDateTime now = LocalDateTime.now(clock);
-        activityLogs.record(userId, "ANNOUNCEMENT_DELETED", "ANNOUNCEMENT", announcement.getId(),
+        activityLogService.record(userId, "ANNOUNCEMENT_DELETED", "ANNOUNCEMENT", announcement.getId(),
                 auditSnapshot(announcement), Map.of(), now);
         announcementRepository.delete(announcement);
         announcementRepository.flush();
@@ -125,7 +125,7 @@ public class AnnouncementService {
         Map<UUID, String> authorNames = userRepository.findAllById(announcements.stream()
                         .map(Announcement::getAuthorId).distinct().toList()).stream()
                 .collect(Collectors.toMap(User::getId, User::getName));
-        Map<Long, List<AnnouncementAttachmentResponse>> attachments = attachmentRepository
+        Map<Long, List<AnnouncementAttachmentResponse>> attachments = announcementAttachmentRepository
                 .findByAnnouncementIdInOrderByIdAsc(announcements.stream().map(Announcement::getId).toList()).stream()
                 .collect(Collectors.groupingBy(AnnouncementAttachment::getAnnouncementId,
                         Collectors.mapping(AnnouncementAttachmentResponse::from, Collectors.toList())));
@@ -136,7 +136,7 @@ public class AnnouncementService {
     AnnouncementResponse response(Announcement announcement) {
         String authorName = userRepository.findById(announcement.getAuthorId()).map(User::getName)
                 .orElseThrow(ApiException::forbidden);
-        return AnnouncementResponse.from(announcement, authorName, attachmentRepository
+        return AnnouncementResponse.from(announcement, authorName, announcementAttachmentRepository
                 .findByAnnouncementIdOrderByIdAsc(announcement.getId()).stream()
                 .map(AnnouncementAttachmentResponse::from).toList());
     }

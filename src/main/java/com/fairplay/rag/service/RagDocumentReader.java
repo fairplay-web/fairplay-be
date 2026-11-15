@@ -36,9 +36,9 @@ public class RagDocumentReader {
             Pattern.compile("^ {0,3}(#{1,6})\\s+(.+?)(?:\\s+#+)?\\s*$");
     private static final Pattern SETEXT_UNDERLINE = Pattern.compile(" {0,3}(=+|-+)\\s*");
     private static final Pattern CODE_FENCE = Pattern.compile("^ {0,3}(`{3,}|~{3,})(.*)$");
-    private final LocalFileStore files;
-    private final RagPdfReader pdfs;
-    private final RagDocxReader wordDocuments;
+    private final LocalFileStore localFileStore;
+    private final RagPdfReader ragPdfReader;
+    private final RagDocxReader ragDocxReader;
 
     public static boolean supports(Deliverable source) {
         if (source.getType() == DeliverableType.TEXT) return true;
@@ -61,7 +61,7 @@ public class RagDocumentReader {
     private Document readPdf(Deliverable source) {
         var pages = new ArrayList<PageText>();
         List<Chunk> chunks = new ArrayList<>();
-        for (var page : pdfs.readPages(source.getFileKey(), MAX_DOCUMENT_CHARACTERS)) {
+        for (var page : ragPdfReader.readPages(source.getFileKey(), MAX_DOCUMENT_CHARACTERS)) {
             String content = normalizeText(page.content());
             validateText(content);
             pages.add(new PageText(page.number(), content));
@@ -75,7 +75,7 @@ public class RagDocumentReader {
     }
 
     private Document readDocx(Deliverable source) {
-        var document = wordDocuments.read(source.getFileKey(), MAX_DOCUMENT_CHARACTERS);
+        var document = ragDocxReader.read(source.getFileKey(), MAX_DOCUMENT_CHARACTERS);
         String content = normalizeText(document.content());
         validateText(content);
         List<Chunk> chunks = split(content, false, document.headings());
@@ -103,7 +103,7 @@ public class RagDocumentReader {
     }
 
     private String readUtf8File(String fileKey) {
-        try (var input = files.open(fileKey)) {
+        try (var input = localFileStore.open(fileKey)) {
             byte[] bytes = input.readNBytes(MAX_DOCUMENT_BYTES + 1);
             if (bytes.length > MAX_DOCUMENT_BYTES)
                 throw new DocumentFailure(FailureCode.DOCUMENT_LIMIT_EXCEEDED);

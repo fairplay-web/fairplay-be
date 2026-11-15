@@ -54,15 +54,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class TaskCommentIntegrationTest extends PostgresIntegrationTest {
     private static final Instant START = Instant.parse("2026-10-20T03:00:00Z");
 
-    @Autowired MockMvc mvc;
+    @Autowired MockMvc mockMvc;
     @Autowired JsonMapper jsonMapper;
-    @Autowired AuthService auth;
-    @Autowired SpaceService spaces;
-    @Autowired SpaceMembershipRepository spaceMembers;
-    @Autowired TeamService teams;
-    @Autowired TaskCommandService tasks;
-    @Autowired TaskQueryService taskQueries;
-    @Autowired TeamDeletionService deletions;
+    @Autowired AuthService authService;
+    @Autowired SpaceService spaceService;
+    @Autowired SpaceMembershipRepository spaceMembershipRepository;
+    @Autowired TeamService teamService;
+    @Autowired TaskCommandService taskCommandService;
+    @Autowired TaskQueryService taskQueryService;
+    @Autowired TeamDeletionService teamDeletionService;
     @MockitoBean Clock clock;
 
     UUID manager;
@@ -80,14 +80,14 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
         leader = user();
         member = user();
         colleague = user();
-        var space = spaces.createSpace(manager, "댓글 계약", null, now().plusDays(10), now().plusDays(20));
-        spaces.updateTeamBuildingPeriod(manager, space.getId(), now().minusDays(1), now().plusHours(1), space.getVersion());
+        var space = spaceService.createSpace(manager, "댓글 계약", null, now().plusDays(10), now().plusDays(20));
+        spaceService.updateTeamBuildingPeriod(manager, space.getId(), now().minusDays(1), now().plusHours(1), space.getVersion());
         for (UUID userId : List.of(leader, member, colleague)) {
-            spaceMembers.save(new SpaceMembership(space.getId(), userId, SpaceMemberRole.USER));
+            spaceMembershipRepository.save(new SpaceMembership(space.getId(), userId, SpaceMemberRole.USER));
         }
-        teamId = teams.createTeam(leader, space.getId(), "댓글 팀").id();
+        teamId = teamService.createTeam(leader, space.getId(), "댓글 팀").id();
         for (UUID userId : List.of(member, colleague)) {
-            teams.decideApplication(leader, teams.apply(userId, teamId).getId(), TeamMembershipStatus.APPROVED);
+            teamService.decideApplication(leader, teamService.apply(userId, teamId).getId(), TeamMembershipStatus.APPROVED);
         }
     }
 
@@ -97,7 +97,7 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = createTask(TaskStatus.TODO);
         long version = task.version();
         String beforeUpdatedAt = task.updatedAt().toString();
-        String firstCommentId = mvc.perform(post("/api/tasks/{taskId}/comments", task.id()).with(as(member)).with(csrf())
+        String firstCommentId = mockMvc.perform(post("/api/tasks/{taskId}/comments", task.id()).with(as(member)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"  첫 댓글\\n내용  \"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.taskId").value(task.id()))
@@ -105,15 +105,15 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.authorName").value(displayNames.get(member)))
                 .andExpect(jsonPath("$.content").value("첫 댓글\n내용"))
                 .andReturn().getResponse().getContentAsString();
-        mvc.perform(post("/api/tasks/{taskId}/comments", task.id()).with(as(leader)).with(csrf())
+        mockMvc.perform(post("/api/tasks/{taskId}/comments", task.id()).with(as(leader)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"두 번째 댓글\"}"))
                 .andExpect(status().isCreated());
 
-        mvc.perform(get("/api/tasks/{taskId}/comments", task.id()).with(as(colleague)))
+        mockMvc.perform(get("/api/tasks/{taskId}/comments", task.id()).with(as(colleague)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].content").value("첫 댓글\n내용"))
                 .andExpect(jsonPath("$[1].content").value("두 번째 댓글"));
-        TaskResponse unchanged = taskQueries.getTask(member, task.id()).task();
+        TaskResponse unchanged = taskQueryService.getTask(member, task.id()).task();
         assertThat(unchanged.version()).isEqualTo(version);
         assertThat(unchanged.updatedAt().toString()).isEqualTo(beforeUpdatedAt);
         assertThat(firstCommentId).contains("첫 댓글");
@@ -125,26 +125,26 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = createTask(TaskStatus.IN_PROGRESS);
         long commentId = comment(member, task.id(), "원본 댓글");
 
-        mvc.perform(patch("/api/task-comments/{commentId}", commentId).with(as(leader)).with(csrf())
+        mockMvc.perform(patch("/api/task-comments/{commentId}", commentId).with(as(leader)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"리더 수정\"}"))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
-        mvc.perform(delete("/api/task-comments/{commentId}", commentId).with(as(leader)).with(csrf()))
+        mockMvc.perform(delete("/api/task-comments/{commentId}", commentId).with(as(leader)).with(csrf()))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
-        mvc.perform(patch("/api/task-comments/{commentId}", commentId).with(as(member)).with(csrf())
+        mockMvc.perform(patch("/api/task-comments/{commentId}", commentId).with(as(member)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"  수정 댓글  \"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.content").value("수정 댓글"));
         for (String content : List.of("", " ", "가".repeat(2001))) {
-            mvc.perform(post("/api/tasks/{taskId}/comments", task.id()).with(as(member)).with(csrf())
+            mockMvc.perform(post("/api/tasks/{taskId}/comments", task.id()).with(as(member)).with(csrf())
                             .contentType(MediaType.APPLICATION_JSON).content(jsonMapper.writeValueAsString(java.util.Map.of("content", content))))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
-        mvc.perform(get("/api/tasks/{taskId}/comments", task.id()).param("page", "-1").with(as(member)))
+        mockMvc.perform(get("/api/tasks/{taskId}/comments", task.id()).param("page", "-1").with(as(member)))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-        mvc.perform(get("/api/tasks/{taskId}/comments", task.id()).param("size", "101").with(as(member)))
+        mockMvc.perform(get("/api/tasks/{taskId}/comments", task.id()).param("size", "101").with(as(member)))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-        mvc.perform(delete("/api/task-comments/{commentId}", commentId).with(as(member)).with(csrf()))
+        mockMvc.perform(delete("/api/task-comments/{commentId}", commentId).with(as(member)).with(csrf()))
                 .andExpect(status().isNoContent());
-        mvc.perform(patch("/api/task-comments/{commentId}", commentId).with(as(member)).with(csrf())
+        mockMvc.perform(patch("/api/task-comments/{commentId}", commentId).with(as(member)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"다시 수정\"}"))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("COMMENT_NOT_FOUND"));
     }
@@ -153,41 +153,41 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("댓글은 관리자만의 권한을 허용하지 않고 삭제 동의 중에는 쓰기를 막되 조회는 허용한다")
     void separatesMembershipReadAndWritePermissionsFromDeletionFreeze() throws Exception {
         TaskResponse task = createTask(TaskStatus.IN_PROGRESS);
-        mvc.perform(post("/api/tasks/{taskId}/comments", task.id()).with(as(member))
+        mockMvc.perform(post("/api/tasks/{taskId}/comments", task.id()).with(as(member))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"CSRF 없는 댓글\"}"))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("INVALID_CSRF_TOKEN"));
-        mvc.perform(get("/api/tasks/{taskId}/comments", task.id()).with(as(manager)))
+        mockMvc.perform(get("/api/tasks/{taskId}/comments", task.id()).with(as(manager)))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
-        mvc.perform(post("/api/tasks/{taskId}/comments", task.id()).with(as(manager)).with(csrf())
+        mockMvc.perform(post("/api/tasks/{taskId}/comments", task.id()).with(as(manager)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"관리자 댓글\"}"))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
         long commentId = comment(member, task.id(), "삭제 동의 전 댓글");
-        deletions.createDeletionRequest(leader, teamId);
-        mvc.perform(get("/api/tasks/{taskId}/comments", task.id()).with(as(leader)))
+        teamDeletionService.createDeletionRequest(leader, teamId);
+        mockMvc.perform(get("/api/tasks/{taskId}/comments", task.id()).with(as(leader)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(commentId));
-        mvc.perform(post("/api/tasks/{taskId}/comments", task.id()).with(as(colleague)).with(csrf())
+        mockMvc.perform(post("/api/tasks/{taskId}/comments", task.id()).with(as(colleague)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"동결 중 댓글\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TEAM_DELETION_IN_PROGRESS"));
-        mvc.perform(patch("/api/task-comments/{commentId}", commentId).with(as(member)).with(csrf())
+        mockMvc.perform(patch("/api/task-comments/{commentId}", commentId).with(as(member)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"content\":\"동결 중 수정\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TEAM_DELETION_IN_PROGRESS"));
-        mvc.perform(delete("/api/task-comments/{commentId}", commentId).with(as(member)).with(csrf()))
+        mockMvc.perform(delete("/api/task-comments/{commentId}", commentId).with(as(member)).with(csrf()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TEAM_DELETION_IN_PROGRESS"));
     }
 
     private TaskResponse createTask(TaskStatus status) {
-        TaskResponse task = tasks.createTask(member, teamId, new CreateTaskRequest("댓글 대상", "댓글 API를 확인하는 작업입니다.", 30,
+        TaskResponse task = taskCommandService.createTask(member, teamId, new CreateTaskRequest("댓글 대상", "댓글 API를 확인하는 작업입니다.", 30,
                 now(), now().plusDays(1), List.of(new TaskAssigneeRequest(member, 100))));
         if (status == TaskStatus.TODO) return task;
-        TaskResponse inProgress = tasks.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null,
+        TaskResponse inProgress = taskCommandService.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null,
                 null, null, null, TaskStatus.IN_PROGRESS, null, null));
         if (status == TaskStatus.IN_PROGRESS) return inProgress;
-        return tasks.updateTask(member, task.id(), new UpdateTaskRequest(inProgress.version(), null, null,
+        return taskCommandService.updateTask(member, task.id(), new UpdateTaskRequest(inProgress.version(), null, null,
                 null, null, null, TaskStatus.REVISING, null, null));
     }
 
     private long comment(UUID author, long taskId, String content) throws Exception {
-        return jsonMapper.readTree(mvc.perform(post("/api/tasks/{taskId}/comments", taskId).with(as(author)).with(csrf())
+        return jsonMapper.readTree(mockMvc.perform(post("/api/tasks/{taskId}/comments", taskId).with(as(author)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(jsonMapper.writeValueAsString(java.util.Map.of("content", content))))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString()).get("id").asLong();
     }
@@ -195,7 +195,7 @@ class TaskCommentIntegrationTest extends PostgresIntegrationTest {
     private UUID user() {
         String subject = UUID.randomUUID().toString();
         String displayName = "사용자-" + subject;
-        UUID userId = auth.login(new GoogleIdentity(subject, subject + "@example.com", displayName)).id();
+        UUID userId = authService.login(new GoogleIdentity(subject, subject + "@example.com", displayName)).id();
         displayNames.put(userId, displayName);
         return userId;
     }

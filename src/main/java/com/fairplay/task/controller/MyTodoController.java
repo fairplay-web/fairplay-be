@@ -15,12 +15,12 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiredArgsConstructor
 public class MyTodoController {
-    private final MyTodoService todos;
+    private final MyTodoService myTodoService;
 
     @GetMapping("/api/me/todos")
     public MyTodoPageResponse list(Principal principal,
             @PositiveOrZero @RequestParam(defaultValue = "0") int page,
             @Positive @Max(100) @RequestParam(defaultValue = "20") int size) {
-        return todos.list(CurrentUser.id(principal), page, size);
+        return myTodoService.list(CurrentUser.id(principal), page, size);
     }
 }

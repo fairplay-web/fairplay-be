@@ -15,28 +15,28 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional(propagation = Propagation.MANDATORY)
 public class TeamLifecycleGuard {
-    private final JdbcTemplate jdbc;
+    private final JdbcTemplate jdbcTemplate;
 
-    public void lifecycle(Long teamId) {
+    public void acquireExclusiveTeamLock(Long teamId) {
         lock(teamId, false);
     }
 
-    public void work(Long teamId) {
+    public void acquireSharedTeamLock(Long teamId) {
         lock(teamId, true);
     }
 
-    public void workForTask(Long taskId) {
-        workForTask(taskId, TaskException::notFound);
+    public void acquireSharedTeamLockForTask(Long taskId) {
+        acquireSharedTeamLockForTask(taskId, TaskException::notFound);
     }
 
-    public void workForTask(Long taskId, Supplier<? extends RuntimeException> notFound) {
-        List<Long> teams = jdbc.queryForList("SELECT team_id FROM tasks WHERE id=?", Long.class, taskId);
+    public void acquireSharedTeamLockForTask(Long taskId, Supplier<? extends RuntimeException> notFound) {
+        List<Long> teams = jdbcTemplate.queryForList("SELECT team_id FROM tasks WHERE id=?", Long.class, taskId);
         if (teams.isEmpty()) throw notFound.get();
-        work(teams.get(0));
+        acquireSharedTeamLock(teams.get(0));
     }
 
     public void requireWorkUnlocked(Long teamId) {
-        Boolean frozen = jdbc.queryForObject("""
+        Boolean frozen = jdbcTemplate.queryForObject("""
                 SELECT EXISTS (
                     SELECT 1 FROM team_deletion_requests r JOIN teams t ON t.id=r.team_id
                     WHERE r.team_id=? AND NOT r.cancelled
@@ -49,7 +49,7 @@ public class TeamLifecycleGuard {
     private void lock(Long teamId, boolean shared) {
         // Scope the key by schema so isolated integration schemas cannot lock each other.
         String function = shared ? "pg_advisory_xact_lock_shared" : "pg_advisory_xact_lock";
-        jdbc.query("SELECT " + function + "(hashtextextended(current_schema() || ':fairplay-team:' || ?, 0))",
+        jdbcTemplate.query("SELECT " + function + "(hashtextextended(current_schema() || ':fairplay-team:' || ?, 0))",
                 result -> { }, teamId.toString());
     }
 }

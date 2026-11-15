@@ -62,23 +62,23 @@ import tools.jackson.databind.json.JsonMapper;
 @AutoConfigureMockMvc
 class TeamBriefingIntegrationTest extends PostgresIntegrationTest {
     protected static final LocalDateTime NOW = LocalDateTime.of(2026, 11, 10, 12, 0);
-    @Autowired MockMvc mvc;
-    @Autowired JsonMapper json;
-    @Autowired JdbcTemplate jdbc;
-    @Autowired AuthService auth;
-    @Autowired SpaceService spaces;
-    @Autowired TeamService teams;
-    @Autowired SpaceMembershipRepository spaceMembers;
-    @Autowired TeamMembershipRepository teamMembers;
-    @Autowired TaskRepository tasks;
-    @Autowired TaskAssignmentRepository assignments;
+    @Autowired MockMvc mockMvc;
+    @Autowired JsonMapper jsonMapper;
+    @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired AuthService authService;
+    @Autowired SpaceService spaceService;
+    @Autowired TeamService teamService;
+    @Autowired SpaceMembershipRepository spaceMembershipRepository;
+    @Autowired TeamMembershipRepository teamMembershipRepository;
+    @Autowired TaskRepository taskRepository;
+    @Autowired TaskAssignmentRepository taskAssignmentRepository;
     @MockitoBean Clock clock;
     @Autowired TaskCommandService taskCommandService;
-    @Autowired TaskQueryService taskQueries;
-    @Autowired TaskCommentService comments;
-    @Autowired DeliverableService deliverables;
-    @Autowired TeamBriefingWorker publisher;
-    @Autowired PlatformTransactionManager transactionManager;
+    @Autowired TaskQueryService taskQueryService;
+    @Autowired TaskCommentService taskCommentService;
+    @Autowired DeliverableService deliverableService;
+    @Autowired TeamBriefingWorker teamBriefingWorker;
+    @Autowired PlatformTransactionManager platformTransactionManager;
     UUID manager, leader, colleague, unassigned;
     long spaceId, teamId;
 
@@ -91,15 +91,15 @@ class TeamBriefingIntegrationTest extends PostgresIntegrationTest {
         colleague = user("팀원");
         unassigned = user("미소속");
         var space =
-                spaces.createSpace(manager, "팀 브리핑", null, NOW.minusDays(30), NOW.plusDays(30));
+                spaceService.createSpace(manager, "팀 브리핑", null, NOW.minusDays(30), NOW.plusDays(30));
         spaceId = space.getId();
-        spaces.updateTeamBuildingPeriod(manager, spaceId, NOW.minusDays(1), NOW.plusDays(1), 0L);
+        spaceService.updateTeamBuildingPeriod(manager, spaceId, NOW.minusDays(1), NOW.plusDays(1), 0L);
         for (UUID id : List.of(leader, colleague, unassigned)) {
-            spaceMembers.save(
+            spaceMembershipRepository.save(
                     new SpaceMembership(spaceId, id, SpaceMemberRole.USER, NOW.minusDays(1)));
         }
-        teamId = teams.createTeam(leader, spaceId, "첫 팀").id();
-        teamMembers.save(
+        teamId = teamService.createTeam(leader, spaceId, "첫 팀").id();
+        teamMembershipRepository.save(
                 new TeamMembership(teamId, spaceId, colleague, TeamMembershipStatus.APPROVED, NOW));
     }
 
@@ -109,7 +109,7 @@ class TeamBriefingIntegrationTest extends PostgresIntegrationTest {
         long urgent = task("발표 자료", "TODO", NOW.plusHours(18), 1, Map.of(leader, 100));
         long done = task("로그인 API", "IN_PROGRESS", NOW.plusDays(2), 1, Map.of(leader, 100));
         long commentOnly = task("검토 작업", "TODO", NOW.plusDays(3), 1, Map.of(leader, 100));
-        jdbc.update(
+        jdbcTemplate.update(
                 """
 INSERT INTO team_briefing_events(team_id,actor_id,target_type,target_id,title,event_type,occurred_at,event_data)
 VALUES (?,?,'TASK',?,'발표 자료','TASK_REVISING',?,'{"previousStatus":"DONE","status":"REVISING"}')
@@ -118,10 +118,10 @@ VALUES (?,?,'TASK',?,'발표 자료','TASK_REVISING',?,'{"previousStatus":"DONE"
                 leader,
                 urgent,
                 NOW.minusHours(1));
-        publisher.publishChanges();
+        teamBriefingWorker.publishChanges();
         String baseline = briefing(leader).path("ackToken").asString();
         acknowledge(leader, baseline);
-        jdbc.update(
+        jdbcTemplate.update(
                 """
 INSERT INTO team_briefing_events(team_id,actor_id,target_type,target_id,title,event_type,occurred_at,event_data)
 VALUES (?,?,'TASK',?,'발표 자료','TASK_REVISING',?,'{"previousStatus":"DONE","status":"REVISING"}')
@@ -134,10 +134,10 @@ VALUES (?,?,'TASK',?,'발표 자료','TASK_REVISING',?,'{"previousStatus":"DONE"
                 leader,
                 urgent,
                 new UpdateTaskRequest(0L, null, null, null, null, NOW.plusHours(17), null, null, null));
-        jdbc.update("UPDATE tasks SET status='REVISING' WHERE id=?", urgent);
-        comments.create(colleague, urgent, new CreateTaskCommentRequest("비공개 댓글 원문입니다"));
-        jdbc.update("UPDATE tasks SET status='DONE',completed_at=? WHERE id=?", NOW, done);
-        jdbc.update(
+        jdbcTemplate.update("UPDATE tasks SET status='REVISING' WHERE id=?", urgent);
+        taskCommentService.create(colleague, urgent, new CreateTaskCommentRequest("비공개 댓글 원문입니다"));
+        jdbcTemplate.update("UPDATE tasks SET status='DONE',completed_at=? WHERE id=?", NOW, done);
+        jdbcTemplate.update(
                 """
 INSERT INTO team_briefing_events(team_id,actor_id,target_type,target_id,title,event_type,occurred_at,event_data)
 VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_PROGRESS","status":"DONE"}')
@@ -146,11 +146,11 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
                 leader,
                 done,
                 NOW);
-        comments.create(colleague, commentOnly, new CreateTaskCommentRequest("댓글 하나"));
-        comments.create(colleague, commentOnly, new CreateTaskCommentRequest("댓글 둘"));
-        deliverables.create(
+        taskCommentService.create(colleague, commentOnly, new CreateTaskCommentRequest("댓글 하나"));
+        taskCommentService.create(colleague, commentOnly, new CreateTaskCommentRequest("댓글 둘"));
+        deliverableService.create(
                 leader, teamId, new CreateDeliverableRequest(null, "API 명세서", null, "본문"));
-        publisher.publishChanges();
+        teamBriefingWorker.publishChanges();
 
         var result = briefing(leader);
         assertThat(result.path("totalEventCount").asInt()).isEqualTo(4);
@@ -182,7 +182,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
                 leader,
                 taskId,
                 new UpdateTaskRequest(
-                        taskQueries.getTask(leader, taskId).task().version(),
+                        taskQueryService.getTask(leader, taskId).task().version(),
                         null,
                         null,
                         null,
@@ -191,18 +191,18 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
                         TaskStatus.IN_PROGRESS,
                         null, null));
         var description = new UpdateTaskContributionRequest();
-        description.setExpectedVersion(taskQueries.getTask(leader, taskId).task().version());
+        description.setExpectedVersion(taskQueryService.getTask(leader, taskId).task().version());
         description.setContributionDescription("요구한 문서를 작성하고 결과를 검증했습니다.");
         taskCommandService.updateContribution(leader, taskId, description);
-        deliverables.create(
+        deliverableService.create(
                 leader, teamId, new CreateDeliverableRequest(taskId, "제출 문서", null, "작업 결과"));
-        publisher.publishChanges();
+        teamBriefingWorker.publishChanges();
         acknowledge(leader, briefing(leader).path("ackToken").asString());
         taskCommandService.updateTask(
                 leader,
                 taskId,
                 new UpdateTaskRequest(
-                        taskQueries.getTask(leader, taskId).task().version(),
+                        taskQueryService.getTask(leader, taskId).task().version(),
                         null,
                         null,
                         null,
@@ -210,7 +210,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
                         null,
                         TaskStatus.DONE,
                         null, null));
-        publisher.publishChanges();
+        teamBriefingWorker.publishChanges();
         var completed = briefing(leader);
         assertThat(completed.path("items").get(0).path("type").asString())
                 .isEqualTo("TASK_COMPLETED");
@@ -219,7 +219,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
                 leader,
                 taskId,
                 new UpdateTaskRequest(
-                        taskQueries.getTask(leader, taskId).task().version(),
+                        taskQueryService.getTask(leader, taskId).task().version(),
                         null,
                         null,
                         null,
@@ -227,7 +227,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
                         null,
                         TaskStatus.REVISING,
                         null, null));
-        publisher.publishChanges();
+        teamBriefingWorker.publishChanges();
         assertThat(briefing(leader).path("items").get(0).path("type").asString())
                 .isEqualTo("TASK_REVISING");
     }
@@ -238,7 +238,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
         task("오래된 지연", "TODO", NOW.minusDays(9), 1, Map.of(leader, 100));
         long newlyOverdue = task("새 지연", "TODO", NOW.minusHours(1), 1, Map.of(leader, 100));
         task("완료 작업", "DONE", NOW.minusHours(2), 1, Map.of(leader, 100));
-        publisher.publishChanges();
+        teamBriefingWorker.publishChanges();
         var result = briefing(leader);
         assertThat(result.path("totalEventCount").asInt()).isEqualTo(1);
         assertThat(result.path("highlights").get(0).path("type").asString())
@@ -248,16 +248,16 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
         assertThat(result.toString()).doesNotContain("오래된 지연", "완료 작업");
         acknowledge(leader, result.path("ackToken").asString());
         advance(60);
-        publisher.publishChanges();
+        teamBriefingWorker.publishChanges();
         assertThat(briefing(leader).path("hasUpdates").asBoolean()).isFalse();
         taskCommandService.updateTask(
                 leader,
                 newlyOverdue,
                 new UpdateTaskRequest(0L, null, null, null, null, NOW.plusHours(1), null, null, null));
-        publisher.publishChanges();
+        teamBriefingWorker.publishChanges();
         acknowledge(leader, briefing(leader).path("ackToken").asString());
         advance(2 * 60 * 60);
-        publisher.publishChanges();
+        teamBriefingWorker.publishChanges();
         assertThat(briefing(leader).path("highlights").get(0).path("type").asString())
                 .isEqualTo("TASK_BECAME_OVERDUE");
     }
@@ -266,11 +266,11 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
     @DisplayName("조회된 범위 확인은 뒤에 생성되거나 늦게 공개된 변경을 지우지 않는다")
     void preservesNewAndLatePublishedChanges() throws Exception {
         createTask("첫 작업");
-        publisher.publishChanges();
+        teamBriefingWorker.publishChanges();
         var first = briefing(leader);
         createTask("다음 작업");
         acknowledge(leader, first.path("ackToken").asString());
-        publisher.publishChanges();
+        teamBriefingWorker.publishChanges();
         var next = briefing(leader);
         assertThat(next.path("totalEventCount").asInt()).isEqualTo(1);
         assertThat(next.path("items").get(0).path("title").asString()).contains("다음 작업");
@@ -280,11 +280,11 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
     @DisplayName("여러 창의 확인 순서와 중복 요청이 확인 기준을 후퇴시키지 않는다")
     void acknowledgesMonotonically() throws Exception {
         createTask("첫 작업");
-        publisher.publishChanges();
+        teamBriefingWorker.publishChanges();
         var first = briefing(leader);
         advance(30);
         createTask("두 번째");
-        publisher.publishChanges();
+        teamBriefingWorker.publishChanges();
         var second = briefing(leader);
         acknowledge(leader, second.path("ackToken").asString());
         acknowledge(leader, first.path("ackToken").asString());
@@ -303,7 +303,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
             var pending =
                     executor.submit(
                             () ->
-                                    new TransactionTemplate(transactionManager)
+                                    new TransactionTemplate(platformTransactionManager)
                                             .executeWithoutResult(
                                                     transaction -> {
                                                         createTask("늦은 커밋");
@@ -319,7 +319,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
                                                     }));
             assertThat(recorded.await(5, TimeUnit.SECONDS)).isTrue();
             createTask("먼저 커밋");
-            publisher.publishChanges();
+            teamBriefingWorker.publishChanges();
             var first = briefing(leader);
             assertThat(first.toString()).doesNotContain("늦은 커밋");
             acknowledge(leader, first.path("ackToken").asString());
@@ -328,7 +328,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
         } finally {
             commit.countDown();
         }
-        publisher.publishChanges();
+        teamBriefingWorker.publishChanges();
         assertThat(briefing(leader).path("items").get(0).path("title").asString())
                 .contains("늦은 커밋");
     }
@@ -337,7 +337,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
     @DisplayName("담당 정보 변경은 새로운 담당자에게 통합된 변경으로 제공한다")
     void recordsAssigneeChanges() throws Exception {
         var task = createTask("인계 작업");
-        publisher.publishChanges();
+        teamBriefingWorker.publishChanges();
         acknowledge(colleague, briefing(colleague).path("ackToken").asString());
         taskCommandService.updateTask(
                 leader,
@@ -351,7 +351,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
                         null,
                         null,
                         List.of(new TaskAssigneeRequest(colleague, 100)), null));
-        publisher.publishChanges();
+        teamBriefingWorker.publishChanges();
         var result = briefing(colleague);
         assertThat(result.path("highlights").get(0).path("type").asString())
                 .isEqualTo("TASK_ASSIGNEES_CHANGED");
@@ -362,21 +362,21 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
     @DisplayName("삭제된 자료·댓글과 롤백된 변경을 제공하지 않는다")
     void excludesRemovedAndRolledBackChanges() throws Exception {
         long task = createTask("작업");
-        publisher.publishChanges();
+        teamBriefingWorker.publishChanges();
         acknowledge(leader, briefing(leader).path("ackToken").asString());
         var material =
-                deliverables.create(
+                deliverableService.create(
                         leader, teamId, new CreateDeliverableRequest(null, "자료", null, "본문"));
-        deliverables.delete(leader, material.id(), material.version());
-        var comment = comments.create(colleague, task, new CreateTaskCommentRequest("삭제 예정"));
-        comments.delete(colleague, comment.id());
-        new TransactionTemplate(transactionManager)
+        deliverableService.delete(leader, material.id(), material.version());
+        var comment = taskCommentService.create(colleague, task, new CreateTaskCommentRequest("삭제 예정"));
+        taskCommentService.delete(colleague, comment.id());
+        new TransactionTemplate(platformTransactionManager)
                 .executeWithoutResult(
                         transaction -> {
                             createTask("롤백 작업");
                             transaction.setRollbackOnly();
                         });
-        publisher.publishChanges();
+        teamBriefingWorker.publishChanges();
         assertThat(briefing(leader).path("hasUpdates").asBoolean()).isFalse();
     }
 
@@ -384,32 +384,32 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
     @DisplayName("승인 팀원만 읽고 확인하며 토큰의 사용자·팀·만료와 CSRF를 검증한다")
     void accessAndTokenContracts() throws Exception {
         createTask("조회할 작업");
-        publisher.publishChanges();
+        teamBriefingWorker.publishChanges();
         for (UUID forbidden : List.of(manager, unassigned, user("외부인"))) {
-            mvc.perform(request(forbidden, "")).andExpect(status().isForbidden());
+            mockMvc.perform(request(forbidden, "")).andExpect(status().isForbidden());
         }
-        mvc.perform(get("/api/teams/{id}/briefing", teamId)).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/teams/{id}/briefing", teamId)).andExpect(status().isUnauthorized());
         String token = briefing(leader).path("ackToken").asString();
-        mvc.perform(ackRequest(colleague, teamId, token)).andExpect(status().isForbidden());
-        mvc.perform(
+        mockMvc.perform(ackRequest(colleague, teamId, token)).andExpect(status().isForbidden());
+        mockMvc.perform(
                         post("/api/teams/{id}/briefing/acknowledge", teamId)
                                 .with(
                                         authentication(
                                                 UsernamePasswordAuthenticationToken.authenticated(
                                                         leader.toString(), null, List.of())))
                                 .contentType(MediaType.APPLICATION_JSON)
-                                .content(json.writeValueAsString(Map.of("ackToken", token))))
+                                .content(jsonMapper.writeValueAsString(Map.of("ackToken", token))))
                 .andExpect(status().isForbidden());
         var otherSpace =
-                spaces.createSpace(leader, "다른 프로젝트", null, NOW.minusDays(1), NOW.plusDays(10));
-        spaces.updateTeamBuildingPeriod(
+                spaceService.createSpace(leader, "다른 프로젝트", null, NOW.minusDays(1), NOW.plusDays(10));
+        spaceService.updateTeamBuildingPeriod(
                 leader, otherSpace.getId(), NOW.minusHours(1), NOW.plusDays(1), 0L);
-        long otherTeam = teams.createTeam(leader, otherSpace.getId(), "다른 팀").id();
-        mvc.perform(ackRequest(leader, otherTeam, token))
+        long otherTeam = teamService.createTeam(leader, otherSpace.getId(), "다른 팀").id();
+        mockMvc.perform(ackRequest(leader, otherTeam, token))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("TEAM_BRIEFING_SCOPE_MISMATCH"));
         advance(15 * 60);
-        mvc.perform(ackRequest(leader, teamId, token))
+        mockMvc.perform(ackRequest(leader, teamId, token))
                 .andExpect(status().isGone())
                 .andExpect(jsonPath("$.code").value("TEAM_BRIEFING_EXPIRED"));
     }
@@ -418,15 +418,15 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
     @DisplayName("완료한 작업은 지연으로 설명하지 않고 확인하지 않은 팀원은 재방문해도 변경을 받는다")
     void currentStateAndRevisit() throws Exception {
         long task = task("완료로 바뀐 작업", "IN_PROGRESS", NOW.minusHours(1), 1, Map.of(leader, 100));
-        publisher.publishChanges();
-        jdbc.update("UPDATE tasks SET status='DONE',completed_at=? WHERE id=?", NOW, task);
+        teamBriefingWorker.publishChanges();
+        jdbcTemplate.update("UPDATE tasks SET status='DONE',completed_at=? WHERE id=?", NOW, task);
         assertThat(briefing(leader).path("hasUpdates").asBoolean()).isFalse();
         createTask("다시 볼 작업");
-        publisher.publishChanges();
+        teamBriefingWorker.publishChanges();
         assertThat(briefing(leader).path("totalEventCount").asInt()).isEqualTo(1);
         assertThat(briefing(leader).path("totalEventCount").asInt()).isEqualTo(1);
-        jdbc.update("DELETE FROM team_memberships WHERE team_id=? AND user_id=?", teamId, leader);
-        mvc.perform(request(leader, "")).andExpect(status().isForbidden());
+        jdbcTemplate.update("DELETE FROM team_memberships WHERE team_id=? AND user_id=?", teamId, leader);
+        mockMvc.perform(request(leader, "")).andExpect(status().isForbidden());
     }
 
     private long createTask(String title) {
@@ -449,13 +449,13 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
     void acknowledgesOnlySelectedItem() throws Exception {
         long first = createTask("개별 확인 작업");
         long second = createTask("아직 확인하지 않은 작업");
-        publisher.publishChanges();
+        teamBriefingWorker.publishChanges();
         var initial = briefing(leader);
         String token = initial.path("ackToken").asString();
         String itemId = "task-" + first;
         for (int repeat = 0; repeat < 2; repeat++) {
-            mvc.perform(ackRequest(leader, teamId, token)
-                    .content(json.writeValueAsString(Map.of("ackToken", token, "itemId", itemId))))
+            mockMvc.perform(ackRequest(leader, teamId, token)
+                    .content(jsonMapper.writeValueAsString(Map.of("ackToken", token, "itemId", itemId))))
                     .andExpect(status().isNoContent());
         }
         var remaining = briefing(leader);
@@ -463,10 +463,10 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
         assertThat(remaining.path("items").get(0).path("targetId").asLong()).isEqualTo(second);
         assertThat(remaining.path("lastReadAt").isNull()).isTrue();
         assertThat(briefing(colleague).path("totalEventCount").asInt()).isEqualTo(2);
-        comments.create(colleague, first, new CreateTaskCommentRequest("조회 이후의 새 댓글"));
-        publisher.publishChanges();
-        mvc.perform(ackRequest(leader, teamId, token)
-                .content(json.writeValueAsString(Map.of("ackToken", token, "itemId", itemId))))
+        taskCommentService.create(colleague, first, new CreateTaskCommentRequest("조회 이후의 새 댓글"));
+        teamBriefingWorker.publishChanges();
+        mockMvc.perform(ackRequest(leader, teamId, token)
+                .content(jsonMapper.writeValueAsString(Map.of("ackToken", token, "itemId", itemId))))
                 .andExpect(status().isNoContent());
         var next = briefing(leader);
         assertThat(next.path("totalEventCount").asInt()).isEqualTo(2);
@@ -479,20 +479,20 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
     @DisplayName("개별 확인도 토큰 소유자·팀·만료를 검증하고 조회 구간 밖 항목은 거부한다")
     void validatesIndividualAcknowledgement() throws Exception {
         long first = createTask("조회한 작업");
-        publisher.publishChanges();
+        teamBriefingWorker.publishChanges();
         String token = briefing(leader).path("ackToken").asString();
-        String body = json.writeValueAsString(Map.of("ackToken", token, "itemId", "task-" + first));
-        mvc.perform(ackRequest(colleague, teamId, token).content(body)).andExpect(status().isForbidden());
-        mvc.perform(ackRequest(leader, teamId, token).content(json.writeValueAsString(
+        String body = jsonMapper.writeValueAsString(Map.of("ackToken", token, "itemId", "task-" + first));
+        mockMvc.perform(ackRequest(colleague, teamId, token).content(body)).andExpect(status().isForbidden());
+        mockMvc.perform(ackRequest(leader, teamId, token).content(jsonMapper.writeValueAsString(
                 Map.of("ackToken", token, "itemId", "task-999999"))))
                 .andExpect(status().isBadRequest());
         long later = createTask("조회 이후 작업");
-        publisher.publishChanges();
-        mvc.perform(ackRequest(leader, teamId, token).content(json.writeValueAsString(
+        teamBriefingWorker.publishChanges();
+        mockMvc.perform(ackRequest(leader, teamId, token).content(jsonMapper.writeValueAsString(
                 Map.of("ackToken", token, "itemId", "task-" + later))))
                 .andExpect(status().isBadRequest());
         advance(16 * 60);
-        mvc.perform(ackRequest(leader, teamId, token).content(body)).andExpect(status().isGone());
+        mockMvc.perform(ackRequest(leader, teamId, token).content(body)).andExpect(status().isGone());
         assertThat(briefing(leader).path("totalEventCount").asInt()).isEqualTo(2);
     }
 
@@ -501,7 +501,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
     }
 
     private void acknowledge(UUID userId, String token) throws Exception {
-        mvc.perform(ackRequest(userId, teamId, token)).andExpect(status().isNoContent());
+        mockMvc.perform(ackRequest(userId, teamId, token)).andExpect(status().isNoContent());
     }
 
     private MockHttpServletRequestBuilder ackRequest(UUID userId, long team, String token)
@@ -513,7 +513,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
                                         userId.toString(), null, List.of())))
                 .with(csrf())
                 .contentType(MediaType.APPLICATION_JSON)
-                .content(json.writeValueAsString(Map.of("ackToken", token)));
+                .content(jsonMapper.writeValueAsString(Map.of("ackToken", token)));
     }
 
     private void advance(long seconds) {
@@ -528,7 +528,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
             int weight,
             Map<UUID, Integer> allocation) {
         var task =
-                tasks.saveAndFlush(
+                taskRepository.saveAndFlush(
                         new Task(
                                 teamId,
                                 title,
@@ -537,14 +537,14 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
                                 NOW.minusDays(20),
                                 dueAt,
                                 NOW.minusDays(20)));
-        assignments.saveAllAndFlush(
+        taskAssignmentRepository.saveAllAndFlush(
                 allocation.entrySet().stream()
                         .map(
                                 entry ->
                                         new TaskAssignment(
                                                 task.getId(), entry.getKey(), entry.getValue()))
                         .toList());
-        jdbc.update(
+        jdbcTemplate.update(
                 "UPDATE tasks SET status=?,completed_at=? WHERE id=?",
                 status,
                 status.equals("DONE") ? NOW : null,
@@ -554,7 +554,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
 
     private UUID user(String name) {
         String subject = UUID.randomUUID().toString();
-        return auth.login(new GoogleIdentity(subject, subject + "@example.invalid", name)).id();
+        return authService.login(new GoogleIdentity(subject, subject + "@example.invalid", name)).id();
     }
 
     private MockHttpServletRequestBuilder request(UUID id, String endpoint) {
@@ -566,8 +566,8 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
     }
 
     private JsonNode read(MockHttpServletRequestBuilder request) throws Exception {
-        return json.readTree(
-                mvc.perform(request)
+        return jsonMapper.readTree(
+                mockMvc.perform(request)
                         .andExpect(status().isOk())
                         .andReturn()
                         .getResponse()

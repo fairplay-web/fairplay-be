@@ -16,11 +16,11 @@ import tools.jackson.databind.json.JsonMapper;
 @RequiredArgsConstructor
 @Transactional(propagation = Propagation.MANDATORY)
 public class TaskWorkHistoryRepository {
-    private final JdbcTemplate jdbc;
+    private final JdbcTemplate jdbcTemplate;
     private final JsonMapper jsonMapper;
 
     public void record(Task task, Map<UUID, Integer> allocations, LocalDateTime recordedAt) {
-        jdbc.update("""
+        jdbcTemplate.update("""
                 INSERT INTO task_work_history (team_id, task_id, recorded_at, status, due_at, weight, allocations)
                 VALUES (?, ?, ?, ?, ?, ?, ?::jsonb)
                 """, task.getTeamId(), task.getId(), recordedAt.truncatedTo(ChronoUnit.MICROS),
@@ -28,7 +28,7 @@ public class TaskWorkHistoryRepository {
     }
 
     public void recordDeletion(Task task, LocalDateTime recordedAt) {
-        jdbc.update("""
+        jdbcTemplate.update("""
                 INSERT INTO task_work_history (team_id, task_id, recorded_at, allocations)
                 VALUES (?, ?, ?, '{}'::jsonb)
                 """, task.getTeamId(), task.getId(), recordedAt.truncatedTo(ChronoUnit.MICROS));

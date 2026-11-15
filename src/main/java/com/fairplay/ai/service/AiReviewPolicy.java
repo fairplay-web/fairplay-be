@@ -17,9 +17,9 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 public class AiReviewPolicy {
     private final MembershipAccess membershipAccess;
-    private final TaskAssignmentRepository assignmentRepository;
+    private final TaskAssignmentRepository taskAssignmentRepository;
     private final TeamMembershipRepository teamMembershipRepository;
-    private final TeamLifecycleGuard lifecycleGuard;
+    private final TeamLifecycleGuard teamLifecycleGuard;
     private final EvaluationWorkGuard evaluationWorkGuard;
 
     public void requireAssignee(Task task, UUID userId) {
@@ -28,13 +28,13 @@ public class AiReviewPolicy {
     }
 
     public boolean isAssignee(Long taskId, UUID userId) {
-        return assignmentRepository.findByTaskIdOrderByIdAsc(taskId).stream().anyMatch(assignment -> assignment.getUserId().equals(userId));
+        return taskAssignmentRepository.findByTaskIdOrderByIdAsc(taskId).stream().anyMatch(assignment -> assignment.getUserId().equals(userId));
     }
 
     public void requireExecutable(Task task) {
         evaluationWorkGuard.requireWorkOpen(task.getTeamId());
         if (!task.getStatus().isEditable()) throw TaskException.locked();
-        lifecycleGuard.requireWorkUnlocked(task.getTeamId());
+        teamLifecycleGuard.requireWorkUnlocked(task.getTeamId());
         if (teamMembershipRepository.countByTeamIdAndStatus(task.getTeamId(), TeamMembershipStatus.APPROVED) < 2) {
             throw TaskException.insufficientTeamMembers();
         }

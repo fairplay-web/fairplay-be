@@ -61,21 +61,21 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class MyTodoIntegrationTest extends PostgresIntegrationTest {
     private static final Instant NOW = Instant.parse("2026-10-27T03:00:00Z");
-    @Autowired JdbcTemplate jdbc;
-    @Autowired MockMvc mvc;
-    @Autowired AuthService auth;
-    @Autowired SpaceService spaces;
-    @Autowired TeamService teams;
-    @Autowired SpaceMembershipRepository spaceMembers;
-    @Autowired TeamMembershipRepository teamMembers;
-    @Autowired TaskCommandService tasks;
-    @Autowired MyTaskService myTasks;
-    @Autowired MyTodoService todos;
-    @Autowired EvaluationRoundService rounds;
-    @Autowired PeerEvaluationService peers;
-    @Autowired NotificationWorker worker;
-    @Autowired NotificationService notifications;
-    @Autowired PlatformTransactionManager transactionManager;
+    @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired MockMvc mockMvc;
+    @Autowired AuthService authService;
+    @Autowired SpaceService spaceService;
+    @Autowired TeamService teamService;
+    @Autowired SpaceMembershipRepository spaceMembershipRepository;
+    @Autowired TeamMembershipRepository teamMembershipRepository;
+    @Autowired TaskCommandService taskCommandService;
+    @Autowired MyTaskService myTaskService;
+    @Autowired MyTodoService myTodoService;
+    @Autowired EvaluationRoundService evaluationRoundService;
+    @Autowired PeerEvaluationService peerEvaluationService;
+    @Autowired NotificationWorker notificationWorker;
+    @Autowired NotificationService notificationService;
+    @Autowired PlatformTransactionManager platformTransactionManager;
     @MockitoBean Clock clock;
     UUID manager, leader, member, colleague, outsider;
     Fixture fixture;
@@ -100,15 +100,15 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
         LocalDateTime deadline = now().plusDays(5);
         long firstTask = task(fixture, "첫 작업", deadline);
         long secondTask = task(another, "진행 작업", deadline);
-        jdbc.update("UPDATE tasks SET status='IN_PROGRESS' WHERE id=?", secondTask);
+        jdbcTemplate.update("UPDATE tasks SET status='IN_PROGRESS' WHERE id=?", secondTask);
         long revising = task(third, "수정 작업", deadline.plusDays(1));
-        jdbc.update("UPDATE tasks SET status='REVISING' WHERE id=?", revising);
+        jdbcTemplate.update("UPDATE tasks SET status='REVISING' WHERE id=?", revising);
         long done = task(fixture, "완료", deadline);
-        jdbc.update("UPDATE tasks SET status='DONE',completed_at=? WHERE id=?", now(), done);
+        jdbcTemplate.update("UPDATE tasks SET status='DONE',completed_at=? WHERE id=?", now(), done);
         long mid = seedRound(fixture, firstTask, "MID", "OPEN", deadline);
         long finalRound = seedRound(another, secondTask, "FINAL", "OPEN", deadline);
 
-        var firstPage = todos.list(member, 0, 100);
+        var firstPage = myTodoService.list(member, 0, 100);
         List<MyTodoResponse> result = firstPage.items();
         assertThat(firstPage.totalCount()).isEqualTo(5);
         assertThat(result).extracting(MyTodoResponse::type).containsExactly(
@@ -120,13 +120,13 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
                 .containsExactly(fixture.spaceId(), another.spaceId(), fixture.spaceId(), another.spaceId(), third.spaceId());
         assertThat(result.get(2).evaluation().roundType()).isEqualTo(EvaluationRoundType.MID);
         assertThat(result.get(3).evaluation().roundType()).isEqualTo(EvaluationRoundType.FINAL);
-        assertThat(todos.list(member, 1, 2).items()).containsExactlyElementsOf(result.subList(2, 4));
-        assertThat(todos.list(member, 2, 2).items()).containsExactly(result.getLast());
-        assertThat(todos.list(member, Integer.MAX_VALUE, 100).items()).isEmpty();
+        assertThat(myTodoService.list(member, 1, 2).items()).containsExactlyElementsOf(result.subList(2, 4));
+        assertThat(myTodoService.list(member, 2, 2).items()).containsExactly(result.getLast());
+        assertThat(myTodoService.list(member, Integer.MAX_VALUE, 100).items()).isEmpty();
         for (int page : List.of(0, 1, 2, 3, Integer.MAX_VALUE)) {
-            assertThat(todos.list(member, page, 2).totalCount()).isEqualTo(5);
+            assertThat(myTodoService.list(member, page, 2).totalCount()).isEqualTo(5);
         }
-        assertThat(myTasks.list(member, 0, 100)).containsExactly(
+        assertThat(myTaskService.list(member, 0, 100)).containsExactly(
                 result.get(0).task(), result.get(1).task(), result.getLast().task());
     }
 
@@ -134,25 +134,25 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("평가는 실제 OPEN과 마감 직전만 표시하고 GET은 마감 상태·버전·감사를 변경하지 않는다")
     void excludesDraftClosedAndExpiredWithoutClosingRounds() {
         long roundId = openMid();
-        var before = jdbc.queryForList("SELECT * FROM evaluation_rounds WHERE id=?", roundId);
+        var before = jdbcTemplate.queryForList("SELECT * FROM evaluation_rounds WHERE id=?", roundId);
         long activityCount = count("activity_logs");
         when(clock.instant()).thenReturn(NOW.plusSeconds(2 * 86400 + 7200 - 1));
-        assertThat(todos.list(member, 0, 20).totalCount()).isEqualTo(1);
-        assertThat(todos.list(member, 0, 20).items()).singleElement().satisfies(item -> {
+        assertThat(myTodoService.list(member, 0, 20).totalCount()).isEqualTo(1);
+        assertThat(myTodoService.list(member, 0, 20).items()).singleElement().satisfies(item -> {
             assertThat(item.id()).isEqualTo(roundId);
             assertThat(item.isOverdue()).isFalse();
         });
         when(clock.instant()).thenReturn(NOW.plusSeconds(2 * 86400 + 7200));
-        assertThat(todos.list(member, 0, 20).items()).isEmpty();
-        assertThat(todos.list(member, 0, 20).totalCount()).isZero();
+        assertThat(myTodoService.list(member, 0, 20).items()).isEmpty();
+        assertThat(myTodoService.list(member, 0, 20).totalCount()).isZero();
         when(clock.instant()).thenReturn(NOW.plusSeconds(2 * 86400 + 7201));
-        assertThat(todos.list(member, 0, 20).items()).isEmpty();
-        assertThat(jdbc.queryForList("SELECT * FROM evaluation_rounds WHERE id=?", roundId)).isEqualTo(before);
+        assertThat(myTodoService.list(member, 0, 20).items()).isEmpty();
+        assertThat(jdbcTemplate.queryForList("SELECT * FROM evaluation_rounds WHERE id=?", roundId)).isEqualTo(before);
         assertThat(count("activity_logs")).isEqualTo(activityCount);
-        jdbc.update("UPDATE evaluation_rounds SET status='DRAFT',closes_at=? WHERE id=?", now().plusDays(1), roundId);
-        assertThat(todos.list(member, 0, 20).items()).isEmpty();
-        jdbc.update("UPDATE evaluation_rounds SET status='CLOSED' WHERE id=?", roundId);
-        assertThat(todos.list(member, 0, 20).items()).isEmpty();
+        jdbcTemplate.update("UPDATE evaluation_rounds SET status='DRAFT',closes_at=? WHERE id=?", now().plusDays(1), roundId);
+        assertThat(myTodoService.list(member, 0, 20).items()).isEmpty();
+        jdbcTemplate.update("UPDATE evaluation_rounds SET status='CLOSED' WHERE id=?", roundId);
+        assertThat(myTodoService.list(member, 0, 20).items()).isEmpty();
     }
 
     @Test
@@ -160,36 +160,36 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
     void keepsDraftResponsesUntilFinalSubmission() {
         long roundId = openMid();
         var request = new SavePeerResponseRequest(new PeerScores(3, 3, 3, 3), null);
-        peers.saveResponse(member, roundId, leader, request);
-        assertThat(todos.list(member, 0, 20).items()).hasSize(1);
-        peers.saveResponse(member, roundId, colleague, request);
-        worker.deliverPending();
-        notifications.readAll(member);
-        assertThat(notifications.unreadCount(member)).isZero();
-        assertThat(todos.list(member, 0, 20).items()).hasSize(1);
-        peers.submit(member, roundId);
-        assertThat(todos.list(member, 0, 20).items()).isEmpty();
-        assertThat(todos.list(member, 0, 20).totalCount()).isZero();
-        assertThat(todos.list(leader, 0, 20).items()).hasSize(1);
-        assertThat(todos.list(leader, 0, 20).totalCount()).isEqualTo(1);
+        peerEvaluationService.saveResponse(member, roundId, leader, request);
+        assertThat(myTodoService.list(member, 0, 20).items()).hasSize(1);
+        peerEvaluationService.saveResponse(member, roundId, colleague, request);
+        notificationWorker.deliverPending();
+        notificationService.readAll(member);
+        assertThat(notificationService.unreadCount(member)).isZero();
+        assertThat(myTodoService.list(member, 0, 20).items()).hasSize(1);
+        peerEvaluationService.submit(member, roundId);
+        assertThat(myTodoService.list(member, 0, 20).items()).isEmpty();
+        assertThat(myTodoService.list(member, 0, 20).totalCount()).isZero();
+        assertThat(myTodoService.list(leader, 0, 20).items()).hasSize(1);
+        assertThat(myTodoService.list(leader, 0, 20).totalCount()).isEqualTo(1);
     }
 
     @Test
     @DisplayName("현재 스페이스 접근과 본인 고정 참여로 조회하고 MANAGER와 현재 팀 소속만으로 평가를 추가하지 않는다")
     void scopesEvaluationsToCurrentAccessAndFixedParticipant() {
         long roundId = openMid();
-        assertThat(todos.list(manager, 0, 20).items()).isEmpty();
-        assertThat(todos.list(outsider, 0, 20).items()).isEmpty();
-        jdbc.update("DELETE FROM team_memberships WHERE user_id=? AND team_id=?", member, fixture.teamId());
-        assertThat(todos.list(member, 0, 20).items()).singleElement()
+        assertThat(myTodoService.list(manager, 0, 20).items()).isEmpty();
+        assertThat(myTodoService.list(outsider, 0, 20).items()).isEmpty();
+        jdbcTemplate.update("DELETE FROM team_memberships WHERE user_id=? AND team_id=?", member, fixture.teamId());
+        assertThat(myTodoService.list(member, 0, 20).items()).singleElement()
                 .satisfies(item -> assertThat(item.teamId()).isEqualTo(fixture.teamId()));
-        jdbc.update("DELETE FROM space_memberships WHERE user_id=? AND space_id=?", member, fixture.spaceId());
-        assertThat(todos.list(member, 0, 20).items()).isEmpty();
-        assertThat(todos.list(member, 0, 20).totalCount()).isZero();
-        spaceMembers.save(new SpaceMembership(fixture.spaceId(), member, SpaceMemberRole.USER));
-        assertThat(todos.list(member, 0, 20).items()).hasSize(1);
-        jdbc.update("DELETE FROM evaluation_round_participants WHERE round_id=? AND user_id=?", roundId, member);
-        assertThat(todos.list(member, 0, 20).items()).isEmpty();
+        jdbcTemplate.update("DELETE FROM space_memberships WHERE user_id=? AND space_id=?", member, fixture.spaceId());
+        assertThat(myTodoService.list(member, 0, 20).items()).isEmpty();
+        assertThat(myTodoService.list(member, 0, 20).totalCount()).isZero();
+        spaceMembershipRepository.save(new SpaceMembership(fixture.spaceId(), member, SpaceMemberRole.USER));
+        assertThat(myTodoService.list(member, 0, 20).items()).hasSize(1);
+        jdbcTemplate.update("DELETE FROM evaluation_round_participants WHERE round_id=? AND user_id=?", roundId, member);
+        assertThat(myTodoService.list(member, 0, 20).items()).isEmpty();
     }
 
     @Test
@@ -197,15 +197,15 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
     void followsChangedClosingTime() {
         long taskId = task(fixture, "먼저 처리할 작업", now().plusDays(2).plusHours(3));
         long roundId = openMid();
-        var opened = rounds.list(member, fixture.spaceId()).getFirst();
-        assertThat(todos.list(member, 0, 20).items()).extracting(MyTodoResponse::id).containsExactly(roundId, taskId);
-        var extended = rounds.update(manager, roundId,
+        var opened = evaluationRoundService.list(member, fixture.spaceId()).getFirst();
+        assertThat(myTodoService.list(member, 0, 20).items()).extracting(MyTodoResponse::id).containsExactly(roundId, taskId);
+        var extended = evaluationRoundService.update(manager, roundId,
                 new UpdateEvaluationRoundRequest(null, now().plusHours(5), opened.version()));
-        assertThat(todos.list(member, 0, 20).items()).extracting(MyTodoResponse::id).containsExactly(taskId, roundId);
-        assertThat(todos.list(member, 0, 20).items().getLast().evaluation().closesAt()).isEqualTo(extended.closesAt());
-        rounds.update(manager, roundId, new UpdateEvaluationRoundRequest(null, now().plusHours(1), extended.version()));
+        assertThat(myTodoService.list(member, 0, 20).items()).extracting(MyTodoResponse::id).containsExactly(taskId, roundId);
+        assertThat(myTodoService.list(member, 0, 20).items().getLast().evaluation().closesAt()).isEqualTo(extended.closesAt());
+        evaluationRoundService.update(manager, roundId, new UpdateEvaluationRoundRequest(null, now().plusHours(1), extended.version()));
         when(clock.instant()).thenReturn(NOW.plusSeconds(2 * 86400 + 3600));
-        assertThat(todos.list(member, 0, 20).items()).extracting(MyTodoResponse::type).containsExactly(MyTodoType.TASK);
+        assertThat(myTodoService.list(member, 0, 20).items()).extracting(MyTodoResponse::type).containsExactly(MyTodoType.TASK);
     }
 
     @Test
@@ -213,18 +213,18 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
     void preservesTaskLifecycleAndRestrictions() {
         long taskId = task(fixture, "작업", now().minusHours(1));
         seedRound(fixture, 900001L, "FINAL", "DRAFT", now().minusMinutes(1));
-        var item = todos.list(member, 0, 20).items().getFirst();
+        var item = myTodoService.list(member, 0, 20).items().getFirst();
         assertThat(item.isOverdue()).isTrue();
         assertThat(item.task().workRestrictionReasons()).containsExactly("TASK_WORK_CLOSED");
-        assertThat(item.task()).isEqualTo(myTasks.list(member, 0, 20).getFirst());
-        jdbc.update("UPDATE tasks SET status='DONE',completed_at=? WHERE id=?", now(), taskId);
-        assertThat(todos.list(member, 0, 20).items()).isEmpty();
-        jdbc.update("UPDATE tasks SET status='REVISING',completed_at=NULL WHERE id=?", taskId);
-        assertThat(todos.list(member, 0, 20).items()).hasSize(1);
-        jdbc.update("DELETE FROM tasks WHERE id=?", taskId);
-        assertThat(todos.list(member, 0, 20).items()).isEmpty();
-        jdbc.update("DELETE FROM evaluation_rounds WHERE id=?", 900001L);
-        assertThat(todos.list(member, 0, 20).items()).isEmpty();
+        assertThat(item.task()).isEqualTo(myTaskService.list(member, 0, 20).getFirst());
+        jdbcTemplate.update("UPDATE tasks SET status='DONE',completed_at=? WHERE id=?", now(), taskId);
+        assertThat(myTodoService.list(member, 0, 20).items()).isEmpty();
+        jdbcTemplate.update("UPDATE tasks SET status='REVISING',completed_at=NULL WHERE id=?", taskId);
+        assertThat(myTodoService.list(member, 0, 20).items()).hasSize(1);
+        jdbcTemplate.update("DELETE FROM tasks WHERE id=?", taskId);
+        assertThat(myTodoService.list(member, 0, 20).items()).isEmpty();
+        jdbcTemplate.update("DELETE FROM evaluation_rounds WHERE id=?", 900001L);
+        assertThat(myTodoService.list(member, 0, 20).items()).isEmpty();
     }
 
     @Test
@@ -232,16 +232,16 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
     void exposesTypedHttpContractWithoutChangingTaskEndpoint() throws Exception {
         long taskId = task(fixture, "작업", now().plusDays(4));
         long roundId = openMid();
-        mvc.perform(get("/api/me/todos")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/me/todos")).andExpect(status().isUnauthorized());
         for (String invalid : List.of("-1", "abc", "2147483648")) {
-            mvc.perform(get("/api/me/todos").with(as(member)).param("page", invalid))
+            mockMvc.perform(get("/api/me/todos").with(as(member)).param("page", invalid))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
         for (String invalid : List.of("0", "101", "abc")) {
-            mvc.perform(get("/api/me/todos").with(as(member)).param("size", invalid))
+            mockMvc.perform(get("/api/me/todos").with(as(member)).param("size", invalid))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
-        mvc.perform(get("/api/me/todos").with(as(member)).param("userId", manager.toString()))
+        mockMvc.perform(get("/api/me/todos").with(as(member)).param("userId", manager.toString()))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(2))
                 .andExpect(jsonPath("$.totalCount").value(2))
                 .andExpect(jsonPath("$.items[0].type").value("PEER_EVALUATION"))
@@ -254,16 +254,16 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.items[1].type").value("TASK"))
                 .andExpect(jsonPath("$.items[1].task.taskId").value(taskId))
                 .andExpect(jsonPath("$.items[1].evaluation").value(nullValue()));
-        mvc.perform(get("/api/me/todos").with(as(member)).param("size", "1"))
+        mockMvc.perform(get("/api/me/todos").with(as(member)).param("size", "1"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
                 .andExpect(jsonPath("$.totalCount").value(2));
-        mvc.perform(get("/api/me/todos").with(as(member)).param("page", "2147483647"))
+        mockMvc.perform(get("/api/me/todos").with(as(member)).param("page", "2147483647"))
                 .andExpect(status().isOk()).andExpect(content().json("{\"items\":[],\"totalCount\":2}"));
-        mvc.perform(get("/api/me/tasks").with(as(member)))
+        mockMvc.perform(get("/api/me/tasks").with(as(member)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].taskId").value(taskId))
                 .andExpect(jsonPath("$[0].type").doesNotExist());
-        mvc.perform(get("/api/me/todos").with(as(manager)))
+        mockMvc.perform(get("/api/me/todos").with(as(manager)))
                 .andExpect(status().isOk()).andExpect(content().json("{\"items\":[],\"totalCount\":0}"));
     }
 
@@ -273,7 +273,7 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
         long taskId = task(fixture, "기준0", now().plusDays(4));
         long roundId = openMid();
         LocalDateTime deadline = now().plusHours(2);
-        var before = jdbc.queryForList("SELECT version,status FROM tasks WHERE id=?", taskId);
+        var before = jdbcTemplate.queryForList("SELECT version,status FROM tasks WHERE id=?", taskId);
         long activityCount = count("activity_logs");
         long outboxCount = count("personal_notification_outbox");
         var start = new CountDownLatch(1);
@@ -283,15 +283,15 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
                 catch (InterruptedException exception) { throw new RuntimeException(exception); }
                 for (int iteration = 1; iteration <= 60; iteration++) {
                     int revision = iteration;
-                    new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-                        jdbc.update("UPDATE tasks SET title=? WHERE id=?", "기준" + revision, taskId);
-                        jdbc.update("UPDATE evaluation_rounds SET closes_at=? WHERE id=?", deadline.plusSeconds(revision), roundId);
+                    new TransactionTemplate(platformTransactionManager).executeWithoutResult(status -> {
+                        jdbcTemplate.update("UPDATE tasks SET title=? WHERE id=?", "기준" + revision, taskId);
+                        jdbcTemplate.update("UPDATE evaluation_rounds SET closes_at=? WHERE id=?", deadline.plusSeconds(revision), roundId);
                     });
                 }
             });
             start.countDown();
             for (int read = 0; read < 60; read++) {
-                List<MyTodoResponse> result = todos.list(member, 0, 20).items();
+                List<MyTodoResponse> result = myTodoService.list(member, 0, 20).items();
                 MyTodoResponse task = result.stream().filter(item -> item.type() == MyTodoType.TASK).findFirst().orElseThrow();
                 MyTodoResponse evaluation = result.stream().filter(item -> item.type() == MyTodoType.PEER_EVALUATION).findFirst().orElseThrow();
                 int revision = Integer.parseInt(task.title().substring(2));
@@ -299,11 +299,11 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
             }
             writer.get(15, TimeUnit.SECONDS);
         }
-        assertThat(jdbc.queryForList("SELECT version,status FROM tasks WHERE id=?", taskId)).isEqualTo(before);
+        assertThat(jdbcTemplate.queryForList("SELECT version,status FROM tasks WHERE id=?", taskId)).isEqualTo(before);
         assertThat(count("activity_logs")).isEqualTo(activityCount);
         assertThat(count("personal_notification_outbox")).isEqualTo(outboxCount);
         assertThat(count("peer_evaluations")).isZero();
-        assertThat(jdbc.queryForObject("SELECT submitted_at FROM evaluation_round_participants WHERE round_id=? AND user_id=?",
+        assertThat(jdbcTemplate.queryForObject("SELECT submitted_at FROM evaluation_round_participants WHERE round_id=? AND user_id=?",
                 Object.class, roundId, member)).isNull();
     }
 
@@ -313,20 +313,20 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
         long taskId = task(fixture, "본인 담당", now().plusDays(4));
         long removedTaskId = task(fixture, "담당 제외 예정", now().plusDays(4));
         long roundId = openMid();
-        assertThat(todos.list(member, 0, 1).totalCount()).isEqualTo(3);
-        jdbc.update("UPDATE tasks SET status='DONE',completed_at=? WHERE id=?", now(), taskId);
-        assertThat(todos.list(member, 0, 1).totalCount()).isEqualTo(2);
-        jdbc.update("UPDATE tasks SET status='REVISING',completed_at=NULL WHERE id=?", taskId);
-        assertThat(todos.list(member, 0, 1).totalCount()).isEqualTo(3);
-        jdbc.update("DELETE FROM task_assignments WHERE task_id=? AND user_id=?", removedTaskId, member);
-        assertThat(todos.list(member, 0, 1).totalCount()).isEqualTo(2);
+        assertThat(myTodoService.list(member, 0, 1).totalCount()).isEqualTo(3);
+        jdbcTemplate.update("UPDATE tasks SET status='DONE',completed_at=? WHERE id=?", now(), taskId);
+        assertThat(myTodoService.list(member, 0, 1).totalCount()).isEqualTo(2);
+        jdbcTemplate.update("UPDATE tasks SET status='REVISING',completed_at=NULL WHERE id=?", taskId);
+        assertThat(myTodoService.list(member, 0, 1).totalCount()).isEqualTo(3);
+        jdbcTemplate.update("DELETE FROM task_assignments WHERE task_id=? AND user_id=?", removedTaskId, member);
+        assertThat(myTodoService.list(member, 0, 1).totalCount()).isEqualTo(2);
         for (UUID target : List.of(leader, colleague)) {
-            peers.saveResponse(member, roundId, target,
+            peerEvaluationService.saveResponse(member, roundId, target,
                     new SavePeerResponseRequest(new PeerScores(3, 3, 3, 3), null));
         }
-        assertThat(todos.list(member, 0, 1).totalCount()).isEqualTo(2);
-        peers.submit(member, roundId);
-        var result = todos.list(member, 0, 1);
+        assertThat(myTodoService.list(member, 0, 1).totalCount()).isEqualTo(2);
+        peerEvaluationService.submit(member, roundId);
+        var result = myTodoService.list(member, 0, 1);
         assertThat(result.totalCount()).isEqualTo(1);
         assertThat(result.items()).singleElement().satisfies(item -> assertThat(item.id()).isEqualTo(taskId));
     }
@@ -343,17 +343,17 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
                 catch (InterruptedException exception) { throw new RuntimeException(exception); }
                 for (int iteration = 0; iteration < 100; iteration++) {
                     boolean completed = iteration % 2 == 0;
-                    new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-                        jdbc.update("UPDATE tasks SET status=?,completed_at=? WHERE id=?",
+                    new TransactionTemplate(platformTransactionManager).executeWithoutResult(status -> {
+                        jdbcTemplate.update("UPDATE tasks SET status=?,completed_at=? WHERE id=?",
                                 completed ? "DONE" : "REVISING", completed ? now() : null, taskId);
-                        jdbc.update("UPDATE evaluation_round_participants SET submitted_at=? WHERE round_id=? AND user_id=?",
+                        jdbcTemplate.update("UPDATE evaluation_round_participants SET submitted_at=? WHERE round_id=? AND user_id=?",
                                 completed ? now() : null, roundId, member);
                     });
                 }
             });
             start.countDown();
             for (int read = 0; read < 100; read++) {
-                var page = todos.list(member, 0, 20);
+                var page = myTodoService.list(member, 0, 20);
                 assertThat(page.totalCount()).isIn(0L, 2L);
                 assertThat(page.items()).hasSize((int) page.totalCount());
             }
@@ -362,45 +362,45 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
     }
 
     private Fixture fixture(String name) {
-        long spaceId = spaces.createSpace(manager, name, null, now().minusDays(1), now().plusDays(30)).getId();
-        spaces.updateTeamBuildingPeriod(manager, spaceId, now().minusDays(1), now().plusDays(1), 0L);
+        long spaceId = spaceService.createSpace(manager, name, null, now().minusDays(1), now().plusDays(30)).getId();
+        spaceService.updateTeamBuildingPeriod(manager, spaceId, now().minusDays(1), now().plusDays(1), 0L);
         for (UUID user : List.of(leader, member, colleague, outsider)) {
-            spaceMembers.save(new SpaceMembership(spaceId, user, SpaceMemberRole.USER));
+            spaceMembershipRepository.save(new SpaceMembership(spaceId, user, SpaceMemberRole.USER));
         }
-        long teamId = teams.createTeam(leader, spaceId, name + " 팀").id();
+        long teamId = teamService.createTeam(leader, spaceId, name + " 팀").id();
         for (UUID user : List.of(member, colleague)) {
-            teamMembers.save(new TeamMembership(teamId, spaceId, user, TeamMembershipStatus.APPROVED, now()));
+            teamMembershipRepository.save(new TeamMembership(teamId, spaceId, user, TeamMembershipStatus.APPROVED, now()));
         }
         return new Fixture(spaceId, teamId);
     }
 
     private long openMid() {
         when(clock.instant()).thenReturn(NOW.plusSeconds(2 * 86400));
-        long id = rounds.create(manager, fixture.spaceId(), new CreateEvaluationRoundRequest(
+        long id = evaluationRoundService.create(manager, fixture.spaceId(), new CreateEvaluationRoundRequest(
                 EvaluationRoundType.MID, now().minusSeconds(1), now().plusHours(2))).id();
         processSchedulesAndGetRound(manager, id);
         return id;
     }
 
     private long seedRound(Fixture target, long id, String type, String status, LocalDateTime closesAt) {
-        jdbc.update("INSERT INTO evaluation_rounds(id,space_id,type,status,opens_at,closes_at) VALUES(?,?,?,?,?,?)",
+        jdbcTemplate.update("INSERT INTO evaluation_rounds(id,space_id,type,status,opens_at,closes_at) VALUES(?,?,?,?,?,?)",
                 id, target.spaceId(), type, status, now().minusDays(2), closesAt);
-        jdbc.update("INSERT INTO evaluation_round_participants(round_id,user_id,team_id) VALUES(?,?,?)", id, member, target.teamId());
+        jdbcTemplate.update("INSERT INTO evaluation_round_participants(round_id,user_id,team_id) VALUES(?,?,?)", id, member, target.teamId());
         return id;
     }
 
     private long task(Fixture target, String title, LocalDateTime dueAt) {
-        return tasks.createTask(leader, target.teamId(), new CreateTaskRequest(title, "설명", 30,
+        return taskCommandService.createTask(leader, target.teamId(), new CreateTaskRequest(title, "설명", 30,
                 dueAt.minusDays(1), dueAt, List.of(new TaskAssigneeRequest(member, 100)))).id();
     }
 
     private UUID user(String name) {
         String subject = UUID.randomUUID().toString();
-        return auth.login(new GoogleIdentity(subject, subject + "@example.com", name)).id();
+        return authService.login(new GoogleIdentity(subject, subject + "@example.com", name)).id();
     }
 
     private long count(String table) {
-        return jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Long.class);
+        return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + table, Long.class);
     }
 
     private LocalDateTime now() { return LocalDateTime.now(clock); }

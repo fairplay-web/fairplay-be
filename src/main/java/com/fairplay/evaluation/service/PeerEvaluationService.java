@@ -30,8 +30,8 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional
 public class PeerEvaluationService {
-    private final EvaluationRoundRepository roundRepository;
-    private final EvaluationRoundParticipantRepository participantRepository;
+    private final EvaluationRoundRepository evaluationRoundRepository;
+    private final EvaluationRoundParticipantRepository evaluationRoundParticipantRepository;
     private final PeerEvaluationRepository peerEvaluationRepository;
     private final UserRepository userRepository;
     private final Clock clock;
@@ -43,7 +43,7 @@ public class PeerEvaluationService {
         Map<UUID, PeerEvaluation> evaluationsByTargetId = peerEvaluationRepository
                 .findByRoundIdAndEvaluatorIdOrderByTargetIdAsc(roundId, userId).stream()
                 .collect(Collectors.toMap(PeerEvaluation::getTargetId, Function.identity()));
-        List<EvaluationRoundParticipant> teamParticipants = participantRepository
+        List<EvaluationRoundParticipant> teamParticipants = evaluationRoundParticipantRepository
                 .findByRoundIdAndTeamIdOrderByUserIdAsc(roundId, evaluator.getTeamId());
         Map<UUID, String> namesByUserId = participantNames(teamParticipants);
         return teamParticipants.stream()
@@ -56,7 +56,7 @@ public class PeerEvaluationService {
 
     @Transactional(readOnly = true)
     public List<PeerResponse> getMyResponses(UUID userId, Long roundId) {
-        roundRepository.findById(roundId).orElseThrow(EvaluationException::roundNotFound);
+        evaluationRoundRepository.findById(roundId).orElseThrow(EvaluationException::roundNotFound);
         EvaluationRoundParticipant participant = requireParticipant(roundId, userId);
         return peerEvaluationRepository.findByRoundIdAndEvaluatorIdOrderByTargetIdAsc(roundId, userId).stream()
                 .map(evaluation -> PeerResponse.from(evaluation, participant.getSubmittedAt()))
@@ -68,7 +68,7 @@ public class PeerEvaluationService {
         round.requireOpenBeforeClosingTime(LocalDateTime.now(clock));
         EvaluationRoundParticipant evaluator = requireParticipant(roundId, userId);
         if (evaluator.getSubmittedAt() != null) throw EvaluationException.alreadySubmitted();
-        EvaluationRoundParticipant target = participantRepository.findByRoundIdAndUserId(roundId, targetId)
+        EvaluationRoundParticipant target = evaluationRoundParticipantRepository.findByRoundIdAndUserId(roundId, targetId)
                 .orElseThrow(EvaluationException::invalidPeerTarget);
         if (!target.getTeamId().equals(evaluator.getTeamId()) || targetId.equals(userId)) {
             throw EvaluationException.invalidPeerTarget();
@@ -95,7 +95,7 @@ public class PeerEvaluationService {
             return new PeerSubmissionResponse(roundId, participant.getSubmittedAt());
         }
         round.requireOpenBeforeClosingTime(LocalDateTime.now(clock));
-        long targetCount = participantRepository
+        long targetCount = evaluationRoundParticipantRepository
                 .findByRoundIdAndTeamIdOrderByUserIdAsc(roundId, participant.getTeamId()).stream()
                 .filter(target -> !target.getUserId().equals(userId))
                 .count();
@@ -108,11 +108,11 @@ public class PeerEvaluationService {
     }
 
     private EvaluationRound lockRound(Long roundId) {
-        return roundRepository.findByIdForUpdate(roundId).orElseThrow(EvaluationException::roundNotFound);
+        return evaluationRoundRepository.findByIdForUpdate(roundId).orElseThrow(EvaluationException::roundNotFound);
     }
 
     private EvaluationRoundParticipant requireParticipant(Long roundId, UUID userId) {
-        return participantRepository.findByRoundIdAndUserId(roundId, userId).orElseThrow(ApiException::forbidden);
+        return evaluationRoundParticipantRepository.findByRoundIdAndUserId(roundId, userId).orElseThrow(ApiException::forbidden);
     }
 
     private Map<UUID, String> participantNames(List<EvaluationRoundParticipant> participants) {

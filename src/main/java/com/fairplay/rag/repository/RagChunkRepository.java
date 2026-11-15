@@ -48,7 +48,7 @@ public class RagChunkRepository {
             """;
     private final JdbcTemplate jdbcTemplate;
     private final JsonMapper jsonMapper;
-    private final RagKoreanKeywords koreanKeywords;
+    private final RagKoreanKeywords ragKoreanKeywords;
 
     public void deleteIndexedContent(long deliverableId) {
         jdbcTemplate.update("DELETE FROM rag_chunks WHERE deliverable_id=?", deliverableId);
@@ -167,7 +167,7 @@ public class RagChunkRepository {
         long began = System.nanoTime();
         String queryVector = new PGvector(embedding).toString();
         String keywordPatterns = jsonMapper.writeValueAsString(RagKeywordQuery.patterns(question));
-        String koreanTerms = jsonMapper.writeValueAsString(koreanKeywords.queryTerms(question));
+        String koreanTerms = jsonMapper.writeValueAsString(ragKoreanKeywords.queryTerms(question));
         List<SourceMatch> matches =
                 jdbcTemplate.query(
                         """

@@ -52,16 +52,16 @@ public class TaskCommandService {
     private final MembershipAccess membershipAccess;
     private final TaskRepository taskRepository;
     private final TaskAssignmentRepository taskAssignmentRepository;
-    private final TaskWorkHistoryRepository workHistory;
+    private final TaskWorkHistoryRepository taskWorkHistoryRepository;
     private final TeamMembershipRepository teamMembershipRepository;
     private final TeamRepository teamRepository;
-    private final ActivityLogService activityLogs;
+    private final ActivityLogService activityLogService;
     private final Clock clock;
     private final DeliverableService deliverableService;
-    private final TeamLifecycleGuard lifecycleGuard;
+    private final TeamLifecycleGuard teamLifecycleGuard;
     private final AiReviewService aiReviewService;
     private final EvaluationWorkGuard evaluationWorkGuard;
-    private final NotificationEvents notifications;
+    private final NotificationEvents notificationEvents;
     private final BriefingEvents briefingEvents;
     private final TaskPolicy taskPolicy;
 
@@ -74,7 +74,7 @@ public class TaskCommandService {
                 .filter(current -> current.getUserId().equals(userId)).findFirst().orElseThrow(ApiException::forbidden);
         requireVersion(task, request.getExpectedVersion());
         requireMutable(task);
-        lifecycleGuard.requireWorkUnlocked(task.getTeamId());
+        teamLifecycleGuard.requireWorkUnlocked(task.getTeamId());
         if (locked.teamContext().approvedMemberIds().size() < 2) throw TaskException.insufficientTeamMembers();
         if (!request.isValidDescription()) throw ApiException.invalidRequest();
         LocalDateTime now = LocalDateTime.now(clock);
@@ -82,13 +82,13 @@ public class TaskCommandService {
         if (taskRepository.updateContributionVersion(taskId, now, hasActualChange ? now : task.getLastActivityAt(),
                 request.getExpectedVersion()) != 1) throw TaskException.versionConflict();
         Task updated = getExistingTask(taskId);
-        activityLogs.record(userId, "TASK_CONTRIBUTION_UPDATED", "TASK", taskId, Map.of(),
+        activityLogService.record(userId, "TASK_CONTRIBUTION_UPDATED", "TASK", taskId, Map.of(),
                 Map.of("taskId", taskId, "userId", userId, "changedField", "contributionDescription"), now);
         return TaskContributionResponse.from(assignment, updated.getVersion());
     }
 
     public TaskResponse createTask(UUID userId, Long teamId, CreateTaskRequest request) {
-        lifecycleGuard.work(teamId);
+        teamLifecycleGuard.acquireSharedTeamLock(teamId);
         TeamContext teamContext = loadTeamContext(teamId);
         taskPolicy.requireTaskCreationAllowed(userId, teamId, teamContext.approvedMemberIds().size());
         int weight = Task.calculateWeightFromEstimatedMinutes(request.estimatedMinutes());
@@ -99,8 +99,8 @@ public class TaskCommandService {
                 request.startAt(), request.dueAt(), now));
         List<TaskAssignment> saved = saveAssignments(task.getId(), request.assignees());
         Map<UUID, Integer> allocations = allocationByUserId(saved);
-        workHistory.record(task, allocations, now);
-        notifications.taskChanged(userId, teamId, task.getId(), Map.of(), allocations, false);
+        taskWorkHistoryRepository.record(task, allocations, now);
+        notificationEvents.taskChanged(userId, teamId, task.getId(), Map.of(), allocations, false);
         briefingEvents.recordTaskCreated(userId, task, allocations);
         return buildTaskResponse(task, saved, userId, teamContext);
     }
@@ -111,46 +111,52 @@ public class TaskCommandService {
         TeamContext teamContext = locked.teamContext();
         membershipAccess.requireApprovedTeamMember(task.getTeamId(), userId);
         evaluationWorkGuard.requireWorkOpen(task.getTeamId());
-        List<TaskAssignment> previous = taskAssignments(taskId);
+        List<TaskAssignment> previousAssignments = taskAssignments(taskId);
         boolean revisingWithDepartedAssignees = task.getStatus() == TaskStatus.DONE
                 && request.getStatus() == TaskStatus.REVISING
-                && previous.stream().anyMatch(assignment -> !teamContext.approvedMemberIds().contains(assignment.getUserId()));
-        requireTaskUpdatePermission(userId, teamContext.team(), request, previous, revisingWithDepartedAssignees);
+                && previousAssignments.stream()
+                    .anyMatch(assignment -> !teamContext.approvedMemberIds().contains(assignment.getUserId()));
+        requireTaskUpdatePermission(userId, teamContext.team(), request, previousAssignments, revisingWithDepartedAssignees);
         validateTaskUpdate(task, teamContext, request, revisingWithDepartedAssignees);
 
-        Map<UUID, Integer> previousAllocation = allocationByUserId(previous);
+        Map<UUID, Integer> previousAllocation = allocationByUserId(previousAssignments);
         LocalDateTime previousDueAt = task.getDueAt();
         TaskStatus previousStatus = task.getStatus();
-        Map<String, Object> before = taskSnapshot(task, previous);
+        Map<String, Object> previousTaskSnapshot = taskSnapshot(task, previousAssignments);
         LocalDateTime now = LocalDateTime.now(clock);
         validateScheduleUpdate(task, request);
         validateDelayReasonUpdate(task, request, now);
         TaskUpdateValues proposedValues = TaskUpdateValues.from(task, request, userId, now);
         validateSchedule(proposedValues.startAt(), proposedValues.dueAt());
-        Map<UUID, Integer> proposedAllocationByUserId = request.getAssignees() == null ? allocationByUserId(previous)
+        Map<UUID, Integer> proposedAllocationByUserId = request.getAssignees() == null
+                ? allocationByUserId(previousAssignments)
                 : request.getAssignees().stream().collect(Collectors.toMap(
                         TaskAssigneeRequest::userId, TaskAssigneeRequest::allocationPercent));
-        boolean hasActualChanges = proposedValues.hasChangesFrom(task) || !proposedAllocationByUserId.equals(allocationByUserId(previous));
+        boolean hasActualChanges = proposedValues.hasChangesFrom(task)
+                || !proposedAllocationByUserId.equals(allocationByUserId(previousAssignments));
         boolean hasReviewInputChanges = !Objects.equals(task.getTitle(), proposedValues.title())
                 || !Objects.equals(task.getDescription(), proposedValues.description());
-        if (proposedValues.status() == TaskStatus.DONE) taskPolicy.requireReadyToComplete(task, previous, proposedValues.delayReason(), now);
+        if (proposedValues.status() == TaskStatus.DONE) {
+            taskPolicy.requireReadyToComplete(task, previousAssignments, proposedValues.delayReason(), now);
+        }
         persistTaskUpdate(task, request.getExpectedVersion(), proposedValues, hasActualChanges, now);
-        List<TaskAssignment> current = request.getAssignees() == null ? previous : replaceAssignments(taskId, request.getAssignees());
+        List<TaskAssignment> updatedAssignments = request.getAssignees() == null
+                ? previousAssignments : replaceAssignments(taskId, request.getAssignees());
         if (hasReviewInputChanges) aiReviewService.invalidateForTaskInputChange(taskId, now);
         Task updated = getExistingTask(taskId);
         if (previousStatus != updated.getStatus() || !previousDueAt.equals(updated.getDueAt())
                 || task.getWeight() != updated.getWeight() || !previousAllocation.equals(proposedAllocationByUserId)) {
-            workHistory.record(updated, proposedAllocationByUserId, now);
+            taskWorkHistoryRepository.record(updated, proposedAllocationByUserId, now);
         }
-        recordChanges(userId, "TASK_UPDATED", taskId, before, taskSnapshot(updated, current), now);
-        notifications.taskChanged(userId, task.getTeamId(), taskId, previousAllocation, proposedAllocationByUserId,
+        recordChanges(userId, "TASK_UPDATED", taskId, previousTaskSnapshot, taskSnapshot(updated, updatedAssignments), now);
+        notificationEvents.taskChanged(userId, task.getTeamId(), taskId, previousAllocation, proposedAllocationByUserId,
                 !previousDueAt.equals(updated.getDueAt()));
         briefingEvents.recordTaskStatusChanged(userId, updated, previousStatus, now);
         briefingEvents.recordTaskDueChanged(userId, updated, previousDueAt, now);
         briefingEvents.recordTaskAssigneesChanged(userId, updated, previousAllocation, proposedAllocationByUserId, now);
-        notifications.taskStatusChanged(userId, task.getTeamId(), taskId, previousStatus, updated.getStatus(),
+        notificationEvents.taskStatusChanged(userId, task.getTeamId(), taskId, previousStatus, updated.getStatus(),
                 proposedAllocationByUserId.keySet());
-        return buildTaskResponse(updated, current, userId, teamContext);
+        return buildTaskResponse(updated, updatedAssignments, userId, teamContext);
     }
 
     private void requireTaskUpdatePermission(UUID userId, Team team, UpdateTaskRequest request,
@@ -167,7 +173,7 @@ public class TaskCommandService {
                                     boolean revisingWithDepartedAssignees) {
         requireVersion(task, request.getExpectedVersion());
         if (request.hasNoChanges()) throw TaskException.noChanges();
-        lifecycleGuard.requireWorkUnlocked(task.getTeamId());
+        teamLifecycleGuard.requireWorkUnlocked(task.getTeamId());
         if (teamContext.approvedMemberIds().size() < 2) throw TaskException.insufficientTeamMembers();
         validateStatusChange(task, request, revisingWithDepartedAssignees);
         if (request.getAssignees() != null) validateAssignees(teamContext, request.getAssignees());
@@ -221,16 +227,16 @@ public class TaskCommandService {
         requireTeamEditor(locked.teamContext().team(), userId);
         requireVersion(task, expectedVersion);
         requireMutable(task);
-        lifecycleGuard.requireWorkUnlocked(task.getTeamId());
-        workHistory.recordDeletion(task, LocalDateTime.now(clock));
-        notifications.cancelTask(taskId);
+        teamLifecycleGuard.requireWorkUnlocked(task.getTeamId());
+        taskWorkHistoryRepository.recordDeletion(task, LocalDateTime.now(clock));
+        notificationEvents.cancelTask(taskId);
         deliverableService.deleteForTask(task);
         taskRepository.delete(task);
         taskRepository.flush();
     }
 
     private LockedTask lockTask(Long taskId) {
-        lifecycleGuard.workForTask(taskId);
+        teamLifecycleGuard.acquireSharedTeamLockForTask(taskId);
         Task task = taskRepository.findByIdForUpdate(taskId).orElseThrow(TaskException::notFound);
         return new LockedTask(task, loadTeamContext(task.getTeamId()));
     }
@@ -242,9 +248,9 @@ public class TaskCommandService {
         return new TeamContext(team, approvedMemberIds);
     }
 
-    private TaskResponse buildTaskResponse(Task task, List<TaskAssignment> current, UUID userId, TeamContext teamContext) {
-        CompletionBlockReason reason = taskPolicy.findCompletionBlockReason(task, current, userId, teamContext.approvedMemberIds().size());
-        return TaskResponse.from(task, current.stream().map(TaskAssigneeResponse::from).toList(), reason);
+    private TaskResponse buildTaskResponse(Task task, List<TaskAssignment> assignments, UUID userId, TeamContext teamContext) {
+        CompletionBlockReason reason = taskPolicy.findCompletionBlockReason(task, assignments, userId, teamContext.approvedMemberIds().size());
+        return TaskResponse.from(task, assignments.stream().map(TaskAssigneeResponse::from).toList(), reason);
     }
 
     private void requireTeamEditor(Team team, UUID userId) {
@@ -278,19 +284,21 @@ public class TaskCommandService {
         return taskAssignmentRepository.findByTaskIdOrderByIdAsc(taskId);
     }
 
-    private Set<UUID> assigneeIds(List<TaskAssignment> current) {
-        return current.stream().map(TaskAssignment::getUserId).collect(Collectors.toSet());
+    private Set<UUID> assigneeIds(List<TaskAssignment> assignments) {
+        return assignments.stream().map(TaskAssignment::getUserId).collect(Collectors.toSet());
     }
 
-    private Map<UUID, Integer> allocationByUserId(List<TaskAssignment> current) {
-        return current.stream().collect(Collectors.toMap(TaskAssignment::getUserId, TaskAssignment::getAllocationPercent));
+    private Map<UUID, Integer> allocationByUserId(List<TaskAssignment> assignments) {
+        return assignments.stream().collect(Collectors.toMap(TaskAssignment::getUserId, TaskAssignment::getAllocationPercent));
     }
 
     private List<TaskAssignment> replaceAssignments(Long taskId, List<TaskAssigneeRequest> requested) {
-        List<TaskAssignment> previous = taskAssignments(taskId);
-        Map<UUID, TaskAssignment> assignmentsByUserId = previous.stream().collect(Collectors.toMap(TaskAssignment::getUserId, assignment -> assignment));
+        List<TaskAssignment> previousAssignments = taskAssignments(taskId);
+        Map<UUID, TaskAssignment> assignmentsByUserId = previousAssignments.stream()
+                .collect(Collectors.toMap(TaskAssignment::getUserId, assignment -> assignment));
         Set<UUID> retainedUserIds = requested.stream().map(TaskAssigneeRequest::userId).collect(Collectors.toSet());
-        taskAssignmentRepository.deleteAll(previous.stream().filter(assignment -> !retainedUserIds.contains(assignment.getUserId())).toList());
+        taskAssignmentRepository.deleteAll(previousAssignments.stream()
+                .filter(assignment -> !retainedUserIds.contains(assignment.getUserId())).toList());
         taskAssignmentRepository.flush();
         return taskAssignmentRepository.saveAll(requested.stream().map(assignee -> {
             TaskAssignment assignment = assignmentsByUserId.get(assignee.userId());
@@ -305,7 +313,7 @@ public class TaskCommandService {
                 .map(assignee -> new TaskAssignment(taskId, assignee.userId(), assignee.allocationPercent())).toList());
     }
 
-    private Map<String, Object> taskSnapshot(Task task, List<TaskAssignment> current) {
+    private Map<String, Object> taskSnapshot(Task task, List<TaskAssignment> assignments) {
         Map<String, Object> result = new HashMap<>();
         result.put("taskId", task.getId());
         result.put("teamId", task.getTeamId());
@@ -321,7 +329,7 @@ public class TaskCommandService {
         result.put("delayReason", task.getDelayReason());
         result.put("delayReasonAuthorId", task.getDelayReasonAuthorId());
         result.put("delayReasonUpdatedAt", task.getDelayReasonUpdatedAt());
-        result.put("assignees", allocationByUserId(current));
+        result.put("assignees", allocationByUserId(assignments));
         result.put("updatedAt", task.getUpdatedAt());
         result.put("lastActivityAt", task.getLastActivityAt());
         return result;
@@ -337,7 +345,7 @@ public class TaskCommandService {
                 after.put(field, currentSnapshot.get(field));
             }
         }
-        activityLogs.record(actorId, action, "TASK", taskId, before, after, now);
+        activityLogService.record(actorId, action, "TASK", taskId, before, after, now);
     }
 
     private record TeamContext(Team team, Set<UUID> approvedMemberIds) {

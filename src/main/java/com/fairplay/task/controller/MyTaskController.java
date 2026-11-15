@@ -16,12 +16,12 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiredArgsConstructor
 public class MyTaskController {
-    private final MyTaskService tasks;
+    private final MyTaskService myTaskService;
 
     @GetMapping("/api/me/tasks")
     public List<MyTaskSummaryResponse> list(Principal principal,
             @PositiveOrZero @RequestParam(defaultValue = "0") int page,
             @Positive @Max(100) @RequestParam(defaultValue = "20") int size) {
-        return tasks.list(CurrentUser.id(principal), page, size);
+        return myTaskService.list(CurrentUser.id(principal), page, size);
     }
 }

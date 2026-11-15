@@ -24,11 +24,11 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 @RequiredArgsConstructor
 public class AiReviewExecutionService {
-    private final TaskAiReviewRepository reviewRepository;
+    private final TaskAiReviewRepository taskAiReviewRepository;
     private final TaskRepository taskRepository;
-    private final TeamLifecycleGuard lifecycleGuard;
-    private final AiReviewPolicy reviewPolicy;
-    private final AiReviewProperties properties;
+    private final TeamLifecycleGuard teamLifecycleGuard;
+    private final AiReviewPolicy aiReviewPolicy;
+    private final AiReviewProperties aiReviewProperties;
     private final Clock clock;
     private final JsonMapper jsonMapper;
 
@@ -37,8 +37,8 @@ public class AiReviewExecutionService {
 
     @Transactional
     public Execution claim() {
-        if (!properties.isEnabled()) return null;
-        var candidates = reviewRepository.findIdsByStatus(Status.PENDING, PageRequest.of(0, 1));
+        if (!aiReviewProperties.isEnabled()) return null;
+        var candidates = taskAiReviewRepository.findIdsByStatus(Status.PENDING, PageRequest.of(0, 1));
         if (candidates.isEmpty()) return null;
         LockedReview locked = lock(candidates.get(0));
         if (locked == null || locked.review().getStatus() != Status.PENDING) return null;
@@ -51,8 +51,8 @@ public class AiReviewExecutionService {
     public Duration authorizeCall(Execution execution) {
         LockedReview locked = lock(execution.reviewId());
         if (locked == null || locked.review().getStatus() != Status.PROCESSING || !prepareCall(locked)) return null;
-        Duration remaining = Duration.between(now(), locked.review().getCreatedAt().plus(properties.getExecutionTimeout()));
-        return remaining.compareTo(properties.getRequestTimeout()) < 0 ? remaining : properties.getRequestTimeout();
+        Duration remaining = Duration.between(now(), locked.review().getCreatedAt().plus(aiReviewProperties.getExecutionTimeout()));
+        return remaining.compareTo(aiReviewProperties.getRequestTimeout()) < 0 ? remaining : aiReviewProperties.getRequestTimeout();
     }
 
     private boolean prepareCall(LockedReview locked) {
@@ -61,9 +61,9 @@ public class AiReviewExecutionService {
         if (expire(review, now)) return false;
         if (!review.isCurrent()) { review.fail(FailureCode.REVIEW_INPUT_CHANGED, null, now); return false; }
         try {
-            if (!properties.isEnabled()) throw ApiException.forbidden();
-            reviewPolicy.requireAssignee(locked.task(), review.getRequestedBy());
-            reviewPolicy.requireExecutable(locked.task());
+            if (!aiReviewProperties.isEnabled()) throw ApiException.forbidden();
+            aiReviewPolicy.requireAssignee(locked.task(), review.getRequestedBy());
+            aiReviewPolicy.requireExecutable(locked.task());
             return true;
         } catch (ApiException noLongerExecutable) {
             review.fail(FailureCode.REVIEW_NOT_EXECUTABLE, null, now);
@@ -100,7 +100,7 @@ public class AiReviewExecutionService {
 
     @Transactional(readOnly = true)
     public List<Long> expiredIds() {
-        return reviewRepository.findExpiredIds(List.of(Status.PENDING, Status.PROCESSING), now().minus(properties.getExecutionTimeout()), PageRequest.of(0, 100));
+        return taskAiReviewRepository.findExpiredIds(List.of(Status.PENDING, Status.PROCESSING), now().minus(aiReviewProperties.getExecutionTimeout()), PageRequest.of(0, 100));
     }
 
     @Transactional
@@ -113,7 +113,7 @@ public class AiReviewExecutionService {
     public void recoverInterrupted() {
         List<Long> interrupted;
         do {
-            interrupted = reviewRepository.findIdsByStatus(Status.PROCESSING, PageRequest.of(0, 100));
+            interrupted = taskAiReviewRepository.findIdsByStatus(Status.PROCESSING, PageRequest.of(0, 100));
             for (Long reviewId : interrupted) {
                 LockedReview locked = lock(reviewId);
                 if (locked != null && locked.review().getStatus() == Status.PROCESSING && !expire(locked.review(), now())) {
@@ -129,18 +129,18 @@ public class AiReviewExecutionService {
     }
 
     private LockedReview lock(Long reviewId) {
-        Long taskId = reviewRepository.findTaskIdById(reviewId).orElse(null);
+        Long taskId = taskAiReviewRepository.findTaskIdById(reviewId).orElse(null);
         if (taskId == null) return null;
         Long teamId = taskRepository.findTeamIdById(taskId).orElse(null);
         if (teamId == null) return null;
-        lifecycleGuard.work(teamId);
+        teamLifecycleGuard.acquireSharedTeamLock(teamId);
         Task task = taskRepository.findByIdForUpdate(taskId).orElse(null);
         if (task == null) return null;
-        return reviewRepository.findById(reviewId).map(review -> new LockedReview(task, review)).orElse(null);
+        return taskAiReviewRepository.findById(reviewId).map(review -> new LockedReview(task, review)).orElse(null);
     }
 
     private boolean expire(TaskAiReview review, LocalDateTime now) {
-        if (review.isActive() && !now.isBefore(review.getCreatedAt().plus(properties.getExecutionTimeout()))) {
+        if (review.isActive() && !now.isBefore(review.getCreatedAt().plus(aiReviewProperties.getExecutionTimeout()))) {
             review.fail(FailureCode.REVIEW_TIMEOUT, null, now);
             return true;
         }

@@ -52,14 +52,14 @@ public class TeamLeaveService {
     private final TeamMembershipRepository teamMembershipRepository;
     private final TaskRepository taskRepository;
     private final TaskAssignmentRepository taskAssignmentRepository;
-    private final TaskWorkHistoryRepository workHistory;
+    private final TaskWorkHistoryRepository taskWorkHistoryRepository;
     private final BriefingEvents briefingEvents;
     private final UserRepository userRepository;
-    private final NotificationEvents notifications;
-    private final TeamLifecycleGuard lifecycleGuard;
+    private final NotificationEvents notificationEvents;
+    private final TeamLifecycleGuard teamLifecycleGuard;
     private final MembershipAccess membershipAccess;
     private final SpaceRepository spaceRepository;
-    private final ActivityLogService activityLogs;
+    private final ActivityLogService activityLogService;
     private final Clock clock;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -104,7 +104,7 @@ public class TeamLeaveService {
 
     private void leave(UUID userId, Long teamId, UUID nextLeaderId, UUID bulkRecipient, List<Handoff> handoffs) {
         Space space = lockTeamSpace(teamId);
-        lifecycleGuard.lifecycle(teamId);
+        teamLifecycleGuard.acquireExclusiveTeamLock(teamId);
         Team team = teamRepository.findByIdForUpdate(teamId).orElseThrow(TeamException::teamNotFound);
         membershipAccess.requireApprovedTeamMember(teamId, userId);
         space.requireMembershipUnlocked();
@@ -134,7 +134,7 @@ public class TeamLeaveService {
         teamMembershipRepository.deleteByTeamIdAndUserId(teamId, userId);
         team.incrementMembershipVersion();
         teamMembershipRepository.flush();
-        activityLogs.record(userId, "TEAM_LEFT", "TEAM", teamId,
+        activityLogService.record(userId, "TEAM_LEFT", "TEAM", teamId,
                 Map.of("teamId", teamId, "assignments", assignmentsAtLeave),
                 Map.of("teamId", teamId, "leaderId", team.getLeaderId()), now);
     }
@@ -190,8 +190,8 @@ public class TeamLeaveService {
         else recipient.changeAllocation(recipientAllocation);
         taskAssignmentRepository.delete(departing);
         taskRepository.updateTaskVersionAndActivity(task.getId(), now, now);
-        workHistory.record(task, after, now);
-        notifications.taskChanged(userId, task.getTeamId(), task.getId(), before, after, false);
+        taskWorkHistoryRepository.record(task, after, now);
+        notificationEvents.taskChanged(userId, task.getTeamId(), task.getId(), before, after, false);
         briefingEvents.recordTaskAssigneesChanged(userId, task, before, after, now);
         return assignmentAtLeave(task, departing, recipientId);
     }

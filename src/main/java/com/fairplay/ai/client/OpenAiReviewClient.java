@@ -29,7 +29,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Component
 public class OpenAiReviewClient {
-    private final AiReviewProperties properties;
+    private final AiReviewProperties aiReviewProperties;
     private final JsonMapper jsonMapper;
     private final HttpClient httpClient;
     private final URI endpoint;
@@ -37,13 +37,13 @@ public class OpenAiReviewClient {
     private final JsonNode schema;
 
     @Autowired
-    public OpenAiReviewClient(AiReviewProperties properties, JsonMapper jsonMapper) {
-        this(properties, jsonMapper, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build(),
+    public OpenAiReviewClient(AiReviewProperties aiReviewProperties, JsonMapper jsonMapper) {
+        this(aiReviewProperties, jsonMapper, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build(),
                 URI.create("https://api.openai.com/v1/responses"));
     }
 
-    public OpenAiReviewClient(AiReviewProperties properties, JsonMapper jsonMapper, HttpClient httpClient, URI endpoint) {
-        this.properties = properties;
+    public OpenAiReviewClient(AiReviewProperties aiReviewProperties, JsonMapper jsonMapper, HttpClient httpClient, URI endpoint) {
+        this.aiReviewProperties = aiReviewProperties;
         this.jsonMapper = jsonMapper;
         this.httpClient = httpClient;
         this.endpoint = endpoint;
@@ -58,7 +58,7 @@ public class OpenAiReviewClient {
         HttpRequest request;
         try {
             request = HttpRequest.newBuilder(endpoint).timeout(timeout)
-                    .header("Authorization", "Bearer " + properties.getOpenaiApiKey()).header("Content-Type", "application/json")
+                    .header("Authorization", "Bearer " + aiReviewProperties.getOpenaiApiKey()).header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(jsonMapper.writeValueAsString(requestBody(input)), StandardCharsets.UTF_8)).build();
         } catch (JacksonException failure) { throw new ReviewFailure(FailureCode.INVALID_REVIEW_RESPONSE, null, failure); }
         var responseFuture = httpClient.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
@@ -95,9 +95,9 @@ public class OpenAiReviewClient {
                 content.add(file);
             }
         }
-        return Map.of("model", properties.getModel(), "instructions", instructions, "store", false,
+        return Map.of("model", aiReviewProperties.getModel(), "instructions", instructions, "store", false,
                 "input", List.of(Map.of("role", "user", "content", content)),
-                "reasoning", Map.of("effort", "medium"), "max_output_tokens", properties.getMaxOutputTokens(),
+                "reasoning", Map.of("effort", "medium"), "max_output_tokens", aiReviewProperties.getMaxOutputTokens(),
                 "text", Map.of("format", Map.of("type", "json_schema", "name", "task_review", "strict", true, "schema", schema)));
     }
 

@@ -31,15 +31,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class SpaceAuthenticationIntegrationTest extends PostgresIntegrationTest {
 
-    @Autowired MockMvc mvc;
+    @Autowired MockMvc mockMvc;
     @Autowired JsonMapper jsonMapper;
-    @Autowired JdbcTemplate jdbc;
-    @Autowired UserRepository users;
-    @Autowired AuthService auth;
+    @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired UserRepository userRepository;
+    @Autowired AuthService authService;
 
     @Test
     void spaceApisRequireAnAuthenticatedSession() throws Exception {
-        mvc.perform(post("/api/spaces").with(csrf())
+        mockMvc.perform(post("/api/spaces").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(createSpaceRequest()))
                 .andExpect(status().isUnauthorized());
     }
@@ -52,32 +52,32 @@ class SpaceAuthenticationIntegrationTest extends PostgresIntegrationTest {
         long spaceId = createSpace(managerId);
         String code = issueJoinCode(managerId, spaceId);
 
-        mvc.perform(post("/api/spaces/join").with(authenticated(memberId)).with(csrf())
+        mockMvc.perform(post("/api/spaces/join").with(authenticated(memberId)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"code\":\"" + code + "\"}"))
                 .andExpect(status().isOk());
 
-        mvc.perform(get("/api/spaces").with(authenticated(memberId)))
+        mockMvc.perform(get("/api/spaces").with(authenticated(memberId)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(spaceId))
                 .andExpect(jsonPath("$[0].myRole").value("USER"));
 
-        assertThat(jdbc.queryForObject("SELECT manager_id FROM spaces WHERE id = ?", UUID.class, spaceId))
+        assertThat(jdbcTemplate.queryForObject("SELECT manager_id FROM spaces WHERE id = ?", UUID.class, spaceId))
                 .isEqualTo(managerId);
     }
 
     private UUID createUser(String subject) {
-        return auth.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id();
+        return authService.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id();
     }
 
     private long createSpace(UUID managerId) throws Exception {
-        String response = mvc.perform(post("/api/spaces").with(authenticated(managerId)).with(csrf())
+        String response = mockMvc.perform(post("/api/spaces").with(authenticated(managerId)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(createSpaceRequest()))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         return jsonMapper.readTree(response).get("id").asLong();
     }
 
     private String issueJoinCode(UUID managerId, long spaceId) throws Exception {
-        String response = mvc.perform(post("/api/spaces/{spaceId}/join-code", spaceId)
+        String response = mockMvc.perform(post("/api/spaces/{spaceId}/join-code", spaceId)
                         .with(authenticated(managerId)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"expirationMinutes\":60}"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();

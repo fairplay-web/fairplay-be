@@ -31,10 +31,10 @@ import org.springframework.transaction.annotation.Transactional;
 public class SpaceReportService {
     private final SpaceRepository spaceRepository;
     private final TeamRepository teamRepository;
-    private final ContributionReportRepository reportRepository;
+    private final ContributionReportRepository contributionReportRepository;
     private final MembershipAccess membershipAccess;
-    private final TeamLifecycleGuard lifecycleGuard;
-    private final ReportInputService inputService;
+    private final TeamLifecycleGuard teamLifecycleGuard;
+    private final ReportInputService reportInputService;
     private final ReportWriter reportWriter;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -66,7 +66,7 @@ public class SpaceReportService {
         for (Team team : currentTeams) {
             ContributionReport report = existing.get(team.getId());
             if (report == null) throw ReportException.reportsNotGenerated();
-            if (report.getStatus() != ReportStatus.PUBLISHED) inputService.requirePublicationReady(team);
+            if (report.getStatus() != ReportStatus.PUBLISHED) reportInputService.requirePublicationReady(team);
         }
         for (Team team : currentTeams) reportWriter.publish(managerId, existing.get(team.getId()));
         return buildResponse(space, currentTeams, existing);
@@ -82,7 +82,7 @@ public class SpaceReportService {
         List<Team> currentTeams = orderedTeams(spaceId);
         if (currentTeams.isEmpty()) throw ReportException.teamsEmpty();
         // 팀 생성·삭제는 스페이스 잠금과 직렬화하고 모든 팀 게이트를 같은 순서로 획득한다.
-        currentTeams.forEach(team -> lifecycleGuard.lifecycle(team.getId()));
+        currentTeams.forEach(team -> teamLifecycleGuard.acquireExclusiveTeamLock(team.getId()));
         return currentTeams;
     }
 
@@ -91,7 +91,7 @@ public class SpaceReportService {
     }
 
     private Map<Long, ContributionReport> reportMap(Long spaceId) {
-        return reportRepository.findBySpaceId(spaceId).stream().collect(Collectors.toMap(ContributionReport::getTeamId, Function.identity()));
+        return contributionReportRepository.findBySpaceId(spaceId).stream().collect(Collectors.toMap(ContributionReport::getTeamId, Function.identity()));
     }
 
     private SpaceReportResponse buildResponse(Space space, List<Team> currentTeams, Map<Long, ContributionReport> existing) {
@@ -107,7 +107,7 @@ public class SpaceReportService {
     }
 
     private TeamReport buildTeamReport(Team team, ContributionReport report, ReportWeights weights) {
-        List<ReportBlockReason> generation = report == null ? inputService.generationBlockReasons(team, weights) : List.of();
+        List<ReportBlockReason> generation = report == null ? reportInputService.generationBlockReasons(team, weights) : List.of();
         List<ReportBlockReason> publication = publicationBlockReasons(team, report);
         return new TeamReport(team.getId(), team.getName(), report == null ? null : report.getId(),
                 report == null ? null : report.getStatus(), report == null ? null : report.getCreatedAt(),
@@ -118,7 +118,7 @@ public class SpaceReportService {
     private List<ReportBlockReason> publicationBlockReasons(Team team, ContributionReport report) {
         if (report == null) return List.of(ReportBlockReason.REPORT_NOT_GENERATED);
         if (report.getStatus() == ReportStatus.PUBLISHED) return List.of();
-        return inputService.publicationBlockReasons(team);
+        return reportInputService.publicationBlockReasons(team);
     }
 
     private List<ReportBlockReason> collectGenerationBlockReasons(List<TeamReport> teamResponses) {

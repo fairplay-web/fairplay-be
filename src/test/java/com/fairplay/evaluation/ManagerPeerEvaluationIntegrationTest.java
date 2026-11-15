@@ -66,23 +66,23 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
         @Bean @Primary MutableClock managerPeerClock() { return new MutableClock(); }
     }
 
-    @Autowired MockMvc mvc;
+    @Autowired MockMvc mockMvc;
     @Autowired JsonMapper jsonMapper;
-    @Autowired JdbcTemplate jdbc;
-    @Autowired MutableClock clock;
-    @Autowired AuthService auth;
-    @Autowired SpaceService spaces;
-    @Autowired TeamService teams;
-    @Autowired EvaluationRoundService rounds;
-    @Autowired PeerEvaluationService peers;
-    @Autowired EvaluationRoundLifecycleWorker roundWorker;
-    @Autowired SpaceMembershipRepository spaceMembers;
-    @Autowired TeamMembershipRepository teamMembers;
+    @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired MutableClock mutableClock;
+    @Autowired AuthService authService;
+    @Autowired SpaceService spaceService;
+    @Autowired TeamService teamService;
+    @Autowired EvaluationRoundService evaluationRoundService;
+    @Autowired PeerEvaluationService peerEvaluationService;
+    @Autowired EvaluationRoundLifecycleWorker evaluationRoundLifecycleWorker;
+    @Autowired SpaceMembershipRepository spaceMembershipRepository;
+    @Autowired TeamMembershipRepository teamMembershipRepository;
 
     private record Fixture(UUID manager, Long spaceId, Long teamId, List<UUID> members,
                            Long otherTeamId, List<UUID> otherMembers) { }
 
-    @BeforeEach void resetClock() { clock.set(NOW); }
+    @BeforeEach void resetClock() { mutableClock.set(NOW); }
 
     @Test @DisplayName("MID 마감 후 일부 최종 제출만 있어도 관리자에게 네 원점수·사유·제출 시각을 제공한다")
     void providesOnlySubmittedResponsesForSelectedTeam() throws Exception {
@@ -92,10 +92,10 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
         UUID evaluator = fixture.members().get(0);
         UUID firstTarget = fixture.members().get(1), secondTarget = fixture.members().get(2);
         PeerScores scores = new PeerScores(1, 2, 4, 5);
-        peers.saveResponse(evaluator, mid.id(), firstTarget, new SavePeerResponseRequest(scores, SUBMITTED_REASON));
-        peers.saveResponse(evaluator, mid.id(), secondTarget, new SavePeerResponseRequest(score(4), null));
-        clock.set(clock.now().plusMinutes(1));
-        LocalDateTime submittedAt = peers.submit(evaluator, mid.id()).submittedAt();
+        peerEvaluationService.saveResponse(evaluator, mid.id(), firstTarget, new SavePeerResponseRequest(scores, SUBMITTED_REASON));
+        peerEvaluationService.saveResponse(evaluator, mid.id(), secondTarget, new SavePeerResponseRequest(score(4), null));
+        mutableClock.set(mutableClock.now().plusMinutes(1));
+        LocalDateTime submittedAt = peerEvaluationService.submit(evaluator, mid.id()).submittedAt();
         saveResponses(mid.id(), fixture.members().get(1), fixture.members(), DRAFT_REASON);
         submitResponses(mid.id(), fixture.otherMembers().get(0), fixture.otherMembers());
         close(mid);
@@ -122,7 +122,7 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
         assertThat(first.get("reason").asText()).isEqualTo(SUBMITTED_REASON);
         assertThat(second.get("reason").isNull()).isTrue();
         assertThat(result.toString()).doesNotContain(DRAFT_REASON, fixture.otherMembers().get(0).toString());
-        mvc.perform(get("/api/teams/" + fixture.teamId() + "/report").with(as(fixture.manager())))
+        mockMvc.perform(get("/api/teams/" + fixture.teamId() + "/report").with(as(fixture.manager())))
                 .andExpect(status().isOk()).andExpect(content().string("null"));
     }
 
@@ -167,7 +167,7 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
         // given
         Fixture fixture = fixture();
         EvaluationRoundResponse mid = openMid(fixture);
-        jdbc.update("DELETE FROM evaluation_round_participants WHERE round_id=? AND team_id=?", mid.id(), fixture.teamId());
+        jdbcTemplate.update("DELETE FROM evaluation_round_participants WHERE round_id=? AND team_id=?", mid.id(), fixture.teamId());
         close(mid);
 
         // when
@@ -184,8 +184,8 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
         Fixture fixture = fixture();
         EvaluationRoundResponse mid = openMid(fixture);
         close(mid);
-        EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.spaceId(),
-                new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, clock.now(), clock.now().plusHours(1)));
+        EvaluationRoundResponse finalRound = evaluationRoundService.create(fixture.manager(), fixture.spaceId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mutableClock.now(), mutableClock.now().plusHours(1)));
         expectError(fixture.manager(), finalRound.id(), fixture.teamId(), 409, "ROUND_NOT_CLOSED");
         processSchedulesAndGetRound(fixture.manager(), finalRound.id());
         submitResponses(finalRound.id(), fixture.members().get(0), fixture.members());
@@ -199,7 +199,7 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
         assertThat(result.get("type").asText()).isEqualTo("FINAL");
         assertCounts(result, 3, 1, 2);
         assertThat(result.get("responses")).hasSize(2);
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM contribution_reports", Integer.class)).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM contribution_reports", Integer.class)).isZero();
     }
 
     @Test @DisplayName("세션·식별자와 회차·관리자 권한·팀·스페이스 검증 순서를 지킨다")
@@ -208,16 +208,16 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
         Fixture fixture = fixture();
         EvaluationRoundResponse mid = openMid(fixture);
         UUID outsider = user("outsider"), otherManager = user("other-manager");
-        var otherSpace = spaces.createSpace(otherManager, "다른 스페이스", null, NOW, NOW.plusDays(10));
-        spaces.updateTeamBuildingPeriod(otherManager, otherSpace.getId(), NOW, NOW.plusHours(2), otherSpace.getVersion());
-        Long otherTeamId = teams.createTeam(otherManager, otherSpace.getId(), "다른 스페이스 팀").id();
+        var otherSpace = spaceService.createSpace(otherManager, "다른 스페이스", null, NOW, NOW.plusDays(10));
+        spaceService.updateTeamBuildingPeriod(otherManager, otherSpace.getId(), NOW, NOW.plusHours(2), otherSpace.getVersion());
+        Long otherTeamId = teamService.createTeam(otherManager, otherSpace.getId(), "다른 스페이스 팀").id();
 
         // when / then
-        mvc.perform(get(path(mid.id(), fixture.teamId()))).andExpect(status().isUnauthorized());
+        mockMvc.perform(get(path(mid.id(), fixture.teamId()))).andExpect(status().isUnauthorized());
         for (String invalid : List.of("0", "-1", "invalid")) {
-            mvc.perform(get("/api/evaluation-rounds/" + invalid + "/teams/" + fixture.teamId() + "/responses").with(as(fixture.manager())))
+            mockMvc.perform(get("/api/evaluation-rounds/" + invalid + "/teams/" + fixture.teamId() + "/responses").with(as(fixture.manager())))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
-            mvc.perform(get("/api/evaluation-rounds/" + mid.id() + "/teams/" + invalid + "/responses").with(as(fixture.manager())))
+            mockMvc.perform(get("/api/evaluation-rounds/" + mid.id() + "/teams/" + invalid + "/responses").with(as(fixture.manager())))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
         for (UUID actor : List.of(fixture.members().get(0), fixture.members().get(1), fixture.otherMembers().get(0), outsider, otherManager)) {
@@ -233,21 +233,21 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
     void requiresStoredClosedWithoutClosingDuringRead() throws Exception {
         // given
         Fixture fixture = fixture();
-        clock.set(NOW.plusHours(1));
-        EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.spaceId(),
-                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, clock.now(), clock.now().plusHours(1)));
+        mutableClock.set(NOW.plusHours(1));
+        EvaluationRoundResponse mid = evaluationRoundService.create(fixture.manager(), fixture.spaceId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, mutableClock.now(), mutableClock.now().plusHours(1)));
 
         // when / then
         expectError(fixture.manager(), mid.id(), fixture.teamId(), 409, "ROUND_NOT_CLOSED");
         processSchedulesAndGetRound(fixture.manager(), mid.id());
         expectError(fixture.manager(), mid.id(), fixture.teamId(), 409, "ROUND_NOT_CLOSED");
-        clock.set(mid.closesAt());
-        mvc.perform(get("/api/spaces/" + fixture.spaceId() + "/evaluation-rounds").with(as(fixture.manager())))
+        mutableClock.set(mid.closesAt());
+        mockMvc.perform(get("/api/spaces/" + fixture.spaceId() + "/evaluation-rounds").with(as(fixture.manager())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].status").value("CLOSED"));
         var before = evaluationData();
         expectError(fixture.manager(), mid.id(), fixture.teamId(), 409, "ROUND_NOT_CLOSED");
         assertThat(evaluationData()).isEqualTo(before);
-        roundWorker.processScheduledRounds();
+        evaluationRoundLifecycleWorker.processScheduledRounds();
         response(fixture.manager(), mid.id(), fixture.teamId());
     }
 
@@ -259,7 +259,7 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
         for (UUID evaluator : fixture.members()) submitResponses(mid.id(), evaluator, fixture.members());
         close(mid);
         UUID renamed = fixture.members().get(1);
-        jdbc.update("UPDATE users SET name=? WHERE id=?", "변경한 현재 이름", renamed);
+        jdbcTemplate.update("UPDATE users SET name=? WHERE id=?", "변경한 현재 이름", renamed);
         var before = evaluationData();
 
         // when
@@ -286,21 +286,21 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
         // when / then
         assertThat(response(fixture.manager(), mid.id(), fixture.teamId()).toString()).contains(SUBMITTED_REASON.split("\n")[0]);
         for (String endpoint : List.of("/api/spaces/" + fixture.spaceId() + "/manager-dashboard", "/api/teams/" + fixture.teamId() + "/mid-feedback")) {
-            String body = mvc.perform(get(endpoint).with(as(fixture.manager()))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+            String body = mockMvc.perform(get(endpoint).with(as(fixture.manager()))).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
             assertThat(body).doesNotContain("evaluatorId", "targetId", "reason", "submittedAt", SUBMITTED_REASON.split("\n")[0]);
         }
-        String feedback = mvc.perform(get("/api/teams/" + fixture.teamId() + "/mid-feedback").with(as(fixture.members().get(0))))
+        String feedback = mockMvc.perform(get("/api/teams/" + fixture.teamId() + "/mid-feedback").with(as(fixture.members().get(0))))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         assertThat(feedback).doesNotContain("evaluatorId", "targetId", "reason", SUBMITTED_REASON.split("\n")[0]);
-        mvc.perform(get("/api/teams/" + fixture.teamId() + "/report").with(as(fixture.members().get(0))))
+        mockMvc.perform(get("/api/teams/" + fixture.teamId() + "/report").with(as(fixture.members().get(0))))
                 .andExpect(status().isOk()).andExpect(content().string("null"));
         expectError(fixture.members().get(0), mid.id(), fixture.teamId(), 403, "FORBIDDEN");
     }
 
     private Fixture fixture() {
         UUID manager = user("manager");
-        var space = spaces.createSpace(manager, "프로젝트", null, NOW.minusDays(1), NOW.plusDays(10));
-        spaces.updateTeamBuildingPeriod(manager, space.getId(), NOW.minusHours(1), NOW.plusHours(1), space.getVersion());
+        var space = spaceService.createSpace(manager, "프로젝트", null, NOW.minusDays(1), NOW.plusDays(10));
+        spaceService.updateTeamBuildingPeriod(manager, space.getId(), NOW.minusHours(1), NOW.plusHours(1), space.getVersion());
         List<UUID> members = IntStream.range(0, 3).mapToObj(index -> user("member" + index)).toList();
         List<UUID> otherMembers = IntStream.range(0, 2).mapToObj(index -> user("other-member" + index)).toList();
         Long teamId = createTeam(space.getId(), members), otherTeamId = createTeam(space.getId(), otherMembers);
@@ -308,50 +308,50 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
     }
 
     private Long createTeam(Long spaceId, List<UUID> members) {
-        members.forEach(userId -> spaceMembers.save(new SpaceMembership(spaceId, userId, SpaceMemberRole.USER)));
-        Long teamId = teams.createTeam(members.get(0), spaceId, "팀").id();
-        members.stream().skip(1).forEach(userId -> teamMembers.save(new TeamMembership(teamId, spaceId, userId, TeamMembershipStatus.APPROVED)));
+        members.forEach(userId -> spaceMembershipRepository.save(new SpaceMembership(spaceId, userId, SpaceMemberRole.USER)));
+        Long teamId = teamService.createTeam(members.get(0), spaceId, "팀").id();
+        members.stream().skip(1).forEach(userId -> teamMembershipRepository.save(new TeamMembership(teamId, spaceId, userId, TeamMembershipStatus.APPROVED)));
         return teamId;
     }
 
     private EvaluationRoundResponse openMid(Fixture fixture) {
-        clock.set(NOW.plusHours(1));
-        var round = rounds.create(fixture.manager(), fixture.spaceId(),
-                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, clock.now(), clock.now().plusHours(1)));
+        mutableClock.set(NOW.plusHours(1));
+        var round = evaluationRoundService.create(fixture.manager(), fixture.spaceId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, mutableClock.now(), mutableClock.now().plusHours(1)));
         processSchedulesAndGetRound(fixture.manager(), round.id());
         return round;
     }
 
     private void close(EvaluationRoundResponse round) {
-        clock.set(round.closesAt());
-        roundWorker.processScheduledRounds();
+        mutableClock.set(round.closesAt());
+        evaluationRoundLifecycleWorker.processScheduledRounds();
     }
 
     private void submitResponses(Long roundId, UUID evaluator, List<UUID> members) {
         saveResponses(roundId, evaluator, members, SUBMITTED_REASON);
-        peers.submit(evaluator, roundId);
+        peerEvaluationService.submit(evaluator, roundId);
     }
 
     private void saveResponses(Long roundId, UUID evaluator, List<UUID> members, String reason) {
         members.stream().filter(target -> !target.equals(evaluator)).forEach(target ->
-                peers.saveResponse(evaluator, roundId, target, new SavePeerResponseRequest(score(2), reason)));
+                peerEvaluationService.saveResponse(evaluator, roundId, target, new SavePeerResponseRequest(score(2), reason)));
     }
 
     private List<List<Map<String, Object>>> evaluationData() {
         List<List<Map<String, Object>>> data = new ArrayList<>();
         for (String table : List.of("evaluation_rounds", "evaluation_round_participants", "peer_evaluations", "contribution_reports", "activity_logs")) {
-            data.add(jdbc.queryForList("SELECT * FROM " + table + " ORDER BY id"));
+            data.add(jdbcTemplate.queryForList("SELECT * FROM " + table + " ORDER BY id"));
         }
         return data;
     }
 
     private JsonNode response(UUID actor, Long roundId, Long teamId) throws Exception {
-        return jsonMapper.readTree(mvc.perform(get(path(roundId, teamId)).with(as(actor))).andExpect(status().isOk())
+        return jsonMapper.readTree(mockMvc.perform(get(path(roundId, teamId)).with(as(actor))).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString());
     }
 
     private void expectError(UUID actor, Long roundId, Long teamId, int expectedStatus, String code) throws Exception {
-        mvc.perform(get(path(roundId, teamId)).with(as(actor))).andExpect(status().is(expectedStatus)).andExpect(jsonPath("$.code").value(code));
+        mockMvc.perform(get(path(roundId, teamId)).with(as(actor))).andExpect(status().is(expectedStatus)).andExpect(jsonPath("$.code").value(code));
     }
 
     private void assertFields(JsonNode node, String... fields) {
@@ -370,7 +370,7 @@ class ManagerPeerEvaluationIntegrationTest extends PostgresIntegrationTest {
     }
 
     private PeerScores score(int value) { return new PeerScores(value, value, value, value); }
-    private UUID user(String subject) { return auth.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id(); }
+    private UUID user(String subject) { return authService.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id(); }
     private String path(Long roundId, Long teamId) { return "/api/evaluation-rounds/" + roundId + "/teams/" + teamId + "/responses"; }
     private RequestPostProcessor as(UUID userId) {
         return authentication(UsernamePasswordAuthenticationToken.authenticated(userId.toString(), null, List.of(new SimpleGrantedAuthority("ROLE_USER"))));

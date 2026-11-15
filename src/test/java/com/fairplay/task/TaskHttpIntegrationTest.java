@@ -41,13 +41,13 @@ class TaskHttpIntegrationTest extends PostgresIntegrationTest {
 
     @LocalServerPort int port;
     @Autowired JsonMapper jsonMapper;
-    @MockitoBean GoogleOAuthClient google;
+    @MockitoBean GoogleOAuthClient googleOAuthClient;
 
     @Test
     @DisplayName("실제 HTTP·세션·CSRF로 가입 후 작업 생성·상태 변경·권한 오류·버전 충돌·상세·완전 삭제를 확인한다")
     void runsTaskFlowOverHttp() throws Exception {
-        when(google.authenticate("leader-code")).thenReturn(new GoogleIdentity("leader", "leader@example.com", "리더"));
-        when(google.authenticate("member-code")).thenReturn(new GoogleIdentity("member", "member@example.com", "팀원"));
+        when(googleOAuthClient.authenticate("leader-code")).thenReturn(new GoogleIdentity("leader", "leader@example.com", "리더"));
+        when(googleOAuthClient.authenticate("member-code")).thenReturn(new GoogleIdentity("member", "member@example.com", "팀원"));
         Browser leader = new Browser();
         Browser member = new Browser();
         JsonNode leaderUser = leader.login("leader-code");

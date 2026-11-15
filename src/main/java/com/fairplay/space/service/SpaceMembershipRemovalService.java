@@ -13,8 +13,8 @@ import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.exception.TeamException;
 import com.fairplay.team.repository.TeamMembershipRepository;
-import com.fairplay.team.repository.TeamMembershipWorkRepository;
 import com.fairplay.team.repository.TeamRepository;
+import com.fairplay.team.repository.TeamTaskAssigneeRepository;
 import com.fairplay.team.service.TeamLifecycleGuard;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -33,35 +33,35 @@ public class SpaceMembershipRemovalService {
     private final SpaceMembershipRepository spaceMembershipRepository;
     private final MembershipAccess membershipAccess;
     private final TeamMembershipRepository teamMembershipRepository;
-    private final TeamMembershipWorkRepository workRepository;
+    private final TeamTaskAssigneeRepository teamTaskAssigneeRepository;
     private final TeamRepository teamRepository;
-    private final TeamLifecycleGuard lifecycleGuard;
-    private final ActivityLogService activityLogs;
+    private final TeamLifecycleGuard teamLifecycleGuard;
+    private final ActivityLogService activityLogService;
     private final Clock clock;
 
     @Transactional
-    public void removeMember(UUID managerId, Long spaceId, UUID userId) {
+    public void removeMember(UUID managerId, Long spaceId, UUID targetUserId) {
         Space space = spaceRepository.findByIdForUpdate(spaceId).orElseThrow(SpaceException::spaceNotFound);
         membershipAccess.requireSpaceManager(spaceId, managerId);
-        SpaceMembership membership = spaceMembershipRepository.findBySpaceIdAndUserId(spaceId, userId)
+        SpaceMembership spaceMembership = spaceMembershipRepository.findBySpaceIdAndUserId(spaceId, targetUserId)
                 .orElseThrow(SpaceException::memberNotFound);
-        if (membership.getRole() == SpaceMemberRole.MANAGER || managerId.equals(userId)) {
+        if (spaceMembership.getRole() == SpaceMemberRole.MANAGER || managerId.equals(targetUserId)) {
             throw SpaceException.managerRemovalNotAllowed();
         }
         if (space.getMembershipLockedAt() != null) throw SpaceException.membershipLocked();
 
         List<TeamMembership> teamMemberships = teamMembershipRepository
-                .findBySpaceIdAndUserIdOrderByTeamIdAsc(spaceId, userId);
-        Map<Long, Team> teams = lockTeams(teamMemberships);
+                .findBySpaceIdAndUserIdOrderByTeamIdAsc(spaceId, targetUserId);
+        Map<Long, Team> lockedTeamsById = lockTeams(teamMemberships);
         for (TeamMembership teamMembership : teamMemberships) {
             if (teamMembership.getStatus() == TeamMembershipStatus.APPROVED
-                    && teams.get(teamMembership.getTeamId()).getLeaderId().equals(userId)) {
+                    && lockedTeamsById.get(teamMembership.getTeamId()).getLeaderId().equals(targetUserId)) {
                 throw SpaceException.teamLeaderRemovalNotAllowed();
             }
         }
-        List<Long> teamIds = List.copyOf(teams.keySet());
-        if (!teamIds.isEmpty() && workRepository.findTaskDependencies(teamIds).stream()
-                .anyMatch(dependency -> dependency.getUserId().equals(userId))) {
+        List<Long> teamIds = List.copyOf(lockedTeamsById.keySet());
+        if (!teamIds.isEmpty() && teamTaskAssigneeRepository.findAssigneesByTeamIds(teamIds).stream()
+                .anyMatch(assignee -> assignee.getUserId().equals(targetUserId))) {
             throw SpaceException.memberHasDependencies();
         }
 
@@ -70,26 +70,26 @@ public class SpaceMembershipRemovalService {
                         "status", teamMembership.getStatus())).toList();
         for (TeamMembership teamMembership : teamMemberships) {
             if (teamMembership.getStatus() == TeamMembershipStatus.APPROVED) {
-                teams.get(teamMembership.getTeamId()).incrementMembershipVersion();
+                lockedTeamsById.get(teamMembership.getTeamId()).incrementMembershipVersion();
             }
         }
         teamMembershipRepository.deleteAll(teamMemberships);
-        spaceMembershipRepository.delete(membership);
+        spaceMembershipRepository.delete(spaceMembership);
         spaceMembershipRepository.flush();
-        activityLogs.record(managerId, "SPACE_MEMBER_REMOVED", "SPACE_MEMBERSHIP", membership.getId(),
-                Map.of("spaceId", spaceId, "removedUserId", userId, "role", membership.getRole(),
+        activityLogService.record(managerId, "SPACE_MEMBER_REMOVED", "SPACE_MEMBERSHIP", spaceMembership.getId(),
+                Map.of("spaceId", spaceId, "removedUserId", targetUserId, "role", spaceMembership.getRole(),
                         "affectedTeams", affectedTeams),
-                Map.of("spaceId", spaceId, "removedUserId", userId, "removedTeamIds", teamIds),
+                Map.of("spaceId", spaceId, "removedUserId", targetUserId, "removedTeamIds", teamIds),
                 LocalDateTime.now(clock));
     }
 
     private Map<Long, Team> lockTeams(List<TeamMembership> memberships) {
-        Map<Long, Team> teams = new LinkedHashMap<>();
+        Map<Long, Team> lockedTeamsById = new LinkedHashMap<>();
         for (TeamMembership membership : memberships) {
-            lifecycleGuard.lifecycle(membership.getTeamId());
-            teams.put(membership.getTeamId(), teamRepository.findByIdForUpdate(membership.getTeamId())
+            teamLifecycleGuard.acquireExclusiveTeamLock(membership.getTeamId());
+            lockedTeamsById.put(membership.getTeamId(), teamRepository.findByIdForUpdate(membership.getTeamId())
                     .orElseThrow(TeamException::teamNotFound));
         }
-        return teams;
+        return lockedTeamsById;
     }
 }

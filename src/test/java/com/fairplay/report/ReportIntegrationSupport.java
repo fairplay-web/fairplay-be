@@ -80,23 +80,23 @@ abstract class ReportIntegrationSupport extends PostgresIntegrationTest {
         @Bean @Primary MutableClock reportClock() { return new MutableClock(); }
     }
 
-    @Autowired MockMvc mvc;
+    @Autowired MockMvc mockMvc;
     @Autowired JsonMapper jsonMapper;
-    @Autowired JdbcTemplate jdbc;
-    @Autowired MutableClock clock;
-    @Autowired AuthService auth;
-    @Autowired SpaceService spaces;
-    @Autowired TeamService teams;
-    @Autowired TaskCommandService tasks;
-    @Autowired TaskQueryService taskQueries;
-    @Autowired DeliverableService deliverables;
-    @Autowired EvaluationRoundService rounds;
-    @Autowired PeerEvaluationService peers;
-    @Autowired EvaluationRoundLifecycleWorker roundWorker;
-    @Autowired SpaceMembershipRepository spaceMembers;
-    @Autowired TeamMembershipRepository teamMembers;
-    @Autowired PlatformTransactionManager transactions;
-    @Autowired NotificationService notifications;
+    @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired MutableClock mutableClock;
+    @Autowired AuthService authService;
+    @Autowired SpaceService spaceService;
+    @Autowired TeamService teamService;
+    @Autowired TaskCommandService taskCommandService;
+    @Autowired TaskQueryService taskQueryService;
+    @Autowired DeliverableService deliverableService;
+    @Autowired EvaluationRoundService evaluationRoundService;
+    @Autowired PeerEvaluationService peerEvaluationService;
+    @Autowired EvaluationRoundLifecycleWorker evaluationRoundLifecycleWorker;
+    @Autowired SpaceMembershipRepository spaceMembershipRepository;
+    @Autowired TeamMembershipRepository teamMembershipRepository;
+    @Autowired PlatformTransactionManager platformTransactionManager;
+    @Autowired NotificationService notificationService;
     @Autowired NotificationWorker notificationWorker;
 
     record Fixture(String prefix, UUID manager, Long spaceId, Long teamId, List<UUID> members) {
@@ -105,30 +105,30 @@ abstract class ReportIntegrationSupport extends PostgresIntegrationTest {
     record ReadyTask(Long taskId, UUID assignee) { }
     record EvaluationRounds(EvaluationRoundResponse mid, EvaluationRoundResponse finalRound) { }
 
-    @BeforeEach void resetTime() { clock.set(NOW); }
+    @BeforeEach void resetTime() { mutableClock.set(NOW); }
 
     Fixture fixture(String prefix, int memberCount) {
         UUID manager = user(prefix + "-manager");
-        var space = spaces.createSpace(manager, "프로젝트", null, NOW.minusDays(1), NOW.plusDays(10));
-        spaces.updateTeamBuildingPeriod(manager, space.getId(), NOW.minusHours(1), NOW.plusHours(1), space.getVersion());
+        var space = spaceService.createSpace(manager, "프로젝트", null, NOW.minusDays(1), NOW.plusDays(10));
+        spaceService.updateTeamBuildingPeriod(manager, space.getId(), NOW.minusHours(1), NOW.plusHours(1), space.getVersion());
         List<UUID> members = IntStream.range(0, memberCount).mapToObj(index -> user(prefix + "-member" + index)).toList();
-        members.forEach(userId -> spaceMembers.save(new SpaceMembership(space.getId(), userId, SpaceMemberRole.USER)));
-        Long teamId = teams.createTeam(members.get(0), space.getId(), "팀").id();
-        members.stream().skip(1).forEach(userId -> teamMembers.save(new TeamMembership(teamId, space.getId(), userId, TeamMembershipStatus.APPROVED)));
+        members.forEach(userId -> spaceMembershipRepository.save(new SpaceMembership(space.getId(), userId, SpaceMemberRole.USER)));
+        Long teamId = teamService.createTeam(members.get(0), space.getId(), "팀").id();
+        members.stream().skip(1).forEach(userId -> teamMembershipRepository.save(new TeamMembership(teamId, space.getId(), userId, TeamMembershipStatus.APPROVED)));
         return new Fixture(prefix, manager, space.getId(), teamId, members);
     }
 
     ReadyTask readyTask(Fixture fixture, int weight, Map<UUID, Integer> allocation) {
         UUID assignee = allocation.keySet().iterator().next();
-        var task = tasks.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("결과 작성", "결과를 정리합니다.", weight * 30,
+        var task = taskCommandService.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("결과 작성", "결과를 정리합니다.", weight * 30,
                 NOW.plusDays(4), NOW.plusDays(5), allocation.entrySet().stream()
                         .map(entry -> new TaskAssigneeRequest(entry.getKey(), entry.getValue())).toList()));
-        deliverables.create(assignee, fixture.teamId(), new CreateDeliverableRequest(task.id(), "산출물", null, "완료 산출물 본문"));
+        deliverableService.create(assignee, fixture.teamId(), new CreateDeliverableRequest(task.id(), "산출물", null, "완료 산출물 본문"));
         for (UUID userId : allocation.keySet()) {
             var request = new UpdateTaskContributionRequest();
-            request.setExpectedVersion(taskQueries.getTask(userId, task.id()).task().version());
+            request.setExpectedVersion(taskQueryService.getTask(userId, task.id()).task().version());
             request.setContributionDescription(PRIVATE_CONTRIBUTION);
-            tasks.updateContribution(userId, task.id(), request);
+            taskCommandService.updateContribution(userId, task.id(), request);
         }
         changeStatus(assignee, task.id(), TaskStatus.IN_PROGRESS);
         return new ReadyTask(task.id(), assignee);
@@ -141,25 +141,25 @@ abstract class ReportIntegrationSupport extends PostgresIntegrationTest {
     }
 
     void changeStatus(UUID assignee, Long taskId, TaskStatus status) {
-        tasks.updateTask(assignee, taskId, new UpdateTaskRequest(taskQueries.getTask(assignee, taskId).task().version(),
+        taskCommandService.updateTask(assignee, taskId, new UpdateTaskRequest(taskQueryService.getTask(assignee, taskId).task().version(),
                 null, null, null, null, null, status, null, null));
     }
 
     EvaluationRounds openRounds(Fixture fixture, Map<UUID, PeerScores> midScores) {
-        clock.set(NOW.plusHours(1));
-        EvaluationRoundResponse mid = rounds.create(fixture.manager(), fixture.spaceId(), new CreateEvaluationRoundRequest(EvaluationRoundType.MID, clock.now(), clock.now().plusHours(1)));
-        EvaluationRoundResponse finalRound = rounds.create(fixture.manager(), fixture.spaceId(), new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusHours(1)));
+        mutableClock.set(NOW.plusHours(1));
+        EvaluationRoundResponse mid = evaluationRoundService.create(fixture.manager(), fixture.spaceId(), new CreateEvaluationRoundRequest(EvaluationRoundType.MID, mutableClock.now(), mutableClock.now().plusHours(1)));
+        EvaluationRoundResponse finalRound = evaluationRoundService.create(fixture.manager(), fixture.spaceId(), new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusHours(1)));
         processSchedulesAndGetRound(fixture.manager(), mid.id());
         submit(fixture, mid, midScores, fixture.members());
-        clock.set(mid.closesAt());
+        mutableClock.set(mid.closesAt());
         return new EvaluationRounds(mid, processSchedulesAndGetRound(fixture.manager(), finalRound.id()));
     }
 
     EvaluationRounds finishRounds(Fixture fixture, Map<UUID, PeerScores> midScores, Map<UUID, PeerScores> finalScores) {
         EvaluationRounds evaluation = openRounds(fixture, midScores);
         submit(fixture, evaluation.finalRound(), finalScores, fixture.members());
-        clock.set(evaluation.finalRound().closesAt());
-        roundWorker.processScheduledRounds();
+        mutableClock.set(evaluation.finalRound().closesAt());
+        evaluationRoundLifecycleWorker.processScheduledRounds();
         return evaluation;
     }
 
@@ -167,17 +167,17 @@ abstract class ReportIntegrationSupport extends PostgresIntegrationTest {
         for (UUID evaluator : evaluators) {
             for (UUID target : fixture.members()) if (!target.equals(evaluator)) {
                 PeerScores targetScores = scores.get(target);
-                peers.saveResponse(evaluator, round.id(), target, new SavePeerResponseRequest(targetScores, targetScores.requiresReason() ? PRIVATE_REASON : null));
+                peerEvaluationService.saveResponse(evaluator, round.id(), target, new SavePeerResponseRequest(targetScores, targetScores.requiresReason() ? PRIVATE_REASON : null));
             }
-            peers.submit(evaluator, round.id());
+            peerEvaluationService.submit(evaluator, round.id());
         }
     }
 
     void submitByEvaluator(Long roundId, Map<UUID, Map<UUID, PeerScores>> scoresByEvaluator) {
         scoresByEvaluator.forEach((evaluatorId, scoresByTarget) -> {
-            scoresByTarget.forEach((targetId, scores) -> peers.saveResponse(evaluatorId, roundId, targetId,
+            scoresByTarget.forEach((targetId, scores) -> peerEvaluationService.saveResponse(evaluatorId, roundId, targetId,
                     new SavePeerResponseRequest(scores, scores.requiresReason() ? PRIVATE_REASON : null)));
-            peers.submit(evaluatorId, roundId);
+            peerEvaluationService.submit(evaluatorId, roundId);
         });
     }
 
@@ -185,15 +185,15 @@ abstract class ReportIntegrationSupport extends PostgresIntegrationTest {
         return fixture.members().stream().collect(Collectors.toMap(userId -> userId, userId -> score(value)));
     }
     PeerScores score(int value) { return new PeerScores(value, value, value, value); }
-    UUID user(String subject) { return auth.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id(); }
+    UUID user(String subject) { return authService.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id(); }
     String path(Long teamId) { return "/api/teams/" + teamId + "/report"; }
     String publishPath(Long reportId) { return "/api/reports/" + reportId + "/publish"; }
     JsonNode generate(Fixture fixture) throws Exception {
-        return json(mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader())).andExpect(status().isCreated()).andReturn());
+        return json(mockMvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader())).andExpect(status().isCreated()).andReturn());
     }
 
     JsonNode publish(Fixture fixture, Long reportId) throws Exception {
-        return json(mvc.perform(post(publishPath(reportId)).with(as(fixture.manager())).with(csrf().asHeader())).andExpect(status().isOk()).andReturn());
+        return json(mockMvc.perform(post(publishPath(reportId)).with(as(fixture.manager())).with(csrf().asHeader())).andExpect(status().isOk()).andReturn());
     }
     JsonNode json(MvcResult result) throws Exception { return jsonMapper.readTree(result.getResponse().getContentAsByteArray()); }
     JsonNode member(JsonNode report, UUID userId) {

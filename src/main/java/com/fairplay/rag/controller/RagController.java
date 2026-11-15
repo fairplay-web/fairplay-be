@@ -30,8 +30,8 @@ import java.security.Principal;
 @RequiredArgsConstructor
 @RequestMapping("/api/teams/{teamId}/rag")
 public class RagController {
-    private final RagQuestionService service;
-    private final RagSourceService sources;
+    private final RagQuestionService ragQuestionService;
+    private final RagSourceService ragSourceService;
 
     @GetMapping("/sources/{deliverableId}")
     public RagSourceResponse getSource(
@@ -40,7 +40,7 @@ public class RagController {
             @Positive @PathVariable long deliverableId,
             @PositiveOrZero @RequestParam long expectedVersion,
             @Positive @RequestParam(required = false) Integer pageNumber) {
-        return sources.getSource(CurrentUser.id(principal), teamId, deliverableId, expectedVersion, pageNumber);
+        return ragSourceService.getSource(CurrentUser.id(principal), teamId, deliverableId, expectedVersion, pageNumber);
     }
 
     @PostMapping(value = "/questions", consumes = "application/json")
@@ -48,7 +48,7 @@ public class RagController {
             Principal principal,
             @Positive @PathVariable long teamId,
             @Valid @RequestBody RagQuestionRequest request) {
-        return service.answer(CurrentUser.id(principal), teamId, request.getQuestion());
+        return ragQuestionService.answer(CurrentUser.id(principal), teamId, request.getQuestion());
     }
 
     @GetMapping("/index-status")
@@ -57,6 +57,6 @@ public class RagController {
             @Positive @PathVariable long teamId,
             @PositiveOrZero @RequestParam(defaultValue = "0") int page,
             @Min(1) @Max(100) @RequestParam(defaultValue = "20") int size) {
-        return service.status(CurrentUser.id(principal), teamId, page, size);
+        return ragQuestionService.status(CurrentUser.id(principal), teamId, page, size);
     }
 }

@@ -28,64 +28,64 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 @RequiredArgsConstructor
 public class EvaluationRoundLifecycleService {
-    private final EvaluationRoundRepository rounds;
-    private final EvaluationRoundParticipantRepository participants;
-    private final SpaceRepository spaces;
-    private final TeamRepository teams;
-    private final TeamMembershipRepository memberships;
-    private final ActivityLogService activities;
-    private final NotificationEvents notifications;
+    private final EvaluationRoundRepository evaluationRoundRepository;
+    private final EvaluationRoundParticipantRepository evaluationRoundParticipantRepository;
+    private final SpaceRepository spaceRepository;
+    private final TeamRepository teamRepository;
+    private final TeamMembershipRepository teamMembershipRepository;
+    private final ActivityLogService activityLogService;
+    private final NotificationEvents notificationEvents;
     private final Clock clock;
-    private final TeamLifecycleGuard teamGuard;
-    private final MidFeedbackWorkSnapshotRepository workSnapshots;
+    private final TeamLifecycleGuard teamLifecycleGuard;
+    private final MidFeedbackWorkSnapshotRepository midFeedbackWorkSnapshotRepository;
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void closeExpiredRound(long roundId) {
-        rounds.findByIdForUpdate(roundId).ifPresent(round -> closeLockedRound(round, LocalDateTime.now(clock)));
+        evaluationRoundRepository.findByIdForUpdate(roundId).ifPresent(round -> closeLockedRound(round, LocalDateTime.now(clock)));
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void closeLockedRound(EvaluationRound round, LocalDateTime asOf) {
         if (!round.closeIfExpired(asOf) || round.getType() != EvaluationRoundType.MID
                 || !round.isWorkHistoryAvailable()) return;
-        List<Long> teamIds = participants.findByRoundIdOrderByUserIdAsc(round.getId()).stream()
+        List<Long> teamIds = evaluationRoundParticipantRepository.findByRoundIdOrderByUserIdAsc(round.getId()).stream()
                 .map(EvaluationRoundParticipant::getTeamId).distinct().sorted().toList();
         // 마감 전에 쓰기를 시작한 트랜잭션까지 커밋한 뒤 이력을 읽는다.
-        teamIds.forEach(teamGuard::lifecycle);
-        teamIds.forEach(teamId -> workSnapshots.saveTeam(round.getId(), teamId, round.getClosesAt()));
+        teamIds.forEach(teamLifecycleGuard::acquireExclusiveTeamLock);
+        teamIds.forEach(teamId -> midFeedbackWorkSnapshotRepository.saveTeam(round.getId(), teamId, round.getClosesAt()));
         round.recordWorkSnapshot();
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void openDueRound(long roundId) {
-        EvaluationRound round = rounds.findByIdForUpdate(roundId).orElse(null);
+        EvaluationRound round = evaluationRoundRepository.findByIdForUpdate(roundId).orElse(null);
         if (round == null || round.getStatus() != EvaluationRoundStatus.DRAFT) return;
         // 일정 수정과 같은 잠금 순서로, 잠금 대기 후의 시각과 조건을 다시 확인한다.
-        Space space = spaces.findByIdForUpdate(round.getSpaceId()).orElse(null);
+        Space space = spaceRepository.findByIdForUpdate(round.getSpaceId()).orElse(null);
         if (space == null) return;
         LocalDateTime now = LocalDateTime.now(clock);
         if (now.isBefore(round.getOpensAt()) || !startBlockReasons(round, now).isEmpty()) return;
 
         List<EvaluationRoundParticipant> fixedParticipants;
         if (round.getType() == EvaluationRoundType.MID) {
-            fixedParticipants = teams.findBySpaceIdOrderByCreatedAtDescIdDesc(space.getId()).stream()
-                    .flatMap(team -> memberships.findByTeamIdAndStatus(team.getId(), TeamMembershipStatus.APPROVED)
+            fixedParticipants = teamRepository.findBySpaceIdOrderByCreatedAtDescIdDesc(space.getId()).stream()
+                    .flatMap(team -> teamMembershipRepository.findByTeamIdAndStatus(team.getId(), TeamMembershipStatus.APPROVED)
                             .stream().map(member -> new EvaluationRoundParticipant(roundId, member.getUserId(), team.getId())))
                     .toList();
             space.lockMembership(now);
         } else {
-            EvaluationRound mid = rounds.findBySpaceIdAndType(space.getId(), EvaluationRoundType.MID).orElseThrow();
-            fixedParticipants = participants.findByRoundIdOrderByUserIdAsc(mid.getId()).stream()
+            EvaluationRound mid = evaluationRoundRepository.findBySpaceIdAndType(space.getId(), EvaluationRoundType.MID).orElseThrow();
+            fixedParticipants = evaluationRoundParticipantRepository.findByRoundIdOrderByUserIdAsc(mid.getId()).stream()
                     .map(participant -> new EvaluationRoundParticipant(roundId, participant.getUserId(), participant.getTeamId()))
                     .toList();
         }
-        participants.saveAll(fixedParticipants);
+        evaluationRoundParticipantRepository.saveAll(fixedParticipants);
         round.open(now);
-        activities.record(null, "EVALUATION_ROUND_OPENED", "EVALUATION_ROUND", roundId, Map.of(),
+        activityLogService.record(null, "EVALUATION_ROUND_OPENED", "EVALUATION_ROUND", roundId, Map.of(),
                 Map.of("status", round.getStatus().name(), "trigger", "AUTO", "openedAt", now.toString()), now);
         // 알림의 JDBC 조회에도 같은 트랜잭션의 확정 참여자가 보여야 한다.
-        rounds.flush();
-        notifications.roundOpened(roundId, space.getId());
+        evaluationRoundRepository.flush();
+        notificationEvents.roundOpened(roundId, space.getId());
     }
 
     @Transactional(readOnly = true)
@@ -93,16 +93,16 @@ public class EvaluationRoundLifecycleService {
         if (round.getStatus() != EvaluationRoundStatus.DRAFT || asOf.isBefore(round.getOpensAt())) return List.of();
         if (!asOf.isBefore(round.getClosesAt())) return List.of(EvaluationRoundStartBlockReason.SCHEDULE_EXPIRED);
         if (round.getType() == EvaluationRoundType.FINAL) {
-            EvaluationRound mid = rounds.findBySpaceIdAndType(round.getSpaceId(), EvaluationRoundType.MID).orElse(null);
-            return mid == null || mid.getStatus() != EvaluationRoundStatus.CLOSED || participants.countByRoundId(mid.getId()) == 0
+            EvaluationRound mid = evaluationRoundRepository.findBySpaceIdAndType(round.getSpaceId(), EvaluationRoundType.MID).orElse(null);
+            return mid == null || mid.getStatus() != EvaluationRoundStatus.CLOSED || evaluationRoundParticipantRepository.countByRoundId(mid.getId()) == 0
                     ? List.of(EvaluationRoundStartBlockReason.MID_ROUND_NOT_CLOSED) : List.of();
         }
-        Space space = spaces.findById(round.getSpaceId()).orElseThrow();
+        Space space = spaceRepository.findById(round.getSpaceId()).orElseThrow();
         if (space.getTeamBuildingClosesAt() == null) return List.of(EvaluationRoundStartBlockReason.TEAM_BUILDING_NOT_CONFIGURED);
         if (asOf.isBefore(space.getTeamBuildingClosesAt())) return List.of(EvaluationRoundStartBlockReason.TEAM_BUILDING_OPEN);
-        var currentTeams = teams.findBySpaceIdOrderByCreatedAtDescIdDesc(space.getId());
+        var currentTeams = teamRepository.findBySpaceIdOrderByCreatedAtDescIdDesc(space.getId());
         if (currentTeams.isEmpty()) return List.of(EvaluationRoundStartBlockReason.ROUND_PARTICIPANTS_EMPTY);
-        if (currentTeams.stream().anyMatch(team -> memberships.findByTeamIdAndStatus(team.getId(), TeamMembershipStatus.APPROVED).size() < 2)) {
+        if (currentTeams.stream().anyMatch(team -> teamMembershipRepository.findByTeamIdAndStatus(team.getId(), TeamMembershipStatus.APPROVED).size() < 2)) {
             return List.of(EvaluationRoundStartBlockReason.TEAM_TOO_SMALL);
         }
         return List.of();

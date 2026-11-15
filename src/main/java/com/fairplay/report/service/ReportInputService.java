@@ -44,13 +44,13 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional(propagation = Propagation.MANDATORY)
 public class ReportInputService {
-    private final EvaluationRoundRepository roundRepository;
-    private final EvaluationRoundParticipantRepository participantRepository;
+    private final EvaluationRoundRepository evaluationRoundRepository;
+    private final EvaluationRoundParticipantRepository evaluationRoundParticipantRepository;
     private final PeerEvaluationRepository peerEvaluationRepository;
     private final TaskRepository taskRepository;
-    private final TaskAssignmentRepository assignmentRepository;
+    private final TaskAssignmentRepository taskAssignmentRepository;
     private final UserRepository userRepository;
-    private final ReportCalculator calculator;
+    private final ReportCalculator reportCalculator;
 
     private record RoundInputs(EvaluationRound mid, EvaluationRound finalRound, Set<UUID> memberIds) { }
     private record RoundAssessment(RoundInputs inputs, List<ReportBlockReason> blockReasons) { }
@@ -68,7 +68,7 @@ public class ReportInputService {
         requireGenerationReady(inputs.blockReasons());
         return new ReportSnapshot(inputs.rounds().finalRound().getClosesAt(), inputs.rounds().mid().getId(),
                 inputs.rounds().finalRound().getId(), inputs.rounds().memberIds().size(), inputs.tasks(),
-                calculator.calculate(inputs.members(), weights, inputs.totalWork()), weights);
+                reportCalculator.calculate(inputs.members(), weights, inputs.totalWork()), weights);
     }
 
     public void requirePublicationReady(Team team) {
@@ -91,15 +91,15 @@ public class ReportInputService {
     }
 
     private RoundAssessment assessRounds(Team team) {
-        Optional<EvaluationRound> mid = roundRepository.findBySpaceIdAndTypeAndStatus(
+        Optional<EvaluationRound> mid = evaluationRoundRepository.findBySpaceIdAndTypeAndStatus(
                 team.getSpaceId(), EvaluationRoundType.MID, EvaluationRoundStatus.CLOSED);
-        Optional<EvaluationRound> finalRound = roundRepository.findBySpaceIdAndTypeAndStatus(
+        Optional<EvaluationRound> finalRound = evaluationRoundRepository.findBySpaceIdAndTypeAndStatus(
                 team.getSpaceId(), EvaluationRoundType.FINAL, EvaluationRoundStatus.CLOSED);
         if (mid.isEmpty() || finalRound.isEmpty()) {
             return new RoundAssessment(null, List.of(ReportBlockReason.ROUNDS_NOT_CLOSED));
         }
-        List<EvaluationRoundParticipant> midMembers = participantRepository.findByRoundIdAndTeamIdOrderByUserIdAsc(mid.get().getId(), team.getId());
-        List<EvaluationRoundParticipant> finalMembers = participantRepository.findByRoundIdAndTeamIdOrderByUserIdAsc(finalRound.get().getId(), team.getId());
+        List<EvaluationRoundParticipant> midMembers = evaluationRoundParticipantRepository.findByRoundIdAndTeamIdOrderByUserIdAsc(mid.get().getId(), team.getId());
+        List<EvaluationRoundParticipant> finalMembers = evaluationRoundParticipantRepository.findByRoundIdAndTeamIdOrderByUserIdAsc(finalRound.get().getId(), team.getId());
         Set<UUID> memberIds = midMembers.stream().map(EvaluationRoundParticipant::getUserId).collect(Collectors.toSet());
         Set<UUID> finalIds = finalMembers.stream().map(EvaluationRoundParticipant::getUserId).collect(Collectors.toSet());
         List<ReportBlockReason> reasons = new ArrayList<>();
@@ -134,14 +134,14 @@ public class ReportInputService {
         List<MemberInput> inputs = rounds.memberIds().stream().map(userId -> new MemberInput(userId, names.get(userId),
                 workTotals.get(userId), midTotals.totals().get(userId), finalTotals.totals().get(userId))).toList();
         BigInteger totalWork = ReportSnapshot.totalCompletedWorkUnits(completed.tasks());
-        if (!calculator.isCalculable(inputs, weights, totalWork)) return CalculationInputs.blocked(List.of(ReportBlockReason.REPORT_UNCALCULABLE));
+        if (!reportCalculator.isCalculable(inputs, weights, totalWork)) return CalculationInputs.blocked(List.of(ReportBlockReason.REPORT_UNCALCULABLE));
         return new CalculationInputs(rounds, completed.tasks(), inputs, totalWork, List.of());
     }
 
     private CompletedTasks completedTasks(Long teamId, LocalDateTime cutoffAt, Set<UUID> memberIds) {
         List<Task> tasks = taskRepository.findCompletedForReport(teamId, cutoffAt);
         List<Long> taskIds = tasks.stream().map(Task::getId).toList();
-        Map<Long, List<TaskAssignment>> assignments = assignmentRepository.findByTaskIdInOrderByIdAsc(taskIds).stream()
+        Map<Long, List<TaskAssignment>> assignments = taskAssignmentRepository.findByTaskIdInOrderByIdAsc(taskIds).stream()
                 .collect(Collectors.groupingBy(TaskAssignment::getTaskId));
         List<CompletedTask> completed = new ArrayList<>();
         for (Task task : tasks) {

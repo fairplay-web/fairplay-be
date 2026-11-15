@@ -19,7 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/me/notifications")
 @RequiredArgsConstructor
 public class NotificationController {
-    private final NotificationService notifications;
+    private final NotificationService notificationService;
     public record UnreadCount(long unreadCount) { }
 
     @GetMapping
@@ -29,21 +29,21 @@ public class NotificationController {
             @Positive @Max(100) @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) String cursor) {
         if (!accessibleOnly.equals("true") && !accessibleOnly.equals("false")) throw ApiException.invalidRequest();
-        return notifications.list(CurrentUser.id(principal), filter, accessibleOnly.equals("true"), size, cursor);
+        return notificationService.list(CurrentUser.id(principal), filter, accessibleOnly.equals("true"), size, cursor);
     }
 
     @GetMapping("/unread-count")
-    public UnreadCount count(Principal principal) { return new UnreadCount(notifications.unreadCount(CurrentUser.id(principal))); }
+    public UnreadCount count(Principal principal) { return new UnreadCount(notificationService.unreadCount(CurrentUser.id(principal))); }
 
     @PatchMapping("/{id}/read")
     public ResponseEntity<Void> read(Principal principal, @Positive @PathVariable long id) {
-        notifications.read(CurrentUser.id(principal), id);
+        notificationService.read(CurrentUser.id(principal), id);
         return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/read-all")
     public ResponseEntity<Void> readAll(Principal principal) {
-        notifications.readAll(CurrentUser.id(principal));
+        notificationService.readAll(CurrentUser.id(principal));
         return ResponseEntity.noContent().build();
     }
 }

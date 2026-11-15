@@ -27,54 +27,54 @@ import tools.jackson.databind.json.JsonMapper;
 @Transactional
 public class AiReviewService {
     private final TaskRepository taskRepository;
-    private final TaskAiReviewRepository reviewRepository;
-    private final TeamLifecycleGuard lifecycleGuard;
-    private final AiReviewPolicy reviewPolicy;
-    private final ReviewInputService inputService;
-    private final AiReviewProperties properties;
+    private final TaskAiReviewRepository taskAiReviewRepository;
+    private final TeamLifecycleGuard teamLifecycleGuard;
+    private final AiReviewPolicy aiReviewPolicy;
+    private final ReviewInputService reviewInputService;
+    private final AiReviewProperties aiReviewProperties;
     private final Clock clock;
     private final JsonMapper jsonMapper;
 
     public record Submission(AiReviewResponse response, boolean created) {}
 
     public Submission request(UUID userId, Long taskId) {
-        lifecycleGuard.workForTask(taskId);
+        teamLifecycleGuard.acquireSharedTeamLockForTask(taskId);
         Task task = taskRepository.findByIdForUpdate(taskId).orElseThrow(TaskException::notFound);
-        reviewPolicy.requireAssignee(task, userId);
-        reviewPolicy.requireExecutable(task);
-        if (!properties.isEnabled()) throw AiReviewException.unavailable();
+        aiReviewPolicy.requireAssignee(task, userId);
+        aiReviewPolicy.requireExecutable(task);
+        if (!aiReviewProperties.isEnabled()) throw AiReviewException.unavailable();
         LocalDateTime now = LocalDateTime.now(clock);
-        TaskAiReview existing = reviewRepository.findByTaskId(taskId).orElse(null);
+        TaskAiReview existing = taskAiReviewRepository.findByTaskId(taskId).orElse(null);
         expire(existing, now);
         if (existing != null && existing.isCurrent() && (existing.getStatus() == Status.COMPLETED || existing.isActive())) {
             return new Submission(response(existing), false);
         }
         if (existing != null && existing.isActive()) throw AiReviewException.inProgress();
-        inputService.validateSubmission(taskId);
+        reviewInputService.validateSubmission(taskId);
         if (existing != null) {
-            reviewRepository.delete(existing);
-            reviewRepository.flush();
+            taskAiReviewRepository.delete(existing);
+            taskAiReviewRepository.flush();
         }
-        TaskAiReview submitted = reviewRepository.saveAndFlush(new TaskAiReview(taskId, userId, now));
+        TaskAiReview submitted = taskAiReviewRepository.saveAndFlush(new TaskAiReview(taskId, userId, now));
         return new Submission(response(submitted), true);
     }
 
     public AiReviewResponse get(UUID userId, Long taskId) {
-        lifecycleGuard.workForTask(taskId);
+        teamLifecycleGuard.acquireSharedTeamLockForTask(taskId);
         Task task = taskRepository.findByIdForUpdate(taskId).orElseThrow(TaskException::notFound);
-        reviewPolicy.requireAssignee(task, userId);
-        TaskAiReview review = reviewRepository.findByTaskId(taskId).orElseThrow(AiReviewException::notFound);
+        aiReviewPolicy.requireAssignee(task, userId);
+        TaskAiReview review = taskAiReviewRepository.findByTaskId(taskId).orElseThrow(AiReviewException::notFound);
         expire(review, LocalDateTime.now(clock));
         return response(review);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void invalidateForTaskInputChange(Long taskId, LocalDateTime changedAt) {
-        reviewRepository.invalidateCurrentInput(taskId, changedAt);
+        taskAiReviewRepository.invalidateCurrentInput(taskId, changedAt);
     }
 
     private void expire(TaskAiReview review, LocalDateTime now) {
-        if (review != null && review.isActive() && !now.isBefore(review.getCreatedAt().plus(properties.getExecutionTimeout()))) {
+        if (review != null && review.isActive() && !now.isBefore(review.getCreatedAt().plus(aiReviewProperties.getExecutionTimeout()))) {
             review.fail(AiReviewResponse.FailureCode.REVIEW_TIMEOUT, null, now);
         }
     }

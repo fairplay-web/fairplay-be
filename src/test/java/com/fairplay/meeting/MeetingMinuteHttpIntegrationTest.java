@@ -29,16 +29,16 @@ import static org.mockito.Mockito.when;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "app.ai-review.enabled=false")
 class MeetingMinuteHttpIntegrationTest extends PostgresIntegrationTest {
     @LocalServerPort int port;
-    @Autowired JsonMapper json;
-    @MockitoBean GoogleOAuthClient google;
+    @Autowired JsonMapper jsonMapper;
+    @MockitoBean GoogleOAuthClient googleOAuthClient;
     @MockitoBean Clock clock;
 
     @Test @DisplayName("실제 HTTP 세션·CSRF로 회의록 CRUD·탈퇴 후 보존·남은 팀원 편집을 확인한다")
     void actualSessionAndCsrfFlow() throws Exception {
         when(clock.instant()).thenReturn(Instant.parse("2026-10-27T03:00:00Z"));
         when(clock.getZone()).thenReturn(ZoneOffset.ofHours(9));
-        when(google.authenticate("leader-code")).thenReturn(new GoogleIdentity("leader", "leader@example.com", "리더"));
-        when(google.authenticate("member-code")).thenReturn(new GoogleIdentity("member", "member@example.com", "팀원"));
+        when(googleOAuthClient.authenticate("leader-code")).thenReturn(new GoogleIdentity("leader", "leader@example.com", "리더"));
+        when(googleOAuthClient.authenticate("member-code")).thenReturn(new GoogleIdentity("member", "member@example.com", "팀원"));
         Browser leader = new Browser(), member = new Browser();
         String leaderId = leader.login("leader-code").get("id").asText();
         String memberId = member.login("member-code").get("id").asText();
@@ -103,7 +103,7 @@ class MeetingMinuteHttpIntegrationTest extends PostgresIntegrationTest {
             var response = client.send(builder.method(method, publisher).build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             assertThat(response.statusCode()).as(method + " " + path + ": " + response.body()).isEqualTo(expectedStatus);
             if (expectedStatus == 204) assertThat(response.body()).isEmpty();
-            return response.body().isEmpty() ? null : json.readTree(response.body());
+            return response.body().isEmpty() ? null : jsonMapper.readTree(response.body());
         }
     }
 }

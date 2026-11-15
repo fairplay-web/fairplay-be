@@ -30,51 +30,51 @@ import java.util.concurrent.TimeoutException;
 @Service
 public class RagQuestionService {
     private static final Logger log = LoggerFactory.getLogger(RagQuestionService.class);
-    private final RagAccess access;
-    private final RagProperties properties;
-    private final RagChunkRepository chunks;
-    private final RagRequestLimiter limiter;
-    private final OpenAiRagClient client;
-    private final RagPrompt prompt;
-    private final RagReranker reranker;
-    private final RagAnswerValidator validator;
-    private final ThreadPoolTaskExecutor executor;
+    private final RagAccess ragAccess;
+    private final RagProperties ragProperties;
+    private final RagChunkRepository ragChunkRepository;
+    private final RagRequestLimiter ragRequestLimiter;
+    private final OpenAiRagClient openAiRagClient;
+    private final RagPrompt ragPrompt;
+    private final RagReranker ragReranker;
+    private final RagAnswerValidator ragAnswerValidator;
+    private final ThreadPoolTaskExecutor ragQuestionExecutor;
 
     public RagQuestionService(
-            RagAccess access,
-            RagProperties properties,
-            RagChunkRepository chunks,
-            RagRequestLimiter limiter,
-            OpenAiRagClient client,
-            RagPrompt prompt,
-            RagReranker reranker,
-            RagAnswerValidator validator,
-            @Qualifier("ragQuestionExecutor") ThreadPoolTaskExecutor executor) {
-        this.access = access;
-        this.properties = properties;
-        this.chunks = chunks;
-        this.limiter = limiter;
-        this.client = client;
-        this.prompt = prompt;
-        this.reranker = reranker;
-        this.validator = validator;
-        this.executor = executor;
+            RagAccess ragAccess,
+            RagProperties ragProperties,
+            RagChunkRepository ragChunkRepository,
+            RagRequestLimiter ragRequestLimiter,
+            OpenAiRagClient openAiRagClient,
+            RagPrompt ragPrompt,
+            RagReranker ragReranker,
+            RagAnswerValidator ragAnswerValidator,
+            @Qualifier("ragQuestionExecutor") ThreadPoolTaskExecutor ragQuestionExecutor) {
+        this.ragAccess = ragAccess;
+        this.ragProperties = ragProperties;
+        this.ragChunkRepository = ragChunkRepository;
+        this.ragRequestLimiter = ragRequestLimiter;
+        this.openAiRagClient = openAiRagClient;
+        this.ragPrompt = ragPrompt;
+        this.ragReranker = ragReranker;
+        this.ragAnswerValidator = ragAnswerValidator;
+        this.ragQuestionExecutor = ragQuestionExecutor;
     }
 
     public RagQuestionResponse answer(UUID userId, long teamId, String question) {
         long deadline = System.nanoTime() + QUESTION_TIMEOUT.toNanos();
-        access.requireReadAccess(userId, teamId);
-        if (!properties.isAvailable()) throw RagException.unavailable();
-        if (chunks.countReadyByTeamId(teamId) == 0) {
-            access.requireReadAccess(userId, teamId);
+        ragAccess.requireReadAccess(userId, teamId);
+        if (!ragProperties.isAvailable()) throw RagException.unavailable();
+        if (ragChunkRepository.countReadyByTeamId(teamId) == 0) {
+            ragAccess.requireReadAccess(userId, teamId);
             remainingTimeout(deadline, QUESTION_TIMEOUT);
             return RagQuestionResponse.unavailable(teamId, "NO_READY_SOURCES");
         }
-        try (var lease = limiter.acquire(userId)) {
+        try (var lease = ragRequestLimiter.acquire(userId)) {
             Future<RagQuestionResponse> response;
             try {
                 response =
-                        executor.submit(() -> execute(userId, teamId, question, deadline, lease));
+                        ragQuestionExecutor.submit(() -> execute(userId, teamId, question, deadline, lease));
             } catch (TaskRejectedException busy) {
                 throw RagException.busy();
             }
@@ -105,31 +105,31 @@ public class RagQuestionService {
             long deadline,
             RagRequestLimiter.Lease lease) {
         try {
-            access.requireReadAccess(userId, teamId);
+            ragAccess.requireReadAccess(userId, teamId);
             long began = System.nanoTime();
             lease.markExternalCallStarted();
             float[] questionEmbedding =
-                    client.embed(
+                    openAiRagClient.embed(
                                     List.of(question),
                                     remainingTimeout(deadline, OpenAiRagClient.EMBEDDING_TIMEOUT))
                             .getFirst();
             long embeddedAt = System.nanoTime();
-            var sourceGroups = chunks.searchCurrentSources(teamId, userId, question, questionEmbedding);
+            var sourceGroups = ragChunkRepository.searchCurrentSources(teamId, userId, question, questionEmbedding);
             long searchedAt = System.nanoTime();
             if (sourceGroups.isEmpty()) {
-                access.requireReadAccess(userId, teamId);
+                ragAccess.requireReadAccess(userId, teamId);
                 remainingTimeout(deadline, QUESTION_TIMEOUT);
                 return RagQuestionResponse.unavailable(teamId, "NO_RELEVANT_SOURCES");
             }
-            var rankingInput = reranker.prepare(question, sourceGroups);
+            var rankingInput = ragReranker.prepare(question, sourceGroups);
             var rankingSources = rankingInput.groups().values().stream()
                     .flatMap(group -> group.sources().stream()).toList();
-            access.recheck(userId, teamId, rankingSources);
-            var rankedGroups = reranker.rank(rankingInput, remainingTimeout(deadline, RagReranker.TIMEOUT));
-            access.recheck(userId, teamId, rankingSources);
+            ragAccess.recheck(userId, teamId, rankingSources);
+            var rankedGroups = ragReranker.rank(rankingInput, remainingTimeout(deadline, RagReranker.TIMEOUT));
+            ragAccess.recheck(userId, teamId, rankingSources);
             long rankedAt = System.nanoTime();
-            var input = prompt.prepare(question, rankedGroups);
-            access.recheck(userId, teamId, rankingSources);
+            var input = ragPrompt.prepare(question, rankedGroups);
+            ragAccess.recheck(userId, teamId, rankingSources);
             long inputGroupCount = input.sourcesById().values().stream()
                     .map(source -> source.content()).distinct().count();
             var sourceVersions = input.sourcesById().values().stream()
@@ -140,12 +140,12 @@ public class RagQuestionService {
                     inputGroupCount, input.sourcesById().size(), sourceVersions);
             long generationStarted = System.nanoTime();
             String rawAnswer =
-                    client.answer(
+                    openAiRagClient.answer(
                             input.body(),
                             remainingTimeout(deadline, OpenAiRagClient.GENERATION_TIMEOUT));
             long generatedAt = System.nanoTime();
-            var answer = validator.validate(teamId, rawAnswer, input);
-            access.recheck(userId, teamId, rankingSources);
+            var answer = ragAnswerValidator.validate(teamId, rawAnswer, input);
+            ragAccess.recheck(userId, teamId, rankingSources);
             remainingTimeout(deadline, QUESTION_TIMEOUT);
             log.info("RAG answer teamId={} answerable={} references={} embeddingMs={} searchMs={} rerankMs={} generationMs={} elapsedMs={} citationValidated=true",
                     teamId, answer.answerable(), answer.references().size(),
@@ -171,7 +171,7 @@ public class RagQuestionService {
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public RagIndexStatusResponse status(UUID userId, long teamId, int page, int size) {
-        access.requireReadAccess(userId, teamId);
-        return chunks.summarizeIndexStatus(teamId, properties.isAvailable(), page, size);
+        ragAccess.requireReadAccess(userId, teamId);
+        return ragChunkRepository.summarizeIndexStatus(teamId, ragProperties.isAvailable(), page, size);
     }
 }

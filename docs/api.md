@@ -277,6 +277,12 @@ Google 응답은 테스트에서 대체하며 실제 계정 로그인과 운영 
 
 `GET /api/teams/{teamId}/members/{userId}/contributions`는 같은 스페이스 MANAGER에게 현재 APPROVED 팀원의 담당 작업·본인 배분/수행 설명·작업 버전·연결 산출물 요약을 제공합니다. 담당 작업이 없으면 빈 배열이며 작업과 자료는 같은 DB 읽기 스냅샷에서 조회합니다. 이 응답은 선택한 팀원의 수행 설명만 포함합니다. 산출물 원본은 조회·다운로드 API의 권한을 따릅니다. 상세 계약은 [관리자 팀원별 수행 작업 조회 명세](https://app.notion.com/p/3ef21f76795a81379b97cb4561af1187)를 따릅니다.
 
+### 관리자 참여자 목록과 제거
+
+`GET /api/spaces/{spaceId}/manager-dashboard/members`의 `team`은 승인된 팀만 표시합니다. `canRemove`는 관리자·팀 리더 여부와 스페이스 구성 잠금 상태를 반영합니다. 참여자가 승인·대기·거절 상태로 소속된 팀 중 하나에 본인 담당 작업이 있으면 `canRemove`는 `false`입니다. 완료된 작업도 포함합니다.
+
+`DELETE /api/spaces/{spaceId}/manager-dashboard/members/{userId}`는 제거 시점에 조건을 다시 확인합니다. 앞선 권한·잠금 검사를 통과한 대상에게 해당 배정이 남아 있으면 `409 SPACE_MEMBER_HAS_DEPENDENCIES`를 반환합니다. 제거에 성공하면 `204 No Content`를 반환합니다.
+
 ## 관리자 팀별 동료 평가 상세 조회
 
 `GET /api/evaluation-rounds/{roundId}/teams/{teamId}/responses`는 해당 스페이스 MANAGER에게 마감된 MID/FINAL의 최종 제출 평가 원문을 제공합니다. 팀 전원 제출이나 리포트 생성·공개를 요구하지 않으며, 고정 참여자 기준 제출 의무·제출·미제출 인원과 평가자별 대상 응답을 구분합니다. 임시 저장은 제외하고 조회 시점의 이름·네 점수·사유·최종 제출 시각을 반환합니다.

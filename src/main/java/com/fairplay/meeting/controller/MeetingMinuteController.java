@@ -29,36 +29,36 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api")
 @RequiredArgsConstructor
 public class MeetingMinuteController {
-    private final MeetingMinuteService minutes;
+    private final MeetingMinuteService meetingMinuteService;
 
     @GetMapping("/teams/{teamId}/meeting-minutes")
     public List<MeetingMinuteSummaryResponse> list(Principal principal, @Positive @PathVariable Long teamId,
             @PositiveOrZero @RequestParam(defaultValue = "0") int page,
             @Positive @Max(100) @RequestParam(defaultValue = "20") int size) {
-        return minutes.list(CurrentUser.id(principal), teamId, page, size);
+        return meetingMinuteService.list(CurrentUser.id(principal), teamId, page, size);
     }
 
     @GetMapping("/meeting-minutes/{meetingMinuteId}")
     public MeetingMinuteResponse get(Principal principal, @Positive @PathVariable Long meetingMinuteId) {
-        return minutes.get(CurrentUser.id(principal), meetingMinuteId);
+        return meetingMinuteService.get(CurrentUser.id(principal), meetingMinuteId);
     }
 
     @PostMapping("/teams/{teamId}/meeting-minutes")
     public ResponseEntity<MeetingMinuteResponse> create(Principal principal, @Positive @PathVariable Long teamId,
             @Valid @RequestBody CreateMeetingMinuteRequest request) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(minutes.create(CurrentUser.id(principal), teamId, request));
+        return ResponseEntity.status(HttpStatus.CREATED).body(meetingMinuteService.create(CurrentUser.id(principal), teamId, request));
     }
 
     @PatchMapping("/meeting-minutes/{meetingMinuteId}")
     public MeetingMinuteResponse update(Principal principal, @Positive @PathVariable Long meetingMinuteId,
             @Valid @RequestBody UpdateMeetingMinuteRequest request) {
-        return minutes.update(CurrentUser.id(principal), meetingMinuteId, request);
+        return meetingMinuteService.update(CurrentUser.id(principal), meetingMinuteId, request);
     }
 
     @DeleteMapping("/meeting-minutes/{meetingMinuteId}")
     public ResponseEntity<Void> delete(Principal principal, @Positive @PathVariable Long meetingMinuteId,
             @PositiveOrZero @RequestParam long expectedVersion) {
-        minutes.delete(CurrentUser.id(principal), meetingMinuteId, expectedVersion);
+        meetingMinuteService.delete(CurrentUser.id(principal), meetingMinuteId, expectedVersion);
         return ResponseEntity.noContent().build();
     }
 }

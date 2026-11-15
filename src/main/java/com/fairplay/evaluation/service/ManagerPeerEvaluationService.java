@@ -31,21 +31,21 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class ManagerPeerEvaluationService {
-    private final EvaluationRoundRepository roundRepository;
+    private final EvaluationRoundRepository evaluationRoundRepository;
     private final TeamRepository teamRepository;
     private final MembershipAccess membershipAccess;
-    private final EvaluationRoundParticipantRepository participantRepository;
+    private final EvaluationRoundParticipantRepository evaluationRoundParticipantRepository;
     private final PeerEvaluationRepository peerEvaluationRepository;
     private final UserRepository userRepository;
 
     public ManagerPeerEvaluationResponse getResponses(UUID userId, Long roundId, Long teamId) {
-        EvaluationRound round = roundRepository.findById(roundId).orElseThrow(EvaluationException::roundNotFound);
+        EvaluationRound round = evaluationRoundRepository.findById(roundId).orElseThrow(EvaluationException::roundNotFound);
         membershipAccess.requireSpaceManager(round.getSpaceId(), userId);
         Long teamSpaceId = teamRepository.findSpaceIdById(teamId).orElseThrow(TeamException::teamNotFound);
         if (!round.getSpaceId().equals(teamSpaceId)) throw ApiException.forbidden();
         if (round.getStatus() != EvaluationRoundStatus.CLOSED) throw EvaluationException.roundNotClosed();
 
-        List<EvaluationRoundParticipant> participants = participantRepository
+        List<EvaluationRoundParticipant> participants = evaluationRoundParticipantRepository
                 .findByRoundIdAndTeamIdOrderByUserIdAsc(roundId, teamId);
         Map<UUID, LocalDateTime> submissions = participants.stream()
                 .filter(participant -> participant.getSubmittedAt() != null)

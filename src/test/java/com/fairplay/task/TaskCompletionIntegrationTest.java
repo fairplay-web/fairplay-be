@@ -63,18 +63,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
     private static final Instant START = Instant.parse("2026-10-20T03:00:00Z");
-    @Autowired MockMvc mvc;
+    @Autowired MockMvc mockMvc;
     @Autowired JsonMapper jsonMapper;
-    @Autowired AuthService auth;
-    @Autowired SpaceService spaces;
-    @Autowired SpaceMembershipRepository spaceMembers;
-    @Autowired TeamService teams;
-    @Autowired TaskCommandService tasks;
-    @Autowired TaskQueryService taskQueries;
-    @Autowired DeliverableService deliverables;
-    @Autowired TeamDeletionService deletions;
-    @Autowired MyWorkSummaryService summaries;
-    @Autowired EvaluationRoundService rounds;
+    @Autowired AuthService authService;
+    @Autowired SpaceService spaceService;
+    @Autowired SpaceMembershipRepository spaceMembershipRepository;
+    @Autowired TeamService teamService;
+    @Autowired TaskCommandService taskCommandService;
+    @Autowired TaskQueryService taskQueryService;
+    @Autowired DeliverableService deliverableService;
+    @Autowired TeamDeletionService teamDeletionService;
+    @Autowired MyWorkSummaryService myWorkSummaryService;
+    @Autowired EvaluationRoundService evaluationRoundService;
     @MockitoBean Clock clock;
     UUID manager, leader, member, colleague;
     Long spaceId, teamId;
@@ -84,12 +84,12 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
         when(clock.instant()).thenReturn(START);
         when(clock.getZone()).thenReturn(ZoneOffset.ofHours(9));
         manager = user(); leader = user(); member = user(); colleague = user();
-        var space = spaces.createSpace(manager, "완료 계약", null, now().plusDays(10), now().plusDays(20));
+        var space = spaceService.createSpace(manager, "완료 계약", null, now().plusDays(10), now().plusDays(20));
         spaceId = space.getId();
-        spaces.updateTeamBuildingPeriod(manager, spaceId, now().minusDays(1), now().plusHours(1), space.getVersion());
-        for (UUID userId : List.of(leader, member, colleague)) spaceMembers.save(new SpaceMembership(spaceId, userId, SpaceMemberRole.USER));
-        teamId = teams.createTeam(leader, spaceId, "팀").id();
-        for (UUID userId : List.of(member, colleague)) teams.decideApplication(leader, teams.apply(userId, teamId).getId(),
+        spaceService.updateTeamBuildingPeriod(manager, spaceId, now().minusDays(1), now().plusHours(1), space.getVersion());
+        for (UUID userId : List.of(leader, member, colleague)) spaceMembershipRepository.save(new SpaceMembership(spaceId, userId, SpaceMemberRole.USER));
+        teamId = teamService.createTeam(leader, spaceId, "팀").id();
+        for (UUID userId : List.of(member, colleague)) teamService.decideApplication(leader, teamService.apply(userId, teamId).getId(),
                 TeamMembershipStatus.APPROVED);
     }
 
@@ -130,21 +130,21 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
     void reopensAndRecompletesWithoutDuplicatingContribution() throws Exception {
         TaskResponse task = ready();
         transition(member, task.id(), TaskStatus.DONE);
-        assertThat(summaries.getMyWorkSummary(member, teamId).teamDoneWeight()).isEqualByComparingTo("3");
+        assertThat(myWorkSummaryService.getMyWorkSummary(member, teamId).teamDoneWeight()).isEqualByComparingTo("3");
         when(clock.instant()).thenReturn(START.plusSeconds(60));
         TaskResponse reopened = transition(member, task.id(), TaskStatus.REVISING);
         assertThat(reopened.completedAt()).isNull();
         assertThat(reopened.title()).isEqualTo(task.title());
-        assertThat(taskQueries.getTask(member, task.id()).contributions()).singleElement()
+        assertThat(taskQueryService.getTask(member, task.id()).contributions()).singleElement()
                 .satisfies(contribution -> assertThat(contribution.contributionDescription()).isNotBlank());
-        assertThat(taskQueries.getTask(member, task.id()).deliverableSummary()).hasSize(1);
-        assertThat(summaries.getMyWorkSummary(member, teamId).teamDoneWeight()).isZero();
+        assertThat(taskQueryService.getTask(member, task.id()).deliverableSummary()).hasSize(1);
+        assertThat(myWorkSummaryService.getMyWorkSummary(member, teamId).teamDoneWeight()).isZero();
         change(member, task.id(), Map.of("expectedVersion", reopened.version(), "title", "보완한 결과"))
                 .andExpect(status().isOk());
         when(clock.instant()).thenReturn(START.plusSeconds(120));
         TaskResponse done = transition(member, task.id(), TaskStatus.DONE);
         assertThat(done.completedAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(START.plusSeconds(120));
-        assertThat(summaries.getMyWorkSummary(member, teamId).teamDoneWeight()).isEqualByComparingTo("3");
+        assertThat(myWorkSummaryService.getMyWorkSummary(member, teamId).teamDoneWeight()).isEqualByComparingTo("3");
     }
 
     @Test @DisplayName("완료·재수정은 현재 담당자만 수행하고 비담당 리더와 관리자는 대신 처리하지 못한다")
@@ -186,7 +186,7 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
         TaskResponse done = transition(member, ready().id(), TaskStatus.DONE);
         change(leader, done.id(), Map.of("expectedVersion", done.version(), "title", "직접 수정"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_LOCKED"));
-        mvc.perform(patch("/api/tasks/{taskId}/contribution", done.id()).with(as(member)).with(csrf())
+        mockMvc.perform(patch("/api/tasks/{taskId}/contribution", done.id()).with(as(member)).with(csrf())
                         .contentType("application/json").content(jsonMapper.writeValueAsString(Map.of("expectedVersion", done.version(), "contributionDescription", "완료 후 직접 수정하려고 합니다."))))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_LOCKED"));
         change(member, done.id(), Map.of("expectedVersion", done.version() - 1, "status", "REVISING"))
@@ -204,7 +204,7 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
         for (UUID actor : List.of(leader, colleague, manager)) contribute(actor, task.id(), Map.of("expectedVersion", 0, "contributionDescription", "가".repeat(10)))
                 .andExpect(status().isForbidden());
         describe(member, task.id(), "가".repeat(10)); describe(member, task.id(), "나".repeat(1000));
-        mvc.perform(patch("/api/tasks/{taskId}/contribution", task.id()).with(as(member)).with(csrf())
+        mockMvc.perform(patch("/api/tasks/{taskId}/contribution", task.id()).with(as(member)).with(csrf())
                         .contentType("application/json").content("{\"expectedVersion\":" + current(task.id()).version() + ",\"contributionDescription\":null}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.contributionDescription").isEmpty());
     }
@@ -212,37 +212,37 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("담당 변경은 유지자의 수행 설명을 보존하고 신규 담당자는 빈 설명으로 시작한다")
     void preservesDescriptionsForRetainedAssignees() throws Exception {
         TaskResponse task = ready();
-        String description = taskQueries.getTask(member, task.id()).contributions().get(0).contributionDescription();
-        tasks.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null, null, null, null, null,
+        String description = taskQueryService.getTask(member, task.id()).contributions().get(0).contributionDescription();
+        taskCommandService.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null, null, null, null, null,
                 List.of(new TaskAssigneeRequest(member, 50), new TaskAssigneeRequest(colleague, 50)), null));
-        assertThat(taskQueries.getTask(member, task.id()).contributions()).filteredOn(value -> value.userId().equals(member))
+        assertThat(taskQueryService.getTask(member, task.id()).contributions()).filteredOn(value -> value.userId().equals(member))
                 .singleElement().satisfies(value -> assertThat(value.contributionDescription()).isEqualTo(description));
-        assertThat(taskQueries.getTask(member, task.id()).contributions()).filteredOn(value -> value.userId().equals(colleague))
+        assertThat(taskQueryService.getTask(member, task.id()).contributions()).filteredOn(value -> value.userId().equals(colleague))
                 .singleElement().satisfies(value -> assertThat(value.contributionDescription()).isNull());
         assertThat(current(task.id()).completionBlockReason()).isEqualTo(CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED);
-        tasks.updateTask(leader, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, null, null, null, null,
+        taskCommandService.updateTask(leader, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, null, null, null, null,
                 List.of(new TaskAssigneeRequest(colleague, 100)), null));
-        assertThat(taskQueries.getTask(colleague, task.id()).contributions()).singleElement()
+        assertThat(taskQueryService.getTask(colleague, task.id()).contributions()).singleElement()
                 .satisfies(value -> assertThat(value.userId()).isEqualTo(colleague));
     }
 
     @Test @DisplayName("FINAL 마감은 완료와 완료 후 재수정을 차단하며 기존 완료 결과를 조회할 수 있다")
     void blocksCompletionAndRevisionAtFinalDeadline() throws Exception {
         TaskResponse ready = ready(), done = transition(member, ready().id(), TaskStatus.DONE);
-        rounds.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.MID, now().plusHours(2), now().plusHours(3)));
-        var finalRound = rounds.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, now().plusHours(3), now().plusHours(4)));
+        evaluationRoundService.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.MID, now().plusHours(2), now().plusHours(3)));
+        var finalRound = evaluationRoundService.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, now().plusHours(3), now().plusHours(4)));
         when(clock.instant()).thenReturn(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)));
         change(member, ready.id(), Map.of("expectedVersion", ready.version(), "status", "DONE"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_WORK_CLOSED"));
         change(member, done.id(), Map.of("expectedVersion", done.version(), "status", "REVISING"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_WORK_CLOSED"));
-        mvc.perform(get("/api/tasks/{taskId}", done.id()).with(as(member))).andExpect(status().isOk());
+        mockMvc.perform(get("/api/tasks/{taskId}", done.id()).with(as(member))).andExpect(status().isOk());
     }
 
     @Test @DisplayName("삭제 동의 중에는 완료·재수정을 동결하고 댓글과 무관한 현재 작업 조회는 유지한다")
     void freezesCompletionAndRevisionDuringTeamDeletion() throws Exception {
         TaskResponse active = ready(), done = transition(member, ready().id(), TaskStatus.DONE);
-        deletions.createDeletionRequest(leader, teamId);
+        teamDeletionService.createDeletionRequest(leader, teamId);
         for (TaskResponse task : List.of(active, done)) change(member, task.id(), Map.of("expectedVersion", task.version(),
                 "status", task.status() == TaskStatus.DONE ? "REVISING" : "DONE"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TEAM_DELETION_IN_PROGRESS"));
@@ -255,34 +255,34 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
         var executor = Executors.newFixedThreadPool(2);
         Callable<String> complete = () -> {
             start.await(5, TimeUnit.SECONDS);
-            try { tasks.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null, null, null, null, TaskStatus.DONE, null, null)); return "DONE"; }
+            try { taskCommandService.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null, null, null, null, TaskStatus.DONE, null, null)); return "DONE"; }
             catch (ApiException failure) { return failure.getCode(); }
         };
         try {
             var first = executor.submit(complete); var second = executor.submit(complete); start.countDown();
             assertThat(List.of(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
                     .containsExactlyInAnyOrder("DONE", "VERSION_CONFLICT");
-            assertThat(summaries.getMyWorkSummary(member, teamId).teamDoneWeight()).isEqualByComparingTo("3");
+            assertThat(myWorkSummaryService.getMyWorkSummary(member, teamId).teamDoneWeight()).isEqualByComparingTo("3");
         } finally { executor.shutdownNow(); }
     }
 
     @Test @DisplayName("마지막 산출물 삭제와 완료가 경합해도 산출물 없는 완료 작업을 만들지 않는다")
     void serializesLastDeliverableRemovalWithCompletion() throws Exception {
         TaskResponse task = ready();
-        var material = taskQueries.getTask(member, task.id()).deliverableSummary().get(0);
+        var material = taskQueryService.getTask(member, task.id()).deliverableSummary().get(0);
         CountDownLatch start = new CountDownLatch(1);
         var executor = Executors.newFixedThreadPool(2);
         try {
             var completion = executor.submit(() -> {
                 start.await(5, TimeUnit.SECONDS);
                 try {
-                    tasks.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null, null, null, null, TaskStatus.DONE, null, null));
+                    taskCommandService.updateTask(member, task.id(), new UpdateTaskRequest(task.version(), null, null, null, null, null, TaskStatus.DONE, null, null));
                     return "DONE";
                 } catch (ApiException failure) { return failure.getCode(); }
             });
             var removal = executor.submit(() -> {
                 start.await(5, TimeUnit.SECONDS);
-                try { deliverables.delete(member, material.id(), material.version()); return "DELETED"; }
+                try { deliverableService.delete(member, material.id(), material.version()); return "DELETED"; }
                 catch (ApiException failure) { return failure.getCode(); }
             });
             start.countDown();
@@ -290,7 +290,7 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
             String removalResult = removal.get(10, TimeUnit.SECONDS);
             if (completionResult.equals("DONE")) {
                 assertThat(removalResult).isEqualTo("TASK_LOCKED");
-                assertThat(taskQueries.getTask(member, task.id()).deliverableSummary()).hasSize(1);
+                assertThat(taskQueryService.getTask(member, task.id()).deliverableSummary()).hasSize(1);
             } else {
                 assertThat(completionResult).isEqualTo("VERSION_CONFLICT");
                 assertThat(removalResult).isEqualTo("DELETED");
@@ -305,27 +305,27 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
         return current(task.id());
     }
     private TaskResponse create(UUID... assignees) {
-        return tasks.createTask(member, teamId, new CreateTaskRequest("결과 정리", "작업 내용을 보고서로 정리합니다.", 90,
+        return taskCommandService.createTask(member, teamId, new CreateTaskRequest("결과 정리", "작업 내용을 보고서로 정리합니다.", 90,
                 now(), now().plusDays(1), java.util.Arrays.stream(assignees)
                         .map(id -> new TaskAssigneeRequest(id, 100 / assignees.length)).toList()));
     }
     private void material(Long taskId) {
-        deliverables.create(member, teamId, new CreateDeliverableRequest(taskId, "결과", null, "작업 결과를 정리했습니다."));
+        deliverableService.create(member, teamId, new CreateDeliverableRequest(taskId, "결과", null, "작업 결과를 정리했습니다."));
     }
     private TaskResponse transition(UUID actor, Long taskId, TaskStatus target) {
-        return tasks.updateTask(actor, taskId, new UpdateTaskRequest(current(taskId).version(), null, null, null, null, null, target, null, null));
+        return taskCommandService.updateTask(actor, taskId, new UpdateTaskRequest(current(taskId).version(), null, null, null, null, null, target, null, null));
     }
-    private TaskResponse current(Long taskId) { return taskQueries.getTask(member, taskId).task(); }
+    private TaskResponse current(Long taskId) { return taskQueryService.getTask(member, taskId).task(); }
     private ResultActions change(UUID actor, Long taskId, Map<String, ?> body) throws Exception {
-        return mvc.perform(patch("/api/tasks/{taskId}", taskId).with(as(actor)).with(csrf()).contentType("application/json").content(jsonMapper.writeValueAsString(body)));
+        return mockMvc.perform(patch("/api/tasks/{taskId}", taskId).with(as(actor)).with(csrf()).contentType("application/json").content(jsonMapper.writeValueAsString(body)));
     }
     private ResultActions contribute(UUID actor, Long taskId, Map<String, ?> body) throws Exception {
-        return mvc.perform(patch("/api/tasks/{taskId}/contribution", taskId).with(as(actor)).with(csrf()).contentType("application/json").content(jsonMapper.writeValueAsString(body)));
+        return mockMvc.perform(patch("/api/tasks/{taskId}/contribution", taskId).with(as(actor)).with(csrf()).contentType("application/json").content(jsonMapper.writeValueAsString(body)));
     }
     private void describe(UUID actor, Long taskId, String description) throws Exception {
         contribute(actor, taskId, Map.of("expectedVersion", current(taskId).version(), "contributionDescription", description)).andExpect(status().isOk());
     }
-    private UUID user() { String id = UUID.randomUUID().toString(); return auth.login(new GoogleIdentity(id, id + "@example.com", id)).id(); }
+    private UUID user() { String id = UUID.randomUUID().toString(); return authService.login(new GoogleIdentity(id, id + "@example.com", id)).id(); }
     private LocalDateTime now() { return LocalDateTime.now(clock); }
     private RequestPostProcessor as(UUID userId) { return authentication(new UsernamePasswordAuthenticationToken(userId.toString(), null, List.of())); }
 }

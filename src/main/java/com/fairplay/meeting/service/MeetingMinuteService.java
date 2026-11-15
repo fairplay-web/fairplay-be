@@ -37,35 +37,35 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional
 public class MeetingMinuteService {
-    private final MeetingMinuteRepository minutes;
-    private final TeamRepository teams;
-    private final TeamMembershipRepository memberships;
-    private final UserRepository users;
+    private final MeetingMinuteRepository meetingMinuteRepository;
+    private final TeamRepository teamRepository;
+    private final TeamMembershipRepository teamMembershipRepository;
+    private final UserRepository userRepository;
     private final MembershipAccess membershipAccess;
-    private final TeamLifecycleGuard lifecycle;
+    private final TeamLifecycleGuard teamLifecycleGuard;
     private final Clock clock;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<MeetingMinuteSummaryResponse> list(UUID userId, Long teamId, int page, int size) {
         requireMember(teamId, userId);
-        return minutes.findSummaries(teamId, size, (long) page * size).stream()
+        return meetingMinuteRepository.findSummaries(teamId, size, (long) page * size).stream()
                 .map(MeetingMinuteSummaryResponse::from).toList();
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public MeetingMinuteResponse get(UUID userId, Long id) {
-        MeetingMinute minute = minutes.findById(id).orElseThrow(MeetingMinuteException::notFound);
+        MeetingMinute minute = meetingMinuteRepository.findById(id).orElseThrow(MeetingMinuteException::notFound);
         membershipAccess.requireApprovedTeamMember(minute.getTeamId(), userId);
         return response(minute);
     }
 
     public MeetingMinuteResponse create(UUID userId, Long teamId, CreateMeetingMinuteRequest request) {
-        lifecycle.work(teamId);
+        teamLifecycleGuard.acquireSharedTeamLock(teamId);
         requireMember(teamId, userId);
-        lifecycle.requireWorkUnlocked(teamId);
+        teamLifecycleGuard.requireWorkUnlocked(teamId);
         validateContent(request.getTitle(), request.getMeetingAt(), request.getAgenda(), request.getContent(), request.getDecisions());
         Set<UUID> attendees = validateAttendees(teamId, request.getAttendeeIds(), Set.of());
-        MeetingMinute minute = minutes.saveAndFlush(new MeetingMinute(teamId, userId, request.getTitle(), request.getMeetingAt(),
+        MeetingMinute minute = meetingMinuteRepository.saveAndFlush(new MeetingMinute(teamId, userId, request.getTitle(), request.getMeetingAt(),
                 request.getAgenda(), request.getContent(), request.getDecisions(), attendees,
                 LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS)));
         return response(minute);
@@ -84,27 +84,27 @@ public class MeetingMinuteService {
                 : validateAttendees(minute.getTeamId(), request.getAttendeeIds(), minute.getAttendeeIds());
         minute.revise(title, meetingAt, agenda, content, decisions, attendees,
                 LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS));
-        minutes.flush();
+        meetingMinuteRepository.flush();
         return response(minute);
     }
 
     public void delete(UUID userId, Long id, long expectedVersion) {
-        minutes.delete(lockMinute(userId, id, expectedVersion));
-        minutes.flush();
+        meetingMinuteRepository.delete(lockMinute(userId, id, expectedVersion));
+        meetingMinuteRepository.flush();
     }
 
     private MeetingMinute lockMinute(UUID userId, Long id, long expectedVersion) {
-        Long teamId = minutes.findTeamIdById(id).orElseThrow(MeetingMinuteException::notFound);
-        lifecycle.work(teamId);
-        MeetingMinute minute = minutes.findByIdForUpdate(id).orElseThrow(MeetingMinuteException::notFound);
+        Long teamId = meetingMinuteRepository.findTeamIdById(id).orElseThrow(MeetingMinuteException::notFound);
+        teamLifecycleGuard.acquireSharedTeamLock(teamId);
+        MeetingMinute minute = meetingMinuteRepository.findByIdForUpdate(id).orElseThrow(MeetingMinuteException::notFound);
         membershipAccess.requireApprovedTeamMember(teamId, userId);
-        lifecycle.requireWorkUnlocked(teamId);
+        teamLifecycleGuard.requireWorkUnlocked(teamId);
         if (minute.getVersion() != expectedVersion) throw MeetingMinuteException.versionConflict();
         return minute;
     }
 
     private void requireMember(Long teamId, UUID userId) {
-        if (!teams.existsById(teamId)) throw TeamException.teamNotFound();
+        if (!teamRepository.existsById(teamId)) throw TeamException.teamNotFound();
         membershipAccess.requireApprovedTeamMember(teamId, userId);
     }
 
@@ -126,7 +126,7 @@ public class MeetingMinuteService {
         Set<UUID> additions = new HashSet<>(proposed);
         additions.removeAll(existing);
         if (additions.isEmpty()) return proposed;
-        Set<UUID> approved = memberships.findByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED).stream()
+        Set<UUID> approved = teamMembershipRepository.findByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED).stream()
                 .map(membership -> membership.getUserId()).collect(Collectors.toSet());
         if (!approved.containsAll(additions)) throw ApiException.invalidRequest();
         return proposed;
@@ -135,7 +135,7 @@ public class MeetingMinuteService {
     private MeetingMinuteResponse response(MeetingMinute minute) {
         Set<UUID> userIds = new HashSet<>(minute.getAttendeeIds());
         userIds.add(minute.getAuthorId());
-        Map<UUID, String> names = users.findAllById(userIds).stream().collect(Collectors.toMap(User::getId, User::getName));
+        Map<UUID, String> names = userRepository.findAllById(userIds).stream().collect(Collectors.toMap(User::getId, User::getName));
         List<MeetingMinuteAttendeeResponse> attendees = minute.getAttendeeIds().stream()
                 .sorted(Comparator.comparing(UUID::toString))
                 .map(id -> new MeetingMinuteAttendeeResponse(id, names.get(id))).toList();

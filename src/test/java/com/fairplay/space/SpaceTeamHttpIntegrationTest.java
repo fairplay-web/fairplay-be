@@ -41,13 +41,13 @@ class SpaceTeamHttpIntegrationTest extends PostgresIntegrationTest {
 
     @LocalServerPort int port;
     @Autowired JsonMapper jsonMapper;
-    @MockitoBean GoogleOAuthClient google;
+    @MockitoBean GoogleOAuthClient googleOAuthClient;
 
     @Test
     @DisplayName("실제 HTTP 서버에서 세션·CSRF로 스페이스 참여와 팀 신청·승인 및 신규 조회를 연동한다")
     void runsSpaceTeamFlowOverHttp() throws Exception {
-        when(google.authenticate("leader-code")).thenReturn(new GoogleIdentity("leader", "leader@example.com", "리더"));
-        when(google.authenticate("applicant-code")).thenReturn(new GoogleIdentity("applicant", "applicant@example.com", "신청자"));
+        when(googleOAuthClient.authenticate("leader-code")).thenReturn(new GoogleIdentity("leader", "leader@example.com", "리더"));
+        when(googleOAuthClient.authenticate("applicant-code")).thenReturn(new GoogleIdentity("applicant", "applicant@example.com", "신청자"));
         Browser leader = new Browser();
         Browser applicant = new Browser();
         leader.login("leader-code");

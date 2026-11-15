@@ -26,16 +26,16 @@ import java.util.UUID;
 @Service
 @RequiredArgsConstructor
 public class RagIndexService {
-    private final RagIndexRepository indexes;
-    private final RagChunkRepository chunks;
-    private final DeliverableRepository deliverables;
+    private final RagIndexRepository ragIndexRepository;
+    private final RagChunkRepository ragChunkRepository;
+    private final DeliverableRepository deliverableRepository;
     private final Clock clock;
 
     @Transactional
     public void scheduleCurrentVersion(Deliverable source) {
         LocalDateTime now = now();
         var index =
-                indexes.findByDeliverableIdForUpdate(source.getId())
+                ragIndexRepository.findByDeliverableIdForUpdate(source.getId())
                         .orElseGet(
                                 () ->
                                         new RagDocumentIndex(
@@ -44,19 +44,19 @@ public class RagIndexService {
                                                 RagDocumentReader.supports(source),
                                                 now));
         index.schedule(source.getVersion(), RagDocumentReader.supports(source), now);
-        indexes.saveAndFlush(index);
-        chunks.deleteIndexedContent(source.getId());
+        ragIndexRepository.saveAndFlush(index);
+        ragChunkRepository.deleteIndexedContent(source.getId());
     }
 
     @Transactional
     public Execution claim() {
-        for (long deliverableId : indexes.findNextPendingIds(now())) {
-            var index = indexes.findByDeliverableIdForUpdate(deliverableId).orElse(null);
+        for (long deliverableId : ragIndexRepository.findNextPendingIds(now())) {
+            var index = ragIndexRepository.findByDeliverableIdForUpdate(deliverableId).orElse(null);
             if (index == null
                     || index.getStatus() != Status.PREPARING
                     || index.getExecutionId() != null
                     || index.getNextAttemptAt().isAfter(now())) continue;
-            Deliverable source = deliverables.findById(deliverableId).orElse(null);
+            Deliverable source = deliverableRepository.findById(deliverableId).orElse(null);
             if (source == null) return null;
             if (index.getSourceVersion() != source.getVersion()) {
                 index.schedule(source.getVersion(), RagDocumentReader.supports(source), now());
@@ -74,28 +74,28 @@ public class RagIndexService {
             Execution execution, Document document, List<float[]> embeddings,
             List<RagKeywordTokens> keywordTokens) {
         // 원본 쓰기와 같은 순서로 잠근다. 모델 호출 중에는 이 잠금을 유지하지 않는다.
-        var source = deliverables.findByIdForUpdate(execution.deliverableId()).orElse(null);
+        var source = deliverableRepository.findByIdForUpdate(execution.deliverableId()).orElse(null);
         if (source == null || source.getVersion() != execution.sourceVersion()) return;
-        var index = indexes.findByDeliverableIdForUpdate(execution.deliverableId()).orElse(null);
+        var index = ragIndexRepository.findByDeliverableIdForUpdate(execution.deliverableId()).orElse(null);
         if (index == null || !index.matches(execution.executionId(), execution.sourceVersion()))
             return;
         if (!index.getStartedAt().plus(EXECUTION_TIMEOUT).isAfter(now())) {
             index.fail(FailureCode.INDEX_TIMEOUT, false, Duration.ZERO, now());
             return;
         }
-        chunks.deleteIndexedContent(execution.deliverableId());
-        chunks.saveVersionChunks(
+        ragChunkRepository.deleteIndexedContent(execution.deliverableId());
+        ragChunkRepository.saveVersionChunks(
                 execution.deliverableId(), execution.sourceVersion(), document.chunks(), embeddings, keywordTokens);
-        chunks.savePdfPages(execution.deliverableId(), execution.sourceVersion(), document.pages());
+        ragChunkRepository.savePdfPages(execution.deliverableId(), execution.sourceVersion(), document.pages());
         if (document.docxText() != null)
-            chunks.saveDocxText(execution.deliverableId(), execution.sourceVersion(), document.docxText());
+            ragChunkRepository.saveDocxText(execution.deliverableId(), execution.sourceVersion(), document.docxText());
         index.complete(now());
     }
 
     @Transactional
     public void fail(
             Execution execution, FailureCode failure, boolean retryable, Duration retryAfter) {
-        var index = indexes.findByDeliverableIdForUpdate(execution.deliverableId()).orElse(null);
+        var index = ragIndexRepository.findByDeliverableIdForUpdate(execution.deliverableId()).orElse(null);
         if (index == null || !index.matches(execution.executionId(), execution.sourceVersion()))
             return;
         if (!index.getStartedAt().plus(EXECUTION_TIMEOUT).isAfter(now())) {
@@ -107,8 +107,8 @@ public class RagIndexService {
 
     @Transactional
     public void recoverInterrupted() {
-        for (long deliverableId : indexes.interruptedIds()) {
-            var index = indexes.findByDeliverableIdForUpdate(deliverableId).orElse(null);
+        for (long deliverableId : ragIndexRepository.interruptedIds()) {
+            var index = ragIndexRepository.findByDeliverableIdForUpdate(deliverableId).orElse(null);
             if (index != null && index.getExecutionId() != null)
                 index.fail(FailureCode.INDEX_INTERRUPTED, false, Duration.ZERO, now());
         }
@@ -116,8 +116,8 @@ public class RagIndexService {
 
     @Transactional
     public void expire() {
-        for (long deliverableId : indexes.expiredIds(now().minus(EXECUTION_TIMEOUT))) {
-            var index = indexes.findByDeliverableIdForUpdate(deliverableId).orElse(null);
+        for (long deliverableId : ragIndexRepository.expiredIds(now().minus(EXECUTION_TIMEOUT))) {
+            var index = ragIndexRepository.findByDeliverableIdForUpdate(deliverableId).orElse(null);
             if (index != null
                     && index.getExecutionId() != null
                     && !index.getStartedAt().plus(EXECUTION_TIMEOUT).isAfter(now()))
@@ -126,11 +126,11 @@ public class RagIndexService {
     }
 
     public boolean isCurrentExecution(Execution execution) {
-        return deliverables
+        return deliverableRepository
                         .findById(execution.deliverableId())
                         .map(source -> source.getVersion() == execution.sourceVersion())
                         .orElse(false)
-                && indexes.findById(execution.deliverableId())
+                && ragIndexRepository.findById(execution.deliverableId())
                         .map(
                                 index ->
                                         index.matches(

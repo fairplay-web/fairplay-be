@@ -18,16 +18,16 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/tasks/{taskId}/ai-review")
 @RequiredArgsConstructor
 public class AiReviewController {
-    private final AiReviewService reviewService;
+    private final AiReviewService aiReviewService;
 
     @PostMapping
     public ResponseEntity<AiReviewResponse> request(Principal principal, @Positive @PathVariable Long taskId) {
-        var submission = reviewService.request(CurrentUser.id(principal), taskId);
+        var submission = aiReviewService.request(CurrentUser.id(principal), taskId);
         return ResponseEntity.status(submission.created() ? HttpStatus.ACCEPTED : HttpStatus.OK).body(submission.response());
     }
 
     @GetMapping
     public AiReviewResponse get(Principal principal, @Positive @PathVariable Long taskId) {
-        return reviewService.get(CurrentUser.id(principal), taskId);
+        return aiReviewService.get(CurrentUser.id(principal), taskId);
     }
 }

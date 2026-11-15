@@ -46,13 +46,13 @@ public class MidFeedbackService {
     private final TeamRepository teamRepository;
     private final TeamMembershipRepository teamMembershipRepository;
     private final SpaceMembershipRepository spaceMembershipRepository;
-    private final EvaluationRoundRepository roundRepository;
-    private final EvaluationRoundParticipantRepository participantRepository;
+    private final EvaluationRoundRepository evaluationRoundRepository;
+    private final EvaluationRoundParticipantRepository evaluationRoundParticipantRepository;
     private final PeerEvaluationRepository peerEvaluationRepository;
     private final UserRepository userRepository;
     private final Clock clock;
-    private final EvaluationRoundLifecycleService lifecycle;
-    private final MidFeedbackWorkSnapshotRepository workSnapshots;
+    private final EvaluationRoundLifecycleService evaluationRoundLifecycleService;
+    private final MidFeedbackWorkSnapshotRepository midFeedbackWorkSnapshotRepository;
 
     public MidFeedbackResponse getFeedback(UUID userId, Long teamId) {
         Team team = teamRepository.findById(teamId).orElseThrow(TeamException::teamNotFound);
@@ -60,17 +60,17 @@ public class MidFeedbackService {
                 team.getSpaceId(), userId, SpaceMemberRole.MANAGER);
         requireFeedbackAccess(userId, teamId, isManager);
 
-        EvaluationRound mid = roundRepository.findBySpaceIdAndTypeForUpdate(team.getSpaceId(), EvaluationRoundType.MID)
+        EvaluationRound mid = evaluationRoundRepository.findBySpaceIdAndTypeForUpdate(team.getSpaceId(), EvaluationRoundType.MID)
                 .orElseThrow(EvaluationException::roundNotFound);
         LocalDateTime asOf = LocalDateTime.now(clock);
-        lifecycle.closeLockedRound(mid, asOf);
+        evaluationRoundLifecycleService.closeLockedRound(mid, asOf);
         if (mid.getStatus() != EvaluationRoundStatus.CLOSED) throw EvaluationException.midFeedbackNotReady();
 
-        List<EvaluationRoundParticipant> participants = participantRepository
+        List<EvaluationRoundParticipant> participants = evaluationRoundParticipantRepository
                 .findByRoundIdAndTeamIdOrderByUserIdAsc(mid.getId(), teamId);
         requireFeedbackParticipants(userId, isManager, participants);
         Map<UUID, MidFeedbackWorkSummary> summaries = mid.getWorkSnapshotAt() == null
-                ? Map.of() : workSnapshots.findTeam(mid.getId(), teamId);
+                ? Map.of() : midFeedbackWorkSnapshotRepository.findTeam(mid.getId(), teamId);
         List<MidFeedbackMember> members = loadFeedbackMembers(mid.getId(), teamId, userId, isManager, participants, summaries);
         return new MidFeedbackResponse(mid.getId(), teamId, asOf, mid.getWorkSnapshotAt(), members);
     }

@@ -30,7 +30,7 @@ public class CalendarEventService {
     private final CalendarEventRepository calendarEventRepository;
     private final TeamRepository teamRepository;
     private final MembershipAccess membershipAccess;
-    private final TeamLifecycleGuard lifecycleGuard;
+    private final TeamLifecycleGuard teamLifecycleGuard;
     private final Clock clock;
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
@@ -44,9 +44,9 @@ public class CalendarEventService {
     }
 
     public CalendarEventResponse create(UUID userId, Long teamId, CalendarEventRequest request) {
-        lifecycleGuard.work(teamId);
+        teamLifecycleGuard.acquireSharedTeamLock(teamId);
         requireMember(teamId, userId);
-        lifecycleGuard.requireWorkUnlocked(teamId);
+        teamLifecycleGuard.requireWorkUnlocked(teamId);
         return CalendarEventResponse.from(calendarEventRepository.save(new CalendarEvent(teamId, userId, request, LocalDateTime.now(clock))));
     }
 
@@ -62,10 +62,10 @@ public class CalendarEventService {
 
     private CalendarEvent lockEvent(UUID userId, Long eventId, long expectedVersion) {
         Long teamId = calendarEventRepository.findTeamIdById(eventId).orElseThrow(CalendarEventException::notFound);
-        lifecycleGuard.work(teamId);
+        teamLifecycleGuard.acquireSharedTeamLock(teamId);
         requireMember(teamId, userId);
         CalendarEvent event = calendarEventRepository.findByIdForUpdate(eventId).orElseThrow(CalendarEventException::notFound);
-        lifecycleGuard.requireWorkUnlocked(teamId);
+        teamLifecycleGuard.requireWorkUnlocked(teamId);
         if (event.getVersion() != expectedVersion) throw CalendarEventException.versionConflict();
         return event;
     }

@@ -32,43 +32,43 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api")
 @RequiredArgsConstructor
 public class TeamHomeController {
-    private final CalendarEventService calendarEvents;
-    private final HomePreferencesService homePreferences;
+    private final CalendarEventService calendarEventService;
+    private final HomePreferencesService homePreferencesService;
 
     @GetMapping("/teams/{teamId}/calendar-events")
     public List<CalendarEventResponse> getEvents(Principal principal, @Positive @PathVariable Long teamId,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        return calendarEvents.getEvents(CurrentUser.id(principal), teamId, from, to);
+        return calendarEventService.getEvents(CurrentUser.id(principal), teamId, from, to);
     }
 
     @PostMapping("/teams/{teamId}/calendar-events")
     public ResponseEntity<CalendarEventResponse> createEvent(Principal principal, @Positive @PathVariable Long teamId,
             @Valid @RequestBody CalendarEventRequest request) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(calendarEvents.create(CurrentUser.id(principal), teamId, request));
+        return ResponseEntity.status(HttpStatus.CREATED).body(calendarEventService.create(CurrentUser.id(principal), teamId, request));
     }
 
     @PatchMapping("/calendar-events/{eventId}")
     public CalendarEventResponse updateEvent(Principal principal, @Positive @PathVariable Long eventId,
             @Valid @RequestBody UpdateCalendarEventRequest request) {
-        return calendarEvents.update(CurrentUser.id(principal), eventId, request);
+        return calendarEventService.update(CurrentUser.id(principal), eventId, request);
     }
 
     @DeleteMapping("/calendar-events/{eventId}")
     public ResponseEntity<Void> deleteEvent(Principal principal, @Positive @PathVariable Long eventId,
             @PositiveOrZero @RequestParam long expectedVersion) {
-        calendarEvents.delete(CurrentUser.id(principal), eventId, expectedVersion);
+        calendarEventService.delete(CurrentUser.id(principal), eventId, expectedVersion);
         return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/teams/{teamId}/home-preferences/me")
     public HomePreferencesResponse getPreferences(Principal principal, @Positive @PathVariable Long teamId) {
-        return homePreferences.get(CurrentUser.id(principal), teamId);
+        return homePreferencesService.get(CurrentUser.id(principal), teamId);
     }
 
     @PatchMapping("/teams/{teamId}/home-preferences/me")
     public HomePreferencesResponse updatePreferences(Principal principal, @Positive @PathVariable Long teamId,
             @Valid @RequestBody UpdateHomePreferencesRequest request) {
-        return homePreferences.update(CurrentUser.id(principal), teamId, request);
+        return homePreferencesService.update(CurrentUser.id(principal), teamId, request);
     }
 }

@@ -19,7 +19,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class ReportWorkloadSummaryIntegrationTest extends ReportIntegrationSupport {
-    @Autowired TeamLeaveService teamLeaves;
+    @Autowired TeamLeaveService teamLeaveService;
 
     @Test @DisplayName("완료 작업량 61·27·12 비중과 평균 대비 183%를 제공하고 작업 점수 상한은 유지한다")
     void exposesSnapshotWorkSharesWithoutCappingAverageComparison() throws Exception {
@@ -90,16 +90,16 @@ class ReportWorkloadSummaryIntegrationTest extends ReportIntegrationSupport {
         JsonNode generated = generate(fixture);
         publish(fixture, generated.get("id").asLong());
         JsonNode before = report(fixture, fixture.leader());
-        String stored = jdbc.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId());
-        jdbc.update("UPDATE tasks SET weight=100, status='REVISING', completed_at=NULL WHERE id=?", completed.taskId());
-        jdbc.update("UPDATE task_assignments SET allocation_percent=50 WHERE task_id=?", completed.taskId());
-        jdbc.update("UPDATE users SET name='현재 바뀐 이름' WHERE id=?", fixture.leader());
+        String stored = jdbcTemplate.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId());
+        jdbcTemplate.update("UPDATE tasks SET weight=100, status='REVISING', completed_at=NULL WHERE id=?", completed.taskId());
+        jdbcTemplate.update("UPDATE task_assignments SET allocation_percent=50 WHERE task_id=?", completed.taskId());
+        jdbcTemplate.update("UPDATE users SET name='현재 바뀐 이름' WHERE id=?", fixture.leader());
         assertThat(report(fixture, fixture.leader()).get("workloadSummary")).isEqualTo(before.get("workloadSummary"));
-        jdbc.update("UPDATE deliverables SET task_id=NULL WHERE task_id=?", completed.taskId());
-        jdbc.update("DELETE FROM task_assignments WHERE task_id=?", completed.taskId());
-        jdbc.update("DELETE FROM tasks WHERE id=?", completed.taskId());
+        jdbcTemplate.update("UPDATE deliverables SET task_id=NULL WHERE task_id=?", completed.taskId());
+        jdbcTemplate.update("DELETE FROM task_assignments WHERE task_id=?", completed.taskId());
+        jdbcTemplate.update("DELETE FROM tasks WHERE id=?", completed.taskId());
         assertThat(report(fixture, fixture.manager()).get("workloadSummary")).isEqualTo(before.get("workloadSummary"));
-        assertThat(jdbc.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId())).isEqualTo(stored);
+        assertThat(jdbcTemplate.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId())).isEqualTo(stored);
     }
 
     @Test @DisplayName("탈퇴자의 완료 작업량은 별도 비중으로 보존하며 고정 평가 참여자에게 재분배하지 않는다")
@@ -107,7 +107,7 @@ class ReportWorkloadSummaryIntegrationTest extends ReportIntegrationSupport {
         Fixture original = fixture("workload-former", 3);
         UUID departing = original.members().get(2);
         completeTask(original, 5, Map.of(original.leader(), 30, departing, 70));
-        teamLeaves.leaveTeam(departing, original.teamId(), null);
+        teamLeaveService.leaveTeam(departing, original.teamId(), null);
         Fixture active = new Fixture(original.prefix(), original.manager(), original.spaceId(), original.teamId(), original.members().subList(0, 2));
         finishRounds(active, uniformScores(active, 3), uniformScores(active, 3));
         JsonNode generated = generate(active);
@@ -127,25 +127,25 @@ class ReportWorkloadSummaryIntegrationTest extends ReportIntegrationSupport {
         completeTask(fixture, 1, Map.of(fixture.leader(), 100));
         finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
         JsonNode generated = generate(fixture);
-        mvc.perform(get(path(fixture.teamId())).with(as(fixture.leader()))).andExpect(status().isOk()).andExpect(content().string("null"));
+        mockMvc.perform(get(path(fixture.teamId())).with(as(fixture.leader()))).andExpect(status().isOk()).andExpect(content().string("null"));
         assertThat(report(fixture, fixture.manager()).get("workloadSummary").get("members")).hasSize(2);
-        mvc.perform(get(path(fixture.teamId()))).andExpect(status().isUnauthorized());
-        mvc.perform(get(path(fixture.teamId())).with(as(other.leader()))).andExpect(status().isForbidden());
-        mvc.perform(get(path(fixture.teamId())).with(as(other.manager()))).andExpect(status().isForbidden());
+        mockMvc.perform(get(path(fixture.teamId()))).andExpect(status().isUnauthorized());
+        mockMvc.perform(get(path(fixture.teamId())).with(as(other.leader()))).andExpect(status().isForbidden());
+        mockMvc.perform(get(path(fixture.teamId())).with(as(other.manager()))).andExpect(status().isForbidden());
         publish(fixture, generated.get("id").asLong());
         assertThat(report(fixture, fixture.leader()).get("members")).hasSize(1);
-        mvc.perform(get(path(fixture.teamId()) + "/evidence").param("userId", fixture.members().get(1).toString()).with(as(fixture.leader())))
+        mockMvc.perform(get(path(fixture.teamId()) + "/evidence").param("userId", fixture.members().get(1).toString()).with(as(fixture.leader())))
                 .andExpect(status().isForbidden());
-        jdbc.update("DELETE FROM team_memberships WHERE team_id=? AND user_id=?", fixture.teamId(), fixture.leader());
-        mvc.perform(get(path(fixture.teamId())).with(as(fixture.leader()))).andExpect(status().isForbidden());
+        jdbcTemplate.update("DELETE FROM team_memberships WHERE team_id=? AND user_id=?", fixture.teamId(), fixture.leader());
+        mockMvc.perform(get(path(fixture.teamId())).with(as(fixture.leader()))).andExpect(status().isForbidden());
     }
 
     private JsonNode report(Fixture fixture, UUID viewerId) throws Exception {
-        return json(mvc.perform(get(path(fixture.teamId())).with(as(viewerId))).andExpect(status().isOk()).andReturn());
+        return json(mockMvc.perform(get(path(fixture.teamId())).with(as(viewerId))).andExpect(status().isOk()).andReturn());
     }
 
     private JsonNode generateWithWeights(Fixture fixture, ReportWeights weights) throws Exception {
-        return json(mvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader())
+        return json(mockMvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader())
                 .contentType(MediaType.APPLICATION_JSON).content(jsonMapper.writeValueAsString(weights)))
                 .andExpect(status().isCreated()).andReturn());
     }

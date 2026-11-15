@@ -22,13 +22,13 @@ public class TaskPolicy {
     private final DeliverableRepository deliverableRepository;
     private final EvaluationWorkGuard evaluationWorkGuard;
     private final MembershipAccess membershipAccess;
-    private final TeamLifecycleGuard lifecycleGuard;
+    private final TeamLifecycleGuard teamLifecycleGuard;
     private final Clock clock;
 
     public void requireTaskCreationAllowed(UUID userId, Long teamId, int approvedMemberCount) {
         membershipAccess.requireApprovedTeamMember(teamId, userId);
         evaluationWorkGuard.requireWorkOpen(teamId);
-        lifecycleGuard.requireWorkUnlocked(teamId);
+        teamLifecycleGuard.requireWorkUnlocked(teamId);
         if (approvedMemberCount < 2) throw TaskException.insufficientTeamMembers();
     }
 

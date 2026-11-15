@@ -72,22 +72,22 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         }
     }
 
-    @Autowired MockMvc mvc;
+    @Autowired MockMvc mockMvc;
     @Autowired JsonMapper jsonMapper;
-    @Autowired JdbcTemplate jdbc;
-    @Autowired AuthService auth;
-    @Autowired SpaceService spaces;
-    @Autowired TeamService teams;
-    @Autowired SpaceMembershipRepository memberships;
+    @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired AuthService authService;
+    @Autowired SpaceService spaceService;
+    @Autowired TeamService teamService;
+    @Autowired SpaceMembershipRepository spaceMembershipRepository;
     @Autowired SpaceRepository spaceRepository;
-    @Autowired SpaceJoinCodeRepository codes;
-    @Autowired PlatformTransactionManager transactions;
+    @Autowired SpaceJoinCodeRepository spaceJoinCodeRepository;
+    @Autowired PlatformTransactionManager platformTransactionManager;
 
     @Test
     @DisplayName("일반 사용자가 기간 없이 생성하면 관리자와 전체 스페이스 DTO를 반환한다")
     void createWithoutBuildingPeriod() throws Exception {
         UUID manager = user("manager");
-        JsonNode body = jsonMapper.readTree(mvc.perform(post("/api/spaces").with(as(manager)).with(csrf())
+        JsonNode body = jsonMapper.readTree(mockMvc.perform(post("/api/spaces").with(as(manager)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("""
                                 {"name":"공간","startAt":"2026-11-01T09:00:00","endAt":"2026-12-01T09:00:00"}
                                 """))
@@ -99,7 +99,7 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
                 .andReturn().getResponse().getContentAsString());
         assertThat(body.get("teamBuildingOpensAt").isNull()).isTrue();
         assertThat(body.get("membershipLockedAt").isNull()).isTrue();
-        assertThat(memberships.findBySpaceIdAndUserId(body.get("id").asLong(), manager).orElseThrow().getRole())
+        assertThat(spaceMembershipRepository.findBySpaceIdAndUserId(body.get("id").asLong(), manager).orElseThrow().getRole())
                 .isEqualTo(SpaceMemberRole.MANAGER);
     }
 
@@ -107,12 +107,12 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("생성 후 관리자가 원하는 때 프로젝트 시작 전 팀빌딩 기간을 지정한다")
     void managerConfiguresPeriodAfterCreation() throws Exception {
         UUID manager = user("manager");
-        Space space = spaces.createSpace(manager, "공간", null, NOW.plusDays(30), NOW.plusDays(60));
+        Space space = spaceService.createSpace(manager, "공간", null, NOW.plusDays(30), NOW.plusDays(60));
         assertThat(space.getTeamBuildingOpensAt()).isNull();
         assertThat(space.getTeamBuildingClosesAt()).isNull();
-        assertThat(spaces.getSpace(manager, space.getId()).teamBuildingStatus().name()).isEqualTo("NOT_CONFIGURED");
-        assertCode(() -> teams.createTeam(manager, space.getId(), "팀"), "TEAM_BUILDING_NOT_CONFIGURED");
-        mvc.perform(patch("/api/spaces/" + space.getId() + "/team-building-period")
+        assertThat(spaceService.getSpace(manager, space.getId()).teamBuildingStatus().name()).isEqualTo("NOT_CONFIGURED");
+        assertCode(() -> teamService.createTeam(manager, space.getId(), "팀"), "TEAM_BUILDING_NOT_CONFIGURED");
+        mockMvc.perform(patch("/api/spaces/" + space.getId() + "/team-building-period")
                         .with(as(manager)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"teamBuildingOpensAt\":\"2026-10-04T21:00:00\",\"expectedVersion\":0}"))
                 .andExpect(status().isBadRequest());
@@ -130,22 +130,22 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         UUID outsider = user("outsider");
         Space older = openSpace(manager);
         Space newer = openSpace(manager);
-        memberships.save(new SpaceMembership(older.getId(), member, SpaceMemberRole.USER, NOW.minusHours(1)));
-        memberships.save(new SpaceMembership(newer.getId(), member, SpaceMemberRole.USER, NOW));
-        mvc.perform(get("/api/spaces/" + older.getId()).with(as(member)))
+        spaceMembershipRepository.save(new SpaceMembership(older.getId(), member, SpaceMemberRole.USER, NOW.minusHours(1)));
+        spaceMembershipRepository.save(new SpaceMembership(newer.getId(), member, SpaceMemberRole.USER, NOW));
+        mockMvc.perform(get("/api/spaces/" + older.getId()).with(as(member)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.myRole").value("USER"))
                 .andExpect(jsonPath("$.teamBuildingStatus").value("OPEN"))
                 .andExpect(jsonPath("$.managerId").doesNotExist()).andExpect(jsonPath("$.code").doesNotExist());
-        mvc.perform(get("/api/spaces/" + older.getId()).with(as(outsider)))
+        mockMvc.perform(get("/api/spaces/" + older.getId()).with(as(outsider)))
                 .andExpect(status().isForbidden());
-        mvc.perform(get("/api/spaces/99999999").with(as(member)))
+        mockMvc.perform(get("/api/spaces/99999999").with(as(member)))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("SPACE_NOT_FOUND"));
-        mvc.perform(get("/api/spaces").with(as(member)))
+        mockMvc.perform(get("/api/spaces").with(as(member)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
                 .andExpect(jsonPath("$[0].id").value(newer.getId()))
                 .andExpect(jsonPath("$[1].id").value(older.getId()))
                 .andExpect(jsonPath("$[0].name").value("공간")).andExpect(jsonPath("$[0].myRole").value("USER"));
-        mvc.perform(get("/api/spaces").with(as(outsider)))
+        mockMvc.perform(get("/api/spaces").with(as(outsider)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
     }
 
@@ -162,9 +162,9 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         UUID manager = user("manager");
         Space space = openSpace(manager);
         setBuilding(space.getId(), building);
-        mvc.perform(get("/api/spaces/" + space.getId()).with(as(manager)))
+        mockMvc.perform(get("/api/spaces/" + space.getId()).with(as(manager)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.teamBuildingStatus").value(building));
-        var request = mvc.perform(post("/api/spaces/" + space.getId() + "/teams").with(as(manager)).with(csrf())
+        var request = mockMvc.perform(post("/api/spaces/" + space.getId() + "/teams").with(as(manager)).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"팀\"}"));
         if ("OK".equals(result)) {
             request.andExpect(status().isCreated());
@@ -181,14 +181,14 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         UUID manager = user("manager");
         UUID member = user("member");
         Space space = openSpace(manager);
-        memberships.save(new SpaceMembership(space.getId(), member, SpaceMemberRole.USER));
+        spaceMembershipRepository.save(new SpaceMembership(space.getId(), member, SpaceMemberRole.USER));
         periodPatch(member, space.getId(), NOW.minusHours(1), NOW.plusHours(2), 0)
                 .andExpect(status().isForbidden());
         periodPatch(manager, space.getId(), NOW.minusHours(1), NOW, 0)
                 .andExpect(status().isBadRequest());
         periodPatch(manager, space.getId(), NOW.plusHours(3), NOW.plusHours(2), 0)
                 .andExpect(status().isBadRequest());
-        mvc.perform(patch("/api/spaces/" + space.getId() + "/team-building-period")
+        mockMvc.perform(patch("/api/spaces/" + space.getId() + "/team-building-period")
                         .with(as(manager)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"teamBuildingOpensAt\":null,\"teamBuildingClosesAt\":null,\"expectedVersion\":0}"))
                 .andExpect(status().isBadRequest());
@@ -199,8 +199,8 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         periodPatch(manager, space.getId(), NOW.minusHours(1), NOW.plusHours(3), 0)
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
         assertThat(count("activity_logs")).isEqualTo(1);
-        assertThat(jdbc.queryForObject("SELECT after_json->>'version' FROM activity_logs", String.class)).isEqualTo("1");
-        assertThat(jdbc.queryForObject("SELECT before_json->>'version' FROM activity_logs", String.class)).isEqualTo("0");
+        assertThat(jdbcTemplate.queryForObject("SELECT after_json->>'version' FROM activity_logs", String.class)).isEqualTo("1");
+        assertThat(jdbcTemplate.queryForObject("SELECT before_json->>'version' FROM activity_logs", String.class)).isEqualTo("0");
         setBuilding(space.getId(), "LOCKED");
         periodPatch(manager, space.getId(), NOW.minusHours(1), NOW.plusHours(4), 1)
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("MEMBERSHIP_LOCKED"));
@@ -211,15 +211,15 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     void auditFailureRollsBackPeriod() {
         UUID manager = user("manager");
         Space space = openSpace(manager);
-        jdbc.execute("ALTER TABLE activity_logs ADD CONSTRAINT test_reject_log CHECK (action <> 'TEAM_BUILDING_PERIOD_UPDATED')");
+        jdbcTemplate.execute("ALTER TABLE activity_logs ADD CONSTRAINT test_reject_log CHECK (action <> 'TEAM_BUILDING_PERIOD_UPDATED')");
         try {
-            assertThatThrownBy(() -> spaces.updateTeamBuildingPeriod(manager, space.getId(),
+            assertThatThrownBy(() -> spaceService.updateTeamBuildingPeriod(manager, space.getId(),
                     NOW.minusHours(1), NOW.plusHours(3), 0L)).isInstanceOf(RuntimeException.class);
             assertThat(spaceRepository.findById(space.getId()).orElseThrow().getVersion()).isZero();
             assertThat(spaceRepository.findById(space.getId()).orElseThrow().getTeamBuildingClosesAt()).isEqualTo(NOW.plusDays(1));
             assertThat(count("activity_logs")).isZero();
         } finally {
-            jdbc.execute("ALTER TABLE activity_logs DROP CONSTRAINT test_reject_log");
+            jdbcTemplate.execute("ALTER TABLE activity_logs DROP CONSTRAINT test_reject_log");
         }
     }
 
@@ -229,8 +229,8 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         UUID manager = user("manager");
         Space space = openSpace(manager);
         List<String> results = race(
-                () -> spaces.updateTeamBuildingPeriod(manager, space.getId(), NOW.minusHours(1), NOW.plusHours(2), 0L),
-                () -> spaces.updateTeamBuildingPeriod(manager, space.getId(), NOW.minusHours(1), NOW.plusHours(3), 0L));
+                () -> spaceService.updateTeamBuildingPeriod(manager, space.getId(), NOW.minusHours(1), NOW.plusHours(2), 0L),
+                () -> spaceService.updateTeamBuildingPeriod(manager, space.getId(), NOW.minusHours(1), NOW.plusHours(3), 0L));
         assertThat(results).containsExactlyInAnyOrder("OK", "VERSION_CONFLICT");
         assertThat(spaceRepository.findById(space.getId()).orElseThrow().getVersion()).isEqualTo(1);
         assertThat(count("activity_logs")).isEqualTo(1);
@@ -242,15 +242,15 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         UUID manager = user("manager");
         UUID member = user("member");
         Space space = openSpace(manager);
-        assertThat(race(() -> spaces.createJoinCode(manager, space.getId(), 60L),
-                () -> spaces.createJoinCode(manager, space.getId(), 60L)))
+        assertThat(race(() -> spaceService.createJoinCode(manager, space.getId(), 60L),
+                () -> spaceService.createJoinCode(manager, space.getId(), 60L)))
                 .containsExactly("OK", "OK");
-        String code = spaces.getActiveJoinCode(manager, space.getId()).getCode();
-        assertThat(race(() -> spaces.joinSpace(member, code), () -> spaces.joinSpace(member, code)))
+        String code = spaceService.getActiveJoinCode(manager, space.getId()).getCode();
+        assertThat(race(() -> spaceService.joinSpace(member, code), () -> spaceService.joinSpace(member, code)))
                 .containsExactlyInAnyOrder("OK", "ALREADY_SPACE_MEMBER");
         assertThat(count("space_join_codes")).isEqualTo(1);
         assertThat(count("space_memberships")).isEqualTo(2);
-        mvc.perform(get("/api/spaces/" + space.getId() + "/join-code").with(as(manager)))
+        mockMvc.perform(get("/api/spaces/" + space.getId() + "/join-code").with(as(manager)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.spaceId").value(space.getId()))
                 .andExpect(jsonPath("$.createdAt").value(NOW.format(DateTimeFormatter.ISO_LOCAL_DATE_TIME))).andExpect(jsonPath("$.code").value(code));
     }
@@ -261,10 +261,10 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         UUID manager = user("manager");
         Space first = openSpace(manager);
         Space second = openSpace(manager);
-        new TransactionTemplate(transactions).executeWithoutResult(tx -> {
-            assertThat(codes.insertIfCodeAvailable(first.getId(), "AABBCCDD", NOW, NOW.plusHours(1))).isEqualTo(1);
-            assertThat(codes.insertIfCodeAvailable(second.getId(), "AABBCCDD", NOW, NOW.plusHours(1))).isZero();
-            assertThat(codes.insertIfCodeAvailable(second.getId(), "11223344", NOW, NOW.plusHours(1))).isEqualTo(1);
+        new TransactionTemplate(platformTransactionManager).executeWithoutResult(tx -> {
+            assertThat(spaceJoinCodeRepository.insertIfCodeAvailable(first.getId(), "AABBCCDD", NOW, NOW.plusHours(1))).isEqualTo(1);
+            assertThat(spaceJoinCodeRepository.insertIfCodeAvailable(second.getId(), "AABBCCDD", NOW, NOW.plusHours(1))).isZero();
+            assertThat(spaceJoinCodeRepository.insertIfCodeAvailable(second.getId(), "11223344", NOW, NOW.plusHours(1))).isEqualTo(1);
         });
         assertThat(count("space_join_codes")).isEqualTo(2);
     }
@@ -275,24 +275,24 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         UUID manager = user("manager");
         Space space = openSpace(manager);
         for (boolean rotate : List.of(true, false)) {
-            String code = spaces.createJoinCode(manager, space.getId(), 60L).getCode();
+            String code = spaceService.createJoinCode(manager, space.getId(), 60L).getCode();
             UUID applicant = user("applicant-" + rotate);
             var executor = Executors.newSingleThreadExecutor();
             CountDownLatch entered = new CountDownLatch(1);
             try {
-                var future = new TransactionTemplate(transactions).execute(tx -> {
+                var future = new TransactionTemplate(platformTransactionManager).execute(tx -> {
                     spaceRepository.findByIdForUpdate(space.getId()).orElseThrow();
                     var waiting = executor.submit(() -> {
                         entered.countDown();
-                        return outcome(() -> spaces.joinSpace(applicant, code));
+                        return outcome(() -> spaceService.joinSpace(applicant, code));
                     });
                     await(entered);
-                    if (rotate) spaces.createJoinCode(manager, space.getId(), 60L);
-                    else spaces.revokeJoinCode(manager, space.getId());
+                    if (rotate) spaceService.createJoinCode(manager, space.getId(), 60L);
+                    else spaceService.revokeJoinCode(manager, space.getId());
                     return waiting;
                 });
                 assertThat(future.get(10, TimeUnit.SECONDS)).isEqualTo("INVALID_JOIN_CODE");
-                assertThat(memberships.existsBySpaceIdAndUserId(space.getId(), applicant)).isFalse();
+                assertThat(spaceMembershipRepository.existsBySpaceIdAndUserId(space.getId(), applicant)).isFalse();
             } finally {
                 executor.shutdownNow();
             }
@@ -307,21 +307,21 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         UUID manager = user("manager");
         UUID member = user("member");
         Space space = openSpace(manager);
-        String code = spaces.createJoinCode(manager, space.getId(), 60L).getCode();
+        String code = spaceService.createJoinCode(manager, space.getId(), 60L).getCode();
         for (String invalid : List.of("abc12345", " " + code, code + " ", "GGGGGGGG", "1234567")) {
-            mvc.perform(post("/api/spaces/join").with(as(member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+            mockMvc.perform(post("/api/spaces/join").with(as(member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                             .content(jsonMapper.writeValueAsString(Map.of("code", invalid))))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
-        jdbc.update("UPDATE space_join_codes SET expires_at = ? WHERE space_id = ?", NOW, space.getId());
-        mvc.perform(post("/api/spaces/join").with(as(member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+        jdbcTemplate.update("UPDATE space_join_codes SET expires_at = ? WHERE space_id = ?", NOW, space.getId());
+        mockMvc.perform(post("/api/spaces/join").with(as(member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"code\":\"" + code + "\"}"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("JOIN_CODE_EXPIRED"));
-        mvc.perform(get("/api/spaces/" + space.getId() + "/join-code").with(as(manager)))
+        mockMvc.perform(get("/api/spaces/" + space.getId() + "/join-code").with(as(manager)))
                 .andExpect(status().isNotFound());
-        jdbc.update("UPDATE space_join_codes SET expires_at = ? WHERE space_id = ?", NOW.plusHours(1), space.getId());
+        jdbcTemplate.update("UPDATE space_join_codes SET expires_at = ? WHERE space_id = ?", NOW.plusHours(1), space.getId());
         setBuilding(space.getId(), "LOCKED");
-        mvc.perform(post("/api/spaces/join").with(as(member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
+        mockMvc.perform(post("/api/spaces/join").with(as(member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"code\":\"" + code + "\"}"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.myRole").value("USER"))
                 .andExpect(jsonPath("$.id").value(space.getId())).andExpect(jsonPath("$.teamBuildingStatus").value("LOCKED"));
@@ -331,20 +331,20 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("팀 생성 기간 종료 후에도 기존 팀의 대기 신청을 거절하고 재신청·승인할 수 있다")
     void pendingRejectionAndReapplicationAfterBuildingPeriod() throws Exception {
         Fixture f = fixture();
-        TeamMembership application = teams.apply(f.applicant(), f.team().id());
+        TeamMembership application = teamService.apply(f.applicant(), f.team().id());
         setBuilding(f.space().getId(), "CLOSED");
-        mvc.perform(get("/api/teams/" + f.team().id() + "/applications").with(as(f.leader())))
+        mockMvc.perform(get("/api/teams/" + f.team().id() + "/applications").with(as(f.leader())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].canApprove").value(true));
-        teams.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.REJECTED);
-        jdbc.update("UPDATE team_memberships SET requested_at = ? WHERE id = ?", NOW.minusDays(1), application.getId());
-        TeamMembership reapplied = teams.apply(f.applicant(), f.team().id());
+        teamService.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.REJECTED);
+        jdbcTemplate.update("UPDATE team_memberships SET requested_at = ? WHERE id = ?", NOW.minusDays(1), application.getId());
+        TeamMembership reapplied = teamService.apply(f.applicant(), f.team().id());
         assertThat(reapplied.getId()).isEqualTo(application.getId());
         assertThat(reapplied.getRequestedAt()).isEqualTo(NOW);
         assertThat(reapplied.getDecidedAt()).isNull();
-        mvc.perform(get("/api/teams/" + f.team().id() + "/applications").with(as(f.leader())))
+        mockMvc.perform(get("/api/teams/" + f.team().id() + "/applications").with(as(f.leader())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].canApprove").value(true));
-        teams.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.APPROVED);
-        assertCode(() -> teams.apply(f.applicant(), f.team().id()), "APPLICATION_CONFLICT");
+        teamService.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.APPROVED);
+        assertCode(() -> teamService.apply(f.applicant(), f.team().id()), "APPLICATION_CONFLICT");
         assertThat(count("team_memberships")).isEqualTo(2);
     }
 
@@ -352,18 +352,18 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("기간 연장만으로 기존 대기 신청을 다시 승인할 수 있고 동결 후에는 거절만 가능하다")
     void preservedPendingAndFrozenRejection() {
         Fixture f = fixture();
-        TeamMembership application = teams.apply(f.applicant(), f.team().id());
+        TeamMembership application = teamService.apply(f.applicant(), f.team().id());
         setBuilding(f.space().getId(), "CLOSED");
-        spaces.updateTeamBuildingPeriod(f.manager(), f.space().getId(), NOW.minusHours(1), NOW.plusHours(2), 0L);
-        assertThat(teams.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.APPROVED).getStatus())
+        spaceService.updateTeamBuildingPeriod(f.manager(), f.space().getId(), NOW.minusHours(1), NOW.plusHours(2), 0L);
+        assertThat(teamService.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.APPROVED).getStatus())
                 .isEqualTo(TeamMembershipStatus.APPROVED);
         UUID other = user("other");
-        memberships.save(new SpaceMembership(f.space().getId(), other, SpaceMemberRole.USER));
-        TeamMembership pending = teams.apply(other, f.team().id());
+        spaceMembershipRepository.save(new SpaceMembership(f.space().getId(), other, SpaceMemberRole.USER));
+        TeamMembership pending = teamService.apply(other, f.team().id());
         setBuilding(f.space().getId(), "LOCKED");
-        assertCode(() -> teams.apply(other, f.team().id()), "MEMBERSHIP_LOCKED");
-        assertCode(() -> teams.decideApplication(f.leader(), pending.getId(), TeamMembershipStatus.APPROVED), "MEMBERSHIP_LOCKED");
-        assertThat(teams.decideApplication(f.leader(), pending.getId(), TeamMembershipStatus.REJECTED).getStatus())
+        assertCode(() -> teamService.apply(other, f.team().id()), "MEMBERSHIP_LOCKED");
+        assertCode(() -> teamService.decideApplication(f.leader(), pending.getId(), TeamMembershipStatus.APPROVED), "MEMBERSHIP_LOCKED");
+        assertThat(teamService.decideApplication(f.leader(), pending.getId(), TeamMembershipStatus.REJECTED).getStatus())
                 .isEqualTo(TeamMembershipStatus.REJECTED);
     }
 
@@ -371,34 +371,34 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("스페이스 관리자에게 팀 운영 권한을 부여하지 않고 승인 팀원 개인정보만 제한적으로 조회한다")
     void teamDetailMemberAndApplicationPrivacy() throws Exception {
         Fixture f = fixture();
-        teams.apply(f.applicant(), f.team().id());
-        mvc.perform(get("/api/teams/" + f.team().id()).with(as(f.manager())))
+        teamService.apply(f.applicant(), f.team().id());
+        mockMvc.perform(get("/api/teams/" + f.team().id()).with(as(f.manager())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.myMembershipStatus").isEmpty())
                 .andExpect(jsonPath("$.canCreateTask").value(false))
                 .andExpect(jsonPath("$.approvedMemberCount").value(1));
-        mvc.perform(get("/api/teams/" + f.team().id()).with(as(f.applicant())))
+        mockMvc.perform(get("/api/teams/" + f.team().id()).with(as(f.applicant())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.myMembershipStatus").value("PENDING"))
                 .andExpect(jsonPath("$.canApply").value(false)).andExpect(jsonPath("$.canCreateTask").value(false));
-        mvc.perform(get("/api/teams/" + f.team().id() + "/members").with(as(f.applicant())))
+        mockMvc.perform(get("/api/teams/" + f.team().id() + "/members").with(as(f.applicant())))
                 .andExpect(status().isForbidden());
         for (UUID caller : List.of(f.leader(), f.manager())) {
-            mvc.perform(get("/api/teams/" + f.team().id() + "/members").with(as(caller)))
+            mockMvc.perform(get("/api/teams/" + f.team().id() + "/members").with(as(caller)))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
                     .andExpect(jsonPath("$[0].name").value("leader")).andExpect(jsonPath("$[0].role").value("LEADER"))
                     .andExpect(jsonPath("$[0].email").doesNotExist())
                     .andExpect(jsonPath("$[0].googleSubject").doesNotExist());
         }
         for (UUID caller : List.of(f.manager(), f.applicant())) {
-            mvc.perform(get("/api/teams/" + f.team().id() + "/applications").with(as(caller)))
+            mockMvc.perform(get("/api/teams/" + f.team().id() + "/applications").with(as(caller)))
                     .andExpect(status().isForbidden());
         }
-        mvc.perform(get("/api/teams/" + f.team().id() + "/applications?status=INVALID").with(as(f.leader())))
+        mockMvc.perform(get("/api/teams/" + f.team().id() + "/applications?status=INVALID").with(as(f.leader())))
                 .andExpect(status().isBadRequest());
-        mvc.perform(get("/api/teams/" + f.team().id() + "/applications?status=REJECTED").with(as(f.leader())))
+        mockMvc.perform(get("/api/teams/" + f.team().id() + "/applications?status=REJECTED").with(as(f.leader())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
-        mvc.perform(get("/api/teams/99999999").with(as(f.leader())))
+        mockMvc.perform(get("/api/teams/99999999").with(as(f.leader())))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TEAM_NOT_FOUND"));
-        mvc.perform(get("/api/spaces/99999999/teams").with(as(f.leader())))
+        mockMvc.perform(get("/api/spaces/99999999/teams").with(as(f.leader())))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("SPACE_NOT_FOUND"));
     }
 
@@ -407,18 +407,18 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     void concurrentApplicationsAcrossTeams() throws Exception {
         Fixture f = fixture();
         UUID leader2 = user("leader2");
-        memberships.save(new SpaceMembership(f.space().getId(), leader2, SpaceMemberRole.USER));
-        TeamDetailResponse second = teams.createTeam(leader2, f.space().getId(), "다른 팀");
-        assertThat(race(() -> teams.apply(f.applicant(), f.team().id()),
-                () -> teams.apply(f.applicant(), second.id())))
+        spaceMembershipRepository.save(new SpaceMembership(f.space().getId(), leader2, SpaceMemberRole.USER));
+        TeamDetailResponse second = teamService.createTeam(leader2, f.space().getId(), "다른 팀");
+        assertThat(race(() -> teamService.apply(f.applicant(), f.team().id()),
+                () -> teamService.apply(f.applicant(), second.id())))
                 .containsExactlyInAnyOrder("OK", "APPLICATION_CONFLICT");
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM team_memberships WHERE user_id = ? AND status = 'PENDING'",
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM team_memberships WHERE user_id = ? AND status = 'PENDING'",
                 Long.class, f.applicant())).isEqualTo(1);
         for (Long teamId : List.of(f.team().id(), second.id())) {
-            mvc.perform(get("/api/teams/" + teamId).with(as(f.applicant())))
+            mockMvc.perform(get("/api/teams/" + teamId).with(as(f.applicant())))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.canApply").value(false));
         }
-        assertCode(() -> teams.createTeam(f.applicant(), f.space().getId(), "세 번째"), "APPLICATION_CONFLICT");
+        assertCode(() -> teamService.createTeam(f.applicant(), f.space().getId(), "세 번째"), "APPLICATION_CONFLICT");
     }
 
     @Test
@@ -426,12 +426,12 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     void concurrentTeamCreationAndApplication() throws Exception {
         Fixture fixture = fixture();
 
-        List<String> results = race(() -> teams.apply(fixture.applicant(), fixture.team().id()),
-                () -> teams.createTeam(fixture.applicant(), fixture.space().getId(), "직접 만든 팀"));
+        List<String> results = race(() -> teamService.apply(fixture.applicant(), fixture.team().id()),
+                () -> teamService.createTeam(fixture.applicant(), fixture.space().getId(), "직접 만든 팀"));
 
         assertThat(results).containsOnlyOnce("OK");
         assertThat(results).containsAnyOf("APPLICATION_CONFLICT", "ALREADY_TEAM_MEMBER");
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM team_memberships WHERE space_id=? AND user_id=? AND status IN ('PENDING','APPROVED')",
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM team_memberships WHERE space_id=? AND user_id=? AND status IN ('PENDING','APPROVED')",
                 Long.class, fixture.space().getId(), fixture.applicant())).isEqualTo(1);
     }
 
@@ -439,18 +439,18 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("동일 가입 신청의 동시 승인·거절은 하나만 처리한다")
     void concurrentMembershipDecisions() throws Exception {
         Fixture f = fixture();
-        TeamMembership a = teams.apply(f.applicant(), f.team().id());
-        assertThat(race(() -> teams.decideApplication(f.leader(), a.getId(), TeamMembershipStatus.APPROVED),
-                () -> teams.decideApplication(f.leader(), a.getId(), TeamMembershipStatus.REJECTED)))
+        TeamMembership a = teamService.apply(f.applicant(), f.team().id());
+        assertThat(race(() -> teamService.decideApplication(f.leader(), a.getId(), TeamMembershipStatus.APPROVED),
+                () -> teamService.decideApplication(f.leader(), a.getId(), TeamMembershipStatus.REJECTED)))
                 .containsExactlyInAnyOrder("OK", "APPLICATION_ALREADY_DECIDED");
-        if (jdbc.queryForObject("SELECT status FROM team_memberships WHERE id = ?", String.class, a.getId()).equals("REJECTED")) {
-            teams.apply(f.applicant(), f.team().id());
-            teams.decideApplication(f.leader(), a.getId(), TeamMembershipStatus.APPROVED);
+        if (jdbcTemplate.queryForObject("SELECT status FROM team_memberships WHERE id = ?", String.class, a.getId()).equals("REJECTED")) {
+            teamService.apply(f.applicant(), f.team().id());
+            teamService.decideApplication(f.leader(), a.getId(), TeamMembershipStatus.APPROVED);
         }
         setBuilding(f.space().getId(), "LOCKED");
-        mvc.perform(get("/api/teams/" + f.team().id() + "/members").with(as(f.leader())))
+        mockMvc.perform(get("/api/teams/" + f.team().id() + "/members").with(as(f.leader())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].role").value("MEMBER"));
-        mvc.perform(get("/api/teams/" + f.team().id()).with(as(f.applicant())))
+        mockMvc.perform(get("/api/teams/" + f.team().id()).with(as(f.applicant())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.canCreateTask").value(true))
                 .andExpect(jsonPath("$.canApply").value(false));
     }
@@ -460,8 +460,8 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     void concurrentTeamCreation() throws Exception {
         UUID manager = user("manager");
         Space space = openSpace(manager);
-        assertThat(race(() -> teams.createTeam(manager, space.getId(), "팀 A"),
-                () -> teams.createTeam(manager, space.getId(), "팀 B")))
+        assertThat(race(() -> teamService.createTeam(manager, space.getId(), "팀 A"),
+                () -> teamService.createTeam(manager, space.getId(), "팀 B")))
                 .containsExactlyInAnyOrder("OK", "ALREADY_TEAM_MEMBER");
         assertThat(count("teams")).isEqualTo(1);
         assertThat(count("team_memberships")).isEqualTo(1);
@@ -471,15 +471,15 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("스페이스 잠금을 기다린 가입 승인은 평가 참여자 확정 이후 차단된다")
     void approvalRechecksMembershipFreezeAfterLock() throws Exception {
         Fixture f = fixture();
-        TeamMembership application = teams.apply(f.applicant(), f.team().id());
+        TeamMembership application = teamService.apply(f.applicant(), f.team().id());
         var executor = Executors.newSingleThreadExecutor();
         CountDownLatch entered = new CountDownLatch(1);
         try {
-            var future = new TransactionTemplate(transactions).execute(tx -> {
+            var future = new TransactionTemplate(platformTransactionManager).execute(tx -> {
                 spaceRepository.findByIdForUpdate(f.space().getId()).orElseThrow();
                 var waiting = executor.submit(() -> {
                     entered.countDown();
-                    return outcome(() -> teams.decideApplication(f.leader(), application.getId(),
+                    return outcome(() -> teamService.decideApplication(f.leader(), application.getId(),
                             TeamMembershipStatus.APPROVED));
                 });
                 await(entered);
@@ -487,7 +487,7 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
                 return waiting;
             });
             assertThat(future.get(10, TimeUnit.SECONDS)).isEqualTo("MEMBERSHIP_LOCKED");
-            assertThat(jdbc.queryForObject("SELECT status FROM team_memberships WHERE id = ?",
+            assertThat(jdbcTemplate.queryForObject("SELECT status FROM team_memberships WHERE id = ?",
                     String.class, application.getId())).isEqualTo("PENDING");
             assertThat(count("activity_logs")).isZero();
         } finally {
@@ -500,18 +500,18 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     void listOrderingAndApplicationHints() throws Exception {
         Fixture f = fixture();
         UUID other = user("other");
-        memberships.save(new SpaceMembership(f.space().getId(), other, SpaceMemberRole.USER));
-        TeamDetailResponse second = teams.createTeam(other, f.space().getId(), "두 번째");
-        mvc.perform(get("/api/spaces/" + f.space().getId() + "/teams").with(as(f.manager())))
+        spaceMembershipRepository.save(new SpaceMembership(f.space().getId(), other, SpaceMemberRole.USER));
+        TeamDetailResponse second = teamService.createTeam(other, f.space().getId(), "두 번째");
+        mockMvc.perform(get("/api/spaces/" + f.space().getId() + "/teams").with(as(f.manager())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(second.id()));
-        mvc.perform(get("/api/teams/" + f.team().id()).with(as(f.applicant())))
+        mockMvc.perform(get("/api/teams/" + f.team().id()).with(as(f.applicant())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.canApply").value(true))
                 .andExpect(jsonPath("$.myMembershipStatus").isEmpty());
-        teams.apply(f.applicant(), f.team().id());
+        teamService.apply(f.applicant(), f.team().id());
         UUID later = user("later");
-        memberships.save(new SpaceMembership(f.space().getId(), later, SpaceMemberRole.USER));
-        teams.apply(later, f.team().id());
-        mvc.perform(get("/api/teams/" + f.team().id() + "/applications").with(as(f.leader())))
+        spaceMembershipRepository.save(new SpaceMembership(f.space().getId(), later, SpaceMemberRole.USER));
+        teamService.apply(later, f.team().id());
+        mockMvc.perform(get("/api/teams/" + f.team().id() + "/applications").with(as(f.leader())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].name").value("later"))
                 .andExpect(jsonPath("$[1].name").value("applicant"))
                 .andExpect(jsonPath("$[0].canApprove").value(true))
@@ -523,9 +523,9 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     void unchangedPeriodStillAdvancesVersion() {
         UUID manager = user("manager");
         Space space = openSpace(manager);
-        assertThat(spaces.updateTeamBuildingPeriod(manager, space.getId(),
+        assertThat(spaceService.updateTeamBuildingPeriod(manager, space.getId(),
                 space.getTeamBuildingOpensAt(), space.getTeamBuildingClosesAt(), 0L).version()).isEqualTo(1);
-        assertCode(() -> spaces.updateTeamBuildingPeriod(manager, space.getId(),
+        assertCode(() -> spaceService.updateTeamBuildingPeriod(manager, space.getId(),
                 space.getTeamBuildingOpensAt(), space.getTeamBuildingClosesAt(), 0L), "VERSION_CONFLICT");
         assertThat(count("activity_logs")).isEqualTo(1);
     }
@@ -535,20 +535,20 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         UUID leader = user("leader");
         UUID applicant = user("applicant");
         Space space = openSpace(manager);
-        memberships.save(new SpaceMembership(space.getId(), leader, SpaceMemberRole.USER));
-        memberships.save(new SpaceMembership(space.getId(), applicant, SpaceMemberRole.USER));
-        return new Fixture(manager, leader, applicant, space, teams.createTeam(leader, space.getId(), "팀"));
+        spaceMembershipRepository.save(new SpaceMembership(space.getId(), leader, SpaceMemberRole.USER));
+        spaceMembershipRepository.save(new SpaceMembership(space.getId(), applicant, SpaceMemberRole.USER));
+        return new Fixture(manager, leader, applicant, space, teamService.createTeam(leader, space.getId(), "팀"));
     }
 
     private Space openSpace(UUID manager) {
-        Space space = spaces.createSpace(manager, "공간", null, NOW.plusDays(30), NOW.plusDays(60));
-        jdbc.update("UPDATE spaces SET team_building_opens_at = ?, team_building_closes_at = ? WHERE id = ?",
+        Space space = spaceService.createSpace(manager, "공간", null, NOW.plusDays(30), NOW.plusDays(60));
+        jdbcTemplate.update("UPDATE spaces SET team_building_opens_at = ?, team_building_closes_at = ? WHERE id = ?",
                 NOW.minusDays(1), NOW.plusDays(1), space.getId());
         return spaceRepository.findById(space.getId()).orElseThrow();
     }
 
     private UUID user(String subject) {
-        return auth.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id();
+        return authService.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id();
     }
 
     private RequestPostProcessor as(UUID user) {
@@ -567,20 +567,20 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
             case "CLOSED" -> closes = NOW;
             case "LOCKED" -> { opens = null; closes = null; locked = NOW; }
         }
-        jdbc.update("UPDATE spaces SET team_building_opens_at = ?, team_building_closes_at = ?, membership_locked_at = ? WHERE id = ?",
+        jdbcTemplate.update("UPDATE spaces SET team_building_opens_at = ?, team_building_closes_at = ?, membership_locked_at = ? WHERE id = ?",
                 opens, closes, locked, id);
     }
 
     private ResultActions periodPatch(
             UUID user, Long spaceId, LocalDateTime opens, LocalDateTime closes, long version) throws Exception {
-        return mvc.perform(patch("/api/spaces/" + spaceId + "/team-building-period").with(as(user)).with(csrf())
+        return mockMvc.perform(patch("/api/spaces/" + spaceId + "/team-building-period").with(as(user)).with(csrf())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"teamBuildingOpensAt\":\"" + opens + "\",\"teamBuildingClosesAt\":\"" + closes
                         + "\",\"expectedVersion\":" + version + "}"));
     }
 
     private long count(String table) {
-        return jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Long.class);
+        return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM " + table, Long.class);
     }
 
     private void assertCode(Callable<?> action, String code) {

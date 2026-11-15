@@ -20,22 +20,22 @@ class ReportEvidenceIntegrationTest extends ReportIntegrationSupport {
         completeTask(fixture, 5, Map.of(owner, 60, other, 40));
         finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
         String evidencePath = path(fixture.teamId()) + "/evidence";
-        mvc.perform(get(evidencePath)).andExpect(status().isUnauthorized());
-        mvc.perform(get(evidencePath).with(as(fixture.manager()))).andExpect(status().isNotFound());
+        mockMvc.perform(get(evidencePath)).andExpect(status().isUnauthorized());
+        mockMvc.perform(get(evidencePath).with(as(fixture.manager()))).andExpect(status().isNotFound());
         JsonNode report = generate(fixture);
-        mvc.perform(get(evidencePath).param("userId", owner.toString()).with(as(fixture.manager())))
+        mockMvc.perform(get(evidencePath).param("userId", owner.toString()).with(as(fixture.manager())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.userId").value(owner.toString()));
-        mvc.perform(get(evidencePath).with(as(owner))).andExpect(status().isNotFound());
-        mvc.perform(get(evidencePath).param("userId", other.toString()).with(as(owner))).andExpect(status().isForbidden());
-        mvc.perform(get(evidencePath).param("userId", "invalid").with(as(fixture.manager()))).andExpect(status().isBadRequest());
-        mvc.perform(get(evidencePath).param("userId", UUID.randomUUID().toString()).with(as(fixture.manager())))
+        mockMvc.perform(get(evidencePath).with(as(owner))).andExpect(status().isNotFound());
+        mockMvc.perform(get(evidencePath).param("userId", other.toString()).with(as(owner))).andExpect(status().isForbidden());
+        mockMvc.perform(get(evidencePath).param("userId", "invalid").with(as(fixture.manager()))).andExpect(status().isBadRequest());
+        mockMvc.perform(get(evidencePath).param("userId", UUID.randomUUID().toString()).with(as(fixture.manager())))
                 .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("REPORT_MEMBER_NOT_FOUND"));
         UUID outsider = user("evidence-outsider");
-        mvc.perform(get(evidencePath).with(as(outsider))).andExpect(status().isForbidden());
-        mvc.perform(get(evidencePath).param("userId", owner.toString()).with(as(differentSpace.manager())))
+        mockMvc.perform(get(evidencePath).with(as(outsider))).andExpect(status().isForbidden());
+        mockMvc.perform(get(evidencePath).param("userId", owner.toString()).with(as(differentSpace.manager())))
                 .andExpect(status().isForbidden());
         publish(fixture, report.get("id").asLong());
-        JsonNode response = json(mvc.perform(get(evidencePath).with(as(owner))).andExpect(status().isOk()).andReturn());
+        JsonNode response = json(mockMvc.perform(get(evidencePath).with(as(owner))).andExpect(status().isOk()).andReturn());
         assertDecimal(response.get("workSummary").get("memberUnits"), "3.00");
         assertDecimal(response.get("workSummary").get("teamUnits"), "5.00");
         assertThat(response.get("details")).isEqualTo(member(report, owner).get("details"));
@@ -43,9 +43,9 @@ class ReportEvidenceIntegrationTest extends ReportIntegrationSupport {
         assertDecimal(response.get("workSummary").get("taskScore"), "100.0000");
         assertDecimal(response.get("workSummary").get("taskWeightedScore"), "70.0000");
         assertThat(response.toString()).doesNotContain(PRIVATE_REASON, "midCriteriaTotals", "finalCriteriaTotals", "evaluatorId");
-        mvc.perform(get(evidencePath).param("userId", other.toString()).with(as(owner))).andExpect(status().isForbidden());
-        jdbc.update("DELETE FROM team_memberships WHERE team_id=? AND user_id=?", fixture.teamId(), other);
-        mvc.perform(get(evidencePath).with(as(other))).andExpect(status().isForbidden());
+        mockMvc.perform(get(evidencePath).param("userId", other.toString()).with(as(owner))).andExpect(status().isForbidden());
+        jdbcTemplate.update("DELETE FROM team_memberships WHERE team_id=? AND user_id=?", fixture.teamId(), other);
+        mockMvc.perform(get(evidencePath).with(as(other))).andExpect(status().isForbidden());
     }
 
     @Test @DisplayName("현재 작업과 산출물이 바뀌어도 확정 작업량과 배분은 유지하고 현재 설명과 자료 요약만 구분해 제공한다")
@@ -54,11 +54,11 @@ class ReportEvidenceIntegrationTest extends ReportIntegrationSupport {
         ReadyTask completed = completeTask(fixture, 5, Map.of(fixture.leader(), 60, fixture.members().get(1), 40));
         finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
         JsonNode report = generate(fixture);
-        String snapshot = jdbc.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId());
-        jdbc.update("UPDATE tasks SET title='현재 작업명', weight=8, version=version+1 WHERE id=?", completed.taskId());
-        jdbc.update("UPDATE task_assignments SET allocation_percent=50, contribution_description='현재 수행 설명으로 변경했습니다.' WHERE task_id=? AND user_id=?", completed.taskId(), fixture.leader());
-        jdbc.update("UPDATE deliverables SET title='현재 산출물', version=version+1 WHERE task_id=?", completed.taskId());
-        JsonNode response = json(mvc.perform(get(path(fixture.teamId()) + "/evidence").param("userId", fixture.leader().toString())
+        String snapshot = jdbcTemplate.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId());
+        jdbcTemplate.update("UPDATE tasks SET title='현재 작업명', weight=8, version=version+1 WHERE id=?", completed.taskId());
+        jdbcTemplate.update("UPDATE task_assignments SET allocation_percent=50, contribution_description='현재 수행 설명으로 변경했습니다.' WHERE task_id=? AND user_id=?", completed.taskId(), fixture.leader());
+        jdbcTemplate.update("UPDATE deliverables SET title='현재 산출물', version=version+1 WHERE task_id=?", completed.taskId());
+        JsonNode response = json(mockMvc.perform(get(path(fixture.teamId()) + "/evidence").param("userId", fixture.leader().toString())
                 .with(as(fixture.manager()))).andExpect(status().isOk()).andReturn());
         JsonNode task = response.get("tasks").get(0);
         assertThat(task.get("weightAtCutoff").asInt()).isEqualTo(5);
@@ -69,7 +69,7 @@ class ReportEvidenceIntegrationTest extends ReportIntegrationSupport {
         assertThat(task.get("current").get("materials").get(0).get("title").asText()).isEqualTo("현재 산출물");
         assertThat(task.get("current").get("materials").get(0).has("text")).isFalse();
         assertThat(response.get("details")).isEqualTo(member(report, fixture.leader()).get("details"));
-        assertThat(jdbc.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId())).isEqualTo(snapshot);
+        assertThat(jdbcTemplate.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId())).isEqualTo(snapshot);
     }
 
     @Test @DisplayName("현재 작업이 없어도 계산에 반영된 작업과 확정값을 제거하지 않는다")
@@ -78,10 +78,10 @@ class ReportEvidenceIntegrationTest extends ReportIntegrationSupport {
         ReadyTask completed = completeTask(fixture, 3, Map.of(fixture.leader(), 100));
         finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
         generate(fixture);
-        jdbc.update("UPDATE deliverables SET task_id=NULL WHERE task_id=?", completed.taskId());
-        jdbc.update("DELETE FROM task_assignments WHERE task_id=?", completed.taskId());
-        jdbc.update("DELETE FROM tasks WHERE id=?", completed.taskId());
-        mvc.perform(get(path(fixture.teamId()) + "/evidence").param("userId", fixture.leader().toString()).with(as(fixture.manager())))
+        jdbcTemplate.update("UPDATE deliverables SET task_id=NULL WHERE task_id=?", completed.taskId());
+        jdbcTemplate.update("DELETE FROM task_assignments WHERE task_id=?", completed.taskId());
+        jdbcTemplate.update("DELETE FROM tasks WHERE id=?", completed.taskId());
+        mockMvc.perform(get(path(fixture.teamId()) + "/evidence").param("userId", fixture.leader().toString()).with(as(fixture.manager())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.tasks[0].taskId").value(completed.taskId()))
                 .andExpect(jsonPath("$.tasks[0].current.availability").value("MISSING"))
                 .andExpect(jsonPath("$.tasks[0].current.materials").isEmpty())
@@ -95,7 +95,7 @@ class ReportEvidenceIntegrationTest extends ReportIntegrationSupport {
         finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
         JsonNode report = generate(fixture);
         publish(fixture, report.get("id").asLong());
-        mvc.perform(get(path(fixture.teamId()) + "/evidence").with(as(fixture.members().get(2))))
+        mockMvc.perform(get(path(fixture.teamId()) + "/evidence").with(as(fixture.members().get(2))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.tasks").isEmpty())
                 .andExpect(jsonPath("$.workSummary.memberUnits").value(0))
                 .andExpect(jsonPath("$.workSummary.taskRatioPercent").value(0));

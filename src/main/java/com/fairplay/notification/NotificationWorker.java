@@ -9,16 +9,16 @@ import org.springframework.stereotype.Component;
 @RequiredArgsConstructor
 @Slf4j
 public class NotificationWorker {
-    private final NotificationDelivery delivery;
-    private final NotificationReminderService reminders;
+    private final NotificationOutboxDeliveryService notificationOutboxDeliveryService;
+    private final NotificationReminderService notificationReminderService;
 
     @Scheduled(fixedDelayString = "${app.notifications.delivery-delay:1000}")
     public void deliverPending() {
-        for (var candidate : delivery.pending()) {
+        for (var candidate : notificationOutboxDeliveryService.pending()) {
             try {
-                delivery.deliver(candidate);
+                notificationOutboxDeliveryService.deliver(candidate);
             } catch (RuntimeException exception) {
-                delivery.defer(candidate.id());
+                notificationOutboxDeliveryService.defer(candidate.id());
                 log.warn("개인 알림 전달 실패: outboxId={}", candidate.id(), exception);
             }
         }
@@ -26,9 +26,9 @@ public class NotificationWorker {
 
     @Scheduled(fixedDelayString = "${app.notifications.reminder-delay:30000}")
     public void enqueueReminders() {
-        for (long roundId : reminders.candidates()) {
+        for (long roundId : notificationReminderService.candidates()) {
             try {
-                reminders.enqueue(roundId);
+                notificationReminderService.enqueue(roundId);
             } catch (RuntimeException exception) {
                 log.warn("평가 알림 예약 실패: roundId={}", roundId, exception);
             }
