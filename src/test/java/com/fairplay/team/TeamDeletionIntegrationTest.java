@@ -32,6 +32,7 @@ import static org.springframework.security.test.web.servlet.request.SecurityMock
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -139,12 +140,14 @@ class TeamDeletionIntegrationTest extends PostgresIntegrationTest {
     }
 
     private void approve(UUID leader, UUID applicant, long teamId) throws Exception {
-        String body = mockMvc.perform(post("/api/teams/{teamId}/applications", teamId).with(authenticated(applicant)).with(csrf()))
-                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
-        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch("/api/team-applications/{applicationId}",
-                        jsonMapper.readTree(body).get("id").asLong()).with(authenticated(leader)).with(csrf())
+        mockMvc.perform(post("/api/teams/{teamId}/applications", teamId).with(authenticated(applicant)).with(csrf()))
+                .andExpect(status().isNoContent());
+        String applications = mockMvc.perform(get("/api/teams/{teamId}/applications", teamId).with(authenticated(leader)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        mockMvc.perform(patch("/api/team-applications/{applicationId}",
+                        jsonMapper.readTree(applications).get(0).get("id").asLong()).with(authenticated(leader)).with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"APPROVED\"}"))
-                .andExpect(status().isOk());
+                .andExpect(status().isNoContent());
     }
 
     private RequestPostProcessor authenticated(UUID userId) {

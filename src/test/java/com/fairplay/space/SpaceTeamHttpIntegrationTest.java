@@ -101,19 +101,22 @@ class SpaceTeamHttpIntegrationTest extends PostgresIntegrationTest {
         assertThat(team.get("approvedMemberCount").asInt()).isEqualTo(1);
         assertThat(team.get("canCreateTask").asBoolean()).isFalse();
         String teamId = team.get("id").asText();
-        JsonNode application = applicant.request("POST", "/api/teams/" + teamId + "/applications", "{}", 201);
+        String applicationsPath = "/api/teams/" + teamId + "/applications";
+        assertThat(applicant.request("POST", applicationsPath, "{}", 204)).isNull();
+        JsonNode application = leader.request("GET", applicationsPath, null, 200).get(0);
         assertThat(application.properties()).extracting(Entry::getKey).containsExactlyInAnyOrder(
                 "id", "teamId", "userId", "status", "requestedAt", "decidedAt", "name", "canApprove");
-        assertThat(application.get("canApprove").asBoolean()).isFalse();
-        JsonNode listedApplication = leader.request("GET", "/api/teams/" + teamId + "/applications", null, 200).get(0);
-        assertThat(listedApplication.properties()).extracting(Entry::getKey)
-                .containsExactlyInAnyOrderElementsOf(application.properties().stream().map(Entry::getKey).toList());
-        assertThat(listedApplication.get("canApprove").asBoolean()).isTrue();
+        assertThat(application.get("status").asText()).isEqualTo("PENDING");
+        assertThat(application.get("canApprove").asBoolean()).isTrue();
         applicant.request("GET", "/api/teams/" + teamId + "/members", null, 403);
-        JsonNode decided = leader.request("PATCH", "/api/team-applications/" + application.get("id").asText(), "{\"status\":\"APPROVED\"}", 200);
-        assertThat(decided.properties()).extracting(Entry::getKey)
-                .containsExactlyInAnyOrderElementsOf(application.properties().stream().map(Entry::getKey).toList());
-        assertThat(decided.get("canApprove").asBoolean()).isFalse();
+        assertThat(leader.request("PATCH", "/api/team-applications/" + application.get("id").asText(),
+                "{\"status\":\"APPROVED\"}", 204)).isNull();
+        JsonNode approvedApplications = leader.request("GET", applicationsPath + "?status=APPROVED", null, 200);
+        JsonNode approved = approvedApplications.valueStream()
+                .filter(entry -> entry.get("id").equals(application.get("id")))
+                .findFirst().orElseThrow();
+        assertThat(approved.get("canApprove").asBoolean()).isFalse();
+        assertThat(approved.get("decidedAt").isNull()).isFalse();
         assertThat(applicant.request("GET", "/api/teams/" + teamId + "/members", null, 200).size()).isEqualTo(2);
         JsonNode detail = applicant.request("GET", "/api/teams/" + teamId, null, 200);
         assertThat(detail.properties()).extracting(Entry::getKey)

@@ -157,7 +157,9 @@ class ApiContractIntegrationTest extends PostgresIntegrationTest {
                             .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"APPROVED\"}"))
                     .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
         }
-        teamApplicationService.decideApplication(leader, application, TeamMembershipStatus.REJECTED);
+        mockMvc.perform(patch("/api/team-applications/" + application).with(as(leader)).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"REJECTED\"}"))
+                .andExpect(status().isNoContent());
         mockMvc.perform(get("/api/teams/" + team.id() + "/tasks").with(as(applicant)))
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
     }

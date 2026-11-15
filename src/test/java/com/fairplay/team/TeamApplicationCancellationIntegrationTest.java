@@ -17,6 +17,7 @@ import com.fairplay.support.PostgresIntegrationTest;
 import com.fairplay.task.dto.request.CreateTaskRequest;
 import com.fairplay.task.dto.request.TaskAssigneeRequest;
 import com.fairplay.task.service.TaskCommandService;
+import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamDeletionService;
@@ -252,7 +253,8 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         assertThat(teamService.getTeamDetail(applicant, teamId).myMembershipStatus()).isNull();
         assertThat(teamService.getTeamDetail(applicant, teamId).canApply()).isTrue();
         var reapplied = teamApplicationService.apply(applicant, teamId);
-        assertThat(teamApplicationService.buildApplicationResponse(leader, reapplied).canApprove()).isTrue();
+        mockMvc.perform(get("/api/teams/{id}/applications", teamId).with(as(leader)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].canApprove").value(true));
         assertThat(teamApplicationService.decideApplication(leader, reapplied.getId(), TeamMembershipStatus.APPROVED).getStatus())
                 .isEqualTo(TeamMembershipStatus.APPROVED);
     }
@@ -292,7 +294,9 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         mockMvc.perform(get("/api/teams/{id}", secondTeam).with(as(applicant)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.canApply").value(true));
         mockMvc.perform(post("/api/teams/{id}/applications", secondTeam).with(as(applicant)).with(csrf().asHeader()))
-                .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("PENDING"));
+                .andExpect(status().isNoContent());
+        assertThat(teamService.getTeamDetail(applicant, secondTeam).myMembershipStatus())
+                .isEqualTo(TeamMembershipStatus.PENDING);
         assertThat(teamService.getTeamDetail(applicant, teamId).canApply()).isFalse();
     }
 
@@ -479,7 +483,9 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         token = jsonMapper.readTree(http(client, "GET", "/api/auth/csrf", null, null, 200).body()).get("token").asText();
         UUID httpUser = UUID.fromString(login.get("id").asText());
         spaceMembershipRepository.save(new SpaceMembership(spaceId, httpUser, SpaceMemberRole.USER));
-        JsonNode application = jsonMapper.readTree(http(client, "POST", "/api/teams/" + teamId + "/applications", null, token, 201).body());
+        String applicationsPath = "/api/teams/" + teamId + "/applications";
+        assertThat(http(client, "POST", applicationsPath, null, token, 204).body()).isEmpty();
+        Long firstApplicationId = teamMembershipRepository.findByTeamIdAndUserId(teamId, httpUser).orElseThrow().getId();
         http(client, "DELETE", path(), null, null, 403);
 
         HttpRequest chunked = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path()))
@@ -493,10 +499,11 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         JsonNode detail = jsonMapper.readTree(http(client, "GET", "/api/teams/" + teamId, null, null, 200).body());
         assertThat(detail.get("myMembershipStatus").isNull()).isTrue();
         assertThat(detail.get("canApply").asBoolean()).isTrue();
-        JsonNode reapplied = jsonMapper.readTree(http(client, "POST", "/api/teams/" + teamId + "/applications", null, token, 201).body());
-        assertThat(reapplied.get("id")).isNotEqualTo(application.get("id"));
-        assertThat(reapplied.get("status").asText()).isEqualTo("PENDING");
-        assertThat(reapplied.get("decidedAt").isNull()).isTrue();
+        assertThat(http(client, "POST", applicationsPath, null, token, 204).body()).isEmpty();
+        TeamMembership reapplied = teamMembershipRepository.findByTeamIdAndUserId(teamId, httpUser).orElseThrow();
+        assertThat(reapplied.getId()).isNotEqualTo(firstApplicationId);
+        assertThat(reapplied.getStatus()).isEqualTo(TeamMembershipStatus.PENDING);
+        assertThat(reapplied.getDecidedAt()).isNull();
         assertThat(http(client, "DELETE", path(), null, token, 204).body()).isEmpty();
         http(client, "POST", "/api/auth/logout", null, token, 204);
     }

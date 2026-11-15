@@ -53,8 +53,10 @@ class MeetingMinuteHttpIntegrationTest extends PostgresIntegrationTest {
         member.request("POST", "/api/spaces/join", "{\"code\":\"" + joinCode + "\"}", 200);
         String team = leader.request("POST", "/api/spaces/" + space + "/teams", "{\"name\":\"회의 팀\"}", 201)
                 .get("id").asText();
-        String application = member.request("POST", "/api/teams/" + team + "/applications", "{}", 201).get("id").asText();
-        leader.request("PATCH", "/api/team-applications/" + application, "{\"status\":\"APPROVED\"}", 200);
+        member.request("POST", "/api/teams/" + team + "/applications", "{}", 204);
+        String application = leader.request("GET", "/api/teams/" + team + "/applications", null, 200)
+                .get(0).get("id").asText();
+        leader.request("PATCH", "/api/team-applications/" + application, "{\"status\":\"APPROVED\"}", 204);
         String collection = "/api/teams/" + team + "/meeting-minutes";
         JsonNode minute = leader.request("POST", collection, """
                 {"title":"팀 회의","meetingAt":"2026-10-27T19:00:00","agenda":"안건","attendeeIds":["%s","%s"]}

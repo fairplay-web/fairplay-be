@@ -271,8 +271,10 @@ class DeliverableHttpIntegrationTest extends PostgresIntegrationTest {
         String code = leader.json("POST", "/api/spaces/"+space+"/join-code", "{\"expirationMinutes\":60}", 201).get("code").asText();
         member.json("POST", "/api/spaces/join", "{\"code\":\""+code+"\"}", 200);
         String team = leader.json("POST", "/api/spaces/"+space+"/teams", "{\"name\":\"팀\"}", 201).get("id").asText();
-        String application = member.json("POST", "/api/teams/"+team+"/applications", "{}", 201).get("id").asText();
-        leader.json("PATCH", "/api/team-applications/"+application, "{\"status\":\"APPROVED\"}", 200);
+        member.json("POST", "/api/teams/" + team + "/applications", "{}", 204);
+        String application = leader.json("GET", "/api/teams/" + team + "/applications", null, 200)
+                .get(0).get("id").asText();
+        leader.json("PATCH", "/api/team-applications/"+application, "{\"status\":\"APPROVED\"}", 204);
         return new Fixture(leader, member, leaderId, memberId, team);
     }
     private Part part(String name, String filename, String type, String content) { return new Part(name, filename, type, content.getBytes(StandardCharsets.UTF_8)); }

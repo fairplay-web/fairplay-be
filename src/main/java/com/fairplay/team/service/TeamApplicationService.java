@@ -116,17 +116,6 @@ public class TeamApplicationService {
                 .toList();
     }
 
-    @Transactional(readOnly = true)
-    public TeamApplicationResponse buildApplicationResponse(UUID callerId, TeamMembership membership) {
-        Team team = getTeam(membership.getTeamId());
-        boolean canApprove = team.getLeaderId().equals(callerId)
-                && membership.getStatus() == TeamMembershipStatus.PENDING
-                && !getSpace(team.getSpaceId()).isMembershipLocked()
-                && !hasApprovedTeam(team.getSpaceId(), membership.getUserId());
-        String name = userRepository.findById(membership.getUserId()).orElseThrow().getName();
-        return TeamApplicationResponse.from(membership, name, canApprove);
-    }
-
     private Map<UUID, String> memberNamesByUserId(List<TeamMembership> memberships) {
         return userRepository.findAllById(memberships.stream().map(TeamMembership::getUserId).toList()).stream()
                 .collect(Collectors.toMap(User::getId, User::getName));
