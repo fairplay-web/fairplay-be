@@ -44,6 +44,8 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -193,8 +195,10 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
         }
     }
 
-    @Test @DisplayName("완료 작업을 남기고 같은 팀에 재신청하면 명단에 제거 가능으로 표시되지만 실제 제거는 거부된다")
-    void pendingReapplicationWithCompletedWorkStillBlocksRemoval() throws Exception {
+    @ParameterizedTest(name = "{0}")
+    @EnumSource(value = TeamMembershipStatus.class, names = {"PENDING", "REJECTED"})
+    @DisplayName("완료 작업을 남기고 같은 팀에 재신청한 참여자는 승인 전이면 제거할 수 없다")
+    void reapplicationWithCompletedWorkBlocksRemoval(TeamMembershipStatus status) throws Exception {
         // given
         long taskId = createTask(member);
         var started = tasks.updateTask(member, taskId,
@@ -207,8 +211,11 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
         tasks.updateTask(member, taskId,
                 new UpdateTaskRequest(saved.version(), null, null, null, null, null, TaskStatus.DONE, null, null));
         teamLeaves.leaveTeam(member, teamId, null);
+        assertThat(find(httpMembers(), member).get("canRemove").asBoolean()).isTrue();
         var application = teams.apply(member, teamId);
-        assertThat(application.getStatus()).isEqualTo(TeamMembershipStatus.PENDING);
+        if (status == TeamMembershipStatus.REJECTED) {
+            teams.decideApplication(leader, application.getId(), status);
+        }
         var before = databaseState();
 
         // when
@@ -216,7 +223,7 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
 
         // then
         assertThat(participant.get("team").isNull()).isTrue();
-        assertThat(participant.get("canRemove").asBoolean()).isTrue();
+        assertThat(participant.get("canRemove").asBoolean()).isFalse();
         assertDeleteError(member, "SPACE_MEMBER_HAS_DEPENDENCIES");
         assertThat(databaseState()).isEqualTo(before);
     }

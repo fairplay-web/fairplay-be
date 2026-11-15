@@ -18,12 +18,22 @@ public interface ManagerDashboardMemberRepository extends Repository<SpaceMember
         Long getTeamId();
         String getTeamName();
         UUID getLeaderId();
+        boolean getHasTaskAssignments();
     }
 
     @Query(value = """
             SELECT membership.user_id AS "userId", participant.name AS "name",
                 membership.role AS "role", membership.joined_at AS "joinedAt",
-                team.id AS "teamId", team.name AS "teamName", team.leader_id AS "leaderId"
+                team.id AS "teamId", team.name AS "teamName", team.leader_id AS "leaderId",
+                EXISTS (
+                    SELECT 1
+                    FROM team_memberships team_membership
+                    JOIN tasks task ON task.team_id = team_membership.team_id
+                    JOIN task_assignments assignment ON assignment.task_id = task.id
+                        AND assignment.user_id = team_membership.user_id
+                    WHERE team_membership.space_id = membership.space_id
+                        AND team_membership.user_id = membership.user_id
+                ) AS "hasTaskAssignments"
             FROM space_memberships membership
             JOIN users participant ON participant.id = membership.user_id
             LEFT JOIN team_memberships approved ON approved.space_id = membership.space_id
