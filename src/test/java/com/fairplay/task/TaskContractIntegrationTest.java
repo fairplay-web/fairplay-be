@@ -19,7 +19,7 @@ import com.fairplay.task.dto.response.CompletionBlockReason;
 import com.fairplay.task.dto.response.TaskResponse;
 import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.repository.TaskRepository;
-import com.fairplay.task.service.TaskService;
+import com.fairplay.task.service.TaskCommandService;
 import com.fairplay.task.service.TaskQueryService;
 import com.fairplay.team.dto.response.TeamDetailResponse;
 import com.fairplay.team.entity.TeamMembership;
@@ -86,7 +86,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamDeletionService teamDeletions;
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
-    @Autowired TaskService tasks;
+    @Autowired TaskCommandService tasks;
     @Autowired TaskQueryService taskQueries;
     @Autowired DeliverableService deliverables;
     @Autowired TaskRepository taskRepository;

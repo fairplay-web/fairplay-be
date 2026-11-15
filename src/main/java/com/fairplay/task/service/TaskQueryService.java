@@ -3,6 +3,7 @@ package com.fairplay.task.service;
 import com.fairplay.auth.entity.User;
 import com.fairplay.auth.repository.UserRepository;
 import com.fairplay.auth.security.MembershipAccess;
+import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.repository.DeliverableRepository;
 import com.fairplay.task.dto.response.CompletionBlockReason;
 import com.fairplay.task.dto.response.TaskAssigneeResponse;
@@ -22,6 +23,7 @@ import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.exception.TeamException;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.repository.TeamRepository;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +31,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -42,7 +45,7 @@ public class TaskQueryService {
     private final TeamMembershipRepository teamMembershipRepository;
     private final UserRepository userRepository;
     private final MembershipAccess membershipAccess;
-    private final TaskCompletionPolicy completionPolicy;
+    private final TaskPolicy taskPolicy;
 
     public List<TaskResponse> getTasks(UUID userId, Long teamId) {
         TeamReadContext teamContext = loadTeamContext(teamId);
@@ -67,6 +70,20 @@ public class TaskQueryService {
                         .map(TaskContribution::from).toList(), buildDelayReasonResponse(task));
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public List<TaskAssigneeResponse> recommendAssignees(UUID userId, Long teamId, int count) {
+        TeamReadContext teamContext = loadTeamContext(teamId);
+        taskPolicy.requireTaskCreationAllowed(userId, teamId, teamContext.approvedMemberCount());
+        if (count < 1 || count > 100 || count > teamContext.approvedMemberCount()) throw ApiException.invalidRequest();
+        List<UUID> selectedMemberIds = taskRepository.findLeastAssignedMemberIds(teamId, count);
+        List<TaskAssigneeResponse> recommendations = new ArrayList<>();
+        for (int index = 0; index < selectedMemberIds.size(); index++) {
+            int allocationPercent = 100 / count + (index < 100 % count ? 1 : 0);
+            recommendations.add(new TaskAssigneeResponse(selectedMemberIds.get(index), allocationPercent));
+        }
+        return recommendations;
+    }
+
     private TeamReadContext loadTeamContext(Long teamId) {
         Team team = teamRepository.findById(teamId).orElseThrow(TeamException::teamNotFound);
         int approvedMemberCount = teamMembershipRepository.findByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED)
@@ -75,7 +92,7 @@ public class TaskQueryService {
     }
 
     private TaskResponse buildTaskResponse(Task task, List<TaskAssignment> assignments, UUID userId, int approvedMemberCount) {
-        CompletionBlockReason reason = completionPolicy.findBlockReason(task, assignments, userId, approvedMemberCount);
+        CompletionBlockReason reason = taskPolicy.findCompletionBlockReason(task, assignments, userId, approvedMemberCount);
         return TaskResponse.from(task, assignments.stream().map(TaskAssigneeResponse::from).toList(), reason);
     }
 

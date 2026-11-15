@@ -16,7 +16,7 @@ import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.space.service.SpaceService;
 import com.fairplay.task.dto.request.CreateTaskRequest;
 import com.fairplay.task.dto.request.TaskAssigneeRequest;
-import com.fairplay.task.service.TaskService;
+import com.fairplay.task.service.TaskCommandService;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
@@ -70,7 +70,7 @@ class AiReviewRestartTest {
                 memberships.save(new SpaceMembership(space.getId(), member, SpaceMemberRole.USER));
                 var team = first.getBean(TeamService.class).createTeam(leader, space.getId(), "팀");
                 first.getBean(TeamMembershipRepository.class).save(new TeamMembership(team.id(), space.getId(), member, TeamMembershipStatus.APPROVED));
-                TaskService tasks = first.getBean(TaskService.class);
+                TaskCommandService tasks = first.getBean(TaskCommandService.class);
                 processingTaskId = tasks.createTask(member, team.id(), task(member, now)).id();
                 pendingTaskId = tasks.createTask(member, team.id(), task(member, now)).id();
                 DeliverableService deliverables = first.getBean(DeliverableService.class);

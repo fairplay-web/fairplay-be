@@ -26,7 +26,7 @@ import com.fairplay.task.entity.TaskAssignment;
 import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.repository.TaskAssignmentRepository;
 import com.fairplay.task.repository.TaskRepository;
-import com.fairplay.task.service.TaskService;
+import com.fairplay.task.service.TaskCommandService;
 import com.fairplay.task.service.TaskQueryService;
 import com.fairplay.taskcomment.dto.request.CreateTaskCommentRequest;
 import com.fairplay.taskcomment.service.TaskCommentService;
@@ -73,7 +73,7 @@ class TeamBriefingIntegrationTest extends PostgresIntegrationTest {
     @Autowired TaskRepository tasks;
     @Autowired TaskAssignmentRepository assignments;
     @MockitoBean Clock clock;
-    @Autowired TaskService taskService;
+    @Autowired TaskCommandService taskCommandService;
     @Autowired TaskQueryService taskQueries;
     @Autowired TaskCommentService comments;
     @Autowired DeliverableService deliverables;
@@ -130,7 +130,7 @@ VALUES (?,?,'TASK',?,'발표 자료','TASK_REVISING',?,'{"previousStatus":"DONE"
                 leader,
                 urgent,
                 NOW);
-        taskService.updateTask(
+        taskCommandService.updateTask(
                 leader,
                 urgent,
                 new UpdateTaskRequest(0L, null, null, null, null, NOW.plusHours(17), null, null, null));
@@ -178,7 +178,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
     @DisplayName("실제 작업 완료와 재수정 전환을 팀 브리핑에서 확인한다")
     void recordsCompletionAndRevision() throws Exception {
         long taskId = createTask("완료 후 보완");
-        taskService.updateTask(
+        taskCommandService.updateTask(
                 leader,
                 taskId,
                 new UpdateTaskRequest(
@@ -193,12 +193,12 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
         var description = new UpdateTaskContributionRequest();
         description.setExpectedVersion(taskQueries.getTask(leader, taskId).task().version());
         description.setContributionDescription("요구한 문서를 작성하고 결과를 검증했습니다.");
-        taskService.updateContribution(leader, taskId, description);
+        taskCommandService.updateContribution(leader, taskId, description);
         deliverables.create(
                 leader, teamId, new CreateDeliverableRequest(taskId, "제출 문서", null, "작업 결과"));
         publisher.publishChanges();
         acknowledge(leader, briefing(leader).path("ackToken").asString());
-        taskService.updateTask(
+        taskCommandService.updateTask(
                 leader,
                 taskId,
                 new UpdateTaskRequest(
@@ -215,7 +215,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
         assertThat(completed.path("items").get(0).path("type").asString())
                 .isEqualTo("TASK_COMPLETED");
         acknowledge(leader, completed.path("ackToken").asString());
-        taskService.updateTask(
+        taskCommandService.updateTask(
                 leader,
                 taskId,
                 new UpdateTaskRequest(
@@ -250,7 +250,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
         advance(60);
         publisher.publishChanges();
         assertThat(briefing(leader).path("hasUpdates").asBoolean()).isFalse();
-        taskService.updateTask(
+        taskCommandService.updateTask(
                 leader,
                 newlyOverdue,
                 new UpdateTaskRequest(0L, null, null, null, null, NOW.plusHours(1), null, null, null));
@@ -339,7 +339,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
         var task = createTask("인계 작업");
         publisher.publishChanges();
         acknowledge(colleague, briefing(colleague).path("ackToken").asString());
-        taskService.updateTask(
+        taskCommandService.updateTask(
                 leader,
                 task,
                 new UpdateTaskRequest(
@@ -430,7 +430,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
     }
 
     private long createTask(String title) {
-        return taskService
+        return taskCommandService
                 .createTask(
                         leader,
                         teamId,

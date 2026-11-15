@@ -22,7 +22,7 @@ import com.fairplay.task.dto.response.MyTodoResponse;
 import com.fairplay.task.dto.response.MyTodoType;
 import com.fairplay.task.service.MyTaskService;
 import com.fairplay.task.service.MyTodoService;
-import com.fairplay.task.service.TaskService;
+import com.fairplay.task.service.TaskCommandService;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
@@ -68,7 +68,7 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamService teams;
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
-    @Autowired TaskService tasks;
+    @Autowired TaskCommandService tasks;
     @Autowired MyTaskService myTasks;
     @Autowired MyTodoService todos;
     @Autowired EvaluationRoundService rounds;

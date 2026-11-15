@@ -32,7 +32,6 @@ import com.fairplay.team.repository.TeamRepository;
 import com.fairplay.team.service.TeamLifecycleGuard;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -44,13 +43,12 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
 @Transactional
-public class TaskService {
+public class TaskCommandService {
     private final MembershipAccess membershipAccess;
     private final TaskRepository taskRepository;
     private final TaskAssignmentRepository taskAssignmentRepository;
@@ -65,7 +63,7 @@ public class TaskService {
     private final EvaluationWorkGuard evaluationWorkGuard;
     private final NotificationEvents notifications;
     private final BriefingEvents briefingEvents;
-    private final TaskCompletionPolicy completionPolicy;
+    private final TaskPolicy taskPolicy;
 
     public TaskContributionResponse updateContribution(UUID userId, Long taskId, UpdateTaskContributionRequest request) {
         LockedTask locked = lockTask(taskId);
@@ -92,7 +90,7 @@ public class TaskService {
     public TaskResponse createTask(UUID userId, Long teamId, CreateTaskRequest request) {
         lifecycleGuard.work(teamId);
         TeamContext teamContext = loadTeamContext(teamId);
-        requireTaskCreationAllowed(userId, teamId, teamContext);
+        taskPolicy.requireTaskCreationAllowed(userId, teamId, teamContext.approvedMemberIds().size());
         int weight = Task.calculateWeightFromEstimatedMinutes(request.estimatedMinutes());
         validateSchedule(request.startAt(), request.dueAt());
         validateAssignees(teamContext, request.assignees());
@@ -105,26 +103,6 @@ public class TaskService {
         notifications.taskChanged(userId, teamId, task.getId(), Map.of(), allocations, false);
         briefingEvents.recordTaskCreated(userId, task, allocations);
         return buildTaskResponse(task, saved, userId, teamContext);
-    }
-
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    public List<TaskAssigneeResponse> recommendAssignees(UUID userId, Long teamId, int count) {
-        TeamContext teamContext = loadTeamContext(teamId);
-        requireTaskCreationAllowed(userId, teamId, teamContext);
-        if (count < 1 || count > 100 || count > teamContext.approvedMemberIds().size()) throw ApiException.invalidRequest();
-        List<UUID> selected = taskRepository.findLeastAssignedMemberIds(teamId, count);
-        var recommendations = new ArrayList<TaskAssigneeResponse>();
-        for (int index = 0; index < selected.size(); index++) {
-            recommendations.add(new TaskAssigneeResponse(selected.get(index), 100 / count + (index < 100 % count ? 1 : 0)));
-        }
-        return recommendations;
-    }
-
-    private void requireTaskCreationAllowed(UUID userId, Long teamId, TeamContext teamContext) {
-        membershipAccess.requireApprovedTeamMember(teamId, userId);
-        evaluationWorkGuard.requireWorkOpen(teamId);
-        lifecycleGuard.requireWorkUnlocked(teamId);
-        if (teamContext.approvedMemberIds().size() < 2) throw TaskException.insufficientTeamMembers();
     }
 
     public TaskResponse updateTask(UUID userId, Long taskId, UpdateTaskRequest request) {
@@ -155,7 +133,7 @@ public class TaskService {
         boolean hasActualChanges = proposedValues.hasChangesFrom(task) || !proposedAllocationByUserId.equals(allocationByUserId(previous));
         boolean hasReviewInputChanges = !Objects.equals(task.getTitle(), proposedValues.title())
                 || !Objects.equals(task.getDescription(), proposedValues.description());
-        if (proposedValues.status() == TaskStatus.DONE) completionPolicy.requireReadyToComplete(task, previous, proposedValues.delayReason(), now);
+        if (proposedValues.status() == TaskStatus.DONE) taskPolicy.requireReadyToComplete(task, previous, proposedValues.delayReason(), now);
         persistTaskUpdate(task, request.getExpectedVersion(), proposedValues, hasActualChanges, now);
         List<TaskAssignment> current = request.getAssignees() == null ? previous : replaceAssignments(taskId, request.getAssignees());
         if (hasReviewInputChanges) aiReviewService.invalidateForTaskInputChange(taskId, now);
@@ -265,7 +243,7 @@ public class TaskService {
     }
 
     private TaskResponse buildTaskResponse(Task task, List<TaskAssignment> current, UUID userId, TeamContext teamContext) {
-        CompletionBlockReason reason = completionPolicy.findBlockReason(task, current, userId, teamContext.approvedMemberIds().size());
+        CompletionBlockReason reason = taskPolicy.findCompletionBlockReason(task, current, userId, teamContext.approvedMemberIds().size());
         return TaskResponse.from(task, current.stream().map(TaskAssigneeResponse::from).toList(), reason);
     }
 

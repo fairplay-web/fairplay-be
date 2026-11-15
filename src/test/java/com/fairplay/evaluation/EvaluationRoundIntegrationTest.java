@@ -32,7 +32,7 @@ import com.fairplay.task.dto.request.UpdateTaskRequest;
 import com.fairplay.task.dto.response.CompletionBlockReason;
 import com.fairplay.task.dto.response.TaskResponse;
 import com.fairplay.task.entity.TaskStatus;
-import com.fairplay.task.service.TaskService;
+import com.fairplay.task.service.TaskCommandService;
 import com.fairplay.task.service.TaskQueryService;
 import com.fairplay.team.dto.response.TeamDetailResponse;
 import com.fairplay.team.entity.TeamMembership;
@@ -96,7 +96,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamService teams;
     @Autowired AuthService auth;
     @Autowired SpaceMembershipRepository memberships;
-    @Autowired TaskService tasks;
+    @Autowired TaskCommandService tasks;
     @Autowired TaskQueryService taskQueries;
     @Autowired MutableClock testClock;
     @Autowired JsonMapper jsonMapper;

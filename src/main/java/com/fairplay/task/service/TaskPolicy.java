@@ -1,5 +1,6 @@
 package com.fairplay.task.service;
 
+import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.repository.DeliverableRepository;
 import com.fairplay.evaluation.service.EvaluationWorkGuard;
@@ -7,6 +8,7 @@ import com.fairplay.task.dto.response.CompletionBlockReason;
 import com.fairplay.task.entity.Task;
 import com.fairplay.task.entity.TaskAssignment;
 import com.fairplay.task.exception.TaskException;
+import com.fairplay.team.service.TeamLifecycleGuard;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -16,12 +18,21 @@ import org.springframework.stereotype.Component;
 
 @Component
 @RequiredArgsConstructor
-public class TaskCompletionPolicy {
+public class TaskPolicy {
     private final DeliverableRepository deliverableRepository;
     private final EvaluationWorkGuard evaluationWorkGuard;
+    private final MembershipAccess membershipAccess;
+    private final TeamLifecycleGuard lifecycleGuard;
     private final Clock clock;
 
-    public CompletionBlockReason findBlockReason(Task task, List<TaskAssignment> assignments,
+    public void requireTaskCreationAllowed(UUID userId, Long teamId, int approvedMemberCount) {
+        membershipAccess.requireApprovedTeamMember(teamId, userId);
+        evaluationWorkGuard.requireWorkOpen(teamId);
+        lifecycleGuard.requireWorkUnlocked(teamId);
+        if (approvedMemberCount < 2) throw TaskException.insufficientTeamMembers();
+    }
+
+    public CompletionBlockReason findCompletionBlockReason(Task task, List<TaskAssignment> assignments,
                                                  UUID userId, int approvedMemberCount) {
         if (assignments.stream().noneMatch(assignment -> assignment.getUserId().equals(userId))) {
             return CompletionBlockReason.NOT_ASSIGNEE;
