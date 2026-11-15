@@ -15,7 +15,7 @@ import com.fairplay.space.service.SpaceService;
 import com.fairplay.support.PostgresIntegrationTest;
 import com.fairplay.task.dto.request.CreateTaskRequest;
 import com.fairplay.task.dto.request.TaskAssigneeRequest;
-import com.fairplay.task.service.TaskService;
+import com.fairplay.task.service.TaskCommandService;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
@@ -83,7 +83,7 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
     @Autowired ManagerDashboardMemberService members;
-    @Autowired TaskService tasks;
+    @Autowired TaskCommandService tasks;
     @Autowired HomePreferencesService preferences;
     @Autowired TeamDeletionService deletion;
     @Autowired TeamLifecycleGuard lifecycle;

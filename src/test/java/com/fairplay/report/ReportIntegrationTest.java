@@ -64,7 +64,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
 
         teamLeaves.leaveTeam(departing, original.teamId(), null);
 
-        var detail = tasks.getTask(leader, task.taskId());
+        var detail = taskQueries.getTask(leader, task.taskId());
         assertThat(detail.task().assignees()).anySatisfy(assignment -> {
             assertThat(assignment.userId()).isEqualTo(departing);
             assertThat(assignment.allocationPercent()).isEqualTo(70);
@@ -96,11 +96,11 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         ReadyTask task = completeTask(original, 5, Map.of(departing, 100));
         teamLeaves.leaveTeam(departing, original.teamId(), null);
 
-        var detail = tasks.getTask(leader, task.taskId());
+        var detail = taskQueries.getTask(leader, task.taskId());
         tasks.updateTask(leader, task.taskId(), new UpdateTaskRequest(detail.task().version(), null, null,
                 null, null, null, TaskStatus.REVISING, List.of(new TaskAssigneeRequest(leader, 100)), null));
 
-        var reopened = tasks.getTask(leader, task.taskId());
+        var reopened = taskQueries.getTask(leader, task.taskId());
         assertThat(reopened.task().status()).isEqualTo(TaskStatus.REVISING);
         assertThat(reopened.task().assignees()).singleElement()
                 .satisfies(assignment -> assertThat(assignment.userId()).isEqualTo(leader));
@@ -411,7 +411,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         ReadyTask pending = readyTask(fixture, 1, Map.of(first, 100));
         changeStatus(first, pending.taskId(), TaskStatus.DONE);
         changeStatus(first, pending.taskId(), TaskStatus.REVISING);
-        tasks.updateTask(first, pending.taskId(), new UpdateTaskRequest(tasks.getTask(first, pending.taskId()).task().version(),
+        tasks.updateTask(first, pending.taskId(), new UpdateTaskRequest(taskQueries.getTask(first, pending.taskId()).task().version(),
                 null, null, 90, null, null, null, null, null));
         changeStatus(first, pending.taskId(), TaskStatus.DONE);
         completeTask(fixture, 1, Map.of(second, 100));

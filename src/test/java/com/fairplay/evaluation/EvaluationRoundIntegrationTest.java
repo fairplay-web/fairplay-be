@@ -32,7 +32,8 @@ import com.fairplay.task.dto.request.UpdateTaskRequest;
 import com.fairplay.task.dto.response.CompletionBlockReason;
 import com.fairplay.task.dto.response.TaskResponse;
 import com.fairplay.task.entity.TaskStatus;
-import com.fairplay.task.service.TaskService;
+import com.fairplay.task.service.TaskCommandService;
+import com.fairplay.task.service.TaskQueryService;
 import com.fairplay.team.dto.response.TeamDetailResponse;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
@@ -95,7 +96,8 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamService teams;
     @Autowired AuthService auth;
     @Autowired SpaceMembershipRepository memberships;
-    @Autowired TaskService tasks;
+    @Autowired TaskCommandService tasks;
+    @Autowired TaskQueryService taskQueries;
     @Autowired MutableClock testClock;
     @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbc;
@@ -365,10 +367,10 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
             deliverables.create(fixture.member(), teamId, new CreateDeliverableRequest(taskId, "산출물", null, "본문"));
             setTaskStatus(fixture.member(), taskId, TaskStatus.IN_PROGRESS);
             tasks.updateContribution(fixture.member(), taskId,
-                    contributionUpdate(tasks.getTask(fixture.member(), taskId).task().version()));
+                    contributionUpdate(taskQueries.getTask(fixture.member(), taskId).task().version()));
         }
         tasks.updateContribution(fixture.leader(), done,
-                contributionUpdate(tasks.getTask(fixture.leader(), done).task().version()));
+                contributionUpdate(taskQueries.getTask(fixture.leader(), done).task().version()));
         setTaskStatus(fixture.member(), done, TaskStatus.DONE);
         submitMidPair(fixture, mid);
 
@@ -377,7 +379,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         tasks.deleteTask(fixture.leader(), deleted.id(), deleted.version());
         setTaskStatus(fixture.member(), done, TaskStatus.REVISING);
         tasks.updateTask(fixture.leader(), done, new UpdateTaskRequest(
-                tasks.getTask(fixture.leader(), done).task().version(), null, null, 30, null,
+                taskQueries.getTask(fixture.leader(), done).task().version(), null, null, 30, null,
                 null, null, List.of(new TaskAssigneeRequest(fixture.leader(), 100)), null));
         tasks.createTask(fixture.leader(), teamId,
                 new CreateTaskRequest("마감 뒤 신규", "설명", 30, now(), now().plusDays(1),
@@ -424,9 +426,9 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     }
 
     private void setTaskStatus(UUID userId, long taskId, TaskStatus status) {
-        tasks.updateTask(userId, taskId, new UpdateTaskRequest(tasks.getTask(userId, taskId).task().version(),
+        tasks.updateTask(userId, taskId, new UpdateTaskRequest(taskQueries.getTask(userId, taskId).task().version(),
                 null, null, null, null, null, status, null,
-                status == TaskStatus.DONE && tasks.getTask(userId, taskId).task().dueAt().isBefore(now()) ? "추가 검증으로 마감 이후 완료했습니다." : null));
+                status == TaskStatus.DONE && taskQueries.getTask(userId, taskId).task().dueAt().isBefore(now()) ? "추가 검증으로 마감 이후 완료했습니다." : null));
     }
 
     private void submitMidPair(Fixture fixture, EvaluationRoundResponse mid) {
@@ -462,12 +464,12 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         deliverables.create(fixture.leader(), fixture.team().id(),
                 new CreateDeliverableRequest(task.id(), "작업 산출물", null, "작업 산출물 본문"));
         TaskResponse inProgress = tasks.updateTask(fixture.leader(), task.id(), new UpdateTaskRequest(
-                tasks.getTask(fixture.leader(), task.id()).task().version(), null, null, null, null, null,
+                taskQueries.getTask(fixture.leader(), task.id()).task().version(), null, null, null, null, null,
                 TaskStatus.IN_PROGRESS, null, null));
         EvaluationRoundResponse finalRound = scheduleFinalRound(fixture);
         testClock.set(finalRound.closesAt());
 
-        assertThat(tasks.getTask(fixture.leader(), task.id()).task().completionBlockReason())
+        assertThat(taskQueries.getTask(fixture.leader(), task.id()).task().completionBlockReason())
                 .isEqualTo(CompletionBlockReason.WORK_PERIOD_CLOSED);
         assertThat(apiCode(() -> tasks.updateTask(fixture.leader(), task.id(),
                 new UpdateTaskRequest(0L, "수정", null, null, null, null, null, null, null))))

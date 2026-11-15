@@ -24,7 +24,8 @@ import com.fairplay.task.dto.request.TaskAssigneeRequest;
 import com.fairplay.task.dto.request.UpdateTaskContributionRequest;
 import com.fairplay.task.dto.request.UpdateTaskRequest;
 import com.fairplay.task.entity.TaskStatus;
-import com.fairplay.task.service.TaskService;
+import com.fairplay.task.service.TaskCommandService;
+import com.fairplay.task.service.TaskQueryService;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
@@ -86,7 +87,8 @@ abstract class ReportIntegrationSupport extends PostgresIntegrationTest {
     @Autowired AuthService auth;
     @Autowired SpaceService spaces;
     @Autowired TeamService teams;
-    @Autowired TaskService tasks;
+    @Autowired TaskCommandService tasks;
+    @Autowired TaskQueryService taskQueries;
     @Autowired DeliverableService deliverables;
     @Autowired EvaluationRoundService rounds;
     @Autowired PeerEvaluationService peers;
@@ -124,7 +126,7 @@ abstract class ReportIntegrationSupport extends PostgresIntegrationTest {
         deliverables.create(assignee, fixture.teamId(), new CreateDeliverableRequest(task.id(), "산출물", null, "완료 산출물 본문"));
         for (UUID userId : allocation.keySet()) {
             var request = new UpdateTaskContributionRequest();
-            request.setExpectedVersion(tasks.getTask(userId, task.id()).task().version());
+            request.setExpectedVersion(taskQueries.getTask(userId, task.id()).task().version());
             request.setContributionDescription(PRIVATE_CONTRIBUTION);
             tasks.updateContribution(userId, task.id(), request);
         }
@@ -139,7 +141,7 @@ abstract class ReportIntegrationSupport extends PostgresIntegrationTest {
     }
 
     void changeStatus(UUID assignee, Long taskId, TaskStatus status) {
-        tasks.updateTask(assignee, taskId, new UpdateTaskRequest(tasks.getTask(assignee, taskId).task().version(),
+        tasks.updateTask(assignee, taskId, new UpdateTaskRequest(taskQueries.getTask(assignee, taskId).task().version(),
                 null, null, null, null, null, status, null, null));
     }
 

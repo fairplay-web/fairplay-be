@@ -16,7 +16,7 @@ import com.fairplay.space.service.SpaceService;
 import com.fairplay.support.PostgresIntegrationTest;
 import com.fairplay.task.dto.request.CreateTaskRequest;
 import com.fairplay.task.dto.request.TaskAssigneeRequest;
-import com.fairplay.task.service.TaskService;
+import com.fairplay.task.service.TaskCommandService;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamDeletionService;
@@ -89,7 +89,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
     @Autowired TeamMembershipRepository teamMembers;
     @Autowired TeamService teams;
     @Autowired TeamDeletionService deletions;
-    @Autowired TaskService tasks;
+    @Autowired TaskCommandService tasks;
     @Autowired DeliverableService deliverables;
     @Autowired EvaluationRoundService rounds;
     @Autowired JdbcTemplate jdbc;

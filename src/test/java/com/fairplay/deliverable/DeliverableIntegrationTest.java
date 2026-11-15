@@ -24,7 +24,8 @@ import com.fairplay.task.dto.request.TaskAssigneeRequest;
 import com.fairplay.task.dto.request.UpdateTaskRequest;
 import com.fairplay.task.dto.response.TaskResponse;
 import com.fairplay.task.repository.TaskRepository;
-import com.fairplay.task.service.TaskService;
+import com.fairplay.task.service.TaskCommandService;
+import com.fairplay.task.service.TaskQueryService;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
@@ -89,7 +90,8 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamService teams;
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
-    @Autowired TaskService tasks;
+    @Autowired TaskCommandService tasks;
+    @Autowired TaskQueryService taskQueries;
     @Autowired TaskRepository taskRepository;
     @Autowired TeamRepository teamRepository;
     @Autowired DeliverableService service;
@@ -160,13 +162,13 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
         var updated = service.update(f.other, d.id(), patchDto("{\"expectedVersion\":0,\"text\":\"공동 수정\"}"), null);
         assertThat(updated.authorId()).isEqualTo(f.member); assertThat(updated.version()).isEqualTo(1);
-        var detail = tasks.getTask(f.member, task.id());
+        var detail = taskQueries.getTask(f.member, task.id());
         assertThat(detail.deliverableSummary()).hasSize(1); assertThat(detail.task().version()).isEqualTo(2);
         assertThat(detail.task().lastActivityAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
         code(() -> service.update(f.leader, d.id(), patchDto("{\"expectedVersion\":1,\"title\":\"리더\"}"), null), "FORBIDDEN");
         service.delete(f.other, d.id(), 1L);
-        assertThat(tasks.getTask(f.member, task.id()).deliverableSummary()).isEmpty();
-        assertThat(tasks.getTask(f.member, task.id()).task().version()).isEqualTo(3);
+        assertThat(taskQueries.getTask(f.member, task.id()).deliverableSummary()).isEmpty();
+        assertThat(taskQueries.getTask(f.member, task.id()).task().version()).isEqualTo(3);
     }
 
     @Test @DisplayName("등록자가 담당 배분에서 제외되면 산출물 수정·삭제 권한도 잃는다")
@@ -361,7 +363,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
         var changed = service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"제목\"}"), null);
         assertThat(changed.version()).isEqualTo(1); assertThat(changed.updatedAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
-        var t = tasks.getTask(f.member, task.id()).task();
+        var t = taskQueries.getTask(f.member, task.id()).task();
         assertThat(t.version()).isEqualTo(2); assertThat(t.updatedAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
         assertThat(t.lastActivityAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW);
         code(() -> service.delete(f.member, d.id(), 0L), "VERSION_CONFLICT");
@@ -442,7 +444,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         var task = task(f.member); var d = upload(f.member, task.id(), text("same.txt", "같은 내용"));
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
         service.update(f.member, d.id(), patchDto("{\"expectedVersion\":0}"), text("same.txt", replacementText));
-        assertThat(tasks.getTask(f.member, task.id()).task().lastActivityAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
+        assertThat(taskQueries.getTask(f.member, task.id()).task().lastActivityAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
         assertThat(jobCount()).isEqualTo(1); cleanup.processDueFileCleanupJobs(); assertThat(jobCount()).isZero();
         try (var stream = service.download(f.member, d.id()).stream()) { assertThat(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo(replacementText); }
         catch (java.io.IOException e) { throw new IllegalStateException(e); }

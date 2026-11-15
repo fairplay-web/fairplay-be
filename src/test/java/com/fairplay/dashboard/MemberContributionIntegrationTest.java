@@ -15,7 +15,8 @@ import com.fairplay.task.dto.request.CreateTaskRequest;
 import com.fairplay.task.dto.request.TaskAssigneeRequest;
 import com.fairplay.task.dto.request.UpdateTaskContributionRequest;
 import com.fairplay.task.dto.request.UpdateTaskRequest;
-import com.fairplay.task.service.TaskService;
+import com.fairplay.task.service.TaskCommandService;
+import com.fairplay.task.service.TaskQueryService;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
@@ -91,7 +92,8 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
     @Autowired AuthService auth;
     @Autowired SpaceService spaces;
     @Autowired TeamService teams;
-    @Autowired TaskService tasks;
+    @Autowired TaskCommandService tasks;
+    @Autowired TaskQueryService taskQueries;
     @Autowired DeliverableService deliverables;
     @Autowired TeamDeletionService deletion;
     @Autowired SpaceMembershipRepository spaceMembers;
@@ -124,7 +126,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
         createTask(fixture, Map.of(fixture.colleague(), 100));
         deliverables.create(fixture.member(), fixture.teamId(),
                 new CreateDeliverableRequest(null, "연결되지 않은 자료", null, ORIGINAL_TEXT));
-        long version = tasks.getTask(fixture.member(), shared).task().version();
+        long version = taskQueries.getTask(fixture.member(), shared).task().version();
 
         // when
         JsonNode result = response(fixture.manager(), fixture.teamId(), fixture.member());
@@ -171,13 +173,13 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
         assertThat(response(fixture.manager(), fixture.teamId(), fixture.member())).hasSize(1);
 
         // when
-        tasks.updateTask(fixture.member(), reassigned, new UpdateTaskRequest(tasks.getTask(fixture.member(), reassigned).task().version(),
+        tasks.updateTask(fixture.member(), reassigned, new UpdateTaskRequest(taskQueries.getTask(fixture.member(), reassigned).task().version(),
                 null, null, null, null, null, null, List.of(new TaskAssigneeRequest(fixture.colleague(), 100)), null));
 
         // then
         assertThat(response(fixture.manager(), fixture.teamId(), fixture.member())).isEmpty();
         long deleted = createTask(fixture, Map.of(fixture.member(), 100));
-        tasks.deleteTask(fixture.leader(), deleted, tasks.getTask(fixture.member(), deleted).task().version());
+        tasks.deleteTask(fixture.leader(), deleted, taskQueries.getTask(fixture.member(), deleted).task().version());
         assertThat(response(fixture.manager(), fixture.teamId(), fixture.member())).isEmpty();
         assertThat(response(fixture.manager(), fixture.teamId(), fixture.leader())).isEmpty();
     }
@@ -337,7 +339,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
 
     private void describe(UUID user, long taskId, String description) {
         var request = new UpdateTaskContributionRequest();
-        request.setExpectedVersion(tasks.getTask(user, taskId).task().version());
+        request.setExpectedVersion(taskQueries.getTask(user, taskId).task().version());
         request.setContributionDescription(description);
         tasks.updateContribution(user, taskId, request);
     }

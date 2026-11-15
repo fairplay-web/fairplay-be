@@ -8,7 +8,8 @@ import com.fairplay.task.dto.response.TaskAssigneeResponse;
 import com.fairplay.task.dto.response.TaskContributionResponse;
 import com.fairplay.task.dto.response.TaskDetailResponse;
 import com.fairplay.task.dto.response.TaskResponse;
-import com.fairplay.task.service.TaskService;
+import com.fairplay.task.service.TaskCommandService;
+import com.fairplay.task.service.TaskQueryService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Positive;
@@ -32,47 +33,48 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api")
 @RequiredArgsConstructor
 public class TaskController {
-    private final TaskService taskService;
+    private final TaskCommandService taskCommandService;
+    private final TaskQueryService taskQueryService;
 
     @PatchMapping("/tasks/{taskId}/contribution")
     public TaskContributionResponse updateContribution(Principal principal, @Positive @PathVariable Long taskId,
                                                        @Valid @RequestBody UpdateTaskContributionRequest request) {
-        return taskService.updateContribution(CurrentUser.id(principal), taskId, request);
+        return taskCommandService.updateContribution(CurrentUser.id(principal), taskId, request);
     }
 
     @GetMapping("/teams/{teamId}/tasks")
     public ResponseEntity<List<TaskResponse>> getTasks(Principal principal, @Positive @PathVariable Long teamId) {
-        return ResponseEntity.ok(taskService.getTasks(CurrentUser.id(principal), teamId));
+        return ResponseEntity.ok(taskQueryService.getTasks(CurrentUser.id(principal), teamId));
     }
 
     @PostMapping("/teams/{teamId}/tasks")
     public ResponseEntity<TaskResponse> createTask(Principal principal, @Positive @PathVariable Long teamId,
                                                   @Valid @RequestBody CreateTaskRequest request) {
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(taskService.createTask(CurrentUser.id(principal), teamId, request));
+                .body(taskCommandService.createTask(CurrentUser.id(principal), teamId, request));
     }
 
     @GetMapping("/teams/{teamId}/task-assignee-recommendations")
     public List<TaskAssigneeResponse> recommendAssignees(Principal principal, @Positive @PathVariable Long teamId,
                                                        @Positive @Max(100) @RequestParam int count) {
-        return taskService.recommendAssignees(CurrentUser.id(principal), teamId, count);
+        return taskQueryService.recommendAssignees(CurrentUser.id(principal), teamId, count);
     }
 
     @GetMapping("/tasks/{taskId}")
     public ResponseEntity<TaskDetailResponse> getTask(Principal principal, @Positive @PathVariable Long taskId) {
-        return ResponseEntity.ok(taskService.getTask(CurrentUser.id(principal), taskId));
+        return ResponseEntity.ok(taskQueryService.getTask(CurrentUser.id(principal), taskId));
     }
 
     @PatchMapping("/tasks/{taskId}")
     public ResponseEntity<TaskResponse> updateTask(Principal principal, @Positive @PathVariable Long taskId,
                                                   @Valid @RequestBody UpdateTaskRequest request) {
-        return ResponseEntity.ok(taskService.updateTask(CurrentUser.id(principal), taskId, request));
+        return ResponseEntity.ok(taskCommandService.updateTask(CurrentUser.id(principal), taskId, request));
     }
 
     @DeleteMapping("/tasks/{taskId}")
     public ResponseEntity<Void> deleteTask(Principal principal, @Positive @PathVariable Long taskId,
                                            @PositiveOrZero @RequestParam Long expectedVersion) {
-        taskService.deleteTask(CurrentUser.id(principal), taskId, expectedVersion);
+        taskCommandService.deleteTask(CurrentUser.id(principal), taskId, expectedVersion);
         return ResponseEntity.noContent().build();
     }
 }

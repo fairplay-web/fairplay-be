@@ -23,7 +23,8 @@ import com.fairplay.task.dto.request.TaskAssigneeRequest;
 import com.fairplay.task.dto.request.UpdateTaskRequest;
 import com.fairplay.task.dto.response.TaskResponse;
 import com.fairplay.task.service.MyTaskService;
-import com.fairplay.task.service.TaskService;
+import com.fairplay.task.service.TaskCommandService;
+import com.fairplay.task.service.TaskQueryService;
 import com.fairplay.taskcomment.dto.request.CreateTaskCommentRequest;
 import com.fairplay.taskcomment.dto.request.UpdateTaskCommentRequest;
 import com.fairplay.taskcomment.service.TaskCommentService;
@@ -77,7 +78,8 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamService teams;
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
-    @Autowired TaskService tasks;
+    @Autowired TaskCommandService tasks;
+    @Autowired TaskQueryService taskQueries;
     @Autowired DeliverableService deliverables;
     @Autowired MyTaskService myTasks;
     @Autowired TaskCommentService comments;
@@ -242,8 +244,8 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
             transaction.setRollbackOnly();
         });
         worker.deliverPending();
-        assertThat(tasks.getTask(member, ready.id()).task().status().name()).isEqualTo("IN_PROGRESS");
-        assertThat(tasks.getTask(member, ready.id()).task().version()).isEqualTo(ready.version());
+        assertThat(taskQueries.getTask(member, ready.id()).task().status().name()).isEqualTo("IN_PROGRESS");
+        assertThat(taskQueries.getTask(member, ready.id()).task().version()).isEqualTo(ready.version());
         assertThat(list(colleague)).isEmpty();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM personal_notification_outbox WHERE type IN ('TASK_COMPLETED','TASK_REVISING')", Long.class)).isZero();
     }
@@ -261,7 +263,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
             assertThat(item.target()).isNull();
         });
         assertThat(notifications.unreadCount(colleague)).isZero();
-        var current = tasks.getTask(member, task.id()).task();
+        var current = taskQueries.getTask(member, task.id()).task();
         var revising = tasks.updateTask(member, task.id(), update(Map.of("expectedVersion", current.version(), "status", "REVISING",
                 "assignees", List.of(Map.of("userId", member, "allocationPercent", 100)))));
         worker.deliverPending();
@@ -277,12 +279,12 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
             var description = json.readValue(json.writeValueAsString(Map.of("expectedVersion", progress.version(),
                     "contributionDescription", "담당 범위의 결과를 작성하고 확인했습니다.")), UpdateTaskContributionRequest.class);
             tasks.updateContribution(assignee, task.id(), description);
-            progress = tasks.getTask(member, task.id()).task();
+            progress = taskQueries.getTask(member, task.id()).task();
         }
         deliverables.create(member, teamId, new CreateDeliverableRequest(task.id(), "작업 결과", null, "완료한 공동 작업의 산출물"));
         worker.deliverPending();
         jdbc.update("DELETE FROM personal_notifications");
-        return tasks.getTask(member, task.id()).task();
+        return taskQueries.getTask(member, task.id()).task();
     }
 
     @Test @DisplayName("댓글 최초 작성만 담당자에게 알리고 수정·자기 댓글에는 새 알림을 만들지 않는다")
