@@ -27,6 +27,7 @@ import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.repository.TeamRepository;
 import com.fairplay.team.service.TeamDeletionService;
+import com.fairplay.team.service.TeamApplicationService;
 import com.fairplay.team.service.TeamService;
 import java.time.Clock;
 import java.time.Instant;
@@ -83,6 +84,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     @Autowired AuthService authService;
     @Autowired SpaceService spaceService;
     @Autowired TeamService teamService;
+    @Autowired TeamApplicationService teamApplicationService;
     @Autowired TeamDeletionService teamDeletionService;
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
     @Autowired TeamMembershipRepository teamMembershipRepository;
@@ -646,11 +648,11 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         assertThat(teamService.getTeamDetail(f.manager(), solo.id()).canCreateTask()).isFalse();
         UUID pendingUser = user("solo-pending");
         spaceMembershipRepository.save(new SpaceMembership(f.space().getId(), pendingUser, SpaceMemberRole.USER));
-        TeamMembership pending = teamService.apply(pendingUser, solo.id());
+        TeamMembership pending = teamApplicationService.apply(pendingUser, solo.id());
         UUID rejectedUser = user("rejected");
         spaceMembershipRepository.save(new SpaceMembership(f.space().getId(), rejectedUser, SpaceMemberRole.USER));
-        TeamMembership rejected = teamService.apply(rejectedUser, solo.id());
-        teamService.decideApplication(f.manager(), rejected.getId(), TeamMembershipStatus.REJECTED);
+        TeamMembership rejected = teamApplicationService.apply(rejectedUser, solo.id());
+        teamApplicationService.decideApplication(f.manager(), rejected.getId(), TeamMembershipStatus.REJECTED);
         assertThatThrownBy(() -> taskCommandService.createTask(f.manager(), solo.id(), request))
                 .isInstanceOf(ApiException.class).extracting("code").isEqualTo("INSUFFICIENT_TEAM_MEMBERS");
         assertThat(teamService.getTeamDetail(f.manager(), solo.id()).approvedMemberCount()).isEqualTo(1);
@@ -658,7 +660,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM tasks", Long.class)).isZero();
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM task_assignments", Long.class)).isZero();
 
-        teamService.decideApplication(f.manager(), pending.getId(), TeamMembershipStatus.APPROVED);
+        teamApplicationService.decideApplication(f.manager(), pending.getId(), TeamMembershipStatus.APPROVED);
         assertThat(teamService.getTeamDetail(f.manager(), solo.id()).canCreateTask()).isTrue();
         assertThat(teamService.getTeamDetail(pendingUser, solo.id()).canCreateTask()).isTrue();
         assertThat(teamService.getTeamDetail(rejectedUser, solo.id()).canCreateTask()).isFalse();

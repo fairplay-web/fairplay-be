@@ -16,6 +16,7 @@ import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.space.service.SpaceService;
 import com.fairplay.support.PostgresIntegrationTest;
 import com.fairplay.team.entity.TeamMembershipStatus;
+import com.fairplay.team.service.TeamApplicationService;
 import com.fairplay.team.service.TeamService;
 import com.sun.net.httpserver.HttpServer;
 
@@ -176,6 +177,7 @@ class RagHttpProviderIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceService spaceService;
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
     @Autowired TeamService teamService;
+    @Autowired TeamApplicationService teamApplicationService;
     @Autowired DeliverableService deliverableService;
     @Autowired RagIndexWorker ragIndexWorker;
     @Autowired MockMvc mockMvc;
@@ -191,8 +193,8 @@ class RagHttpProviderIntegrationTest extends PostgresIntegrationTest {
         spaceMembershipRepository.save(new SpaceMembership(space.getId(), leader, SpaceMemberRole.USER));
         spaceMembershipRepository.save(new SpaceMembership(space.getId(), member, SpaceMemberRole.USER));
         long teamId = teamService.createTeam(leader, space.getId(), "실제 연결").id();
-        teamService.decideApplication(
-                leader, teamService.apply(member, teamId).getId(), TeamMembershipStatus.APPROVED);
+        teamApplicationService.decideApplication(
+                leader, teamApplicationService.apply(member, teamId).getId(), TeamMembershipStatus.APPROVED);
         var source =
                 deliverableService.create(
                         leader,

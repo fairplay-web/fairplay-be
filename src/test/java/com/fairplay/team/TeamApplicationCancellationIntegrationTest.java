@@ -20,6 +20,7 @@ import com.fairplay.task.service.TaskCommandService;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamDeletionService;
+import com.fairplay.team.service.TeamApplicationService;
 import com.fairplay.team.service.TeamService;
 import java.io.ByteArrayInputStream;
 import java.net.CookieManager;
@@ -88,6 +89,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
     @Autowired TeamMembershipRepository teamMembershipRepository;
     @Autowired TeamService teamService;
+    @Autowired TeamApplicationService teamApplicationService;
     @Autowired TeamDeletionService teamDeletionService;
     @Autowired TaskCommandService taskCommandService;
     @Autowired DeliverableService deliverableService;
@@ -121,8 +123,8 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
             spaceMembershipRepository.save(new SpaceMembership(spaceId, userId, SpaceMemberRole.USER));
         }
         teamId = teamService.createTeam(leader, spaceId, "신청 취소 팀").id();
-        teamService.decideApplication(leader, teamService.apply(member, teamId).getId(), TeamMembershipStatus.APPROVED);
-        applicationId = teamService.apply(applicant, teamId).getId();
+        teamApplicationService.decideApplication(leader, teamApplicationService.apply(member, teamId).getId(), TeamMembershipStatus.APPROVED);
+        applicationId = teamApplicationService.apply(applicant, teamId).getId();
     }
 
     @Test
@@ -131,10 +133,10 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         Long otherTeamId = teamService.createTeam(manager, spaceId, "다른 팀").id();
         UUID otherTeamApplicant = user();
         spaceMembershipRepository.save(new SpaceMembership(spaceId, otherTeamApplicant, SpaceMemberRole.USER));
-        Long otherTeamApplication = teamService.apply(otherTeamApplicant, otherTeamId).getId();
+        Long otherTeamApplication = teamApplicationService.apply(otherTeamApplicant, otherTeamId).getId();
         UUID otherApplicant = user();
         spaceMembershipRepository.save(new SpaceMembership(spaceId, otherApplicant, SpaceMemberRole.USER));
-        Long otherApplication = teamService.apply(otherApplicant, teamId).getId();
+        Long otherApplication = teamApplicationService.apply(otherApplicant, teamId).getId();
         List<Map<String, Object>> approvedBefore = approvedMemberships();
         JsonNode before = dashboard();
         assertThat(before.get("pendingApplications").asInt()).isEqualTo(3);
@@ -164,7 +166,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
     @Test
     @DisplayName("승인·거절된 신청의 취소는409이며 상태·소속·요청 시각을 보존한다")
     void preservesDecidedApplications() throws Exception {
-        teamService.decideApplication(leader, applicationId, TeamMembershipStatus.REJECTED);
+        teamApplicationService.decideApplication(leader, applicationId, TeamMembershipStatus.REJECTED);
         List<Map<String, Object>> before = jdbcTemplate.queryForList("SELECT * FROM team_memberships ORDER BY id");
         for (UUID userId : List.of(leader, member, applicant)) {
             mockMvc.perform(delete(path()).with(as(userId)).with(csrf().asHeader()))
@@ -184,7 +186,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         }
         mockMvc.perform(delete(path()).with(as(leader)).with(csrf().asHeader()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("APPLICATION_ALREADY_DECIDED"));
-        Long managerApplication = teamService.apply(manager, teamId).getId();
+        Long managerApplication = teamApplicationService.apply(manager, teamId).getId();
         cancel(manager);
         assertThat(teamMembershipRepository.findById(managerApplication)).isEmpty();
         assertThat(teamMembershipRepository.findById(applicationId)).isPresent();
@@ -222,7 +224,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
     void ignoresExtraInputAndCancelsOnlySessionUsersApplication() throws Exception {
         UUID otherApplicant = user();
         spaceMembershipRepository.save(new SpaceMembership(spaceId, otherApplicant, SpaceMemberRole.USER));
-        Long otherApplication = teamService.apply(otherApplicant, teamId).getId();
+        Long otherApplication = teamApplicationService.apply(otherApplicant, teamId).getId();
 
         mockMvc.perform(delete(path() + "?userId=" + member + "&applicationId=" + otherApplication + "&expectedVersion=invalid")
                         .with(as(applicant)).with(csrf().asHeader()).contentType(MediaType.APPLICATION_JSON)
@@ -249,9 +251,9 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
 
         assertThat(teamService.getTeamDetail(applicant, teamId).myMembershipStatus()).isNull();
         assertThat(teamService.getTeamDetail(applicant, teamId).canApply()).isTrue();
-        var reapplied = teamService.apply(applicant, teamId);
-        assertThat(teamService.applicationResponse(leader, reapplied).canApprove()).isTrue();
-        assertThat(teamService.decideApplication(leader, reapplied.getId(), TeamMembershipStatus.APPROVED).getStatus())
+        var reapplied = teamApplicationService.apply(applicant, teamId);
+        assertThat(teamApplicationService.applicationResponse(leader, reapplied).canApprove()).isTrue();
+        assertThat(teamApplicationService.decideApplication(leader, reapplied.getId(), TeamMembershipStatus.APPROVED).getStatus())
                 .isEqualTo(TeamMembershipStatus.APPROVED);
     }
 
@@ -262,7 +264,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         cancel(applicant);
         when(clock.instant()).thenReturn(START.plusSeconds(60));
 
-        var reapplied = teamService.apply(applicant, teamId);
+        var reapplied = teamApplicationService.apply(applicant, teamId);
 
         assertThat(reapplied.getId()).isNotEqualTo(applicationId);
         assertThat(reapplied.getStatus()).isEqualTo(TeamMembershipStatus.PENDING);
@@ -298,17 +300,17 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
     @DisplayName("다른 팀에 대기 신청이 있으면 거절된 신청의 재신청도 차단하고 기존 거절 정보를 유지한다")
     void blocksReapplicationUntilPendingApplicationIsCancelled() throws Exception {
         Long secondTeam = teamService.createTeam(manager, spaceId, "다른 팀").id();
-        teamService.decideApplication(leader, applicationId, TeamMembershipStatus.REJECTED);
+        teamApplicationService.decideApplication(leader, applicationId, TeamMembershipStatus.REJECTED);
         var rejectedBefore = jdbcTemplate.queryForList("SELECT * FROM team_memberships WHERE id=?", applicationId);
-        teamService.apply(applicant, secondTeam);
+        teamApplicationService.apply(applicant, secondTeam);
 
         mockMvc.perform(post("/api/teams/{id}/applications", teamId).with(as(applicant)).with(csrf().asHeader()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("APPLICATION_CONFLICT"));
 
         assertThat(jdbcTemplate.queryForList("SELECT * FROM team_memberships WHERE id=?", applicationId)).isEqualTo(rejectedBefore);
         assertThat(teamService.getTeamDetail(applicant, teamId).canApply()).isFalse();
-        teamService.cancelApplication(applicant, secondTeam);
-        var reapplied = teamService.apply(applicant, teamId);
+        teamApplicationService.cancelApplication(applicant, secondTeam);
+        var reapplied = teamApplicationService.apply(applicant, teamId);
         assertThat(reapplied.getId()).isEqualTo(applicationId);
         assertThat(reapplied.getStatus()).isEqualTo(TeamMembershipStatus.PENDING);
         assertThat(reapplied.getDecidedAt()).isNull();
@@ -322,7 +324,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         var created = teamService.createTeam(applicant, spaceId, "직접 만든 팀");
 
         assertThat(created.myMembershipStatus()).isEqualTo(TeamMembershipStatus.APPROVED);
-        assertThat(outcome(() -> teamService.apply(applicant, teamId))).isEqualTo("ALREADY_TEAM_MEMBER");
+        assertThat(outcome(() -> teamApplicationService.apply(applicant, teamId))).isEqualTo("ALREADY_TEAM_MEMBER");
         assertThat(teamService.getTeamDetail(applicant, teamId).canApply()).isFalse();
     }
 
@@ -333,7 +335,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         spaceService.updateTeamBuildingPeriod(manager, otherSpace.getId(), now().minusHours(1), now().plusHours(1), otherSpace.getVersion());
         spaceMembershipRepository.save(new SpaceMembership(otherSpace.getId(), applicant, SpaceMemberRole.USER));
         Long otherTeam = teamService.createTeam(manager, otherSpace.getId(), "다른 스페이스 팀").id();
-        Long otherApplication = teamService.apply(applicant, otherTeam).getId();
+        Long otherApplication = teamApplicationService.apply(applicant, otherTeam).getId();
 
         cancel(applicant);
 
@@ -347,8 +349,8 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
     void appliesToAnotherTeamAfterConcurrentCancellation() throws Exception {
         Long secondTeam = teamService.createTeam(manager, spaceId, "다른 팀").id();
 
-        String result = commitFirstThenRun(() -> teamService.cancelApplication(applicant, teamId),
-                () -> teamService.apply(applicant, secondTeam));
+        String result = commitFirstThenRun(() -> teamApplicationService.cancelApplication(applicant, teamId),
+                () -> teamApplicationService.apply(applicant, secondTeam));
 
         assertThat(result).isEqualTo("OK");
         assertThat(teamMembershipRepository.findById(applicationId)).isEmpty();
@@ -359,7 +361,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
     @Test
     @DisplayName("MID 구성 확정·FINAL 마감 후에도 취소하며 고정 참여자·작업·산출물·팀 구성을 보존한다")
     void cancelsAfterMidAndFinalWithoutChangingProjectData() throws Exception {
-        teamService.apply(manager, teamId);
+        teamApplicationService.apply(manager, teamId);
         createWork();
         var mid = evaluationRoundService.create(manager, spaceId, new CreateEvaluationRoundRequest(EvaluationRoundType.MID,
                 now().plusHours(2), now().plusHours(3)));
@@ -373,7 +375,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
 
         assertThat(preservedData()).isEqualTo(beforeMidCancellation);
         assertThat(teamService.getTeamDetail(applicant, teamId).canApply()).isFalse();
-        assertThat(outcome(() -> teamService.apply(applicant, teamId))).isEqualTo("MEMBERSHIP_LOCKED");
+        assertThat(outcome(() -> teamApplicationService.apply(applicant, teamId))).isEqualTo("MEMBERSHIP_LOCKED");
         when(clock.instant()).thenReturn(finalRound.opensAt().toInstant(ZoneOffset.ofHours(9)));
         processSchedulesAndGetRound(manager, finalRound.id());
         when(clock.instant()).thenReturn(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)));
@@ -406,8 +408,8 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
     @EnumSource(value = TeamMembershipStatus.class, names = {"APPROVED", "REJECTED"})
     @DisplayName("취소가 먼저 확정되면 대기하던 승인·거절은404이고 승인 소속이 생기지 않는다")
     void cancellationWinsOverDecision(TeamMembershipStatus decision) throws Exception {
-        String result = commitFirstThenRun(() -> teamService.cancelApplication(applicant, teamId),
-                () -> teamService.decideApplication(leader, applicationId, decision));
+        String result = commitFirstThenRun(() -> teamApplicationService.cancelApplication(applicant, teamId),
+                () -> teamApplicationService.decideApplication(leader, applicationId, decision));
 
         assertThat(result).isEqualTo("APPLICATION_NOT_FOUND");
         assertThat(teamMembershipRepository.findById(applicationId)).isEmpty();
@@ -418,8 +420,8 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
     @EnumSource(value = TeamMembershipStatus.class, names = {"APPROVED", "REJECTED"})
     @DisplayName("승인·거절이 먼저 확정되면 취소는409이며 결정된 소속을 보존한다")
     void decisionWinsOverCancellation(TeamMembershipStatus decision) throws Exception {
-        String result = commitFirstThenRun(() -> teamService.decideApplication(leader, applicationId, decision),
-                () -> teamService.cancelApplication(applicant, teamId));
+        String result = commitFirstThenRun(() -> teamApplicationService.decideApplication(leader, applicationId, decision),
+                () -> teamApplicationService.cancelApplication(applicant, teamId));
 
         assertThat(result).isEqualTo("APPLICATION_ALREADY_DECIDED");
         assertThat(teamMembershipRepository.findById(applicationId).orElseThrow().getStatus()).isEqualTo(decision);
@@ -433,7 +435,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         CyclicBarrier start = new CyclicBarrier(2);
         Callable<String> cancellation = () -> {
             start.await(10, TimeUnit.SECONDS);
-            return outcome(() -> teamService.cancelApplication(applicant, teamId));
+            return outcome(() -> teamApplicationService.cancelApplication(applicant, teamId));
         };
         var executor = Executors.newFixedThreadPool(2);
         try {
@@ -455,7 +457,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
         teamDeletionService.updateDeletionConsent(leader, request.id(), true);
         var ready = teamDeletionService.updateDeletionConsent(member, request.id(), true);
         Runnable deletion = () -> teamDeletionService.deleteTeam(leader, teamId, ready.id(), ready.version());
-        Runnable cancellation = () -> teamService.cancelApplication(applicant, teamId);
+        Runnable cancellation = () -> teamApplicationService.cancelApplication(applicant, teamId);
 
         String result = deletionFirst ? commitFirstThenRun(deletion, cancellation)
                 : commitFirstThenRun(cancellation, deletion);

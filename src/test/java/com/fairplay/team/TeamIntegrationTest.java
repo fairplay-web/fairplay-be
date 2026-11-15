@@ -12,7 +12,10 @@ import com.fairplay.support.PostgresIntegrationTest;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.NoSuchElementException;
+import java.util.Optional;
 import java.util.UUID;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -21,12 +24,15 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doReturn;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -42,7 +48,7 @@ class TeamIntegrationTest extends PostgresIntegrationTest {
     @Autowired MockMvc mockMvc;
     @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbcTemplate;
-    @Autowired UserRepository userRepository;
+    @MockitoSpyBean UserRepository userRepository;
     @Autowired AuthService authService;
     @Autowired SpaceService spaceService;
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
@@ -78,6 +84,47 @@ class TeamIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$[0].id").value(teamId))
                 .andExpect(jsonPath("$[0].leaderId").value(leaderId.toString()));
 
+    }
+
+    @Test
+    @DisplayName("응답의 신청자 이름 조회가 실패해도 신청과 승인 결과는 커밋된다")
+    void applicationAndApprovalStayCommittedWhenResponseLookupFails() throws Exception {
+        // given
+        UUID leaderId = createUser("leader");
+        UUID applicantId = createUser("applicant");
+        Space space = createSpace(leaderId);
+        spaceMembershipRepository.save(new SpaceMembership(space.getId(), applicantId, SpaceMemberRole.USER));
+        long teamId = createTeam(leaderId, space.getId());
+        doReturn(Optional.empty()).when(userRepository).findById(applicantId);
+
+        // when
+        assertThatThrownBy(() -> mockMvc.perform(post("/api/teams/{teamId}/applications", teamId)
+                        .with(authenticated(applicantId)).with(csrf())))
+                .hasRootCauseInstanceOf(NoSuchElementException.class);
+
+        // then
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM team_memberships WHERE team_id=? AND user_id=?",
+                String.class, teamId, applicantId)).isEqualTo("PENDING");
+        long applicationId = jdbcTemplate.queryForObject(
+                "SELECT id FROM team_memberships WHERE team_id=? AND user_id=?",
+                Long.class, teamId, applicantId);
+
+        // when
+        assertThatThrownBy(() -> mockMvc.perform(patch("/api/team-applications/{applicationId}", applicationId)
+                        .with(authenticated(leaderId)).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"APPROVED\"}")))
+                .hasRootCauseInstanceOf(NoSuchElementException.class);
+
+        // then
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM team_memberships WHERE id=?", String.class, applicationId)).isEqualTo("APPROVED");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM activity_logs WHERE action='TEAM_APPLICATION_DECIDED' AND target_id=?",
+                Long.class, applicationId)).isEqualTo(1L);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM personal_notification_outbox WHERE type='TEAM_APPLICATION_APPROVED' AND target_id=?",
+                Long.class, applicationId)).isEqualTo(1L);
     }
 
     private UUID createUser(String subject) {

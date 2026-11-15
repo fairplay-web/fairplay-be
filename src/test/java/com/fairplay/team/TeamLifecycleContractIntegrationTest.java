@@ -28,6 +28,7 @@ import com.fairplay.team.entity.TeamDeletionRequestStatus;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.service.TeamDeletionService;
 import com.fairplay.team.service.TeamLeaveService;
+import com.fairplay.team.service.TeamApplicationService;
 import com.fairplay.team.service.TeamService;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -80,6 +81,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     @Autowired AuthService authService;
     @Autowired SpaceService spaceService;
     @Autowired TeamService teamService;
+    @Autowired TeamApplicationService teamApplicationService;
     @Autowired TeamDeletionService teamDeletionService;
     @Autowired TeamLeaveService teamLeaveService;
     @Autowired TaskCommandService taskCommandService;
@@ -135,7 +137,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         spaceMembershipRepository.save(new SpaceMembership(f.space, manager, SpaceMemberRole.MANAGER));
         UUID pending = user();
         spaceMembershipRepository.save(new SpaceMembership(f.space, pending, SpaceMemberRole.USER));
-        teamService.apply(pending, f.team);
+        teamApplicationService.apply(pending, f.team);
         var request = teamDeletionService.createDeletionRequest(f.leader, f.team).response();
         for (UUID denied : List.of(manager, pending)) {
             mockMvc.perform(get("/api/teams/{id}/deletion-request", f.team).with(as(denied)))
@@ -394,8 +396,8 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         long task = createTask(f);
         teamLeaveService.leaveTeam(f.leader, f.team, f.member);
         assertCode(() -> taskCommandService.updateTask(f.member, task, new UpdateTaskRequest(0L, "다시 작성", null, null, null, null, null, null, null)), "INSUFFICIENT_TEAM_MEMBERS");
-        long application = teamService.apply(f.leader, f.team).getId();
-        teamService.decideApplication(f.member, application, TeamMembershipStatus.APPROVED);
+        long application = teamApplicationService.apply(f.leader, f.team).getId();
+        teamApplicationService.decideApplication(f.member, application, TeamMembershipStatus.APPROVED);
         taskCommandService.updateTask(f.member, task, new UpdateTaskRequest(0L, "다시 작성", null, null, null, null, null, null, null));
         taskCommandService.updateTask(f.member, task, new UpdateTaskRequest(1L, "다시 수정", null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
         var created = deliverableService.create(f.member, f.team, new CreateDeliverableRequest(task, "다시 등록", null, "내용"));
@@ -784,8 +786,8 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
     }
 
     private void approveMember(Fixture f, UUID member) {
-        long application = teamService.apply(member, f.team).getId();
-        teamService.decideApplication(f.leader, application, TeamMembershipStatus.APPROVED);
+        long application = teamApplicationService.apply(member, f.team).getId();
+        teamApplicationService.decideApplication(f.leader, application, TeamMembershipStatus.APPROVED);
     }
 
     private UUID user() {

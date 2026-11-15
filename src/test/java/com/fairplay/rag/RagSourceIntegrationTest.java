@@ -29,6 +29,7 @@ import com.fairplay.support.PostgresIntegrationTest;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
+import com.fairplay.team.service.TeamApplicationService;
 import com.fairplay.team.service.TeamService;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -81,6 +82,7 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceService spaceService;
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
     @Autowired TeamService teamService;
+    @Autowired TeamApplicationService teamApplicationService;
     @Autowired TeamMembershipRepository teamMembershipRepository;
     @Autowired DeliverableService deliverableService;
     @Autowired DeliverableRepository deliverableRepository;
@@ -115,9 +117,9 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
         for (UUID id : List.of(leader, member, pending))
             spaceMembershipRepository.save(new SpaceMembership(spaceId, id, SpaceMemberRole.USER));
         teamId = teamService.createTeam(leader, spaceId, "원문 팀").id();
-        teamService.decideApplication(
-                leader, teamService.apply(member, teamId).getId(), TeamMembershipStatus.APPROVED);
-        teamService.apply(pending, teamId);
+        teamApplicationService.decideApplication(
+                leader, teamApplicationService.apply(member, teamId).getId(), TeamMembershipStatus.APPROVED);
+        teamApplicationService.apply(pending, teamId);
         forbidModelCalls();
     }
 

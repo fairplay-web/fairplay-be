@@ -14,6 +14,7 @@ import com.fairplay.support.PostgresIntegrationTest;
 import com.fairplay.team.dto.response.TeamDetailResponse;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
+import com.fairplay.team.service.TeamApplicationService;
 import com.fairplay.team.service.TeamService;
 import java.time.Clock;
 import java.time.Instant;
@@ -78,6 +79,7 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     @Autowired AuthService authService;
     @Autowired SpaceService spaceService;
     @Autowired TeamService teamService;
+    @Autowired TeamApplicationService teamApplicationService;
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
     @Autowired SpaceRepository spaceRepository;
     @Autowired SpaceJoinCodeRepository spaceJoinCodeRepository;
@@ -331,20 +333,20 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("팀 생성 기간 종료 후에도 기존 팀의 대기 신청을 거절하고 재신청·승인할 수 있다")
     void pendingRejectionAndReapplicationAfterBuildingPeriod() throws Exception {
         Fixture f = fixture();
-        TeamMembership application = teamService.apply(f.applicant(), f.team().id());
+        TeamMembership application = teamApplicationService.apply(f.applicant(), f.team().id());
         setBuilding(f.space().getId(), "CLOSED");
         mockMvc.perform(get("/api/teams/" + f.team().id() + "/applications").with(as(f.leader())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].canApprove").value(true));
-        teamService.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.REJECTED);
+        teamApplicationService.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.REJECTED);
         jdbcTemplate.update("UPDATE team_memberships SET requested_at = ? WHERE id = ?", NOW.minusDays(1), application.getId());
-        TeamMembership reapplied = teamService.apply(f.applicant(), f.team().id());
+        TeamMembership reapplied = teamApplicationService.apply(f.applicant(), f.team().id());
         assertThat(reapplied.getId()).isEqualTo(application.getId());
         assertThat(reapplied.getRequestedAt()).isEqualTo(NOW);
         assertThat(reapplied.getDecidedAt()).isNull();
         mockMvc.perform(get("/api/teams/" + f.team().id() + "/applications").with(as(f.leader())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].canApprove").value(true));
-        teamService.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.APPROVED);
-        assertCode(() -> teamService.apply(f.applicant(), f.team().id()), "APPLICATION_CONFLICT");
+        teamApplicationService.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.APPROVED);
+        assertCode(() -> teamApplicationService.apply(f.applicant(), f.team().id()), "APPLICATION_CONFLICT");
         assertThat(count("team_memberships")).isEqualTo(2);
     }
 
@@ -352,18 +354,18 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("기간 연장만으로 기존 대기 신청을 다시 승인할 수 있고 동결 후에는 거절만 가능하다")
     void preservedPendingAndFrozenRejection() {
         Fixture f = fixture();
-        TeamMembership application = teamService.apply(f.applicant(), f.team().id());
+        TeamMembership application = teamApplicationService.apply(f.applicant(), f.team().id());
         setBuilding(f.space().getId(), "CLOSED");
         spaceService.updateTeamBuildingPeriod(f.manager(), f.space().getId(), NOW.minusHours(1), NOW.plusHours(2), 0L);
-        assertThat(teamService.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.APPROVED).getStatus())
+        assertThat(teamApplicationService.decideApplication(f.leader(), application.getId(), TeamMembershipStatus.APPROVED).getStatus())
                 .isEqualTo(TeamMembershipStatus.APPROVED);
         UUID other = user("other");
         spaceMembershipRepository.save(new SpaceMembership(f.space().getId(), other, SpaceMemberRole.USER));
-        TeamMembership pending = teamService.apply(other, f.team().id());
+        TeamMembership pending = teamApplicationService.apply(other, f.team().id());
         setBuilding(f.space().getId(), "LOCKED");
-        assertCode(() -> teamService.apply(other, f.team().id()), "MEMBERSHIP_LOCKED");
-        assertCode(() -> teamService.decideApplication(f.leader(), pending.getId(), TeamMembershipStatus.APPROVED), "MEMBERSHIP_LOCKED");
-        assertThat(teamService.decideApplication(f.leader(), pending.getId(), TeamMembershipStatus.REJECTED).getStatus())
+        assertCode(() -> teamApplicationService.apply(other, f.team().id()), "MEMBERSHIP_LOCKED");
+        assertCode(() -> teamApplicationService.decideApplication(f.leader(), pending.getId(), TeamMembershipStatus.APPROVED), "MEMBERSHIP_LOCKED");
+        assertThat(teamApplicationService.decideApplication(f.leader(), pending.getId(), TeamMembershipStatus.REJECTED).getStatus())
                 .isEqualTo(TeamMembershipStatus.REJECTED);
     }
 
@@ -371,7 +373,7 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("스페이스 관리자에게 팀 운영 권한을 부여하지 않고 승인 팀원 개인정보만 제한적으로 조회한다")
     void teamDetailMemberAndApplicationPrivacy() throws Exception {
         Fixture f = fixture();
-        teamService.apply(f.applicant(), f.team().id());
+        teamApplicationService.apply(f.applicant(), f.team().id());
         mockMvc.perform(get("/api/teams/" + f.team().id()).with(as(f.manager())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.myMembershipStatus").isEmpty())
                 .andExpect(jsonPath("$.canCreateTask").value(false))
@@ -409,8 +411,8 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         UUID leader2 = user("leader2");
         spaceMembershipRepository.save(new SpaceMembership(f.space().getId(), leader2, SpaceMemberRole.USER));
         TeamDetailResponse second = teamService.createTeam(leader2, f.space().getId(), "다른 팀");
-        assertThat(race(() -> teamService.apply(f.applicant(), f.team().id()),
-                () -> teamService.apply(f.applicant(), second.id())))
+        assertThat(race(() -> teamApplicationService.apply(f.applicant(), f.team().id()),
+                () -> teamApplicationService.apply(f.applicant(), second.id())))
                 .containsExactlyInAnyOrder("OK", "APPLICATION_CONFLICT");
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM team_memberships WHERE user_id = ? AND status = 'PENDING'",
                 Long.class, f.applicant())).isEqualTo(1);
@@ -426,7 +428,7 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     void concurrentTeamCreationAndApplication() throws Exception {
         Fixture fixture = fixture();
 
-        List<String> results = race(() -> teamService.apply(fixture.applicant(), fixture.team().id()),
+        List<String> results = race(() -> teamApplicationService.apply(fixture.applicant(), fixture.team().id()),
                 () -> teamService.createTeam(fixture.applicant(), fixture.space().getId(), "직접 만든 팀"));
 
         assertThat(results).containsOnlyOnce("OK");
@@ -439,13 +441,13 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("동일 가입 신청의 동시 승인·거절은 하나만 처리한다")
     void concurrentMembershipDecisions() throws Exception {
         Fixture f = fixture();
-        TeamMembership a = teamService.apply(f.applicant(), f.team().id());
-        assertThat(race(() -> teamService.decideApplication(f.leader(), a.getId(), TeamMembershipStatus.APPROVED),
-                () -> teamService.decideApplication(f.leader(), a.getId(), TeamMembershipStatus.REJECTED)))
+        TeamMembership a = teamApplicationService.apply(f.applicant(), f.team().id());
+        assertThat(race(() -> teamApplicationService.decideApplication(f.leader(), a.getId(), TeamMembershipStatus.APPROVED),
+                () -> teamApplicationService.decideApplication(f.leader(), a.getId(), TeamMembershipStatus.REJECTED)))
                 .containsExactlyInAnyOrder("OK", "APPLICATION_ALREADY_DECIDED");
         if (jdbcTemplate.queryForObject("SELECT status FROM team_memberships WHERE id = ?", String.class, a.getId()).equals("REJECTED")) {
-            teamService.apply(f.applicant(), f.team().id());
-            teamService.decideApplication(f.leader(), a.getId(), TeamMembershipStatus.APPROVED);
+            teamApplicationService.apply(f.applicant(), f.team().id());
+            teamApplicationService.decideApplication(f.leader(), a.getId(), TeamMembershipStatus.APPROVED);
         }
         setBuilding(f.space().getId(), "LOCKED");
         mockMvc.perform(get("/api/teams/" + f.team().id() + "/members").with(as(f.leader())))
@@ -471,7 +473,7 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("스페이스 잠금을 기다린 가입 승인은 평가 참여자 확정 이후 차단된다")
     void approvalRechecksMembershipFreezeAfterLock() throws Exception {
         Fixture f = fixture();
-        TeamMembership application = teamService.apply(f.applicant(), f.team().id());
+        TeamMembership application = teamApplicationService.apply(f.applicant(), f.team().id());
         var executor = Executors.newSingleThreadExecutor();
         CountDownLatch entered = new CountDownLatch(1);
         try {
@@ -479,7 +481,7 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
                 spaceRepository.findByIdForUpdate(f.space().getId()).orElseThrow();
                 var waiting = executor.submit(() -> {
                     entered.countDown();
-                    return outcome(() -> teamService.decideApplication(f.leader(), application.getId(),
+                    return outcome(() -> teamApplicationService.decideApplication(f.leader(), application.getId(),
                             TeamMembershipStatus.APPROVED));
                 });
                 await(entered);
@@ -507,10 +509,10 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
         mockMvc.perform(get("/api/teams/" + f.team().id()).with(as(f.applicant())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.canApply").value(true))
                 .andExpect(jsonPath("$.myMembershipStatus").isEmpty());
-        teamService.apply(f.applicant(), f.team().id());
+        teamApplicationService.apply(f.applicant(), f.team().id());
         UUID later = user("later");
         spaceMembershipRepository.save(new SpaceMembership(f.space().getId(), later, SpaceMemberRole.USER));
-        teamService.apply(later, f.team().id());
+        teamApplicationService.apply(later, f.team().id());
         mockMvc.perform(get("/api/teams/" + f.team().id() + "/applications").with(as(f.leader())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].name").value("later"))
                 .andExpect(jsonPath("$[1].name").value("applicant"))

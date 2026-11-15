@@ -26,6 +26,7 @@ import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamDeletionService;
 import com.fairplay.team.service.TeamLeaveService;
 import com.fairplay.team.service.TeamLifecycleGuard;
+import com.fairplay.team.service.TeamApplicationService;
 import com.fairplay.team.service.TeamService;
 import com.fairplay.teamhome.dto.UpdateHomePreferencesRequest;
 import com.fairplay.teamhome.service.HomePreferencesService;
@@ -87,6 +88,7 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
     @Autowired AuthService authService;
     @Autowired SpaceService spaceService;
     @Autowired TeamService teamService;
+    @Autowired TeamApplicationService teamApplicationService;
     @Autowired TeamLeaveService teamLeaveService;
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
     @Autowired TeamMembershipRepository teamMembershipRepository;
@@ -212,9 +214,9 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
                 new UpdateTaskRequest(saved.version(), null, null, null, null, null, TaskStatus.DONE, null, null));
         teamLeaveService.leaveTeam(member, teamId, null);
         assertThat(find(httpMembers(), member).get("canRemove").asBoolean()).isTrue();
-        var application = teamService.apply(member, teamId);
+        var application = teamApplicationService.apply(member, teamId);
         if (status == TeamMembershipStatus.REJECTED) {
-            teamService.decideApplication(leader, application.getId(), status);
+            teamApplicationService.decideApplication(leader, application.getId(), status);
         }
         var before = databaseState();
 
@@ -527,7 +529,7 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
             try {
                 assertThat(removed.await(10, TimeUnit.SECONDS)).isTrue();
                 var approving = executor.submit(() -> errorCode(() ->
-                        teamService.decideApplication(leader, applicationId, TeamMembershipStatus.APPROVED)));
+                        teamApplicationService.decideApplication(leader, applicationId, TeamMembershipStatus.APPROVED)));
                 commitRemoval.countDown();
                 removing.get(15, TimeUnit.SECONDS);
                 assertThat(approving.get(15, TimeUnit.SECONDS)).isEqualTo("APPLICATION_NOT_FOUND");

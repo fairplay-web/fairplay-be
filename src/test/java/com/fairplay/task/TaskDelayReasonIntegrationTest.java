@@ -21,6 +21,7 @@ import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.service.TaskCommandService;
 import com.fairplay.task.service.TaskQueryService;
 import com.fairplay.team.entity.TeamMembershipStatus;
+import com.fairplay.team.service.TeamApplicationService;
 import com.fairplay.team.service.TeamService;
 import java.time.Clock;
 import java.time.Instant;
@@ -63,6 +64,7 @@ class TaskDelayReasonIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceService spaceService;
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
     @Autowired TeamService teamService;
+    @Autowired TeamApplicationService teamApplicationService;
     @Autowired TaskCommandService taskCommandService;
     @Autowired TaskQueryService taskQueryService;
     @Autowired DeliverableService deliverableService;
@@ -81,7 +83,7 @@ class TaskDelayReasonIntegrationTest extends PostgresIntegrationTest {
         spaceService.updateTeamBuildingPeriod(manager, spaceId, now().minusDays(1), now().plusHours(1), space.getVersion());
         for (UUID userId : List.of(leader, member, colleague)) spaceMembershipRepository.save(new SpaceMembership(spaceId, userId, SpaceMemberRole.USER));
         teamId = teamService.createTeam(leader, spaceId, "팀").id();
-        for (UUID userId : List.of(member, colleague)) teamService.decideApplication(leader, teamService.apply(userId, teamId).getId(),
+        for (UUID userId : List.of(member, colleague)) teamApplicationService.decideApplication(leader, teamApplicationService.apply(userId, teamId).getId(),
                 TeamMembershipStatus.APPROVED);
     }
 
