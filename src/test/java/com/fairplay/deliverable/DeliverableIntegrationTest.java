@@ -17,6 +17,7 @@ import com.fairplay.deliverable.storage.LocalFileStore;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
 import com.fairplay.space.repository.SpaceMembershipRepository;
+import com.fairplay.space.service.SpaceMembershipRemovalService;
 import com.fairplay.space.service.SpaceService;
 import com.fairplay.support.PostgresIntegrationTest;
 import com.fairplay.task.dto.request.CreateTaskRequest;
@@ -95,7 +96,8 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     @Autowired TaskRepository taskRepository;
     @Autowired TeamRepository teamRepository;
     @Autowired DeliverableService service;
-    @Autowired ManagerDashboardMemberService participants;
+    @Autowired ManagerDashboardMemberService dashboardMembers;
+    @Autowired SpaceMembershipRemovalService membershipRemoval;
     @Autowired DeliverableRepository repository;
     @Autowired FilePreparationService preparation;
     @Autowired FileCleanupService cleanup;
@@ -276,9 +278,9 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         String fileKey = repository.findById(file.id()).orElseThrow().getFileKey();
 
         // when
-        assertThat(participants.getMembers(f.manager, spaceId)).filteredOn(row -> row.userId().equals(f.member))
+        assertThat(dashboardMembers.getMembers(f.manager, spaceId)).filteredOn(row -> row.userId().equals(f.member))
                 .singleElement().satisfies(row -> assertThat(row.canRemove()).isTrue());
-        participants.removeMember(f.manager, spaceId, f.member);
+        membershipRemoval.removeMember(f.manager, spaceId, f.member);
 
         // then
         assertThat(service.list(f.other, f.team, null, 0, 20)).isEqualTo(before);
@@ -321,7 +323,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
             var replacing = executor.submit(() -> outcome(() -> service.update(f.other, original.id(),
                     patchDto("{\"expectedVersion\":0}"), text("new.txt", "새 파일"))));
             assertThat(prepared.await(10, TimeUnit.SECONDS)).isTrue();
-            participants.removeMember(f.manager, spaceId, f.other);
+            membershipRemoval.removeMember(f.manager, spaceId, f.other);
             continueReplacement.countDown();
             assertThat(replacing.get(10, TimeUnit.SECONDS)).isEqualTo("FORBIDDEN");
             assertThat(service.list(f.member, f.team, null, 0, 20)).containsExactly(original);

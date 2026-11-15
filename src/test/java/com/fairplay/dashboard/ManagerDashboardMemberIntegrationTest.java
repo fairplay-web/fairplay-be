@@ -11,15 +11,20 @@ import com.fairplay.evaluation.service.EvaluationRoundService;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
 import com.fairplay.space.repository.SpaceMembershipRepository;
+import com.fairplay.space.service.SpaceMembershipRemovalService;
 import com.fairplay.space.service.SpaceService;
 import com.fairplay.support.PostgresIntegrationTest;
 import com.fairplay.task.dto.request.CreateTaskRequest;
 import com.fairplay.task.dto.request.TaskAssigneeRequest;
+import com.fairplay.task.dto.request.UpdateTaskContributionRequest;
+import com.fairplay.task.dto.request.UpdateTaskRequest;
+import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.service.TaskCommandService;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamDeletionService;
+import com.fairplay.team.service.TeamLeaveService;
 import com.fairplay.team.service.TeamLifecycleGuard;
 import com.fairplay.team.service.TeamService;
 import com.fairplay.teamhome.dto.UpdateHomePreferencesRequest;
@@ -80,9 +85,11 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
     @Autowired AuthService auth;
     @Autowired SpaceService spaces;
     @Autowired TeamService teams;
+    @Autowired TeamLeaveService teamLeaves;
     @Autowired SpaceMembershipRepository spaceMembers;
     @Autowired TeamMembershipRepository teamMembers;
     @Autowired ManagerDashboardMemberService members;
+    @Autowired SpaceMembershipRemovalService membershipRemoval;
     @Autowired TaskCommandService tasks;
     @Autowired HomePreferencesService preferences;
     @Autowired TeamDeletionService deletion;
@@ -184,6 +191,34 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
             assertThat(databaseState()).isEqualTo(before);
             jdbc.update("DELETE FROM tasks WHERE id=?", taskId);
         }
+    }
+
+    @Test @DisplayName("완료 작업을 남기고 같은 팀에 재신청하면 명단에 제거 가능으로 표시되지만 실제 제거는 거부된다")
+    void pendingReapplicationWithCompletedWorkStillBlocksRemoval() throws Exception {
+        // given
+        long taskId = createTask(member);
+        var started = tasks.updateTask(member, taskId,
+                new UpdateTaskRequest(0L, null, null, null, null, null, TaskStatus.IN_PROGRESS, null, null));
+        var contribution = new UpdateTaskContributionRequest();
+        contribution.setExpectedVersion(started.version());
+        contribution.setContributionDescription("완료 작업에서 맡은 부분을 기록했습니다.");
+        var saved = tasks.updateContribution(member, taskId, contribution);
+        storedDeliverable(taskId, member);
+        tasks.updateTask(member, taskId,
+                new UpdateTaskRequest(saved.version(), null, null, null, null, null, TaskStatus.DONE, null, null));
+        teamLeaves.leaveTeam(member, teamId, null);
+        var application = teams.apply(member, teamId);
+        assertThat(application.getStatus()).isEqualTo(TeamMembershipStatus.PENDING);
+        var before = databaseState();
+
+        // when
+        JsonNode participant = find(httpMembers(), member);
+
+        // then
+        assertThat(participant.get("team").isNull()).isTrue();
+        assertThat(participant.get("canRemove").asBoolean()).isTrue();
+        assertDeleteError(member, "SPACE_MEMBER_HAS_DEPENDENCIES");
+        assertThat(databaseState()).isEqualTo(before);
     }
 
     @Test @DisplayName("미연결 산출물 등록자는 제거할 수 있고 산출물·등록자 계정·최초 작성자는 보존한다")
@@ -300,11 +335,18 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
 
     @Test @DisplayName("관리자와 팀 리더는 제거하지 않으며 구성 잠금 후에는 미소속 참여자도 보호한다")
     void protectsManagerLeaderAndFrozenMemberships() throws Exception {
-        // given / when / then
+        // given
+        createTask(leader);
+
+        // when / then
         assertDeleteError(manager, "SPACE_MANAGER_REMOVAL_NOT_ALLOWED");
         assertDeleteError(leader, "TEAM_LEADER_REMOVAL_NOT_ALLOWED");
         jdbc.update("UPDATE spaces SET membership_locked_at=? WHERE id=?", NOW, spaceId);
         var before = databaseState();
+        mvc.perform(delete(path(outsider)).with(as(manager)).with(csrf())).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("SPACE_MEMBER_NOT_FOUND"));
+        assertDeleteError(manager, "SPACE_MANAGER_REMOVAL_NOT_ALLOWED");
+        assertDeleteError(leader, "MEMBERSHIP_LOCKED");
         assertDeleteError(member, "MEMBERSHIP_LOCKED");
         assertDeleteError(applicant, "MEMBERSHIP_LOCKED");
         assertThat(httpMembers()).allSatisfy(row -> assertThat(row.get("canRemove").asBoolean()).isFalse());
@@ -379,7 +421,7 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
                 + "FOR EACH ROW EXECUTE FUNCTION reject_member_removal_audit()");
         try {
             // when / then
-            assertThatThrownBy(() -> members.removeMember(manager, spaceId, member)).isInstanceOf(RuntimeException.class);
+            assertThatThrownBy(() -> membershipRemoval.removeMember(manager, spaceId, member)).isInstanceOf(RuntimeException.class);
             assertThat(databaseState()).isEqualTo(before);
             assertThat(deletion.getDeletionRequest(leader, teamId).status().name()).isEqualTo("PENDING");
         } finally {
@@ -401,7 +443,7 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
             }));
             try {
                 assertThat(workSaved.await(10, TimeUnit.SECONDS)).isTrue();
-                var removing = executor.submit(() -> errorCode(() -> members.removeMember(manager, spaceId, member)));
+                var removing = executor.submit(() -> errorCode(() -> membershipRemoval.removeMember(manager, spaceId, member)));
                 commitWork.countDown();
                 writing.get(15, TimeUnit.SECONDS);
                 assertThat(removing.get(15, TimeUnit.SECONDS)).isEqualTo("SPACE_MEMBER_HAS_DEPENDENCIES");
@@ -419,7 +461,7 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
         CountDownLatch commitRemoval = new CountDownLatch(1);
         try (var executor = Executors.newFixedThreadPool(2)) {
             var removing = executor.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
-                members.removeMember(manager, spaceId, member);
+                membershipRemoval.removeMember(manager, spaceId, member);
                 removed.countDown();
                 await(commitRemoval);
             }));
@@ -471,7 +513,7 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
         CountDownLatch commitRemoval = new CountDownLatch(1);
         try (var executor = Executors.newFixedThreadPool(2)) {
             var removing = executor.submit(() -> new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
-                members.removeMember(manager, spaceId, applicant);
+                membershipRemoval.removeMember(manager, spaceId, applicant);
                 removed.countDown();
                 await(commitRemoval);
             }));
@@ -505,7 +547,7 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
             }));
             try {
                 assertThat(opened.await(10, TimeUnit.SECONDS)).isTrue();
-                var removing = executor.submit(() -> errorCode(() -> members.removeMember(manager, spaceId, member)));
+                var removing = executor.submit(() -> errorCode(() -> membershipRemoval.removeMember(manager, spaceId, member)));
                 commitOpening.countDown();
                 opening.get(15, TimeUnit.SECONDS);
                 assertThat(removing.get(15, TimeUnit.SECONDS)).isEqualTo("MEMBERSHIP_LOCKED");
