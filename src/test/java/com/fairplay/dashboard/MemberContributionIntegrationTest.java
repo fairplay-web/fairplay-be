@@ -5,7 +5,7 @@ import com.fairplay.auth.service.AuthService;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
 import com.fairplay.deliverable.dto.DeliverableResponse;
 import com.fairplay.deliverable.dto.UploadDeliverableRequest;
-import com.fairplay.deliverable.service.DeliverableService;
+import com.fairplay.deliverable.service.DeliverableCommandService;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
 import com.fairplay.space.repository.SpaceMembershipRepository;
@@ -94,7 +94,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamService teamService;
     @Autowired TaskCommandService taskCommandService;
     @Autowired TaskQueryService taskQueryService;
-    @Autowired DeliverableService deliverableService;
+    @Autowired DeliverableCommandService deliverableCommandService;
     @Autowired TeamDeletionService teamDeletionService;
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
     @Autowired TeamMembershipRepository teamMembershipRepository;
@@ -116,7 +116,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
         describe(fixture.member(), shared, MY_DESCRIPTION);
         describe(fixture.colleague(), shared, OTHER_DESCRIPTION);
         DeliverableResponse text = text(fixture, shared);
-        DeliverableResponse file = deliverableService.upload(fixture.member(), fixture.teamId(),
+        DeliverableResponse file = deliverableCommandService.upload(fixture.member(), fixture.teamId(),
                 new UploadDeliverableRequest(shared, "보고서 파일", null),
                 new MockMultipartFile("file", "result.txt", "text/plain", ORIGINAL_TEXT.getBytes(StandardCharsets.UTF_8)));
         for (String taskStatus : List.of("IN_PROGRESS", "REVISING", "DONE")) {
@@ -124,7 +124,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
             jdbcTemplate.update("UPDATE tasks SET status=?, completed_at=CASE WHEN ?='DONE' THEN updated_at ELSE NULL END WHERE id=?", taskStatus, taskStatus, taskId);
         }
         createTask(fixture, Map.of(fixture.colleague(), 100));
-        deliverableService.create(fixture.member(), fixture.teamId(),
+        deliverableCommandService.create(fixture.member(), fixture.teamId(),
                 new CreateDeliverableRequest(null, "연결되지 않은 자료", null, ORIGINAL_TEXT));
         long version = taskQueryService.getTask(fixture.member(), shared).task().version();
 
@@ -345,7 +345,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
     }
 
     private DeliverableResponse text(Fixture fixture, long taskId) {
-        return deliverableService.create(fixture.member(), fixture.teamId(), new CreateDeliverableRequest(taskId, "보고서 본문", null, ORIGINAL_TEXT));
+        return deliverableCommandService.create(fixture.member(), fixture.teamId(), new CreateDeliverableRequest(taskId, "보고서 본문", null, ORIGINAL_TEXT));
     }
 
     private List<List<Map<String, Object>>> workData() {

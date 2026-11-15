@@ -4,7 +4,7 @@ import com.fairplay.briefing.service.BriefingEvents;
 import com.fairplay.activity.service.ActivityLogService;
 import com.fairplay.notification.NotificationEvents;
 import com.fairplay.ai.service.AiReviewService;
-import com.fairplay.deliverable.service.DeliverableService;
+import com.fairplay.deliverable.service.DeliverableCommandService;
 import com.fairplay.evaluation.service.EvaluationWorkGuard;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.common.api.ApiException;
@@ -57,7 +57,7 @@ public class TaskCommandService {
     private final TeamRepository teamRepository;
     private final ActivityLogService activityLogService;
     private final Clock clock;
-    private final DeliverableService deliverableService;
+    private final DeliverableCommandService deliverableCommandService;
     private final TeamLifecycleGuard teamLifecycleGuard;
     private final AiReviewService aiReviewService;
     private final EvaluationWorkGuard evaluationWorkGuard;
@@ -230,7 +230,7 @@ public class TaskCommandService {
         teamLifecycleGuard.requireWorkUnlocked(task.getTeamId());
         taskWorkHistoryRepository.recordDeletion(task, LocalDateTime.now(clock));
         notificationEvents.cancelTask(taskId);
-        deliverableService.deleteForTask(task);
+        deliverableCommandService.deleteForTask(task);
         taskRepository.delete(task);
         taskRepository.flush();
     }

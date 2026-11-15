@@ -10,7 +10,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.deliverable.dto.*;
-import com.fairplay.deliverable.service.DeliverableService;
+import com.fairplay.deliverable.service.DeliverableCommandService;
+import com.fairplay.deliverable.service.DeliverableQueryService;
 import com.fairplay.rag.client.OpenAiRagClient;
 import com.fairplay.rag.client.RagProviderFailure;
 import com.fairplay.rag.config.RagProperties;
@@ -86,7 +87,8 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamService teamService;
     @Autowired TeamApplicationService teamApplicationService;
     @Autowired TeamMembershipRepository teamMembershipRepository;
-    @Autowired DeliverableService deliverableService;
+    @Autowired DeliverableCommandService deliverableCommandService;
+    @Autowired DeliverableQueryService deliverableQueryService;
     @Autowired RagIndexWorker ragIndexWorker;
     @Autowired RagIndexService ragIndexService;
     @Autowired RagQuestionService ragQuestionService;
@@ -243,7 +245,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void indexStatusPagination() throws Exception {
         text(TEXT);
         text("홍보비는 5만 원입니다.");
-        deliverableService.upload(
+        deliverableCommandService.upload(
                 leader,
                 teamId,
                 new UploadDeliverableRequest(null, "PowerPoint", null),
@@ -321,7 +323,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 }
             }
             document.save(bytes);
-            return deliverableService.upload(leader, teamId, new UploadDeliverableRequest(null, "PDF 자료", null),
+            return deliverableCommandService.upload(leader, teamId, new UploadDeliverableRequest(null, "PDF 자료", null),
                     new MockMultipartFile("file", "notes.PDF", "application/pdf", bytes.toByteArray()));
         }
     }
@@ -340,7 +342,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
             table.getRow(0).getCell(0).setText("장소");
             table.getRow(0).getCell(1).setText("학생회관 301호");
             document.write(bytes);
-            source = deliverableService.upload(leader, teamId, new UploadDeliverableRequest(null, "운영 계획", null),
+            source = deliverableCommandService.upload(leader, teamId, new UploadDeliverableRequest(null, "운영 계획", null),
                     new MockMultipartFile("file", "plan.DOCX", "application/octet-stream", bytes.toByteArray()));
         }
 
@@ -368,7 +370,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @Test
     @DisplayName("손상된 DOCX는 검색 준비만 실패하고 팀 자료에서 다운로드할 수 있다")
     void invalidDocxRemainsDownloadable() throws Exception {
-        var source = deliverableService.upload(leader, teamId, new UploadDeliverableRequest(null, "Word 자료", null),
+        var source = deliverableCommandService.upload(leader, teamId, new UploadDeliverableRequest(null, "Word 자료", null),
                 new MockMultipartFile("file", "invalid.docx", "application/octet-stream", new byte[]{'P', 'K', 3, 4}));
         ragIndexWorker.processOne();
         mockMvc.perform(get(statusPath()).with(as(member)))
@@ -383,7 +385,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("MD 원문의 제목 경로와 정규화한 줄 범위를 출처에 제공한다")
     void markdownSourceLocation() throws Exception {
         var file =
-                deliverableService.upload(
+                deliverableCommandService.upload(
                         leader,
                         teamId,
                         new UploadDeliverableRequest(null, "회의록", null),
@@ -420,16 +422,22 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 .contains(reference.path("quote").asString());
     }
 
-    @Test
-    @DisplayName("변경된 자료는 준비 완료 전 검색에서 제외하고 메타데이터 변경도 현재 버전을 다시 준비한다")
-    void revisionInvalidatesImmediately() throws Exception {
+    @ParameterizedTest(name = "제목 = {0}")
+    @ValueSource(strings = {"팀 자료", "수정된 제목"})
+    @DisplayName("같은 제목이나 새 제목으로 수정하면 자료를 검색에서 제외하고 현재 버전을 다시 준비한다")
+    void revisionInvalidatesImmediately(String title) throws Exception {
+        // given
         var source = text(TEXT);
         ready();
+
+        // when
         var update =
                 jsonMapper.convertValue(
-                        Map.of("expectedVersion", 0, "title", "수정된 제목"),
+                        Map.of("expectedVersion", 0, "title", title),
                         UpdateDeliverableRequest.class);
-        deliverableService.update(leader, source.id(), update, null);
+        deliverableCommandService.update(leader, source.id(), update, null);
+
+        // then
         ask(leader)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reason").value("NO_READY_SOURCES"));
@@ -444,7 +452,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void removalExcludesSources() throws Exception {
         var source = text(TEXT);
         ready();
-        deliverableService.delete(leader, source.id(), 0L);
+        deliverableCommandService.delete(leader, source.id(), 0L);
         ask(leader)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reason").value("NO_READY_SOURCES"));
@@ -673,7 +681,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                                     jsonMapper.convertValue(
                                             Map.of("expectedVersion", 0, "text", "변경된 본문"),
                                             UpdateDeliverableRequest.class);
-                            deliverableService.update(leader, second.id(), update, null);
+                            deliverableCommandService.update(leader, second.id(), update, null);
                             return ANSWER;
                         });
         ask(leader)
@@ -709,7 +717,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                                     jsonMapper.convertValue(
                                             Map.of("expectedVersion", 0, "text", TEXT + " 수정"),
                                             UpdateDeliverableRequest.class);
-                            deliverableService.update(leader, source.id(), update, null);
+                            deliverableCommandService.update(leader, source.id(), update, null);
                             return vectors(call.getArgument(0));
                         });
         ragIndexWorker.processOne();
@@ -779,7 +787,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("지원 문서의 한도를 넘으면 부분 인덱싱 없이 실패하지만 원본은 유지한다")
     void documentLimitsDoNotBreakOriginals() throws Exception {
         var source =
-                deliverableService.upload(
+                deliverableCommandService.upload(
                         leader,
                         teamId,
                         new UploadDeliverableRequest(null, "긴 문서", null),
@@ -793,7 +801,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         ready();
         mockMvc.perform(get(statusPath()).with(as(leader)))
                 .andExpect(jsonPath("$.items[0].failureCode").value("DOCUMENT_LIMIT_EXCEEDED"));
-        assertThat(deliverableService.list(leader, teamId, null, 0, 20))
+        assertThat(deliverableQueryService.list(leader, teamId, null, 0, 20))
                 .extracting(DeliverableResponse::id)
                 .contains(source.id());
     }
@@ -871,7 +879,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         spaceMembershipRepository.save(new SpaceMembership(spaceId, otherLeader, SpaceMemberRole.USER));
         long otherTeam = teamService.createTeam(otherLeader, spaceId, "다른 팀").id();
         for (int index = 0; index < 25; index++)
-            deliverableService.create(
+            deliverableCommandService.create(
                     otherLeader,
                     otherTeam,
                     new CreateDeliverableRequest(
@@ -990,7 +998,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("같은 본문이 많아도 질문과 제목이 일치한 문서의 대표 출처를 우선 전달한다")
     void matchingTitleKeepsItsDocumentWithinSourceLimit() throws Exception {
         for (int index = 0; index < 7; index++) text(TEXT);
-        var source = deliverableService.create(leader, teamId, new CreateDeliverableRequest(
+        var source = deliverableCommandService.create(leader, teamId, new CreateDeliverableRequest(
                 null, "학생회관", null, TEXT));
         ready();
         when(openAiRagClient.answer(anyString(), any())).thenAnswer(call -> {
@@ -1045,7 +1053,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("TEXT와 MD의 뒤쪽 청크도 절 제목으로 검색하고 제목 경로와 원래 인용 위치를 제공한다")
     void koreanHeadingPathFindsBodyWithoutChangingCitation(String format) throws Exception {
         String body = "# 학생회관\n\n" + "가".repeat(1000) + "\n\n" + TEXT;
-        var source = format.equals("TEXT") ? text(body) : deliverableService.upload(leader, teamId,
+        var source = format.equals("TEXT") ? text(body) : deliverableCommandService.upload(leader, teamId,
                 new UploadDeliverableRequest(null, "운영 안내", null),
                 new MockMultipartFile("file", "guide.md", "text/markdown",
                         body.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
@@ -1083,7 +1091,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void keywordGroupScoreUsesBestIndividualSource() throws Exception {
         String shared = "접수는 담당자에게 문의합니다.";
         for (String title : List.of("환불", "일정", "환불", "환불", "환불", "환불"))
-            deliverableService.create(leader, teamId, new CreateDeliverableRequest(
+            deliverableCommandService.create(leader, teamId, new CreateDeliverableRequest(
                     null, title, null, shared));
         String content = "환불 일정은 월요일입니다.";
         var source = text(content);
@@ -1160,7 +1168,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         doAnswer(call -> {
             var request = jsonMapper.readValue(jsonMapper.writeValueAsString(
                     Map.of("expectedVersion", 0, "text", changed)), UpdateDeliverableRequest.class);
-            deliverableService.update(leader, source.id(), request, null);
+            deliverableCommandService.update(leader, source.id(), request, null);
             return call.callRealMethod();
         }).when(ragKoreanKeywords).documentTokens(TEXT);
         ragKeywordIndexService.rebuildBatch();
@@ -1269,7 +1277,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         spaceMembershipRepository.save(new SpaceMembership(spaceId, otherLeader, SpaceMemberRole.USER));
         long otherTeam = teamService.createTeam(otherLeader, spaceId, "다른 자료 팀").id();
         for (int index = 0; index < 20; index++)
-            deliverableService.create(
+            deliverableCommandService.create(
                     otherLeader,
                     otherTeam,
                     new CreateDeliverableRequest(
@@ -1309,7 +1317,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                                     jsonMapper.convertValue(
                                             Map.of("expectedVersion", 0, "text", "기간 변경"),
                                             UpdateDeliverableRequest.class);
-                            deliverableService.update(leader, source.id(), update, null);
+                            deliverableCommandService.update(leader, source.id(), update, null);
                             return groundedAnswer(content, "행사 3일 전까지입니다.");
                         })
                 .when(openAiRagClient)
@@ -1574,10 +1582,10 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("한 문서의 반복 구간이 다른 문서의 대표 출처를 밀어내지 않고 그 문서를 인용할 수 있다")
     void repeatedLocationsPreserveOtherDocument(boolean keywordOnly) throws Exception {
         String section = "## 예산\n\nrefund_policy " + TEXT;
-        var repeated = deliverableService.create(leader, teamId, new CreateDeliverableRequest(
+        var repeated = deliverableCommandService.create(leader, teamId, new CreateDeliverableRequest(
                 null, "프로젝트 A", null,
                 String.join("\n\n", Collections.nCopies(6, section))));
-        var other = deliverableService.create(leader, teamId, new CreateDeliverableRequest(
+        var other = deliverableCommandService.create(leader, teamId, new CreateDeliverableRequest(
                 null, "프로젝트 B", null, section));
         if (keywordOnly)
             doAnswer(call -> {
@@ -1623,7 +1631,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
             String section = "## 정책 " + group + "\n\n" + TEXT;
             int documentCount = group == 0 ? 1 : 5;
             for (int document = 0; document < documentCount; document++) {
-                deliverableService.create(leader, teamId, new CreateDeliverableRequest(
+                deliverableCommandService.create(leader, teamId, new CreateDeliverableRequest(
                         null, "그룹 " + group + " 문서 " + document, null,
                         document == 0 ? String.join("\n\n", Collections.nCopies(6, section)) : section));
             }
@@ -1650,7 +1658,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         var duplicate = text(TEXT);
         ready();
         when(openAiRagClient.answer(anyString(), any())).thenAnswer(call -> {
-            deliverableService.delete(leader, duplicate.id(), 0L);
+            deliverableCommandService.delete(leader, duplicate.id(), 0L);
             return ANSWER;
         });
         ask(member).andExpect(status().isConflict())
@@ -1663,7 +1671,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         for (int group = 0; group < 5; group++) {
             String content = "본문" + group + "가".repeat(697);
             for (int copy = 0; copy < 8; copy++) {
-                deliverableService.create(leader, teamId, new CreateDeliverableRequest(null,
+                deliverableCommandService.create(leader, teamId, new CreateDeliverableRequest(null,
                         "제".repeat(100), null, content));
             }
         }
@@ -1692,7 +1700,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     }
 
     private DeliverableResponse uploadBudget(String title) {
-        return deliverableService.upload(leader, teamId,
+        return deliverableCommandService.upload(leader, teamId,
                 new UploadDeliverableRequest(null, title, null),
                 new MockMultipartFile("file", "budget.md", "text/markdown",
                         ("# " + title + "\n\n## 서문\n\n서문 " + title + "\n\n## 예산\n\n" + TEXT)
@@ -1715,7 +1723,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         var source = text(TEXT);
         doAnswer(
                         call -> {
-                            deliverableService.delete(leader, source.id(), 0L);
+                            deliverableCommandService.delete(leader, source.id(), 0L);
                             return vectors(call.getArgument(0));
                         })
                 .when(openAiRagClient)
@@ -1731,7 +1739,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @Test
     @DisplayName("긴 제목 경로 때문에 모델 입력에 후보 하나도 담을 수 없으면 크기 오류로 안내한다")
     void oversizedContextIsExplicit() throws Exception {
-        deliverableService.upload(
+        deliverableCommandService.upload(
                 leader,
                 teamId,
                 new UploadDeliverableRequest(null, "큰 제목 경로", null),
@@ -1767,7 +1775,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @Test
     @DisplayName("MD의 밑줄 제목을 경로로 제공하고 코드 블록의 제목 문법을 경로로 사용하지 않는다")
     void markdownSetextAndFences() throws Exception {
-        deliverableService.upload(
+        deliverableCommandService.upload(
                 leader,
                 teamId,
                 new UploadDeliverableRequest(null, "제목 문맥", null),
@@ -1805,7 +1813,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                         + quote
                         + "\n```\n\n설명은 유지합니다.\n\n## 다른 절\n\n별개 내용입니다.";
         var source =
-                deliverableService.upload(
+                deliverableCommandService.upload(
                         leader,
                         teamId,
                         new UploadDeliverableRequest(
@@ -1915,7 +1923,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         StringBuilder content = new StringBuilder();
         for (int index = 1; index <= 201; index++)
             content.append("## 절 ").append(index).append("\n\n각 절의 독립 정책입니다.\n\n");
-        deliverableService.upload(
+        deliverableCommandService.upload(
                 leader,
                 teamId,
                 new UploadDeliverableRequest(null, "많은 절", null),
@@ -1937,7 +1945,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @Test
     @DisplayName("자료 관리자에게 검색부터 원본 다운로드까지 허용하고 변경된 버전과 댓글은 차단한다")
     void managerSourceAccessAndVersionContract() throws Exception {
-        var source = deliverableService.upload(leader, teamId, new UploadDeliverableRequest(null, "예산 파일", null),
+        var source = deliverableCommandService.upload(leader, teamId, new UploadDeliverableRequest(null, "예산 파일", null),
                 new MockMultipartFile("file", "budget.txt", "text/plain", TEXT.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         ready();
         var body = ask(manager).andExpect(status().isOk())
@@ -1959,6 +1967,8 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 """, Long.class, teamId, now(), now().plusDays(1), now(), now(), now());
         mockMvc.perform(get("/api/tasks/{id}/comments", task).with(as(manager))).andExpect(status().isForbidden());
         jdbcTemplate.update("UPDATE deliverables SET version=version+1 WHERE id=?", source.id());
+        mockMvc.perform(get("/api/deliverables/{id}", source.id()).param("expectedVersion", citedVersion).with(as(manager)))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("RAG_SOURCE_CHANGED"));
         mockMvc.perform(get(originalPath).param("expectedVersion", citedVersion).with(as(manager)))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("RAG_SOURCE_CHANGED"));
         mockMvc.perform(get(sourcePath).param("expectedVersion", citedVersion).with(as(manager)))
@@ -1968,7 +1978,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     }
 
     private DeliverableResponse text(String content) {
-        return deliverableService.create(
+        return deliverableCommandService.create(
                 leader,
                 teamId,
                 new CreateDeliverableRequest(

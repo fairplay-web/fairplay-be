@@ -10,7 +10,8 @@ import com.fairplay.deliverable.dto.UpdateDeliverableRequest;
 import com.fairplay.deliverable.dto.UploadDeliverableRequest;
 import com.fairplay.deliverable.entity.DeliverableType;
 import com.fairplay.deliverable.repository.DeliverableRepository;
-import com.fairplay.deliverable.service.DeliverableService;
+import com.fairplay.deliverable.service.DeliverableCommandService;
+import com.fairplay.deliverable.service.DeliverableQueryService;
 import com.fairplay.deliverable.storage.FileCleanupService;
 import com.fairplay.deliverable.storage.FilePreparationService;
 import com.fairplay.deliverable.storage.LocalFileStore;
@@ -95,7 +96,8 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     @Autowired TaskQueryService taskQueryService;
     @Autowired TaskRepository taskRepository;
     @Autowired TeamRepository teamRepository;
-    @Autowired DeliverableService deliverableService;
+    @Autowired DeliverableCommandService deliverableCommandService;
+    @Autowired DeliverableQueryService deliverableQueryService;
     @Autowired ManagerDashboardMemberQueryService managerDashboardMemberQueryService;
     @Autowired SpaceMembershipRemovalService spaceMembershipRemovalService;
     @Autowired DeliverableRepository deliverableRepository;
@@ -127,10 +129,10 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         mockMvc.perform(get("/api/teams/"+f.team+"/deliverables").with(as(f.manager)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(d.id())).andExpect(jsonPath("$[0].file").isEmpty());
         for (UUID user : List.of(f.pending, f.outsider)) {
-            code(() -> deliverableService.list(user, f.team, null, 0, 20), "FORBIDDEN");
+            code(() -> deliverableQueryService.list(user, f.team, null, 0, 20), "FORBIDDEN");
         }
         code(() -> create(f.manager, null, "거절", "내용"), "FORBIDDEN");
-        code(() -> deliverableService.update(f.manager, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"거절\"}"), null), "FORBIDDEN");
+        code(() -> deliverableCommandService.update(f.manager, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"거절\"}"), null), "FORBIDDEN");
         mockMvc.perform(get("/api/teams/"+f.team+"/deliverables")).andExpect(status().isUnauthorized());
 
     }
@@ -162,13 +164,13 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         var task = task(f.member, f.other);
         var d = create(f.member, task.id(), "결과", "원본");
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
-        var updated = deliverableService.update(f.other, d.id(), patchDto("{\"expectedVersion\":0,\"text\":\"공동 수정\"}"), null);
+        var updated = deliverableCommandService.update(f.other, d.id(), patchDto("{\"expectedVersion\":0,\"text\":\"공동 수정\"}"), null);
         assertThat(updated.authorId()).isEqualTo(f.member); assertThat(updated.version()).isEqualTo(1);
         var detail = taskQueryService.getTask(f.member, task.id());
         assertThat(detail.deliverableSummary()).hasSize(1); assertThat(detail.task().version()).isEqualTo(2);
         assertThat(detail.task().lastActivityAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
-        code(() -> deliverableService.update(f.leader, d.id(), patchDto("{\"expectedVersion\":1,\"title\":\"리더\"}"), null), "FORBIDDEN");
-        deliverableService.delete(f.other, d.id(), 1L);
+        code(() -> deliverableCommandService.update(f.leader, d.id(), patchDto("{\"expectedVersion\":1,\"title\":\"리더\"}"), null), "FORBIDDEN");
+        deliverableCommandService.delete(f.other, d.id(), 1L);
         assertThat(taskQueryService.getTask(f.member, task.id()).deliverableSummary()).isEmpty();
         assertThat(taskQueryService.getTask(f.member, task.id()).task().version()).isEqualTo(3);
     }
@@ -178,15 +180,15 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         var task = task(f.member, f.other); var d = create(f.member, task.id(), "결과", "내용");
         taskCommandService.updateTask(f.member, task.id(), new UpdateTaskRequest(1L, null, null, null, null, null, null,
                 List.of(new TaskAssigneeRequest(f.other, 100)), null));
-        code(() -> deliverableService.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"수정\"}"), null), "FORBIDDEN");
-        code(() -> deliverableService.delete(f.member, d.id(), 0L), "FORBIDDEN");
-        deliverableService.delete(f.other, d.id(), 0L);
+        code(() -> deliverableCommandService.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"수정\"}"), null), "FORBIDDEN");
+        code(() -> deliverableCommandService.delete(f.member, d.id(), 0L), "FORBIDDEN");
+        deliverableCommandService.delete(f.other, d.id(), 0L);
     }
 
     @Test @DisplayName("미연결 자료는 일반 팀원과 리더 모두 전체 필드를 수정·삭제하고 최초 등록자를 유지한다")
     void unlinkedPermissions() {
         var d = create(f.member, null, "제목", "원본");
-        var updated = deliverableService.update(f.other, d.id(), patchDto("""
+        var updated = deliverableCommandService.update(f.other, d.id(), patchDto("""
                 {"expectedVersion":0,"title":"공동 수정","description":"새 설명","text":"새 본문"}
                 """), null);
         assertThat(updated.title()).isEqualTo("공동 수정");
@@ -195,14 +197,14 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         assertThat(updated.authorId()).isEqualTo(f.member);
         assertThat(updated.taskId()).isNull();
         assertThat(updated.version()).isEqualTo(1);
-        code(() -> deliverableService.delete(f.leader, d.id(), 0L), "VERSION_CONFLICT");
-        var cleared = deliverableService.update(f.leader, d.id(), patchDto("{\"expectedVersion\":1,\"description\":null}"), null);
+        code(() -> deliverableCommandService.delete(f.leader, d.id(), 0L), "VERSION_CONFLICT");
+        var cleared = deliverableCommandService.update(f.leader, d.id(), patchDto("{\"expectedVersion\":1,\"description\":null}"), null);
         assertThat(cleared.description()).isNull();
         assertThat(cleared.authorId()).isEqualTo(f.member);
-        deliverableService.delete(f.other, d.id(), 2L);
+        deliverableCommandService.delete(f.other, d.id(), 2L);
         assertThat(deliverableRepository.existsById(d.id())).isFalse();
         var another = create(f.member, null, "리더 삭제", "내용");
-        deliverableService.delete(f.leader, another.id(), 0L);
+        deliverableCommandService.delete(f.leader, another.id(), 0L);
         assertThat(deliverableRepository.existsById(another.id())).isFalse();
     }
 
@@ -210,20 +212,20 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     void unlinkedFileSharedManagement() throws Exception {
         var original = upload(f.member, null, text("old.txt", "원본"));
         String oldKey = deliverableRepository.findById(original.id()).orElseThrow().getFileKey();
-        var replaced = deliverableService.update(f.other, original.id(), patchDto("""
+        var replaced = deliverableCommandService.update(f.other, original.id(), patchDto("""
                 {"expectedVersion":0,"title":"교체","description":null}
                 """), text("new.md", "# 공동 교체"));
         assertThat(replaced.authorId()).isEqualTo(f.member);
         assertThat(replaced.version()).isEqualTo(1);
         assertThat(replaced.file().originalFilename()).isEqualTo("new.md");
         assertThat(replaced.description()).isNull();
-        try (var stream = deliverableService.download(f.leader, original.id()).stream()) {
+        try (var stream = deliverableQueryService.download(f.leader, original.id()).stream()) {
             assertThat(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("# 공동 교체");
         }
         fileCleanupService.processDueFileCleanupJobs();
         assertThat(localFileStore.exists(oldKey)).isFalse();
         String newKey = deliverableRepository.findById(original.id()).orElseThrow().getFileKey();
-        deliverableService.delete(f.other, original.id(), 1L);
+        deliverableCommandService.delete(f.other, original.id(), 1L);
         fileCleanupService.processDueFileCleanupJobs();
         assertThat(deliverableRepository.existsById(original.id())).isFalse();
         assertThat(localFileStore.exists(newKey)).isFalse();
@@ -246,8 +248,8 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
             mockMvc.perform(delete("/api/deliverables/{id}", common.id()).param("expectedVersion", "0")
                             .with(as(userId)).with(csrf().asHeader()))
                     .andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
-            code(() -> deliverableService.update(userId, file.id(), patchDto("{\"expectedVersion\":0}"), text("new.txt", "차단")), "FORBIDDEN");
-            code(() -> deliverableService.delete(userId, file.id(), 0L), "FORBIDDEN");
+            code(() -> deliverableCommandService.update(userId, file.id(), patchDto("{\"expectedVersion\":0}"), text("new.txt", "차단")), "FORBIDDEN");
+            code(() -> deliverableCommandService.delete(userId, file.id(), 0L), "FORBIDDEN");
         }
         assertThat(deliverableRepository.findById(common.id()).orElseThrow().getText()).isEqualTo("원본");
         assertThat(deliverableRepository.findById(common.id()).orElseThrow().getVersion()).isZero();
@@ -259,12 +261,12 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     void singleRemainingMemberCanManageCommonDeliverables() {
         var common = create(f.member, null, "공용", "원본");
         jdbcTemplate.update("DELETE FROM team_memberships WHERE team_id=? AND user_id<>?", f.team, f.leader);
-        var updated = deliverableService.update(f.leader, common.id(), patchDto("{\"expectedVersion\":0,\"text\":\"유지보수\"}"), null);
+        var updated = deliverableCommandService.update(f.leader, common.id(), patchDto("{\"expectedVersion\":0,\"text\":\"유지보수\"}"), null);
         assertThat(updated.authorId()).isEqualTo(f.member);
         assertThat(updated.text()).isEqualTo("유지보수");
         var created = create(f.leader, null, "새 공용", "내용");
-        deliverableService.delete(f.leader, updated.id(), updated.version());
-        deliverableService.delete(f.leader, created.id(), created.version());
+        deliverableCommandService.delete(f.leader, updated.id(), updated.version());
+        deliverableCommandService.delete(f.leader, created.id(), created.version());
         assertThat(deliverableRepository.count()).isZero();
     }
 
@@ -274,7 +276,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         var common = create(f.member, null, "공용", "원본");
         var file = upload(f.member, null, text("original.txt", "원본 파일"));
         Long spaceId = teamRepository.findById(f.team).orElseThrow().getSpaceId();
-        var before = deliverableService.list(f.leader, f.team, null, 0, 20);
+        var before = deliverableQueryService.list(f.leader, f.team, null, 0, 20);
         String fileKey = deliverableRepository.findById(file.id()).orElseThrow().getFileKey();
 
         // when
@@ -283,61 +285,72 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         spaceMembershipRemovalService.removeMember(f.manager, spaceId, f.member);
 
         // then
-        assertThat(deliverableService.list(f.other, f.team, null, 0, 20)).isEqualTo(before);
+        assertThat(deliverableQueryService.list(f.other, f.team, null, 0, 20)).isEqualTo(before);
         assertThat(localFileStore.exists(fileKey)).isTrue();
         assertThat(jobCount()).isZero();
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM users WHERE id=?", Integer.class, f.member)).isOne();
-        code(() -> deliverableService.list(f.member, f.team, null, 0, 20), "FORBIDDEN");
-        code(() -> deliverableService.download(f.member, file.id()), "FORBIDDEN");
-        code(() -> deliverableService.delete(f.member, common.id(), 0L), "FORBIDDEN");
-        var updated = deliverableService.update(f.other, common.id(), patchDto("{\"expectedVersion\":0,\"text\":\"공동 관리\"}"), null);
-        var replaced = deliverableService.update(f.other, file.id(), patchDto("{\"expectedVersion\":0}"), text("new.txt", "교체 파일"));
+        code(() -> deliverableQueryService.list(f.member, f.team, null, 0, 20), "FORBIDDEN");
+        code(() -> deliverableQueryService.download(f.member, file.id()), "FORBIDDEN");
+        code(() -> deliverableCommandService.delete(f.member, common.id(), 0L), "FORBIDDEN");
+        var updated = deliverableCommandService.update(f.other, common.id(), patchDto("{\"expectedVersion\":0,\"text\":\"공동 관리\"}"), null);
+        var replaced = deliverableCommandService.update(f.other, file.id(), patchDto("{\"expectedVersion\":0}"), text("new.txt", "교체 파일"));
         assertThat(updated.authorId()).isEqualTo(f.member);
         assertThat(replaced.authorId()).isEqualTo(f.member);
-        try (var stream = deliverableService.download(f.other, file.id()).stream()) {
+        try (var stream = deliverableQueryService.download(f.other, file.id()).stream()) {
             assertThat(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("교체 파일");
         }
-        deliverableService.delete(f.other, common.id(), updated.version());
-        deliverableService.delete(f.other, file.id(), replaced.version());
+        deliverableCommandService.delete(f.other, common.id(), updated.version());
+        deliverableCommandService.delete(f.other, file.id(), replaced.version());
         fileCleanupService.processDueFileCleanupJobs();
         assertThat(deliverableRepository.count()).isZero();
         assertThat(localFileStore.exists(fileKey)).isFalse();
         assertThat(jobCount()).isZero();
     }
 
-    @Test @DisplayName("공용 FILE 교체 준비 중 참여자 권한이 제거되면 원본·버전을 유지하고 준비 파일을 회수한다")
-    void removalDuringCommonFilePreparationRevokesWritePermission() throws Exception {
+    @ParameterizedTest(name = "교체 여부 = {0}")
+    @ValueSource(booleans = {false, true})
+    @DisplayName("공용 FILE 등록·교체 준비 중 권한이 제거되면 기존 자료를 유지하고 준비 파일을 회수한다")
+    void removalDuringCommonFilePreparationRevokesWritePermission(boolean replaceExistingFile) throws Exception {
+        // given
         var original = upload(f.member, null, text("original.txt", "원본"));
         String originalKey = deliverableRepository.findById(original.id()).orElseThrow().getFileKey();
         Long spaceId = teamRepository.findById(f.team).orElseThrow().getSpaceId();
         var prepared = new CountDownLatch(1);
-        var continueReplacement = new CountDownLatch(1);
+        var continueWrite = new CountDownLatch(1);
         doAnswer(invocation -> {
             invocation.callRealMethod();
             prepared.countDown();
-            if (!continueReplacement.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("교체 대기 시간 초과");
+            if (!continueWrite.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("파일 처리 대기 시간 초과");
             return null;
         }).when(localFileStore).write(anyString(), any(byte[].class));
         var executor = Executors.newSingleThreadExecutor();
         try {
-            var replacing = executor.submit(() -> outcome(() -> deliverableService.update(f.other, original.id(),
-                    patchDto("{\"expectedVersion\":0}"), text("new.txt", "새 파일"))));
+            // when
+            var writing = executor.submit(() -> outcome(() -> {
+                var file = text("new.txt", "새 파일");
+                if (replaceExistingFile) {
+                    deliverableCommandService.update(f.other, original.id(), patchDto("{\"expectedVersion\":0}"), file);
+                } else {
+                    upload(f.other, null, file);
+                }
+            }));
             assertThat(prepared.await(10, TimeUnit.SECONDS)).isTrue();
             spaceMembershipRemovalService.removeMember(f.manager, spaceId, f.other);
-            continueReplacement.countDown();
-            assertThat(replacing.get(10, TimeUnit.SECONDS)).isEqualTo("FORBIDDEN");
-            assertThat(deliverableService.list(f.member, f.team, null, 0, 20)).containsExactly(original);
+            continueWrite.countDown();
+            // then
+            assertThat(writing.get(10, TimeUnit.SECONDS)).isEqualTo("FORBIDDEN");
+            assertThat(deliverableQueryService.list(f.member, f.team, null, 0, 20)).containsExactly(original);
             assertThat(localFileStore.exists(originalKey)).isTrue();
             assertThat(jobCount()).isEqualTo(1);
             String preparedKey = jdbcTemplate.queryForObject("SELECT file_key FROM file_cleanup_jobs", String.class);
             fileCleanupService.processDueFileCleanupJobs();
             assertThat(jobCount()).isZero();
             assertThat(localFileStore.exists(preparedKey)).isFalse();
-            try (var stream = deliverableService.download(f.member, original.id()).stream()) {
+            try (var stream = deliverableQueryService.download(f.member, original.id()).stream()) {
                 assertThat(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("원본");
             }
         } finally {
-            continueReplacement.countDown();
+            continueWrite.countDown();
             executor.shutdownNow();
         }
     }
@@ -354,21 +367,21 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
                     .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
         }
-        var changed = deliverableService.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"description\":null}"), null);
+        var changed = deliverableCommandService.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"description\":null}"), null);
         assertThat(changed.description()).isNull(); assertThat(changed.text()).isEqualTo("내용");
-        deliverableService.delete(f.member, d.id(), 1L);
+        deliverableCommandService.delete(f.member, d.id(), 1L);
     }
 
     @Test @DisplayName("동일 값 수정도 버전은 증가하지만 작업 활동 시각은 보존한다")
     void sameValuesDoNotRefreshActivity() {
         var task = task(f.member); var d = create(f.member, task.id(), "제목", "내용");
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
-        var changed = deliverableService.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"제목\"}"), null);
+        var changed = deliverableCommandService.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"제목\"}"), null);
         assertThat(changed.version()).isEqualTo(1); assertThat(changed.updatedAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
         var t = taskQueryService.getTask(f.member, task.id()).task();
         assertThat(t.version()).isEqualTo(2); assertThat(t.updatedAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
         assertThat(t.lastActivityAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW);
-        code(() -> deliverableService.delete(f.member, d.id(), 0L), "VERSION_CONFLICT");
+        code(() -> deliverableCommandService.delete(f.member, d.id(), 0L), "VERSION_CONFLICT");
     }
 
     @Test @DisplayName("완료 상태의 등록·수정·삭제 및 타 팀 연결을 차단한다")
@@ -377,22 +390,22 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         for (String state : List.of("DONE")) {
             jdbcTemplate.update("UPDATE tasks SET status=?, completed_at=CASE WHEN ?='DONE' THEN updated_at ELSE NULL END WHERE id=?", state, state, task.id());
             code(() -> create(f.member, task.id(), "추가", "내용"), "TASK_LOCKED");
-            code(() -> deliverableService.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"변경\"}"), null), "TASK_LOCKED");
-            code(() -> deliverableService.delete(f.member, d.id(), 0L), "TASK_LOCKED");
+            code(() -> deliverableCommandService.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"변경\"}"), null), "TASK_LOCKED");
+            code(() -> deliverableCommandService.delete(f.member, d.id(), 0L), "TASK_LOCKED");
         }
-        code(() -> deliverableService.create(f.outsider, f.another, new CreateDeliverableRequest(task.id(), "자료", null, "내용")), "TASK_TEAM_MISMATCH");
-        code(() -> deliverableService.list(f.outsider, f.another, task.id(), 0, 20), "TASK_TEAM_MISMATCH");
+        code(() -> deliverableCommandService.create(f.outsider, f.another, new CreateDeliverableRequest(task.id(), "자료", null, "내용")), "TASK_TEAM_MISMATCH");
+        code(() -> deliverableQueryService.list(f.outsider, f.another, task.id(), 0, 20), "TASK_TEAM_MISMATCH");
     }
 
     @Test @DisplayName("목록은 생성 시각·ID 역순이며 페이지 경계와 작업 필터를 검사한다")
     void paginationAndFilters() throws Exception {
         var task = task(f.member); var linked = create(f.member, task.id(), "연결", "내용");
         for (int i=0;i<21;i++) create(f.member, null, "자료"+i, "내용");
-        var first = deliverableService.list(f.member, f.team, null, 0, 20);
+        var first = deliverableQueryService.list(f.member, f.team, null, 0, 20);
         assertThat(first).hasSize(20); assertThat(first.get(0).id()).isGreaterThan(first.get(1).id());
-        assertThat(deliverableService.list(f.member, f.team, null, 1, 20)).hasSize(2);
-        assertThat(deliverableService.list(f.member, f.team, task.id(), 0, 100)).extracting(DeliverableResponse::id).containsExactly(linked.id());
-        assertThat(deliverableService.list(f.member, f.team, null, 100, 20)).isEmpty();
+        assertThat(deliverableQueryService.list(f.member, f.team, null, 1, 20)).hasSize(2);
+        assertThat(deliverableQueryService.list(f.member, f.team, task.id(), 0, 100)).extracting(DeliverableResponse::id).containsExactly(linked.id());
+        assertThat(deliverableQueryService.list(f.member, f.team, null, 100, 20)).isEmpty();
         for (String query : List.of("size=0", "size=101", "page=-1", "taskId=0")) {
             mockMvc.perform(get("/api/teams/"+f.team+"/deliverables?"+query).with(as(f.member))).andExpect(status().isBadRequest());
         }
@@ -417,7 +430,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(content().bytes("# 기획".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         mockMvc.perform(get("/api/deliverables/"+id+"/file").with(as(f.outsider))).andExpect(status().isForbidden());
         mockMvc.perform(get("/api/deliverables/"+id+"/file")).andExpect(status().isUnauthorized());
-        deliverableService.delete(f.member, id, 0L);
+        deliverableCommandService.delete(f.member, id, 0L);
         mockMvc.perform(get("/api/deliverables/"+id+"/file").with(as(f.member))).andExpect(status().isNotFound());
         fileCleanupService.processDueFileCleanupJobs(); assertThat(jobCount()).isZero();
     }
@@ -445,10 +458,10 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     void fileReplacementRefreshesActivity(String replacementText) {
         var task = task(f.member); var d = upload(f.member, task.id(), text("same.txt", "같은 내용"));
         when(clock.instant()).thenReturn(NOW.plusSeconds(60));
-        deliverableService.update(f.member, d.id(), patchDto("{\"expectedVersion\":0}"), text("same.txt", replacementText));
+        deliverableCommandService.update(f.member, d.id(), patchDto("{\"expectedVersion\":0}"), text("same.txt", replacementText));
         assertThat(taskQueryService.getTask(f.member, task.id()).task().lastActivityAt().toInstant(ZoneOffset.ofHours(9))).isEqualTo(NOW.plusSeconds(60));
         assertThat(jobCount()).isEqualTo(1); fileCleanupService.processDueFileCleanupJobs(); assertThat(jobCount()).isZero();
-        try (var stream = deliverableService.download(f.member, d.id()).stream()) { assertThat(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo(replacementText); }
+        try (var stream = deliverableQueryService.download(f.member, d.id()).stream()) { assertThat(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo(replacementText); }
         catch (java.io.IOException e) { throw new IllegalStateException(e); }
     }
 
@@ -486,9 +499,9 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         jdbcTemplate.execute("CREATE FUNCTION fail_deliverable_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test failure'; END $$");
         jdbcTemplate.execute("CREATE TRIGGER fail_deliverable BEFORE UPDATE ON deliverables FOR EACH ROW EXECUTE FUNCTION fail_deliverable_update()");
         try {
-            assertThatThrownBy(() -> deliverableService.update(f.member, d.id(), patchDto("{\"expectedVersion\":0}"), text("new.txt", "새 내용"))).isInstanceOf(RuntimeException.class);
-            assertThat(deliverableService.list(f.member, f.team, null, 0, 20).get(0)).isEqualTo(d);
-            try (var stream = deliverableService.download(f.member, d.id()).stream()) { assertThat(stream.readAllBytes()).isEqualTo("원본".getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
+            assertThatThrownBy(() -> deliverableCommandService.update(f.member, d.id(), patchDto("{\"expectedVersion\":0}"), text("new.txt", "새 내용"))).isInstanceOf(RuntimeException.class);
+            assertThat(deliverableQueryService.list(f.member, f.team, null, 0, 20).get(0)).isEqualTo(d);
+            try (var stream = deliverableQueryService.download(f.member, d.id()).stream()) { assertThat(stream.readAllBytes()).isEqualTo("원본".getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
             assertThat(jobCount()).isEqualTo(1); fileCleanupService.processDueFileCleanupJobs(); assertThat(jobCount()).isZero();
         } finally { jdbcTemplate.execute("DROP TRIGGER fail_deliverable ON deliverables"); jdbcTemplate.execute("DROP FUNCTION fail_deliverable_update()"); }
     }
@@ -497,13 +510,13 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     void persistentCleanupRetry() {
         var d = upload(f.member, null, text("delete.txt", "내용"));
         String key = jdbcTemplate.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, d.id());
-        deliverableService.delete(f.member, d.id(), 0L);
+        deliverableCommandService.delete(f.member, d.id(), 0L);
         doThrow(new IllegalStateException("disk busy")).when(localFileStore).delete(key);
         fileCleanupService.processDueFileCleanupJobs(); assertThat(jobCount()).isEqualTo(1); assertThat(localFileStore.exists(key)).isTrue();
         assertThat(jdbcTemplate.queryForObject("SELECT attempts FROM file_cleanup_jobs", Integer.class)).isEqualTo(1);
         doCallRealMethod().when(localFileStore).delete(key); when(clock.instant()).thenReturn(NOW.plusSeconds(61));
         fileCleanupService.processDueFileCleanupJobs(); assertThat(jobCount()).isZero(); assertThat(localFileStore.exists(key)).isFalse();
-        code(() -> deliverableService.download(f.member, d.id()), "DELIVERABLE_NOT_FOUND");
+        code(() -> deliverableQueryService.download(f.member, d.id()), "DELIVERABLE_NOT_FOUND");
     }
 
     @Test @DisplayName("원본 등록 전 재시작에 남은 준비 파일을 영속 예약 만료 후 회수한다")
@@ -530,15 +543,15 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     void downloadErrors() {
         var d = upload(f.member, null, text("missing.txt", "내용"));
         String key = jdbcTemplate.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, d.id()); localFileStore.delete(key);
-        code(() -> deliverableService.download(f.member, d.id()), "DELIVERABLE_FILE_NOT_FOUND");
-        var text = create(f.member, null, "텍스트", "내용"); code(() -> deliverableService.download(f.member, text.id()), "INVALID_DELIVERABLE_TYPE");
+        code(() -> deliverableQueryService.download(f.member, d.id()), "DELIVERABLE_FILE_NOT_FOUND");
+        var text = create(f.member, null, "텍스트", "내용"); code(() -> deliverableQueryService.download(f.member, text.id()), "INVALID_DELIVERABLE_TYPE");
     }
 
     @Test @DisplayName("동시 수정·삭제는 같은 산출물 버전으로 하나만 성공한다")
     void concurrentVersionCheck() throws Exception {
         var d = create(f.member, null, "제목", "내용");
-        var results = concurrently(() -> outcome(() -> deliverableService.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"변경\"}"), null)),
-                () -> outcome(() -> deliverableService.delete(f.member, d.id(), 0L)));
+        var results = concurrently(() -> outcome(() -> deliverableCommandService.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"변경\"}"), null)),
+                () -> outcome(() -> deliverableCommandService.delete(f.member, d.id(), 0L)));
         assertThat(results).contains("OK");
         assertThat(results.stream().filter("OK"::equals)).hasSize(1);
         assertThat(results).anyMatch(s -> s.equals("VERSION_CONFLICT") || s.equals("DELIVERABLE_NOT_FOUND"));
@@ -568,7 +581,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         try {
             new TransactionTemplate(platformTransactionManager).executeWithoutResult(tx -> {
                 teamRepository.findByIdForUpdate(f.team).orElseThrow();
-                var result = pool.submit(() -> deliverableService.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"독립 수정\"}"), null));
+                var result = pool.submit(() -> deliverableCommandService.update(f.member, d.id(), patchDto("{\"expectedVersion\":0,\"title\":\"독립 수정\"}"), null));
                 try { assertThat(result.get(5, TimeUnit.SECONDS).version()).isEqualTo(1); }
                 catch (Exception e) { throw new IllegalStateException(e); }
             });
@@ -622,8 +635,8 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         var target = create(f.member, null, "API 예외 기획안", "내용");
         var file = upload(f.member, null, text("Release_100%.md", "# 결과"));
         for (int index = 0; index < 22; index++) create(f.other, null, "추가 자료 " + index, "내용");
-        deliverableService.create(f.outsider, f.another, new CreateDeliverableRequest(null, "API 다른 팀", null, "내용"));
-        assertThat(deliverableService.list(f.member, f.team, null, 0, 20)).extracting(DeliverableResponse::id).doesNotContain(target.id());
+        deliverableCommandService.create(f.outsider, f.another, new CreateDeliverableRequest(null, "API 다른 팀", null, "내용"));
+        assertThat(deliverableQueryService.list(f.member, f.team, null, 0, 20)).extracting(DeliverableResponse::id).doesNotContain(target.id());
         mockMvc.perform(get("/api/teams/" + f.team + "/deliverables").with(as(f.member)).param("q", " api ").param("size", "1"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
                 .andExpect(jsonPath("$[0].id").value(target.id()));
@@ -689,9 +702,9 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         return taskCommandService.createTask(f.leader, f.team, new CreateTaskRequest("작업", "설명", 90, (at("2026-10-10T09:00:00")).minusDays(1), at("2026-10-10T09:00:00"),
                 java.util.stream.IntStream.range(0, users.length).mapToObj(i -> new TaskAssigneeRequest(users[i], 100/users.length)).toList()));
     }
-    private DeliverableResponse create(UUID user, Long taskId, String title, String content) { return deliverableService.create(user, f.team,
+    private DeliverableResponse create(UUID user, Long taskId, String title, String content) { return deliverableCommandService.create(user, f.team,
             new CreateDeliverableRequest(taskId, title, "설명", content)); }
-    private DeliverableResponse upload(UUID user, Long taskId, MockMultipartFile file) { return deliverableService.upload(user, f.team,
+    private DeliverableResponse upload(UUID user, Long taskId, MockMultipartFile file) { return deliverableCommandService.upload(user, f.team,
             new UploadDeliverableRequest(taskId, "파일", "설명"), file); }
     private MockMultipartFile text(String filename, String content) { return new MockMultipartFile("file", filename, "application/octet-stream", content.getBytes(java.nio.charset.StandardCharsets.UTF_8)); }
     private UpdateDeliverableRequest patchDto(String json) { try { return jsonMapper.readValue(json, UpdateDeliverableRequest.class); } catch (Exception e) { throw new IllegalStateException(e); } }

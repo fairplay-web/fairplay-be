@@ -4,7 +4,7 @@ import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
-import com.fairplay.deliverable.service.DeliverableService;
+import com.fairplay.deliverable.service.DeliverableCommandService;
 import com.fairplay.task.dto.request.UpdateTaskContributionRequest;
 import com.fairplay.evaluation.dto.PeerScores;
 import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
@@ -82,7 +82,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamMembershipRepository teamMembershipRepository;
     @Autowired TaskCommandService taskCommandService;
     @Autowired TaskQueryService taskQueryService;
-    @Autowired DeliverableService deliverableService;
+    @Autowired DeliverableCommandService deliverableCommandService;
     @Autowired MyTaskService myTaskService;
     @Autowired TaskCommentService taskCommentService;
     @Autowired NotificationService notificationService;
@@ -283,7 +283,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
             taskCommandService.updateContribution(assignee, task.id(), description);
             progress = taskQueryService.getTask(member, task.id()).task();
         }
-        deliverableService.create(member, teamId, new CreateDeliverableRequest(task.id(), "작업 결과", null, "완료한 공동 작업의 산출물"));
+        deliverableCommandService.create(member, teamId, new CreateDeliverableRequest(task.id(), "작업 결과", null, "완료한 공동 작업의 산출물"));
         notificationWorker.deliverPending();
         jdbcTemplate.update("DELETE FROM personal_notifications");
         return taskQueryService.getTask(member, task.id()).task();

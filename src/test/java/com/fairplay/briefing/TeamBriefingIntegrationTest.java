@@ -11,7 +11,8 @@ import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.briefing.service.TeamBriefingWorker;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
-import com.fairplay.deliverable.service.DeliverableService;
+import com.fairplay.deliverable.dto.UpdateDeliverableRequest;
+import com.fairplay.deliverable.service.DeliverableCommandService;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
 import com.fairplay.space.repository.SpaceMembershipRepository;
@@ -76,7 +77,7 @@ class TeamBriefingIntegrationTest extends PostgresIntegrationTest {
     @Autowired TaskCommandService taskCommandService;
     @Autowired TaskQueryService taskQueryService;
     @Autowired TaskCommentService taskCommentService;
-    @Autowired DeliverableService deliverableService;
+    @Autowired DeliverableCommandService deliverableCommandService;
     @Autowired TeamBriefingWorker teamBriefingWorker;
     @Autowired PlatformTransactionManager platformTransactionManager;
     UUID manager, leader, colleague, unassigned;
@@ -148,7 +149,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
                 NOW);
         taskCommentService.create(colleague, commentOnly, new CreateTaskCommentRequest("댓글 하나"));
         taskCommentService.create(colleague, commentOnly, new CreateTaskCommentRequest("댓글 둘"));
-        deliverableService.create(
+        deliverableCommandService.create(
                 leader, teamId, new CreateDeliverableRequest(null, "API 명세서", null, "본문"));
         teamBriefingWorker.publishChanges();
 
@@ -175,6 +176,40 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
     }
 
     @Test
+    @DisplayName("산출물 수정 브리핑은 실제 내용이 바뀐 경우에만 기록한다")
+    void recordsOnlyActualDeliverableChanges() throws Exception {
+        // given
+        var deliverable = deliverableCommandService.create(
+                leader, teamId, new CreateDeliverableRequest(null, "API 명세서", null, "본문"));
+        teamBriefingWorker.publishChanges();
+        acknowledge(colleague, briefing(colleague).path("ackToken").asString());
+
+        // when
+        advance(60);
+        var sameTitle = jsonMapper.convertValue(
+                Map.of("expectedVersion", deliverable.version(), "title", deliverable.title()),
+                UpdateDeliverableRequest.class);
+        var revised = deliverableCommandService.update(leader, deliverable.id(), sameTitle, null);
+        teamBriefingWorker.publishChanges();
+
+        // then
+        assertThat(briefing(colleague).path("hasUpdates").asBoolean()).isFalse();
+
+        // when
+        advance(120);
+        var changedTitle = jsonMapper.convertValue(
+                Map.of("expectedVersion", revised.version(), "title", "개정 API 명세서"),
+                UpdateDeliverableRequest.class);
+        deliverableCommandService.update(leader, deliverable.id(), changedTitle, null);
+        teamBriefingWorker.publishChanges();
+
+        // then
+        var item = briefing(colleague).path("items").get(0);
+        assertThat(item.path("type").asString()).isEqualTo("DELIVERABLE_UPDATED");
+        assertThat(item.path("targetId").asLong()).isEqualTo(deliverable.id());
+    }
+
+    @Test
     @DisplayName("실제 작업 완료와 재수정 전환을 팀 브리핑에서 확인한다")
     void recordsCompletionAndRevision() throws Exception {
         long taskId = createTask("완료 후 보완");
@@ -194,7 +229,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
         description.setExpectedVersion(taskQueryService.getTask(leader, taskId).task().version());
         description.setContributionDescription("요구한 문서를 작성하고 결과를 검증했습니다.");
         taskCommandService.updateContribution(leader, taskId, description);
-        deliverableService.create(
+        deliverableCommandService.create(
                 leader, teamId, new CreateDeliverableRequest(taskId, "제출 문서", null, "작업 결과"));
         teamBriefingWorker.publishChanges();
         acknowledge(leader, briefing(leader).path("ackToken").asString());
@@ -365,9 +400,9 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
         teamBriefingWorker.publishChanges();
         acknowledge(leader, briefing(leader).path("ackToken").asString());
         var material =
-                deliverableService.create(
+                deliverableCommandService.create(
                         leader, teamId, new CreateDeliverableRequest(null, "자료", null, "본문"));
-        deliverableService.delete(leader, material.id(), material.version());
+        deliverableCommandService.delete(leader, material.id(), material.version());
         var comment = taskCommentService.create(colleague, task, new CreateTaskCommentRequest("삭제 예정"));
         taskCommentService.delete(colleague, comment.id());
         new TransactionTemplate(platformTransactionManager)

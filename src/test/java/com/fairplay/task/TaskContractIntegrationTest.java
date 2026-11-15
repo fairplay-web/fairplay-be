@@ -4,7 +4,7 @@ import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
-import com.fairplay.deliverable.service.DeliverableService;
+import com.fairplay.deliverable.service.DeliverableCommandService;
 import com.fairplay.space.entity.Space;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
@@ -90,7 +90,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamMembershipRepository teamMembershipRepository;
     @Autowired TaskCommandService taskCommandService;
     @Autowired TaskQueryService taskQueryService;
-    @Autowired DeliverableService deliverableService;
+    @Autowired DeliverableCommandService deliverableCommandService;
     @Autowired TaskRepository taskRepository;
     @Autowired SpaceRepository spaceRepository;
     @Autowired TeamRepository teamRepository;
@@ -383,7 +383,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = create(f, f.member());
         jdbcTemplate.update("UPDATE task_assignments SET contribution_description=?, contribution_updated_at=? WHERE task_id=? AND user_id=?",
                 "조사 내용을 분석하고 보고서로 정리했습니다.", LocalDateTime.now(clock), task.id(), f.member());
-        var deliverable = deliverableService.create(f.member(), f.team().id(), new CreateDeliverableRequest(
+        var deliverable = deliverableCommandService.create(f.member(), f.team().id(), new CreateDeliverableRequest(
                 task.id(), "조사 보고서", "결과 요약", "조사 결과와 주요 발견입니다."));
 
         mockMvc.perform(get("/api/teams/{teamId}/tasks", f.team().id()).with(as(f.manager())))

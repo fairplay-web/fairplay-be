@@ -3,7 +3,7 @@ package com.fairplay.task;
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
-import com.fairplay.deliverable.service.DeliverableService;
+import com.fairplay.deliverable.service.DeliverableCommandService;
 import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
 import com.fairplay.evaluation.entity.EvaluationRoundType;
 import com.fairplay.evaluation.service.EvaluationRoundService;
@@ -67,7 +67,7 @@ class TaskDelayReasonIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamApplicationService teamApplicationService;
     @Autowired TaskCommandService taskCommandService;
     @Autowired TaskQueryService taskQueryService;
-    @Autowired DeliverableService deliverableService;
+    @Autowired DeliverableCommandService deliverableCommandService;
     @Autowired EvaluationRoundService evaluationRoundService;
     @MockitoBean Clock clock;
     UUID manager, leader, member, colleague;
@@ -207,7 +207,7 @@ class TaskDelayReasonIntegrationTest extends PostgresIntegrationTest {
                         .map(id -> new TaskAssigneeRequest(id, 100 / assignees.length)).toList()));
     }
     private void material(Long taskId) {
-        deliverableService.create(member, teamId, new CreateDeliverableRequest(taskId, "결과", null, "작업 결과를 정리했습니다."));
+        deliverableCommandService.create(member, teamId, new CreateDeliverableRequest(taskId, "결과", null, "작업 결과를 정리했습니다."));
     }
     private TaskResponse transition(UUID actor, Long taskId, TaskStatus target) {
         return taskCommandService.updateTask(actor, taskId, new UpdateTaskRequest(current(taskId).version(), null, null, null, null, null, target, null, null));

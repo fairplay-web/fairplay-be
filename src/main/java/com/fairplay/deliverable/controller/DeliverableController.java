@@ -7,7 +7,8 @@ import com.fairplay.deliverable.dto.DeliverableSearchRequest;
 import com.fairplay.deliverable.dto.UpdateDeliverableRequest;
 import com.fairplay.deliverable.dto.UploadDeliverableRequest;
 import com.fairplay.common.api.MultipartRequests;
-import com.fairplay.deliverable.service.DeliverableService;
+import com.fairplay.deliverable.service.DeliverableCommandService;
+import com.fairplay.deliverable.service.DeliverableQueryService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -40,7 +41,8 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/api")
 @RequiredArgsConstructor
 public class DeliverableController {
-    private final DeliverableService deliverableService;
+    private final DeliverableCommandService deliverableCommandService;
+    private final DeliverableQueryService deliverableQueryService;
 
     @GetMapping("/teams/{teamId}/deliverables")
     public List<DeliverableResponse> list(Principal principal, @Positive @PathVariable Long teamId,
@@ -48,52 +50,52 @@ public class DeliverableController {
             @PositiveOrZero @RequestParam(defaultValue = "0") int page,
             @Min(1) @Max(100) @RequestParam(defaultValue = "20") int size,
             @Valid @ModelAttribute DeliverableSearchRequest search) {
-        return deliverableService.list(CurrentUser.id(principal), teamId, taskId, page, size, search);
+        return deliverableQueryService.list(CurrentUser.id(principal), teamId, taskId, page, size, search);
     }
 
     @PostMapping("/teams/{teamId}/deliverables")
     public ResponseEntity<DeliverableResponse> create(Principal principal, @Positive @PathVariable Long teamId,
             @Valid @RequestBody CreateDeliverableRequest request) {
-        return ResponseEntity.status(201).body(deliverableService.create(CurrentUser.id(principal), teamId, request));
+        return ResponseEntity.status(201).body(deliverableCommandService.create(CurrentUser.id(principal), teamId, request));
     }
 
     @PostMapping(value = "/teams/{teamId}/deliverables/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<DeliverableResponse> upload(Principal principal, @Positive @PathVariable Long teamId,
             @Valid @RequestPart("metadata") UploadDeliverableRequest metadata, @RequestPart MultipartFile file, HttpServletRequest servletRequest) {
         validateMultipartParts(servletRequest);
-        return ResponseEntity.status(201).body(deliverableService.upload(CurrentUser.id(principal), teamId, metadata, file));
+        return ResponseEntity.status(201).body(deliverableCommandService.upload(CurrentUser.id(principal), teamId, metadata, file));
     }
 
     @PatchMapping(value = "/deliverables/{deliverableId}", consumes = MediaType.APPLICATION_JSON_VALUE)
     public DeliverableResponse update(Principal principal, @Positive @PathVariable Long deliverableId,
             @Valid @RequestBody UpdateDeliverableRequest request) {
-        return deliverableService.update(CurrentUser.id(principal), deliverableId, request, null);
+        return deliverableCommandService.update(CurrentUser.id(principal), deliverableId, request, null);
     }
 
     @PatchMapping(value = "/deliverables/{deliverableId}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public DeliverableResponse replaceDeliverableFile(Principal principal, @Positive @PathVariable Long deliverableId,
             @Valid @RequestPart UpdateDeliverableRequest metadata, @RequestPart MultipartFile file, HttpServletRequest servletRequest) {
         validateMultipartParts(servletRequest);
-        return deliverableService.update(CurrentUser.id(principal), deliverableId, metadata, file);
+        return deliverableCommandService.update(CurrentUser.id(principal), deliverableId, metadata, file);
     }
 
     @DeleteMapping("/deliverables/{deliverableId}")
     public ResponseEntity<Void> delete(Principal principal, @Positive @PathVariable Long deliverableId,
             @PositiveOrZero @RequestParam Long expectedVersion) {
-        deliverableService.delete(CurrentUser.id(principal), deliverableId, expectedVersion);
+        deliverableCommandService.delete(CurrentUser.id(principal), deliverableId, expectedVersion);
         return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/deliverables/{deliverableId}")
     public DeliverableResponse get(Principal principal, @Positive @PathVariable Long deliverableId,
             @PositiveOrZero @RequestParam(required = false) Long expectedVersion) {
-        return deliverableService.get(CurrentUser.id(principal), deliverableId, expectedVersion);
+        return deliverableQueryService.get(CurrentUser.id(principal), deliverableId, expectedVersion);
     }
 
     @GetMapping("/deliverables/{deliverableId}/file")
     public ResponseEntity<InputStreamResource> download(Principal principal, @Positive @PathVariable Long deliverableId,
             @PositiveOrZero @RequestParam(required = false) Long expectedVersion) {
-        var download = deliverableService.download(CurrentUser.id(principal), deliverableId, expectedVersion);
+        var download = deliverableQueryService.download(CurrentUser.id(principal), deliverableId, expectedVersion);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType(download.contentType())).contentLength(download.sizeBytes())
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(download.filename(), StandardCharsets.UTF_8).build().toString())
                 .header("X-Content-Type-Options", "nosniff").header(HttpHeaders.CACHE_CONTROL, "private, no-store")
