@@ -107,56 +107,68 @@ public class TaskCommandService {
 
     public TaskResponse updateTask(UUID userId, Long taskId, UpdateTaskRequest request) {
         LockedTask locked = lockTask(taskId);
-        Task task = locked.task();
+        Task previousTask = locked.task();
         TeamContext teamContext = locked.teamContext();
-        membershipAccess.requireApprovedTeamMember(task.getTeamId(), userId);
-        evaluationWorkGuard.requireWorkOpen(task.getTeamId());
+        Long teamId = previousTask.getTeamId();
+        membershipAccess.requireApprovedTeamMember(teamId, userId);
+        evaluationWorkGuard.requireWorkOpen(teamId);
         List<TaskAssignment> previousAssignments = taskAssignments(taskId);
-        boolean revisingWithDepartedAssignees = task.getStatus() == TaskStatus.DONE
+        boolean revisingWithDepartedAssignees = previousTask.getStatus() == TaskStatus.DONE
                 && request.getStatus() == TaskStatus.REVISING
                 && previousAssignments.stream()
-                    .anyMatch(assignment -> !teamContext.approvedMemberIds().contains(assignment.getUserId()));
+                        .anyMatch(assignment -> !teamContext.approvedMemberIds().contains(assignment.getUserId()));
         requireTaskUpdatePermission(userId, teamContext.team(), request, previousAssignments, revisingWithDepartedAssignees);
-        validateTaskUpdate(task, teamContext, request, revisingWithDepartedAssignees);
+        validateTaskUpdate(previousTask, teamContext, request, revisingWithDepartedAssignees);
 
-        Map<UUID, Integer> previousAllocation = allocationByUserId(previousAssignments);
-        LocalDateTime previousDueAt = task.getDueAt();
-        TaskStatus previousStatus = task.getStatus();
-        Map<String, Object> previousTaskSnapshot = taskSnapshot(task, previousAssignments);
+        Map<UUID, Integer> previousAllocationByUserId = allocationByUserId(previousAssignments);
+        LocalDateTime previousDueAt = previousTask.getDueAt();
+        TaskStatus previousStatus = previousTask.getStatus();
+        Map<String, Object> previousTaskSnapshot = taskSnapshot(previousTask, previousAllocationByUserId);
         LocalDateTime now = LocalDateTime.now(clock);
-        validateScheduleUpdate(task, request);
-        validateDelayReasonUpdate(task, request, now);
-        TaskUpdateValues proposedValues = TaskUpdateValues.from(task, request, userId, now);
+        validateScheduleUpdate(previousTask, request);
+        validateDelayReasonUpdate(previousTask, request, now);
+        TaskUpdateValues proposedValues = TaskUpdateValues.from(previousTask, request, userId, now);
         validateSchedule(proposedValues.startAt(), proposedValues.dueAt());
-        Map<UUID, Integer> proposedAllocationByUserId = request.getAssignees() == null
-                ? allocationByUserId(previousAssignments)
-                : request.getAssignees().stream().collect(Collectors.toMap(
+        List<TaskAssigneeRequest> requestedAssignees = request.getAssignees();
+        Map<UUID, Integer> proposedAllocationByUserId = requestedAssignees == null
+                ? previousAllocationByUserId
+                : requestedAssignees.stream().collect(Collectors.toMap(
                         TaskAssigneeRequest::userId, TaskAssigneeRequest::allocationPercent));
-        boolean hasActualChanges = proposedValues.hasChangesFrom(task)
-                || !proposedAllocationByUserId.equals(allocationByUserId(previousAssignments));
-        boolean hasReviewInputChanges = !Objects.equals(task.getTitle(), proposedValues.title())
-                || !Objects.equals(task.getDescription(), proposedValues.description());
+        boolean hasAllocationChanges = !previousAllocationByUserId.equals(proposedAllocationByUserId);
+        boolean shouldUpdateLastActivityAt = proposedValues.hasChangesFrom(previousTask) || hasAllocationChanges;
+        boolean hasReviewInputChanges = !Objects.equals(previousTask.getTitle(), proposedValues.title())
+                || !Objects.equals(previousTask.getDescription(), proposedValues.description());
         if (proposedValues.status() == TaskStatus.DONE) {
-            taskPolicy.requireReadyToComplete(task, previousAssignments, proposedValues.delayReason(), now);
+            taskPolicy.requireReadyToComplete(previousTask, previousAssignments, proposedValues.delayReason(), now);
         }
-        persistTaskUpdate(task, request.getExpectedVersion(), proposedValues, hasActualChanges, now);
-        List<TaskAssignment> updatedAssignments = request.getAssignees() == null
-                ? previousAssignments : replaceAssignments(taskId, request.getAssignees());
-        if (hasReviewInputChanges) aiReviewService.invalidateForTaskInputChange(taskId, now);
-        Task updated = getExistingTask(taskId);
-        if (previousStatus != updated.getStatus() || !previousDueAt.equals(updated.getDueAt())
-                || task.getWeight() != updated.getWeight() || !previousAllocation.equals(proposedAllocationByUserId)) {
-            taskWorkHistoryRepository.record(updated, proposedAllocationByUserId, now);
+
+        persistTaskUpdate(previousTask, request.getExpectedVersion(), proposedValues, shouldUpdateLastActivityAt, now);
+        List<TaskAssignment> updatedAssignments = requestedAssignees == null
+                ? previousAssignments : replaceAssignments(taskId, requestedAssignees);
+
+        if (hasReviewInputChanges) {
+            aiReviewService.invalidateForTaskInputChange(taskId, now);
         }
-        recordChanges(userId, "TASK_UPDATED", taskId, previousTaskSnapshot, taskSnapshot(updated, updatedAssignments), now);
-        notificationEvents.taskChanged(userId, task.getTeamId(), taskId, previousAllocation, proposedAllocationByUserId,
-                !previousDueAt.equals(updated.getDueAt()));
-        briefingEvents.recordTaskStatusChanged(userId, updated, previousStatus, now);
-        briefingEvents.recordTaskDueChanged(userId, updated, previousDueAt, now);
-        briefingEvents.recordTaskAssigneesChanged(userId, updated, previousAllocation, proposedAllocationByUserId, now);
-        notificationEvents.taskStatusChanged(userId, task.getTeamId(), taskId, previousStatus, updated.getStatus(),
+        Task updatedTask = getExistingTask(taskId);
+        boolean hasDueAtChanged = !previousDueAt.equals(updatedTask.getDueAt());
+        boolean shouldRecordWorkHistory = previousStatus != updatedTask.getStatus() || hasDueAtChanged
+                || previousTask.getWeight() != updatedTask.getWeight() || hasAllocationChanges;
+        if (shouldRecordWorkHistory) {
+            taskWorkHistoryRepository.record(updatedTask, proposedAllocationByUserId, now);
+        }
+        Map<UUID, Integer> updatedAllocationByUserId = requestedAssignees == null
+                ? previousAllocationByUserId : allocationByUserId(updatedAssignments);
+        recordChanges(userId, "TASK_UPDATED", taskId, previousTaskSnapshot,
+                taskSnapshot(updatedTask, updatedAllocationByUserId), now);
+        notificationEvents.taskChanged(userId, teamId, taskId, previousAllocationByUserId, proposedAllocationByUserId,
+                hasDueAtChanged);
+        briefingEvents.recordTaskStatusChanged(userId, updatedTask, previousStatus, now);
+        briefingEvents.recordTaskDueChanged(userId, updatedTask, previousDueAt, now);
+        briefingEvents.recordTaskAssigneesChanged(userId, updatedTask, previousAllocationByUserId, proposedAllocationByUserId, now);
+        notificationEvents.taskStatusChanged(userId, teamId, taskId, previousStatus, updatedTask.getStatus(),
                 proposedAllocationByUserId.keySet());
-        return buildTaskResponse(updated, updatedAssignments, userId, teamContext);
+
+        return buildTaskResponse(updatedTask, updatedAssignments, userId, teamContext);
     }
 
     private void requireTaskUpdatePermission(UUID userId, Team team, UpdateTaskRequest request,
@@ -209,11 +221,11 @@ public class TaskCommandService {
     }
 
     private void persistTaskUpdate(Task task, Long expectedVersion, TaskUpdateValues proposedValues,
-                                   boolean hasActualChanges, LocalDateTime now) {
+                                   boolean shouldUpdateLastActivityAt, LocalDateTime now) {
         if (taskRepository.updateTask(task.getId(), proposedValues.title(), proposedValues.description(), proposedValues.weight(),
                 proposedValues.startAt(), proposedValues.dueAt(), proposedValues.status().name(),
                 proposedValues.status() == TaskStatus.DONE ? now : null, now,
-                hasActualChanges ? now : task.getLastActivityAt(), expectedVersion, proposedValues.delayReason(),
+                shouldUpdateLastActivityAt ? now : task.getLastActivityAt(), expectedVersion, proposedValues.delayReason(),
                 proposedValues.delayReasonAuthorId(), proposedValues.delayReasonUpdatedAt()) != 1) {
             throw TaskException.versionConflict();
         }
@@ -293,6 +305,7 @@ public class TaskCommandService {
     }
 
     private List<TaskAssignment> replaceAssignments(Long taskId, List<TaskAssigneeRequest> requested) {
+        // The bulk task update clears the persistence context, so reload assignments before changing them.
         List<TaskAssignment> previousAssignments = taskAssignments(taskId);
         Map<UUID, TaskAssignment> assignmentsByUserId = previousAssignments.stream()
                 .collect(Collectors.toMap(TaskAssignment::getUserId, assignment -> assignment));
@@ -313,7 +326,7 @@ public class TaskCommandService {
                 .map(assignee -> new TaskAssignment(taskId, assignee.userId(), assignee.allocationPercent())).toList());
     }
 
-    private Map<String, Object> taskSnapshot(Task task, List<TaskAssignment> assignments) {
+    private Map<String, Object> taskSnapshot(Task task, Map<UUID, Integer> allocationByUserId) {
         Map<String, Object> result = new HashMap<>();
         result.put("taskId", task.getId());
         result.put("teamId", task.getTeamId());
@@ -329,7 +342,7 @@ public class TaskCommandService {
         result.put("delayReason", task.getDelayReason());
         result.put("delayReasonAuthorId", task.getDelayReasonAuthorId());
         result.put("delayReasonUpdatedAt", task.getDelayReasonUpdatedAt());
-        result.put("assignees", allocationByUserId(assignments));
+        result.put("assignees", allocationByUserId);
         result.put("updatedAt", task.getUpdatedAt());
         result.put("lastActivityAt", task.getLastActivityAt());
         return result;
