@@ -81,19 +81,19 @@ public class DeliverableCommandService {
         this.briefingEvents = briefingEvents;
     }
 
-    public DeliverableResponse create(UUID currentUserId, Long teamId, CreateDeliverableRequest request) {
+    public DeliverableResponse createTextDeliverable(UUID currentUserId, Long teamId, CreateDeliverableRequest request) {
         validateText(request.text());
         return transactionTemplate.execute(transactionStatus -> {
             teamLifecycleGuard.acquireSharedTeamLock(teamId);
             Task task = lockTask(request.taskId(), teamId);
             requireExistingTeam(teamId);
-            requireCreationPermission(currentUserId, teamId, task);
+            requireDeliverableCreationAllowed(currentUserId, teamId, task);
             return saveNewDeliverable(task, new Deliverable(teamId, request.taskId(), currentUserId,
                     request.title(), request.description(), DeliverableType.TEXT, request.text(), null, now()));
         });
     }
 
-    public DeliverableResponse upload(UUID currentUserId, Long teamId, UploadDeliverableRequest request, MultipartFile file) {
+    public DeliverableResponse createFileDeliverable(UUID currentUserId, Long teamId, UploadDeliverableRequest request, MultipartFile file) {
         // 검사/준비 저장 전에 기본 권한을 확인하고 DB 잠금 이후에도 다시 검사한다.
         requireExistingTeam(teamId);
         membershipAccess.requireApprovedTeamMember(teamId, currentUserId);
@@ -103,7 +103,7 @@ public class DeliverableCommandService {
                 teamLifecycleGuard.acquireSharedTeamLock(teamId);
                 Task task = lockTask(request.taskId(), teamId);
                 lockTeamFileCapacity(teamId);
-                requireCreationPermission(currentUserId, teamId, task);
+                requireDeliverableCreationAllowed(currentUserId, teamId, task);
                 requireAvailableTeamFileCapacity(teamId, 0L, preparedFile.sizeBytes());
                 fileCleanupService.claimPreparedFile(preparedFile.fileKey());
                 return saveNewDeliverable(task, new Deliverable(teamId, request.taskId(), currentUserId,
@@ -115,7 +115,7 @@ public class DeliverableCommandService {
         }
     }
 
-    private void requireCreationPermission(UUID currentUserId, Long teamId, Task task) {
+    private void requireDeliverableCreationAllowed(UUID currentUserId, Long teamId, Task task) {
         membershipAccess.requireApprovedTeamMember(teamId, currentUserId);
         evaluationWorkGuard.requireWorkOpen(teamId);
         if (task != null) {
@@ -212,7 +212,7 @@ public class DeliverableCommandService {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    public void deleteForTask(Task task) {
+    public void deleteDeliverablesForTask(Task task) {
         teamLifecycleGuard.acquireSharedTeamLock(task.getTeamId());
         teamLifecycleGuard.requireWorkUnlocked(task.getTeamId());
         evaluationWorkGuard.requireWorkOpen(task.getTeamId());

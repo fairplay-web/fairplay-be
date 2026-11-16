@@ -230,7 +230,7 @@ public class TaskCommandService {
         teamLifecycleGuard.requireWorkUnlocked(task.getTeamId());
         taskWorkHistoryRepository.recordDeletion(task, LocalDateTime.now(clock));
         notificationEvents.cancelTask(taskId);
-        deliverableCommandService.deleteForTask(task);
+        deliverableCommandService.deleteDeliverablesForTask(task);
         taskRepository.delete(task);
         taskRepository.flush();
     }

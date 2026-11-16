@@ -55,15 +55,15 @@ public class DeliverableQueryService {
         return deliverablePage.stream().map(DeliverableResponse::from).toList();
     }
 
-    public DeliverableResponse get(UUID currentUserId, Long deliverableId, Long expectedVersion) {
+    public DeliverableResponse getDeliverable(UUID currentUserId, Long deliverableId, Long expectedVersion) {
         return DeliverableResponse.from(findReadableDeliverable(currentUserId, deliverableId, expectedVersion));
     }
 
-    public Download download(UUID currentUserId, Long deliverableId) {
-        return download(currentUserId, deliverableId, null);
+    public Download downloadDeliverableFile(UUID currentUserId, Long deliverableId) {
+        return downloadDeliverableFile(currentUserId, deliverableId, null);
     }
 
-    public Download download(UUID currentUserId, Long deliverableId, Long expectedVersion) {
+    public Download downloadDeliverableFile(UUID currentUserId, Long deliverableId, Long expectedVersion) {
         Deliverable deliverable = findReadableDeliverable(currentUserId, deliverableId, expectedVersion);
         if (deliverable.getType() != DeliverableType.FILE) {
             throw DeliverableException.invalidType();

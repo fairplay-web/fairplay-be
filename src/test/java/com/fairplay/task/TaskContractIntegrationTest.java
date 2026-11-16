@@ -383,7 +383,7 @@ class TaskContractIntegrationTest extends PostgresIntegrationTest {
         TaskResponse task = create(f, f.member());
         jdbcTemplate.update("UPDATE task_assignments SET contribution_description=?, contribution_updated_at=? WHERE task_id=? AND user_id=?",
                 "조사 내용을 분석하고 보고서로 정리했습니다.", LocalDateTime.now(clock), task.id(), f.member());
-        var deliverable = deliverableCommandService.create(f.member(), f.team().id(), new CreateDeliverableRequest(
+        var deliverable = deliverableCommandService.createTextDeliverable(f.member(), f.team().id(), new CreateDeliverableRequest(
                 task.id(), "조사 보고서", "결과 요약", "조사 결과와 주요 발견입니다."));
 
         mockMvc.perform(get("/api/teams/{teamId}/tasks", f.team().id()).with(as(f.manager())))

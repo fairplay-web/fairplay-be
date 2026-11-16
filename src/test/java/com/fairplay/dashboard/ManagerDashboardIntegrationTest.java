@@ -391,7 +391,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         createTask(fixture, 5, "REVISING", Map.of(fixture.member(), 100));
         addStoredDeliverable(fixture, done);
         addStoredDeliverable(fixture, done);
-        deliverableCommandService.create(fixture.leader(), fixture.teamId(),
+        deliverableCommandService.createTextDeliverable(fixture.leader(), fixture.teamId(),
                 new CreateDeliverableRequest(null, "팀 공용 자료", null, "팀의 공용 자료입니다."));
         UUID secondLeader = addSpaceUser(fixture.spaceId(), "다른 리더");
         long secondTeamId = teamService.createTeam(secondLeader, fixture.spaceId(), "빈 팀").id();

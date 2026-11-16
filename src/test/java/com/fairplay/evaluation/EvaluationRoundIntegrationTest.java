@@ -366,7 +366,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
                 new CreateTaskRequest("삭제 예정", "설명", 30, now(), overdueAt,
                         List.of(new TaskAssigneeRequest(fixture.member(), 100))));
         for (long taskId : List.of(done, late)) {
-            deliverableCommandService.create(fixture.member(), teamId, new CreateDeliverableRequest(taskId, "산출물", null, "본문"));
+            deliverableCommandService.createTextDeliverable(fixture.member(), teamId, new CreateDeliverableRequest(taskId, "산출물", null, "본문"));
             setTaskStatus(fixture.member(), taskId, TaskStatus.IN_PROGRESS);
             taskCommandService.updateContribution(fixture.member(), taskId,
                     contributionUpdate(taskQueryService.getTask(fixture.member(), taskId).task().version()));
@@ -461,9 +461,9 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         Fixture fixture = fixture();
         TaskResponse task = taskCommandService.createTask(fixture.leader(), fixture.team().id(), new CreateTaskRequest(
                 "작업", "설명", 90, (NOW.plusDays(1)).minusDays(1), NOW.plusDays(1), List.of(new TaskAssigneeRequest(fixture.leader(), 100))));
-        DeliverableResponse unlinked = deliverableCommandService.create(fixture.leader(), fixture.team().id(),
+        DeliverableResponse unlinked = deliverableCommandService.createTextDeliverable(fixture.leader(), fixture.team().id(),
                 new CreateDeliverableRequest(null, "공통 산출물", null, "공통 산출물 본문"));
-        deliverableCommandService.create(fixture.leader(), fixture.team().id(),
+        deliverableCommandService.createTextDeliverable(fixture.leader(), fixture.team().id(),
                 new CreateDeliverableRequest(task.id(), "작업 산출물", null, "작업 산출물 본문"));
         TaskResponse inProgress = taskCommandService.updateTask(fixture.leader(), task.id(), new UpdateTaskRequest(
                 taskQueryService.getTask(fixture.leader(), task.id()).task().version(), null, null, null, null, null,
@@ -483,7 +483,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
                 .isEqualTo("TASK_WORK_CLOSED");
         assertThat(apiCode(() -> taskCommandService.deleteTask(fixture.leader(), task.id(), task.version())))
                 .isEqualTo("TASK_WORK_CLOSED");
-        assertThat(apiCode(() -> deliverableCommandService.create(fixture.leader(), fixture.team().id(),
+        assertThat(apiCode(() -> deliverableCommandService.createTextDeliverable(fixture.leader(), fixture.team().id(),
                 new CreateDeliverableRequest(null, "새 산출물", null, "새 산출물 본문"))))
                 .isEqualTo("TASK_WORK_CLOSED");
         assertThat(apiCode(() -> deliverableCommandService.update(fixture.member(), unlinked.id(), deliverableUpdate(unlinked.version()), null)))

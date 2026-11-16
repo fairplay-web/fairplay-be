@@ -552,7 +552,7 @@ class TeamApplicationCancellationIntegrationTest extends PostgresIntegrationTest
     private void createWork() {
         var task = taskCommandService.createTask(member, teamId, new CreateTaskRequest("분석 보고서", "설문 결과를 정리합니다.", 30,
                 now(), now().plusDays(1), List.of(new TaskAssigneeRequest(member, 100))));
-        deliverableCommandService.create(member, teamId, new CreateDeliverableRequest(task.id(), "분석 결과", null, "정리한 설문 결과"));
+        deliverableCommandService.createTextDeliverable(member, teamId, new CreateDeliverableRequest(task.id(), "분석 결과", null, "정리한 설문 결과"));
     }
 
     private Map<String, List<Map<String, Object>>> preservedData() {

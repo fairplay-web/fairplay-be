@@ -230,7 +230,7 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
         spaceMembershipRepository.save(new SpaceMembership(spaceId, otherLeader, SpaceMemberRole.USER));
         long otherTeam = teamService.createTeam(otherLeader, spaceId, "다른 팀").id();
         var foreign =
-                deliverableCommandService.create(
+                deliverableCommandService.createTextDeliverable(
                         otherLeader,
                         otherTeam,
                         new CreateDeliverableRequest(
@@ -470,14 +470,14 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
     }
 
     private DeliverableResponse text(String content) {
-        return deliverableCommandService.create(
+        return deliverableCommandService.createTextDeliverable(
                 leader,
                 teamId,
                 new CreateDeliverableRequest(null, "자료", null, content));
     }
 
     private DeliverableResponse upload(String filename, String content) {
-        return deliverableCommandService.upload(
+        return deliverableCommandService.createFileDeliverable(
                 leader,
                 teamId,
                 new UploadDeliverableRequest(null, "자료", null),

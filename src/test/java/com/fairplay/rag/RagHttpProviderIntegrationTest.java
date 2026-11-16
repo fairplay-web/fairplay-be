@@ -196,7 +196,7 @@ class RagHttpProviderIntegrationTest extends PostgresIntegrationTest {
         teamApplicationService.decideApplication(
                 leader, teamApplicationService.apply(member, teamId).getId(), TeamMembershipStatus.APPROVED);
         var source =
-                deliverableCommandService.create(
+                deliverableCommandService.createTextDeliverable(
                         leader,
                         teamId,
                         new CreateDeliverableRequest(

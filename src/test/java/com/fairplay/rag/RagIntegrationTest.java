@@ -245,7 +245,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void indexStatusPagination() throws Exception {
         text(TEXT);
         text("홍보비는 5만 원입니다.");
-        deliverableCommandService.upload(
+        deliverableCommandService.createFileDeliverable(
                 leader,
                 teamId,
                 new UploadDeliverableRequest(null, "PowerPoint", null),
@@ -323,7 +323,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 }
             }
             document.save(bytes);
-            return deliverableCommandService.upload(leader, teamId, new UploadDeliverableRequest(null, "PDF 자료", null),
+            return deliverableCommandService.createFileDeliverable(leader, teamId, new UploadDeliverableRequest(null, "PDF 자료", null),
                     new MockMultipartFile("file", "notes.PDF", "application/pdf", bytes.toByteArray()));
         }
     }
@@ -342,7 +342,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
             table.getRow(0).getCell(0).setText("장소");
             table.getRow(0).getCell(1).setText("학생회관 301호");
             document.write(bytes);
-            source = deliverableCommandService.upload(leader, teamId, new UploadDeliverableRequest(null, "운영 계획", null),
+            source = deliverableCommandService.createFileDeliverable(leader, teamId, new UploadDeliverableRequest(null, "운영 계획", null),
                     new MockMultipartFile("file", "plan.DOCX", "application/octet-stream", bytes.toByteArray()));
         }
 
@@ -370,7 +370,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @Test
     @DisplayName("손상된 DOCX는 검색 준비만 실패하고 팀 자료에서 다운로드할 수 있다")
     void invalidDocxRemainsDownloadable() throws Exception {
-        var source = deliverableCommandService.upload(leader, teamId, new UploadDeliverableRequest(null, "Word 자료", null),
+        var source = deliverableCommandService.createFileDeliverable(leader, teamId, new UploadDeliverableRequest(null, "Word 자료", null),
                 new MockMultipartFile("file", "invalid.docx", "application/octet-stream", new byte[]{'P', 'K', 3, 4}));
         ragIndexWorker.processOne();
         mockMvc.perform(get(statusPath()).with(as(member)))
@@ -385,7 +385,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("MD 원문의 제목 경로와 정규화한 줄 범위를 출처에 제공한다")
     void markdownSourceLocation() throws Exception {
         var file =
-                deliverableCommandService.upload(
+                deliverableCommandService.createFileDeliverable(
                         leader,
                         teamId,
                         new UploadDeliverableRequest(null, "회의록", null),
@@ -787,7 +787,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("지원 문서의 한도를 넘으면 부분 인덱싱 없이 실패하지만 원본은 유지한다")
     void documentLimitsDoNotBreakOriginals() throws Exception {
         var source =
-                deliverableCommandService.upload(
+                deliverableCommandService.createFileDeliverable(
                         leader,
                         teamId,
                         new UploadDeliverableRequest(null, "긴 문서", null),
@@ -879,7 +879,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         spaceMembershipRepository.save(new SpaceMembership(spaceId, otherLeader, SpaceMemberRole.USER));
         long otherTeam = teamService.createTeam(otherLeader, spaceId, "다른 팀").id();
         for (int index = 0; index < 25; index++)
-            deliverableCommandService.create(
+            deliverableCommandService.createTextDeliverable(
                     otherLeader,
                     otherTeam,
                     new CreateDeliverableRequest(
@@ -998,7 +998,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("같은 본문이 많아도 질문과 제목이 일치한 문서의 대표 출처를 우선 전달한다")
     void matchingTitleKeepsItsDocumentWithinSourceLimit() throws Exception {
         for (int index = 0; index < 7; index++) text(TEXT);
-        var source = deliverableCommandService.create(leader, teamId, new CreateDeliverableRequest(
+        var source = deliverableCommandService.createTextDeliverable(leader, teamId, new CreateDeliverableRequest(
                 null, "학생회관", null, TEXT));
         ready();
         when(openAiRagClient.answer(anyString(), any())).thenAnswer(call -> {
@@ -1053,7 +1053,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("TEXT와 MD의 뒤쪽 청크도 절 제목으로 검색하고 제목 경로와 원래 인용 위치를 제공한다")
     void koreanHeadingPathFindsBodyWithoutChangingCitation(String format) throws Exception {
         String body = "# 학생회관\n\n" + "가".repeat(1000) + "\n\n" + TEXT;
-        var source = format.equals("TEXT") ? text(body) : deliverableCommandService.upload(leader, teamId,
+        var source = format.equals("TEXT") ? text(body) : deliverableCommandService.createFileDeliverable(leader, teamId,
                 new UploadDeliverableRequest(null, "운영 안내", null),
                 new MockMultipartFile("file", "guide.md", "text/markdown",
                         body.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
@@ -1091,7 +1091,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     void keywordGroupScoreUsesBestIndividualSource() throws Exception {
         String shared = "접수는 담당자에게 문의합니다.";
         for (String title : List.of("환불", "일정", "환불", "환불", "환불", "환불"))
-            deliverableCommandService.create(leader, teamId, new CreateDeliverableRequest(
+            deliverableCommandService.createTextDeliverable(leader, teamId, new CreateDeliverableRequest(
                     null, title, null, shared));
         String content = "환불 일정은 월요일입니다.";
         var source = text(content);
@@ -1277,7 +1277,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         spaceMembershipRepository.save(new SpaceMembership(spaceId, otherLeader, SpaceMemberRole.USER));
         long otherTeam = teamService.createTeam(otherLeader, spaceId, "다른 자료 팀").id();
         for (int index = 0; index < 20; index++)
-            deliverableCommandService.create(
+            deliverableCommandService.createTextDeliverable(
                     otherLeader,
                     otherTeam,
                     new CreateDeliverableRequest(
@@ -1582,10 +1582,10 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("한 문서의 반복 구간이 다른 문서의 대표 출처를 밀어내지 않고 그 문서를 인용할 수 있다")
     void repeatedLocationsPreserveOtherDocument(boolean keywordOnly) throws Exception {
         String section = "## 예산\n\nrefund_policy " + TEXT;
-        var repeated = deliverableCommandService.create(leader, teamId, new CreateDeliverableRequest(
+        var repeated = deliverableCommandService.createTextDeliverable(leader, teamId, new CreateDeliverableRequest(
                 null, "프로젝트 A", null,
                 String.join("\n\n", Collections.nCopies(6, section))));
-        var other = deliverableCommandService.create(leader, teamId, new CreateDeliverableRequest(
+        var other = deliverableCommandService.createTextDeliverable(leader, teamId, new CreateDeliverableRequest(
                 null, "프로젝트 B", null, section));
         if (keywordOnly)
             doAnswer(call -> {
@@ -1631,7 +1631,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
             String section = "## 정책 " + group + "\n\n" + TEXT;
             int documentCount = group == 0 ? 1 : 5;
             for (int document = 0; document < documentCount; document++) {
-                deliverableCommandService.create(leader, teamId, new CreateDeliverableRequest(
+                deliverableCommandService.createTextDeliverable(leader, teamId, new CreateDeliverableRequest(
                         null, "그룹 " + group + " 문서 " + document, null,
                         document == 0 ? String.join("\n\n", Collections.nCopies(6, section)) : section));
             }
@@ -1671,7 +1671,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         for (int group = 0; group < 5; group++) {
             String content = "본문" + group + "가".repeat(697);
             for (int copy = 0; copy < 8; copy++) {
-                deliverableCommandService.create(leader, teamId, new CreateDeliverableRequest(null,
+                deliverableCommandService.createTextDeliverable(leader, teamId, new CreateDeliverableRequest(null,
                         "제".repeat(100), null, content));
             }
         }
@@ -1700,7 +1700,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     }
 
     private DeliverableResponse uploadBudget(String title) {
-        return deliverableCommandService.upload(leader, teamId,
+        return deliverableCommandService.createFileDeliverable(leader, teamId,
                 new UploadDeliverableRequest(null, title, null),
                 new MockMultipartFile("file", "budget.md", "text/markdown",
                         ("# " + title + "\n\n## 서문\n\n서문 " + title + "\n\n## 예산\n\n" + TEXT)
@@ -1739,7 +1739,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @Test
     @DisplayName("긴 제목 경로 때문에 모델 입력에 후보 하나도 담을 수 없으면 크기 오류로 안내한다")
     void oversizedContextIsExplicit() throws Exception {
-        deliverableCommandService.upload(
+        deliverableCommandService.createFileDeliverable(
                 leader,
                 teamId,
                 new UploadDeliverableRequest(null, "큰 제목 경로", null),
@@ -1775,7 +1775,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @Test
     @DisplayName("MD의 밑줄 제목을 경로로 제공하고 코드 블록의 제목 문법을 경로로 사용하지 않는다")
     void markdownSetextAndFences() throws Exception {
-        deliverableCommandService.upload(
+        deliverableCommandService.createFileDeliverable(
                 leader,
                 teamId,
                 new UploadDeliverableRequest(null, "제목 문맥", null),
@@ -1813,7 +1813,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                         + quote
                         + "\n```\n\n설명은 유지합니다.\n\n## 다른 절\n\n별개 내용입니다.";
         var source =
-                deliverableCommandService.upload(
+                deliverableCommandService.createFileDeliverable(
                         leader,
                         teamId,
                         new UploadDeliverableRequest(
@@ -1923,7 +1923,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         StringBuilder content = new StringBuilder();
         for (int index = 1; index <= 201; index++)
             content.append("## 절 ").append(index).append("\n\n각 절의 독립 정책입니다.\n\n");
-        deliverableCommandService.upload(
+        deliverableCommandService.createFileDeliverable(
                 leader,
                 teamId,
                 new UploadDeliverableRequest(null, "많은 절", null),
@@ -1945,7 +1945,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @Test
     @DisplayName("자료 관리자에게 검색부터 원본 다운로드까지 허용하고 변경된 버전과 댓글은 차단한다")
     void managerSourceAccessAndVersionContract() throws Exception {
-        var source = deliverableCommandService.upload(leader, teamId, new UploadDeliverableRequest(null, "예산 파일", null),
+        var source = deliverableCommandService.createFileDeliverable(leader, teamId, new UploadDeliverableRequest(null, "예산 파일", null),
                 new MockMultipartFile("file", "budget.txt", "text/plain", TEXT.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         ready();
         var body = ask(manager).andExpect(status().isOk())
@@ -1978,7 +1978,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     }
 
     private DeliverableResponse text(String content) {
-        return deliverableCommandService.create(
+        return deliverableCommandService.createTextDeliverable(
                 leader,
                 teamId,
                 new CreateDeliverableRequest(

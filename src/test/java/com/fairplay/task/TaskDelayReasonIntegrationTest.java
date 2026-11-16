@@ -207,7 +207,7 @@ class TaskDelayReasonIntegrationTest extends PostgresIntegrationTest {
                         .map(id -> new TaskAssigneeRequest(id, 100 / assignees.length)).toList()));
     }
     private void material(Long taskId) {
-        deliverableCommandService.create(member, teamId, new CreateDeliverableRequest(taskId, "결과", null, "작업 결과를 정리했습니다."));
+        deliverableCommandService.createTextDeliverable(member, teamId, new CreateDeliverableRequest(taskId, "결과", null, "작업 결과를 정리했습니다."));
     }
     private TaskResponse transition(UUID actor, Long taskId, TaskStatus target) {
         return taskCommandService.updateTask(actor, taskId, new UpdateTaskRequest(current(taskId).version(), null, null, null, null, null, target, null, null));

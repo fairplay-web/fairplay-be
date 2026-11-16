@@ -123,7 +123,7 @@ abstract class ReportIntegrationSupport extends PostgresIntegrationTest {
         var task = taskCommandService.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("결과 작성", "결과를 정리합니다.", weight * 30,
                 NOW.plusDays(4), NOW.plusDays(5), allocation.entrySet().stream()
                         .map(entry -> new TaskAssigneeRequest(entry.getKey(), entry.getValue())).toList()));
-        deliverableCommandService.create(assignee, fixture.teamId(), new CreateDeliverableRequest(task.id(), "산출물", null, "완료 산출물 본문"));
+        deliverableCommandService.createTextDeliverable(assignee, fixture.teamId(), new CreateDeliverableRequest(task.id(), "산출물", null, "완료 산출물 본문"));
         for (UUID userId : allocation.keySet()) {
             var request = new UpdateTaskContributionRequest();
             request.setExpectedVersion(taskQueryService.getTask(userId, task.id()).task().version());

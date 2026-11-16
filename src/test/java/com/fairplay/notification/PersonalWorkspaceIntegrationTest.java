@@ -283,7 +283,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
             taskCommandService.updateContribution(assignee, task.id(), description);
             progress = taskQueryService.getTask(member, task.id()).task();
         }
-        deliverableCommandService.create(member, teamId, new CreateDeliverableRequest(task.id(), "작업 결과", null, "완료한 공동 작업의 산출물"));
+        deliverableCommandService.createTextDeliverable(member, teamId, new CreateDeliverableRequest(task.id(), "작업 결과", null, "완료한 공동 작업의 산출물"));
         notificationWorker.deliverPending();
         jdbcTemplate.update("DELETE FROM personal_notifications");
         return taskQueryService.getTask(member, task.id()).task();

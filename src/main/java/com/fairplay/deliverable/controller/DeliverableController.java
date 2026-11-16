@@ -54,16 +54,16 @@ public class DeliverableController {
     }
 
     @PostMapping("/teams/{teamId}/deliverables")
-    public ResponseEntity<DeliverableResponse> create(Principal principal, @Positive @PathVariable Long teamId,
+    public ResponseEntity<DeliverableResponse> createTextDeliverable(Principal principal, @Positive @PathVariable Long teamId,
             @Valid @RequestBody CreateDeliverableRequest request) {
-        return ResponseEntity.status(201).body(deliverableCommandService.create(CurrentUser.id(principal), teamId, request));
+        return ResponseEntity.status(201).body(deliverableCommandService.createTextDeliverable(CurrentUser.id(principal), teamId, request));
     }
 
     @PostMapping(value = "/teams/{teamId}/deliverables/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public ResponseEntity<DeliverableResponse> upload(Principal principal, @Positive @PathVariable Long teamId,
+    public ResponseEntity<DeliverableResponse> createFileDeliverable(Principal principal, @Positive @PathVariable Long teamId,
             @Valid @RequestPart("metadata") UploadDeliverableRequest metadata, @RequestPart MultipartFile file, HttpServletRequest servletRequest) {
         validateMultipartParts(servletRequest);
-        return ResponseEntity.status(201).body(deliverableCommandService.upload(CurrentUser.id(principal), teamId, metadata, file));
+        return ResponseEntity.status(201).body(deliverableCommandService.createFileDeliverable(CurrentUser.id(principal), teamId, metadata, file));
     }
 
     @PatchMapping(value = "/deliverables/{deliverableId}", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -87,15 +87,15 @@ public class DeliverableController {
     }
 
     @GetMapping("/deliverables/{deliverableId}")
-    public DeliverableResponse get(Principal principal, @Positive @PathVariable Long deliverableId,
+    public DeliverableResponse getDeliverable(Principal principal, @Positive @PathVariable Long deliverableId,
             @PositiveOrZero @RequestParam(required = false) Long expectedVersion) {
-        return deliverableQueryService.get(CurrentUser.id(principal), deliverableId, expectedVersion);
+        return deliverableQueryService.getDeliverable(CurrentUser.id(principal), deliverableId, expectedVersion);
     }
 
     @GetMapping("/deliverables/{deliverableId}/file")
-    public ResponseEntity<InputStreamResource> download(Principal principal, @Positive @PathVariable Long deliverableId,
+    public ResponseEntity<InputStreamResource> downloadDeliverableFile(Principal principal, @Positive @PathVariable Long deliverableId,
             @PositiveOrZero @RequestParam(required = false) Long expectedVersion) {
-        var download = deliverableQueryService.download(CurrentUser.id(principal), deliverableId, expectedVersion);
+        var download = deliverableQueryService.downloadDeliverableFile(CurrentUser.id(principal), deliverableId, expectedVersion);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType(download.contentType())).contentLength(download.sizeBytes())
                 .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(download.filename(), StandardCharsets.UTF_8).build().toString())
                 .header("X-Content-Type-Options", "nosniff").header(HttpHeaders.CACHE_CONTROL, "private, no-store")

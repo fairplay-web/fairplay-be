@@ -149,7 +149,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
                 NOW);
         taskCommentService.create(colleague, commentOnly, new CreateTaskCommentRequest("댓글 하나"));
         taskCommentService.create(colleague, commentOnly, new CreateTaskCommentRequest("댓글 둘"));
-        deliverableCommandService.create(
+        deliverableCommandService.createTextDeliverable(
                 leader, teamId, new CreateDeliverableRequest(null, "API 명세서", null, "본문"));
         teamBriefingWorker.publishChanges();
 
@@ -179,7 +179,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
     @DisplayName("산출물 수정 브리핑은 실제 내용이 바뀐 경우에만 기록한다")
     void recordsOnlyActualDeliverableChanges() throws Exception {
         // given
-        var deliverable = deliverableCommandService.create(
+        var deliverable = deliverableCommandService.createTextDeliverable(
                 leader, teamId, new CreateDeliverableRequest(null, "API 명세서", null, "본문"));
         teamBriefingWorker.publishChanges();
         acknowledge(colleague, briefing(colleague).path("ackToken").asString());
@@ -229,7 +229,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
         description.setExpectedVersion(taskQueryService.getTask(leader, taskId).task().version());
         description.setContributionDescription("요구한 문서를 작성하고 결과를 검증했습니다.");
         taskCommandService.updateContribution(leader, taskId, description);
-        deliverableCommandService.create(
+        deliverableCommandService.createTextDeliverable(
                 leader, teamId, new CreateDeliverableRequest(taskId, "제출 문서", null, "작업 결과"));
         teamBriefingWorker.publishChanges();
         acknowledge(leader, briefing(leader).path("ackToken").asString());
@@ -400,7 +400,7 @@ VALUES (?,?,'TASK',?,'로그인 API','TASK_COMPLETED',?,'{"previousStatus":"IN_P
         teamBriefingWorker.publishChanges();
         acknowledge(leader, briefing(leader).path("ackToken").asString());
         var material =
-                deliverableCommandService.create(
+                deliverableCommandService.createTextDeliverable(
                         leader, teamId, new CreateDeliverableRequest(null, "자료", null, "본문"));
         deliverableCommandService.delete(leader, material.id(), material.version());
         var comment = taskCommentService.create(colleague, task, new CreateTaskCommentRequest("삭제 예정"));

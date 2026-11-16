@@ -116,7 +116,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
         describe(fixture.member(), shared, MY_DESCRIPTION);
         describe(fixture.colleague(), shared, OTHER_DESCRIPTION);
         DeliverableResponse text = text(fixture, shared);
-        DeliverableResponse file = deliverableCommandService.upload(fixture.member(), fixture.teamId(),
+        DeliverableResponse file = deliverableCommandService.createFileDeliverable(fixture.member(), fixture.teamId(),
                 new UploadDeliverableRequest(shared, "보고서 파일", null),
                 new MockMultipartFile("file", "result.txt", "text/plain", ORIGINAL_TEXT.getBytes(StandardCharsets.UTF_8)));
         for (String taskStatus : List.of("IN_PROGRESS", "REVISING", "DONE")) {
@@ -124,7 +124,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
             jdbcTemplate.update("UPDATE tasks SET status=?, completed_at=CASE WHEN ?='DONE' THEN updated_at ELSE NULL END WHERE id=?", taskStatus, taskStatus, taskId);
         }
         createTask(fixture, Map.of(fixture.colleague(), 100));
-        deliverableCommandService.create(fixture.member(), fixture.teamId(),
+        deliverableCommandService.createTextDeliverable(fixture.member(), fixture.teamId(),
                 new CreateDeliverableRequest(null, "연결되지 않은 자료", null, ORIGINAL_TEXT));
         long version = taskQueryService.getTask(fixture.member(), shared).task().version();
 
@@ -345,7 +345,7 @@ class MemberContributionIntegrationTest extends PostgresIntegrationTest {
     }
 
     private DeliverableResponse text(Fixture fixture, long taskId) {
-        return deliverableCommandService.create(fixture.member(), fixture.teamId(), new CreateDeliverableRequest(taskId, "보고서 본문", null, ORIGINAL_TEXT));
+        return deliverableCommandService.createTextDeliverable(fixture.member(), fixture.teamId(), new CreateDeliverableRequest(taskId, "보고서 본문", null, ORIGINAL_TEXT));
     }
 
     private List<List<Map<String, Object>>> workData() {

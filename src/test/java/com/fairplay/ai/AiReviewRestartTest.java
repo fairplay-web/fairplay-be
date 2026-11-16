@@ -74,7 +74,7 @@ class AiReviewRestartTest {
                 processingTaskId = tasks.createTask(member, team.id(), task(member, now)).id();
                 pendingTaskId = tasks.createTask(member, team.id(), task(member, now)).id();
                 DeliverableCommandService deliverableCommandService = first.getBean(DeliverableCommandService.class);
-                for (Long taskId : List.of(processingTaskId, pendingTaskId)) deliverableCommandService.create(member, team.id(),
+                for (Long taskId : List.of(processingTaskId, pendingTaskId)) deliverableCommandService.createTextDeliverable(member, team.id(),
                         new CreateDeliverableRequest(taskId, "결과", null, "작성한 결과입니다."));
                 AiReviewService reviews = first.getBean(AiReviewService.class);
                 processingReviewId = reviews.request(member, processingTaskId).response().id();
