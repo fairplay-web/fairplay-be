@@ -143,6 +143,61 @@ class SpaceReportIntegrationTest extends ReportIntegrationSupport {
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM contribution_reports", Long.class)).isZero();
     }
 
+    @Test @DisplayName("관리 현황은 미생성·미공개·공개 팀의 차단 사유를 표시하고 회차와 리포트를 보존한다")
+    void managementShowsMixedReportStatesWithoutModifyingData() throws Exception {
+        // given
+        List<Fixture> teams = twoTeams("mixed-reports");
+        Fixture missing = teams.getFirst();
+        Fixture unpublished = teams.get(1);
+        Fixture published = addTeam(missing, "mixed-reports-third", "세 번째 팀");
+        for (Fixture team : List.of(unpublished, published)) {
+            completeTask(team, 1, Map.of(team.leader(), 100));
+        }
+        finishSpaceRounds(List.of(missing, unpublished, published), false);
+        JsonNode unpublishedReport = generate(unpublished);
+        JsonNode publishedReport = publish(published, generate(published).get("id").asLong());
+        jdbcTemplate.update("UPDATE evaluation_round_participants SET submitted_at=NULL WHERE team_id=? AND user_id=?",
+                unpublished.teamId(), unpublished.leader());
+        String roundsQuery = "SELECT to_jsonb(round)::text FROM evaluation_rounds round WHERE space_id=? ORDER BY id";
+        String reportsQuery = """
+                SELECT to_jsonb(report)::text FROM contribution_reports report
+                JOIN teams team ON team.id=report.team_id WHERE team.space_id=? ORDER BY report.id
+                """;
+        List<String> roundsBefore = jdbcTemplate.queryForList(roundsQuery, String.class, missing.spaceId());
+        List<String> reportsBefore = jdbcTemplate.queryForList(reportsQuery, String.class, missing.spaceId());
+
+        // when
+        JsonNode response = management(missing);
+
+        // then
+        assertThat(response).isEqualTo(jsonMapper.readTree("""
+                {
+                  "spaceId": %d, "totalTeamCount": 3, "generatedTeamCount": 2, "publishedTeamCount": 1,
+                  "weights": {"taskPercent": 70, "midPercent": 10, "finalPercent": 20}, "weightsConfirmed": true,
+                  "canGenerate": false, "generationBlockReasons": ["REPORT_UNCALCULABLE"],
+                  "canPublish": false, "publicationBlockReasons": ["REPORT_NOT_GENERATED", "PEER_EVALUATIONS_INCOMPLETE"],
+                  "teams": [
+                    {"teamId": %d, "teamName": "팀", "reportId": null, "reportStatus": null,
+                     "createdAt": null, "publishedAt": null,
+                     "canGenerate": false, "generationBlockReasons": ["REPORT_UNCALCULABLE"],
+                     "canPublish": false, "publicationBlockReasons": ["REPORT_NOT_GENERATED"]},
+                    {"teamId": %d, "teamName": "두 번째 팀", "reportId": %d, "reportStatus": "UNPUBLISHED",
+                     "createdAt": "%s", "publishedAt": null,
+                     "canGenerate": true, "generationBlockReasons": [],
+                     "canPublish": false, "publicationBlockReasons": ["PEER_EVALUATIONS_INCOMPLETE"]},
+                    {"teamId": %d, "teamName": "세 번째 팀", "reportId": %d, "reportStatus": "PUBLISHED",
+                     "createdAt": "%s", "publishedAt": "%s",
+                     "canGenerate": true, "generationBlockReasons": [], "canPublish": true, "publicationBlockReasons": []}
+                  ]
+                }
+                """.formatted(missing.spaceId(), missing.teamId(),
+                unpublished.teamId(), unpublishedReport.get("id").asLong(), unpublishedReport.get("createdAt").asText(),
+                published.teamId(), publishedReport.get("id").asLong(), publishedReport.get("createdAt").asText(),
+                publishedReport.get("publishedAt").asText())));
+        assertThat(jdbcTemplate.queryForList(roundsQuery, String.class, missing.spaceId())).isEqualTo(roundsBefore);
+        assertThat(jdbcTemplate.queryForList(reportsQuery, String.class, missing.spaceId())).isEqualTo(reportsBefore);
+    }
+
     @Test @DisplayName("관리 현황과 일괄 생성·공개는 같은 스페이스 관리자·세션·CSRF·비율 계약을 지킨다")
     void bulkReportsEnforceHttpAndManagerContracts() throws Exception {
         Fixture fixture = fixture("bulk-auth", 2);
@@ -216,11 +271,15 @@ class SpaceReportIntegrationTest extends ReportIntegrationSupport {
     }
     private List<Fixture> twoTeams(String prefix) {
         Fixture first = fixture(prefix, 2);
-        List<UUID> members = List.of(user(prefix + "-other0"), user(prefix + "-other1"));
-        members.forEach(userId -> spaceMembershipRepository.save(new SpaceMembership(first.spaceId(), userId, SpaceMemberRole.USER)));
-        Long teamId = teamService.createTeam(members.getFirst(), first.spaceId(), "두 번째 팀").id();
-        teamMembershipRepository.save(new TeamMembership(teamId, first.spaceId(), members.get(1), TeamMembershipStatus.APPROVED));
-        return List.of(first, new Fixture(prefix + "-other", first.manager(), first.spaceId(), teamId, members));
+        return List.of(first, addTeam(first, prefix + "-other", "두 번째 팀"));
+    }
+
+    private Fixture addTeam(Fixture fixture, String prefix, String teamName) {
+        List<UUID> members = List.of(user(prefix + "0"), user(prefix + "1"));
+        members.forEach(userId -> spaceMembershipRepository.save(new SpaceMembership(fixture.spaceId(), userId, SpaceMemberRole.USER)));
+        Long teamId = teamService.createTeam(members.getFirst(), fixture.spaceId(), teamName).id();
+        teamMembershipRepository.save(new TeamMembership(teamId, fixture.spaceId(), members.get(1), TeamMembershipStatus.APPROVED));
+        return new Fixture(prefix, fixture.manager(), fixture.spaceId(), teamId, members);
     }
 
     private void finishSpaceRounds(List<Fixture> allTeams, boolean omitSecondTeamMidSubmission) {
