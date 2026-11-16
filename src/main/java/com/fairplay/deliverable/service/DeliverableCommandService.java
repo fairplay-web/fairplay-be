@@ -6,38 +6,32 @@ import com.fairplay.ai.service.AiReviewService;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
 import com.fairplay.deliverable.dto.DeliverableResponse;
-import com.fairplay.deliverable.dto.DeliverableSearchRequest;
 import com.fairplay.deliverable.dto.UpdateDeliverableRequest;
 import com.fairplay.deliverable.dto.UploadDeliverableRequest;
 import com.fairplay.deliverable.entity.Deliverable;
 import com.fairplay.deliverable.entity.DeliverableType;
 import com.fairplay.deliverable.exception.DeliverableException;
 import com.fairplay.deliverable.repository.DeliverableRepository;
-import com.fairplay.deliverable.repository.DeliverableSearchSpecification;
+import com.fairplay.deliverable.repository.DeliverableRepository.DeliverableContext;
 import com.fairplay.deliverable.storage.FileCleanupService;
 import com.fairplay.deliverable.storage.FilePreparationService;
-import com.fairplay.deliverable.storage.LocalFileStore;
 import com.fairplay.deliverable.storage.PreparedFile;
 import com.fairplay.evaluation.service.EvaluationWorkGuard;
 import com.fairplay.rag.service.RagIndexService;
-import com.fairplay.rag.exception.RagException;
 import com.fairplay.task.entity.Task;
 import com.fairplay.task.exception.TaskException;
 import com.fairplay.task.repository.TaskAssignmentRepository;
 import com.fairplay.task.repository.TaskRepository;
-import com.fairplay.team.entity.Team;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.exception.TeamException;
 import com.fairplay.team.repository.TeamRepository;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamLifecycleGuard;
-import java.io.InputStream;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
@@ -46,7 +40,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.multipart.MultipartFile;
 
 @Service
-public class DeliverableService {
+public class DeliverableCommandService {
     public static final long TEAM_MAX_BYTES = 1073741824L;
     private final DeliverableRepository deliverableRepository;
     private final BriefingEvents briefingEvents;
@@ -56,7 +50,6 @@ public class DeliverableService {
     private final MembershipAccess membershipAccess;
     private final FilePreparationService filePreparationService;
     private final FileCleanupService fileCleanupService;
-    private final LocalFileStore localFileStore;
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
     private final TeamMembershipRepository teamMembershipRepository;
@@ -65,9 +58,9 @@ public class DeliverableService {
     private final EvaluationWorkGuard evaluationWorkGuard;
     private final RagIndexService ragIndexService;
 
-    public DeliverableService(DeliverableRepository deliverableRepository, TaskRepository taskRepository, TeamRepository teamRepository,
+    public DeliverableCommandService(DeliverableRepository deliverableRepository, TaskRepository taskRepository, TeamRepository teamRepository,
             TaskAssignmentRepository taskAssignmentRepository, MembershipAccess membershipAccess,
-            FilePreparationService filePreparationService, FileCleanupService fileCleanupService, LocalFileStore localFileStore, Clock clock,
+            FilePreparationService filePreparationService, FileCleanupService fileCleanupService, Clock clock,
             PlatformTransactionManager transactionManager, TeamMembershipRepository teamMembershipRepository,
             TeamLifecycleGuard teamLifecycleGuard, AiReviewService aiReviewService,
             EvaluationWorkGuard evaluationWorkGuard, RagIndexService ragIndexService, BriefingEvents briefingEvents) {
@@ -78,7 +71,6 @@ public class DeliverableService {
         this.membershipAccess = membershipAccess;
         this.filePreparationService = filePreparationService;
         this.fileCleanupService = fileCleanupService;
-        this.localFileStore = localFileStore;
         this.clock = clock;
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.teamMembershipRepository = teamMembershipRepository;
@@ -89,76 +81,56 @@ public class DeliverableService {
         this.briefingEvents = briefingEvents;
     }
 
-    @Transactional(readOnly = true)
-    public List<DeliverableResponse> list(UUID currentUserId, Long teamId, Long taskId, int page, int size) {
-        return list(currentUserId, teamId, taskId, page, size, DeliverableSearchRequest.defaults());
-    }
-
-    @Transactional(readOnly = true)
-    public List<DeliverableResponse> list(UUID currentUserId, Long teamId, Long taskId, int page, int size,
-            DeliverableSearchRequest search) {
-        Team team = getExistingTeam(teamId);
-        membershipAccess.requireTeamReadAccess(team, currentUserId);
-        if (taskId != null) requireSameTeam(taskRepository.findById(taskId).orElseThrow(TaskException::notFound), teamId);
-        if (taskId != null && search.isUnlinkedOnly()) throw DeliverableException.invalidRequest();
-        var deliverablePage = deliverableRepository.findAll(DeliverableSearchSpecification.matching(teamId, taskId, search),
-                PageRequest.of(page, size, search.sortOrder()));
-        return deliverablePage.stream().map(DeliverableResponse::from).toList();
-    }
-
-    @Transactional(readOnly = true)
-    public DeliverableResponse get(UUID currentUserId, Long deliverableId, Long expectedVersion) {
-        return DeliverableResponse.from(findReadableDeliverable(currentUserId, deliverableId, expectedVersion));
-    }
-
-    public DeliverableResponse create(UUID currentUserId, Long teamId, CreateDeliverableRequest request) {
+    public DeliverableResponse createTextDeliverable(UUID currentUserId, Long teamId, CreateDeliverableRequest request) {
         validateText(request.text());
         return transactionTemplate.execute(transactionStatus -> {
             teamLifecycleGuard.acquireSharedTeamLock(teamId);
             Task task = lockTask(request.taskId(), teamId);
-            getExistingTeam(teamId);
-            membershipAccess.requireApprovedTeamMember(teamId, currentUserId);
-            evaluationWorkGuard.requireWorkOpen(teamId);
-            if (task != null) requireTaskDeliverableModificationPermission(task, currentUserId);
-            teamLifecycleGuard.requireWorkUnlocked(teamId);
-            Deliverable deliverable = deliverableRepository.saveAndFlush(new Deliverable(teamId, request.taskId(), currentUserId, request.title(),
-                    request.description(), DeliverableType.TEXT, request.text(), null, now()));
-            ragIndexService.scheduleCurrentVersion(deliverable);
-            updateLinkedTaskAfterDeliverableChange(task, true);
-            invalidateCurrentReview(task);
-            briefingEvents.recordDeliverableCreated(currentUserId, deliverable);
-            return DeliverableResponse.from(deliverable);
+            requireExistingTeam(teamId);
+            requireDeliverableCreationAllowed(currentUserId, teamId, task);
+            return saveNewDeliverable(task, new Deliverable(teamId, request.taskId(), currentUserId,
+                    request.title(), request.description(), DeliverableType.TEXT, request.text(), null, now()));
         });
     }
 
-    public DeliverableResponse upload(UUID currentUserId, Long teamId, UploadDeliverableRequest request, MultipartFile file) {
+    public DeliverableResponse createFileDeliverable(UUID currentUserId, Long teamId, UploadDeliverableRequest request, MultipartFile file) {
         // 검사/준비 저장 전에 기본 권한을 확인하고 DB 잠금 이후에도 다시 검사한다.
-        getExistingTeam(teamId);
+        requireExistingTeam(teamId);
         membershipAccess.requireApprovedTeamMember(teamId, currentUserId);
         PreparedFile preparedFile = filePreparationService.prepare(file);
         try {
             return transactionTemplate.execute(transactionStatus -> {
                 teamLifecycleGuard.acquireSharedTeamLock(teamId);
                 Task task = lockTask(request.taskId(), teamId);
-                teamRepository.findByIdForUpdate(teamId).orElseThrow(TeamException::teamNotFound);
-                membershipAccess.requireApprovedTeamMember(teamId, currentUserId);
-                evaluationWorkGuard.requireWorkOpen(teamId);
-                if (task != null) requireTaskDeliverableModificationPermission(task, currentUserId);
-                teamLifecycleGuard.requireWorkUnlocked(teamId);
+                lockTeamFileCapacity(teamId);
+                requireDeliverableCreationAllowed(currentUserId, teamId, task);
                 requireAvailableTeamFileCapacity(teamId, 0L, preparedFile.sizeBytes());
                 fileCleanupService.claimPreparedFile(preparedFile.fileKey());
-                Deliverable deliverable = deliverableRepository.saveAndFlush(new Deliverable(teamId, request.taskId(), currentUserId,
+                return saveNewDeliverable(task, new Deliverable(teamId, request.taskId(), currentUserId,
                         request.title(), request.description(), DeliverableType.FILE, null, preparedFile, now()));
-                ragIndexService.scheduleCurrentVersion(deliverable);
-                updateLinkedTaskAfterDeliverableChange(task, true);
-                invalidateCurrentReview(task);
-                briefingEvents.recordDeliverableCreated(currentUserId, deliverable);
-                return DeliverableResponse.from(deliverable);
             });
         } catch (RuntimeException exception) {
             fileCleanupService.schedulePreparedFileCleanupNow(preparedFile.fileKey());
             throw exception;
         }
+    }
+
+    private void requireDeliverableCreationAllowed(UUID currentUserId, Long teamId, Task task) {
+        membershipAccess.requireApprovedTeamMember(teamId, currentUserId);
+        evaluationWorkGuard.requireWorkOpen(teamId);
+        if (task != null) {
+            requireTaskDeliverableModificationPermission(task, currentUserId);
+        }
+        teamLifecycleGuard.requireWorkUnlocked(teamId);
+    }
+
+    private DeliverableResponse saveNewDeliverable(Task task, Deliverable newDeliverable) {
+        Deliverable deliverable = deliverableRepository.saveAndFlush(newDeliverable);
+        ragIndexService.scheduleCurrentVersion(deliverable);
+        updateLinkedTaskAfterDeliverableChange(task, true);
+        invalidateCurrentReview(task);
+        briefingEvents.recordDeliverableCreated(deliverable.getAuthorId(), deliverable);
+        return DeliverableResponse.from(deliverable);
     }
 
     public DeliverableResponse update(UUID currentUserId, Long deliverableId, UpdateDeliverableRequest request, MultipartFile file) {
@@ -176,7 +148,7 @@ public class DeliverableService {
     private PreparedFile prepareReplacementFile(UUID currentUserId, Long deliverableId,
             UpdateDeliverableRequest request, MultipartFile file) {
         if (file == null) return null;
-        var deliverableContext = deliverableRepository.findContextById(deliverableId).orElseThrow(DeliverableException::notFound);
+        DeliverableContext deliverableContext = getDeliverableContext(deliverableId);
         membershipAccess.requireApprovedTeamMember(deliverableContext.getTeamId(), currentUserId);
         if (deliverableContext.getType() != DeliverableType.FILE || request.getText() != null) {
             throw DeliverableException.invalidRequest();
@@ -186,14 +158,10 @@ public class DeliverableService {
 
     private DeliverableResponse updateDeliverable(UUID currentUserId, Long deliverableId,
             UpdateDeliverableRequest request, PreparedFile replacementFile) {
-        var deliverableContext = deliverableRepository.findContextById(deliverableId).orElseThrow(DeliverableException::notFound);
-        teamLifecycleGuard.acquireSharedTeamLock(deliverableContext.getTeamId());
-        evaluationWorkGuard.requireWorkOpen(deliverableContext.getTeamId());
-        Task task = lockTask(deliverableContext.getTaskId(), deliverableContext.getTeamId());
-        if (replacementFile != null) {
-            teamRepository.findByIdForUpdate(deliverableContext.getTeamId()).orElseThrow(TeamException::teamNotFound);
-        }
-        Deliverable deliverable = deliverableRepository.findByIdForUpdate(deliverableId).orElseThrow(DeliverableException::notFound);
+        DeliverableContext deliverableContext = getDeliverableContext(deliverableId);
+        LockedDeliverable locked = lockDeliverableForChange(deliverableId, deliverableContext, replacementFile != null);
+        Deliverable deliverable = locked.deliverable();
+        Task task = locked.task();
         requireDeliverableUpdatePermission(currentUserId, deliverable, task);
         requireMatchingVersion(deliverable, request.getExpectedVersion());
         teamLifecycleGuard.requireWorkUnlocked(deliverable.getTeamId());
@@ -227,12 +195,11 @@ public class DeliverableService {
 
     public void delete(UUID currentUserId, Long deliverableId, Long expectedVersion) {
         transactionTemplate.executeWithoutResult(transactionStatus -> {
-            var deliverableContext = deliverableRepository.findContextById(deliverableId).orElseThrow(DeliverableException::notFound);
-            teamLifecycleGuard.acquireSharedTeamLock(deliverableContext.getTeamId());
-            evaluationWorkGuard.requireWorkOpen(deliverableContext.getTeamId());
-            Task task = lockTask(deliverableContext.getTaskId(), deliverableContext.getTeamId());
-            if (deliverableContext.getType() == DeliverableType.FILE) teamRepository.findByIdForUpdate(deliverableContext.getTeamId()).orElseThrow(TeamException::teamNotFound);
-            Deliverable deliverable = deliverableRepository.findByIdForUpdate(deliverableId).orElseThrow(DeliverableException::notFound);
+            DeliverableContext deliverableContext = getDeliverableContext(deliverableId);
+            LockedDeliverable locked = lockDeliverableForChange(
+                    deliverableId, deliverableContext, deliverableContext.getType() == DeliverableType.FILE);
+            Deliverable deliverable = locked.deliverable();
+            Task task = locked.task();
             requireDeliverableDeletePermission(currentUserId, deliverable, task);
             requireMatchingVersion(deliverable, expectedVersion);
             teamLifecycleGuard.requireWorkUnlocked(deliverable.getTeamId());
@@ -245,12 +212,12 @@ public class DeliverableService {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    public void deleteForTask(Task task) {
+    public void deleteDeliverablesForTask(Task task) {
         teamLifecycleGuard.acquireSharedTeamLock(task.getTeamId());
         teamLifecycleGuard.requireWorkUnlocked(task.getTeamId());
         evaluationWorkGuard.requireWorkOpen(task.getTeamId());
         if (deliverableRepository.existsByTaskIdAndType(task.getId(), DeliverableType.FILE)) {
-            teamRepository.findByIdForUpdate(task.getTeamId()).orElseThrow(TeamException::teamNotFound);
+            lockTeamFileCapacity(task.getTeamId());
         }
         List<Deliverable> linkedDeliverables = deliverableRepository.findByTaskIdForUpdate(task.getId());
         for (Deliverable deliverable : linkedDeliverables) fileCleanupService.enqueueFileCleanup(deliverable.getFileKey());
@@ -258,28 +225,27 @@ public class DeliverableService {
         deliverableRepository.flush();
     }
 
-    @Transactional(readOnly = true)
-    public Download download(UUID currentUserId, Long deliverableId) {
-        return download(currentUserId, deliverableId, null);
+    private DeliverableContext getDeliverableContext(Long deliverableId) {
+        return deliverableRepository.findContextById(deliverableId).orElseThrow(DeliverableException::notFound);
     }
 
-    @Transactional(readOnly = true)
-    public Download download(UUID currentUserId, Long deliverableId, Long expectedVersion) {
-        Deliverable deliverable = findReadableDeliverable(currentUserId, deliverableId, expectedVersion);
-        if (deliverable.getType() != DeliverableType.FILE) throw DeliverableException.invalidType();
-        return new Download(localFileStore.open(deliverable.getFileKey()), deliverable.getOriginalFilename(), deliverable.getContentType(), deliverable.getSizeBytes());
-    }
-    private Deliverable findReadableDeliverable(UUID currentUserId, Long deliverableId, Long expectedVersion) {
-        Deliverable deliverable = deliverableRepository.findById(deliverableId)
-                .orElseThrow(DeliverableException::notFound);
-        membershipAccess.requireTeamReadAccess(getExistingTeam(deliverable.getTeamId()), currentUserId);
-        if (expectedVersion != null && !expectedVersion.equals(deliverable.getVersion())) {
-            throw RagException.sourceChanged();
+    private LockedDeliverable lockDeliverableForChange(Long deliverableId, DeliverableContext context,
+            boolean requiresTeamCapacityLock) {
+        Long teamId = context.getTeamId();
+        teamLifecycleGuard.acquireSharedTeamLock(teamId);
+        evaluationWorkGuard.requireWorkOpen(teamId);
+        Task task = lockTask(context.getTaskId(), teamId);
+        if (requiresTeamCapacityLock) {
+            lockTeamFileCapacity(teamId);
         }
-        return deliverable;
+        Deliverable deliverable = deliverableRepository.findByIdForUpdate(deliverableId)
+                .orElseThrow(DeliverableException::notFound);
+        return new LockedDeliverable(deliverable, task);
     }
 
-    public record Download(InputStream stream, String filename, String contentType, long sizeBytes) {}
+    private void lockTeamFileCapacity(Long teamId) {
+        teamRepository.findByIdForUpdate(teamId).orElseThrow(TeamException::teamNotFound);
+    }
 
     private void requireDeliverableUpdatePermission(UUID currentUserId, Deliverable deliverable, Task task) {
         membershipAccess.requireApprovedTeamMember(deliverable.getTeamId(), currentUserId);
@@ -297,10 +263,11 @@ public class DeliverableService {
     private Task lockTask(Long taskId, Long teamId) {
         if (taskId == null) return null;
         Task task = taskRepository.findByIdForUpdate(taskId).orElseThrow(TaskException::notFound);
-        requireSameTeam(task, teamId);
+        if (!teamId.equals(task.getTeamId())) {
+            throw DeliverableException.teamMismatch();
+        }
         return task;
     }
-    private void requireSameTeam(Task task, Long teamId) { if (!teamId.equals(task.getTeamId())) throw DeliverableException.teamMismatch(); }
     private void requireTaskDeliverableModificationPermission(Task task, UUID currentUserId) {
         requireTaskAssigneeWithEditableState(task, currentUserId);
         if (teamMembershipRepository.countByTeamIdAndStatus(task.getTeamId(), TeamMembershipStatus.APPROVED) < 2) {
@@ -327,11 +294,15 @@ public class DeliverableService {
     private void invalidateCurrentReview(Task task) {
         if (task != null) aiReviewService.invalidateForTaskInputChange(task.getId(), now());
     }
-    private Team getExistingTeam(Long teamId) { return teamRepository.findById(teamId).orElseThrow(TeamException::teamNotFound); }
+    private void requireExistingTeam(Long teamId) {
+        teamRepository.findById(teamId).orElseThrow(TeamException::teamNotFound);
+    }
     private LocalDateTime now() { return LocalDateTime.now(clock); }
     private void validateText(String text) {
         if (text == null || text.isBlank() || text.length() > 20000) throw DeliverableException.invalidRequest();
     }
+
+    private record LockedDeliverable(Deliverable deliverable, Task task) {}
 
     private record DeliverableUpdateValues(String title, String description, String text) {
         private static DeliverableUpdateValues from(Deliverable deliverable, UpdateDeliverableRequest request) {

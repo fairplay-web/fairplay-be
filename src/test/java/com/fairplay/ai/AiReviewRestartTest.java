@@ -9,7 +9,7 @@ import com.fairplay.ai.service.AiReviewService;
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
-import com.fairplay.deliverable.service.DeliverableService;
+import com.fairplay.deliverable.service.DeliverableCommandService;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
 import com.fairplay.space.repository.SpaceMembershipRepository;
@@ -73,8 +73,8 @@ class AiReviewRestartTest {
                 TaskCommandService tasks = first.getBean(TaskCommandService.class);
                 processingTaskId = tasks.createTask(member, team.id(), task(member, now)).id();
                 pendingTaskId = tasks.createTask(member, team.id(), task(member, now)).id();
-                DeliverableService deliverables = first.getBean(DeliverableService.class);
-                for (Long taskId : List.of(processingTaskId, pendingTaskId)) deliverables.create(member, team.id(),
+                DeliverableCommandService deliverableCommandService = first.getBean(DeliverableCommandService.class);
+                for (Long taskId : List.of(processingTaskId, pendingTaskId)) deliverableCommandService.createTextDeliverable(member, team.id(),
                         new CreateDeliverableRequest(taskId, "결과", null, "작성한 결과입니다."));
                 AiReviewService reviews = first.getBean(AiReviewService.class);
                 processingReviewId = reviews.request(member, processingTaskId).response().id();

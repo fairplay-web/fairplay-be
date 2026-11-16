@@ -8,7 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
-import com.fairplay.deliverable.service.DeliverableService;
+import com.fairplay.deliverable.service.DeliverableCommandService;
 import com.fairplay.rag.service.RagIndexWorker;
 import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
@@ -178,7 +178,7 @@ class RagHttpProviderIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
     @Autowired TeamService teamService;
     @Autowired TeamApplicationService teamApplicationService;
-    @Autowired DeliverableService deliverableService;
+    @Autowired DeliverableCommandService deliverableCommandService;
     @Autowired RagIndexWorker ragIndexWorker;
     @Autowired MockMvc mockMvc;
 
@@ -196,7 +196,7 @@ class RagHttpProviderIntegrationTest extends PostgresIntegrationTest {
         teamApplicationService.decideApplication(
                 leader, teamApplicationService.apply(member, teamId).getId(), TeamMembershipStatus.APPROVED);
         var source =
-                deliverableService.create(
+                deliverableCommandService.createTextDeliverable(
                         leader,
                         teamId,
                         new CreateDeliverableRequest(

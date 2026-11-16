@@ -14,7 +14,8 @@ import com.fairplay.auth.service.AuthService;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.dto.*;
 import com.fairplay.deliverable.entity.DeliverableType;
-import com.fairplay.deliverable.service.DeliverableService;
+import com.fairplay.deliverable.service.DeliverableCommandService;
+import com.fairplay.deliverable.service.DeliverableQueryService;
 import com.fairplay.deliverable.storage.LocalFileStore;
 import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
 import com.fairplay.evaluation.dto.request.UpdateEvaluationRoundRequest;
@@ -99,7 +100,8 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     @Autowired AiReviewProperties aiReviewProperties;
     @Autowired TaskCommandService taskCommandService;
     @Autowired TaskQueryService taskQueryService;
-    @Autowired DeliverableService deliverableService;
+    @Autowired DeliverableCommandService deliverableCommandService;
+    @Autowired DeliverableQueryService deliverableQueryService;
     @Autowired TeamDeletionService teamDeletionService;
     @Autowired LocalFileStore localFileStore;
     @Autowired AuthService authService;
@@ -209,12 +211,12 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         aiReviewWorker.processOne();
         assertThat(aiReviewService.request(member, task.id()).response().id()).isEqualTo(submitted.response().id());
         var same = jsonMapper.readValue("{\"expectedVersion\":0,\"title\":\"메타데이터 변경\"}", UpdateDeliverableRequest.class);
-        deliverableService.update(member, material.id(), same, null);
+        deliverableCommandService.update(member, material.id(), same, null);
         taskCommandService.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), null, null, 150,
                 at("2026-10-08T09:00:00"), null, null, null, null));
         taskCommandService.updateContribution(member, task.id(), contribution(current(task.id()).version()));
         assertThat(aiReviewService.get(member, task.id()).isCurrent()).isTrue();
-        deliverableService.update(member, material.id(), jsonMapper.readValue("{\"expectedVersion\":1,\"text\":\"원문\"}", UpdateDeliverableRequest.class), null);
+        deliverableCommandService.update(member, material.id(), jsonMapper.readValue("{\"expectedVersion\":1,\"text\":\"원문\"}", UpdateDeliverableRequest.class), null);
         assertThat(aiReviewService.get(member, task.id()).isCurrent()).isTrue();
         taskCommandService.updateTask(member, task.id(), new UpdateTaskRequest(current(task.id()).version(), "변경 제목", null, null, null, null, null, null, null));
         assertThat(aiReviewService.get(member, task.id()).isCurrent()).isFalse();
@@ -230,7 +232,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     void preservesReviewedSourcesAndCompletionTime() throws Exception {
         var task = task();
         var material = text(task.id(), "검토 원문");
-        var file = deliverableService.upload(member, teamId, new UploadDeliverableRequest(task.id(), "검토 파일", null), file("원본 파일"));
+        var file = deliverableCommandService.createFileDeliverable(member, teamId, new UploadDeliverableRequest(task.id(), "검토 파일", null), file("원본 파일"));
         var accepted = aiReviewService.request(member, task.id()).response();
         assertThat(accepted.completedAt()).isNull();
         assertThat(accepted.reviewedSources()).isEmpty();
@@ -243,10 +245,10 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         assertThat(completed.completedAt()).isEqualTo(completedAt);
         assertThat(completed.reviewedSources()).containsExactlyElementsOf(sources);
         time.set(START.plusSeconds(10));
-        deliverableService.update(member, material.id(), update("{\"expectedVersion\":0,\"title\":\"바뀐 자료명\"}"), null);
+        deliverableCommandService.update(member, material.id(), update("{\"expectedVersion\":0,\"title\":\"바뀐 자료명\"}"), null);
         assertThat(aiReviewService.get(member, task.id()).isCurrent()).isTrue();
-        deliverableService.update(member, material.id(), update("{\"expectedVersion\":1,\"text\":\"보완 원문\"}"), null);
-        deliverableService.delete(member, file.id(), 0L);
+        deliverableCommandService.update(member, material.id(), update("{\"expectedVersion\":1,\"text\":\"보완 원문\"}"), null);
+        deliverableCommandService.delete(member, file.id(), 0L);
         var past = aiReviewService.get(member, task.id());
         assertThat(past.isCurrent()).isFalse();
         assertThat(past.updatedAt()).isEqualTo(at("2026-10-03T21:00:10"));
@@ -288,7 +290,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         try {
             var running = executor.submit(aiReviewWorker::processOne);
             assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
-            deliverableService.update(member, material.id(), jsonMapper.readValue("{\"expectedVersion\":0,\"title\":\"수정된 자료명\",\"text\":\"보완 원문\"}", UpdateDeliverableRequest.class), null);
+            deliverableCommandService.update(member, material.id(), jsonMapper.readValue("{\"expectedVersion\":0,\"title\":\"수정된 자료명\",\"text\":\"보완 원문\"}", UpdateDeliverableRequest.class), null);
             assertCode(() -> aiReviewService.request(member, task.id()), "AI_REVIEW_IN_PROGRESS");
             release.countDown(); running.get(10, TimeUnit.SECONDS);
             var result = aiReviewService.get(member, task.id());
@@ -344,7 +346,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("파일 읽기 실패의 대상과 빈 값을 안내하고 새 검토를 바로 접수한다")
     void unreadableSourceAndRetry() throws Exception {
         TaskResponse task = task();
-        var uploaded = deliverableService.upload(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null), file("자료"));
+        var uploaded = deliverableCommandService.createFileDeliverable(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null), file("자료"));
         String key = jdbcTemplate.queryForObject("SELECT file_key FROM deliverables WHERE id=?", String.class, uploaded.id());
         localFileStore.delete(key);
         aiReviewService.request(member, task.id());
@@ -364,7 +366,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     void validatesInputAndFreezes() {
         TaskResponse task = task();
         assertCode(() -> aiReviewService.request(member, task.id()), "AI_REVIEW_INPUT_REQUIRED");
-        deliverableService.create(member, teamId, new CreateDeliverableRequest(null, "공용", null, "연결 안 됨"));
+        deliverableCommandService.createTextDeliverable(member, teamId, new CreateDeliverableRequest(null, "공용", null, "연결 안 됨"));
         assertCode(() -> aiReviewService.request(member, task.id()), "AI_REVIEW_INPUT_REQUIRED");
         var material = text(task.id(), "1234567890");
         aiReviewProperties.setMaxInputBytes(9);
@@ -378,7 +380,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         time.set(START.plusSeconds(60));
         assertCode(() -> aiReviewService.request(member, task.id()), "AI_REVIEW_INPUT_TOO_LARGE");
         aiReviewProperties.setMaxDeliverables(10);
-        deliverableService.upload(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null), file("원본"));
+        deliverableCommandService.createFileDeliverable(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null), file("원본"));
         aiReviewProperties.setSupportedExtensions(java.util.Set.of());
         assertCode(() -> aiReviewService.request(member, task.id()), "UNSUPPORTED_REVIEW_FORMAT");
         aiReviewProperties.setEnabled(false);
@@ -553,17 +555,17 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         var material = text(task.id(), "자료");
         aiReviewService.request(member, task.id()); aiReviewWorker.processOne();
         assertThatThrownBy(() -> new TransactionTemplate(platformTransactionManager).executeWithoutResult(transaction -> {
-            deliverableService.update(member, material.id(), update("{\"expectedVersion\":0,\"text\":\"롤백 자료\"}"), null);
+            deliverableCommandService.update(member, material.id(), update("{\"expectedVersion\":0,\"text\":\"롤백 자료\"}"), null);
             throw new IllegalStateException("저장 실패");
         })).isInstanceOf(IllegalStateException.class);
         assertThat(aiReviewService.get(member, task.id()).isCurrent()).isTrue();
-        assertThat(deliverableService.list(member, teamId, task.id(), 0, 20).get(0).text()).isEqualTo("자료");
-        deliverableService.delete(member, material.id(), 0L);
+        assertThat(deliverableQueryService.getDeliverables(member, teamId, task.id(), 0, 20).get(0).text()).isEqualTo("자료");
+        deliverableCommandService.delete(member, material.id(), 0L);
         assertThat(aiReviewService.get(member, task.id()).isCurrent()).isFalse();
-        var uploaded = deliverableService.upload(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null), file("원본"));
+        var uploaded = deliverableCommandService.createFileDeliverable(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null), file("원본"));
         time.set(START.plusSeconds(60)); aiReviewService.request(member, task.id()); aiReviewWorker.processOne();
         assertThat(aiReviewService.get(member, task.id()).isCurrent()).isTrue();
-        deliverableService.update(member, uploaded.id(), update("{\"expectedVersion\":0}"), file("원본"));
+        deliverableCommandService.update(member, uploaded.id(), update("{\"expectedVersion\":0}"), file("원본"));
         assertThat(aiReviewService.get(member, task.id()).isCurrent()).isFalse();
     }
 
@@ -583,7 +585,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         return taskCommandService.createTask(member, teamId, new CreateTaskRequest("작업", "자료를 정리합니다", 30, (at("2026-10-10T09:00:00")).minusDays(1), at("2026-10-10T09:00:00"), List.of(new TaskAssigneeRequest(member, 100))));
     }
     private TaskResponse current(Long id) { return taskQueryService.getTask(member, id).task(); }
-    private DeliverableResponse text(Long taskId, String value) { return deliverableService.create(member, teamId, new CreateDeliverableRequest(taskId, "결과", null, value)); }
+    private DeliverableResponse text(Long taskId, String value) { return deliverableCommandService.createTextDeliverable(member, teamId, new CreateDeliverableRequest(taskId, "결과", null, value)); }
     private String path(Long id) { return "/api/tasks/" + id + "/ai-review"; }
     private URI uri(String path) { return URI.create("http://localhost:" + port + path); }
     private LocalDateTime at(String value) { return LocalDateTime.parse(value); }

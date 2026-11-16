@@ -10,7 +10,7 @@ import com.fairplay.dashboard.dto.ManagerMemberOverview;
 import com.fairplay.dashboard.dto.ManagerTeamOverview;
 import com.fairplay.dashboard.service.ManagerDashboardService;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
-import com.fairplay.deliverable.service.DeliverableService;
+import com.fairplay.deliverable.service.DeliverableCommandService;
 import com.fairplay.evaluation.dto.PeerScores;
 import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
 import com.fairplay.evaluation.dto.request.SavePeerResponseRequest;
@@ -90,7 +90,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
     @Autowired TeamMembershipRepository teamMembershipRepository;
     @Autowired TaskCommandService taskCommandService;
-    @Autowired DeliverableService deliverableService;
+    @Autowired DeliverableCommandService deliverableCommandService;
     @Autowired TeamDeletionService teamDeletionService;
     @Autowired ManagerDashboardService managerDashboardService;
     @Autowired JdbcTemplate jdbcTemplate;
@@ -391,7 +391,7 @@ class ManagerDashboardIntegrationTest extends PostgresIntegrationTest {
         createTask(fixture, 5, "REVISING", Map.of(fixture.member(), 100));
         addStoredDeliverable(fixture, done);
         addStoredDeliverable(fixture, done);
-        deliverableService.create(fixture.leader(), fixture.teamId(),
+        deliverableCommandService.createTextDeliverable(fixture.leader(), fixture.teamId(),
                 new CreateDeliverableRequest(null, "팀 공용 자료", null, "팀의 공용 자료입니다."));
         UUID secondLeader = addSpaceUser(fixture.spaceId(), "다른 리더");
         long secondTeamId = teamService.createTeam(secondLeader, fixture.spaceId(), "빈 팀").id();

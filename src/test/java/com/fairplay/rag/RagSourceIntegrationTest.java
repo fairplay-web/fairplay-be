@@ -15,7 +15,7 @@ import com.fairplay.deliverable.dto.UpdateDeliverableRequest;
 import com.fairplay.deliverable.dto.UploadDeliverableRequest;
 import com.fairplay.deliverable.exception.DeliverableException;
 import com.fairplay.deliverable.repository.DeliverableRepository;
-import com.fairplay.deliverable.service.DeliverableService;
+import com.fairplay.deliverable.service.DeliverableCommandService;
 import com.fairplay.deliverable.storage.LocalFileStore;
 import com.fairplay.rag.client.OpenAiRagClient;
 import com.fairplay.rag.client.RagProviderFailure;
@@ -84,7 +84,7 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
     @Autowired TeamService teamService;
     @Autowired TeamApplicationService teamApplicationService;
     @Autowired TeamMembershipRepository teamMembershipRepository;
-    @Autowired DeliverableService deliverableService;
+    @Autowired DeliverableCommandService deliverableCommandService;
     @Autowired DeliverableRepository deliverableRepository;
     @Autowired RagProperties ragProperties;
     @Autowired RagIndexWorker ragIndexWorker;
@@ -230,7 +230,7 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
         spaceMembershipRepository.save(new SpaceMembership(spaceId, otherLeader, SpaceMemberRole.USER));
         long otherTeam = teamService.createTeam(otherLeader, spaceId, "다른 팀").id();
         var foreign =
-                deliverableService.create(
+                deliverableCommandService.createTextDeliverable(
                         otherLeader,
                         otherTeam,
                         new CreateDeliverableRequest(
@@ -250,7 +250,7 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
                 jsonMapper.convertValue(
                         Map.of("expectedVersion", 0, "title", "수정 제목", "text", "수정 내용"),
                         UpdateDeliverableRequest.class);
-        deliverableService.update(leader, source.id(), update, null);
+        deliverableCommandService.update(leader, source.id(), update, null);
         read(leader, source.id(), 0)
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("RAG_SOURCE_CHANGED"));
@@ -259,7 +259,7 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.deliverableVersion").value(1))
                 .andExpect(jsonPath("$.title").value("수정 제목"))
                 .andExpect(jsonPath("$.content").value("수정 내용"));
-        deliverableService.delete(leader, source.id(), 1L);
+        deliverableCommandService.delete(leader, source.id(), 1L);
         read(member, source.id(), 1)
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("DELIVERABLE_NOT_FOUND"));
@@ -314,7 +314,7 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
         var source = upload("note.md", "기존 내용");
         duringFileRead(
                 () ->
-                        deliverableService.update(
+                        deliverableCommandService.update(
                                 leader,
                                 source.id(),
                                 jsonMapper.convertValue(
@@ -330,7 +330,7 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("파일을 읽는 동안 자료가 삭제되면 읽어둔 원문도 반환하지 않는다")
     void sourceDeletedDuringRead() throws Exception {
         var source = upload("note.txt", "기존 내용");
-        duringFileRead(() -> deliverableService.delete(leader, source.id(), 0L));
+        duringFileRead(() -> deliverableCommandService.delete(leader, source.id(), 0L));
         read(member, source.id(), 0)
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("RAG_SOURCE_CHANGED"));
@@ -342,7 +342,7 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
         var source = upload("note.txt", "기존 내용");
         doAnswer(
                         call -> {
-                            deliverableService.update(
+                            deliverableCommandService.update(
                                     leader,
                                     source.id(),
                                     jsonMapper.convertValue(
@@ -470,14 +470,14 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
     }
 
     private DeliverableResponse text(String content) {
-        return deliverableService.create(
+        return deliverableCommandService.createTextDeliverable(
                 leader,
                 teamId,
                 new CreateDeliverableRequest(null, "자료", null, content));
     }
 
     private DeliverableResponse upload(String filename, String content) {
-        return deliverableService.upload(
+        return deliverableCommandService.createFileDeliverable(
                 leader,
                 teamId,
                 new UploadDeliverableRequest(null, "자료", null),
