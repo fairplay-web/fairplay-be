@@ -313,7 +313,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         assertCode(() -> teamLeaveService.leaveTeam(f.leader, f.team, UUID.randomUUID()), "INVALID_NEXT_LEADER");
         teamLeaveService.leaveTeam(f.leader, f.team, f.member);
         assertThat(jdbcTemplate.queryForObject("SELECT leader_id FROM teams WHERE id=?", UUID.class, f.team)).isEqualTo(f.member);
-        assertThat(deliverableQueryService.list(f.member, f.team, null, 0, 20)).singleElement().satisfies(remaining -> {
+        assertThat(deliverableQueryService.getDeliverables(f.member, f.team, null, 0, 20)).singleElement().satisfies(remaining -> {
             assertThat(remaining.id()).isEqualTo(common.id());
             assertThat(remaining.authorId()).isEqualTo(f.leader);
             assertThat(remaining.text()).isEqualTo("보존할 본문");
@@ -532,7 +532,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TEAM_DELETION_IN_PROGRESS"));
         assertThat(taskQueryService.getTasks(f.member, f.team)).hasSize(2);
         assertThat(taskQueryService.getTask(f.member, task).task().version()).isEqualTo(3L);
-        assertThat(deliverableQueryService.list(f.member, f.team, null, 0, 20)).hasSize(4);
+        assertThat(deliverableQueryService.getDeliverables(f.member, f.team, null, 0, 20)).hasSize(4);
         try (var stream = deliverableQueryService.download(f.member, file.id()).stream()) { assertThat(stream.readAllBytes()).isNotEmpty(); }
         var partial = teamDeletionService.updateDeletionConsent(f.member, request.id(), true);
         assertThat(partial.status()).isEqualTo(TeamDeletionRequestStatus.PENDING);
@@ -689,7 +689,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         deliverableCommandService.delete(f.leader, updated.id(), updated.version());
         deliverableCommandService.delete(f.leader, replaced.id(), replaced.version());
         fileCleanupService.processDueFileCleanupJobs();
-        assertThat(deliverableQueryService.list(f.leader, f.team, null, 0, 20)).isEmpty();
+        assertThat(deliverableQueryService.getDeliverables(f.leader, f.team, null, 0, 20)).isEmpty();
         assertThat(localFileStore.exists(originalKey)).isFalse();
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM file_cleanup_jobs", Integer.class)).isZero();
     }

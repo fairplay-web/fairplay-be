@@ -33,11 +33,11 @@ public class DeliverableQueryService {
     private final TeamRepository teamRepository;
     private final LocalFileStore localFileStore;
 
-    public List<DeliverableResponse> list(UUID currentUserId, Long teamId, Long taskId, int page, int size) {
-        return list(currentUserId, teamId, taskId, page, size, DeliverableSearchRequest.defaults());
+    public List<DeliverableResponse> getDeliverables(UUID currentUserId, Long teamId, Long taskId, int page, int size) {
+        return getDeliverables(currentUserId, teamId, taskId, page, size, DeliverableSearchRequest.defaults());
     }
 
-    public List<DeliverableResponse> list(UUID currentUserId, Long teamId, Long taskId, int page, int size,
+    public List<DeliverableResponse> getDeliverables(UUID currentUserId, Long teamId, Long taskId, int page, int size,
             DeliverableSearchRequest search) {
         Team team = getExistingTeam(teamId);
         membershipAccess.requireTeamReadAccess(team, currentUserId);

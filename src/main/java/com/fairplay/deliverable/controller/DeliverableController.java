@@ -45,12 +45,12 @@ public class DeliverableController {
     private final DeliverableQueryService deliverableQueryService;
 
     @GetMapping("/teams/{teamId}/deliverables")
-    public List<DeliverableResponse> list(Principal principal, @Positive @PathVariable Long teamId,
+    public List<DeliverableResponse> getDeliverables(Principal principal, @Positive @PathVariable Long teamId,
             @Positive @RequestParam(required = false) Long taskId,
             @PositiveOrZero @RequestParam(defaultValue = "0") int page,
             @Min(1) @Max(100) @RequestParam(defaultValue = "20") int size,
             @Valid @ModelAttribute DeliverableSearchRequest search) {
-        return deliverableQueryService.list(CurrentUser.id(principal), teamId, taskId, page, size, search);
+        return deliverableQueryService.getDeliverables(CurrentUser.id(principal), teamId, taskId, page, size, search);
     }
 
     @PostMapping("/teams/{teamId}/deliverables")
