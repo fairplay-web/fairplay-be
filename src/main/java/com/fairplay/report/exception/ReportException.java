@@ -38,10 +38,6 @@ public class ReportException extends ApiException {
         return new ReportException(HttpStatus.CONFLICT, "REPORTS_NOT_GENERATED", "모든 팀의 리포트를 생성한 후 일괄 공개할 수 있습니다.");
     }
 
-    public static ReportException inconsistentSpaceState() {
-        return new ReportException(HttpStatus.CONFLICT, "REPORT_SPACE_STATE_INCONSISTENT", "스페이스의 리포트 상태가 일치하지 않습니다.");
-    }
-
     public static ReportException teamsEmpty() {
         return new ReportException(HttpStatus.CONFLICT, "REPORT_TEAMS_EMPTY", "리포트를 생성·공개할 팀이 없습니다.");
     }
