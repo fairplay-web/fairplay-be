@@ -7,6 +7,7 @@ import com.fairplay.report.entity.ReportSnapshot;
 import com.fairplay.report.entity.ReportStatus;
 import com.fairplay.report.entity.ReportWeights;
 import com.fairplay.report.repository.ContributionReportRepository;
+import com.fairplay.report.service.ReportInputService.ClosedRounds;
 import com.fairplay.space.entity.Space;
 import com.fairplay.team.entity.Team;
 import java.time.Clock;
@@ -18,7 +19,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** 호출한 단건·일괄 서비스의 권한 검사와 잠금, 트랜잭션 안에서만 상태를 확정한다. */
+/** 호출한 서비스의 권한 검사와 잠금, 트랜잭션 안에서만 상태를 확정한다. */
 @Component
 @RequiredArgsConstructor
 @Transactional(propagation = Propagation.MANDATORY)
@@ -36,8 +37,8 @@ class ReportWriter {
         return weights;
     }
 
-    ContributionReport create(UUID actorId, Team team, ReportWeights weights) {
-        ReportSnapshot snapshot = reportInputService.calculateSnapshot(team, weights);
+    ContributionReport create(UUID actorId, Team team, ReportWeights weights, ClosedRounds closedRounds) {
+        ReportSnapshot snapshot = reportInputService.calculateSnapshot(team, weights, closedRounds);
         ContributionReport report = contributionReportRepository.saveAndFlush(new ContributionReport(team.getId(), snapshot, now()));
         recordActivity(actorId, "CONTRIBUTION_REPORT_CREATED", report);
         return report;
