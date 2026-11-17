@@ -13,6 +13,7 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -32,16 +33,31 @@ public class TaskPolicy {
         if (approvedMemberCount < 2) throw TaskException.insufficientTeamMembers();
     }
 
-    public CompletionBlockReason findCompletionBlockReason(Task task, List<TaskAssignment> assignments,
-                                                 UUID userId, int approvedMemberCount) {
+    CompletionBlockReason findCompletionBlockReason(Task task, List<TaskAssignment> assignments,
+                                                    UUID userId, int approvedMemberCount) {
+        return findCompletionBlockReason(task, assignments, userId, approvedMemberCount,
+                () -> evaluationWorkGuard.isWorkClosed(task.getTeamId()),
+                () -> deliverableRepository.existsByTaskId(task.getId()));
+    }
+
+    CompletionBlockReason findCompletionBlockReason(Task task, List<TaskAssignment> assignments,
+                                                    UUID userId, int approvedMemberCount,
+                                                    boolean isWorkClosed, boolean hasLinkedDeliverable) {
+        return findCompletionBlockReason(task, assignments, userId, approvedMemberCount,
+                () -> isWorkClosed, () -> hasLinkedDeliverable);
+    }
+
+    private CompletionBlockReason findCompletionBlockReason(Task task, List<TaskAssignment> assignments,
+                                                            UUID userId, int approvedMemberCount,
+                                                            BooleanSupplier isWorkClosed, BooleanSupplier hasLinkedDeliverable) {
         if (assignments.stream().noneMatch(assignment -> assignment.getUserId().equals(userId))) {
             return CompletionBlockReason.NOT_ASSIGNEE;
         }
-        if (evaluationWorkGuard.isWorkClosed(task.getTeamId())) return CompletionBlockReason.WORK_PERIOD_CLOSED;
+        if (isWorkClosed.getAsBoolean()) return CompletionBlockReason.WORK_PERIOD_CLOSED;
         if (!task.getStatus().canComplete()) return CompletionBlockReason.INVALID_TASK_STATE;
         if (approvedMemberCount < 2) return CompletionBlockReason.INSUFFICIENT_TEAM_MEMBERS;
-        CompletionBlockReason missingInput = findMissingRequiredInput(task, assignments);
-        if (missingInput != null) return missingInput;
+        if (hasMissingContribution(assignments)) return CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED;
+        if (!hasLinkedDeliverable.getAsBoolean()) return CompletionBlockReason.DELIVERABLE_REQUIRED;
         if (requiresDelayReason(task, task.getDelayReason(), LocalDateTime.now(clock))) {
             return CompletionBlockReason.DELAY_REASON_REQUIRED;
         }
@@ -51,20 +67,13 @@ public class TaskPolicy {
     public void requireReadyToComplete(Task task, List<TaskAssignment> assignments,
                                        String proposedDelayReason, LocalDateTime changedAt) {
         if (!task.getStatus().canComplete()) throw ApiException.invalidRequest();
-        CompletionBlockReason missingInput = findMissingRequiredInput(task, assignments);
-        if (missingInput == CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED) {
-            throw TaskException.contributionRequired();
-        }
-        if (missingInput == CompletionBlockReason.DELIVERABLE_REQUIRED) throw TaskException.deliverableRequired();
+        if (hasMissingContribution(assignments)) throw TaskException.contributionRequired();
+        if (!deliverableRepository.existsByTaskId(task.getId())) throw TaskException.deliverableRequired();
         if (requiresDelayReason(task, proposedDelayReason, changedAt)) throw TaskException.delayReasonRequired();
     }
 
-    private CompletionBlockReason findMissingRequiredInput(Task task, List<TaskAssignment> assignments) {
-        if (assignments.stream().anyMatch(assignment -> assignment.getContributionDescription() == null)) {
-            return CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED;
-        }
-        if (!deliverableRepository.existsByTaskId(task.getId())) return CompletionBlockReason.DELIVERABLE_REQUIRED;
-        return null;
+    private boolean hasMissingContribution(List<TaskAssignment> assignments) {
+        return assignments.stream().anyMatch(assignment -> assignment.getContributionDescription() == null);
     }
 
     private boolean requiresDelayReason(Task task, String delayReason, LocalDateTime asOf) {

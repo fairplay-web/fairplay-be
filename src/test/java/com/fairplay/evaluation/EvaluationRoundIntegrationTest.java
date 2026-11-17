@@ -473,6 +473,10 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
 
         assertThat(taskQueryService.getTask(fixture.leader(), task.id()).task().completionBlockReason())
                 .isEqualTo(CompletionBlockReason.WORK_PERIOD_CLOSED);
+        assertThat(taskQueryService.getTasks(fixture.leader(), fixture.team().id()))
+                .extracting(TaskResponse::completionBlockReason).containsExactly(CompletionBlockReason.WORK_PERIOD_CLOSED);
+        assertThat(taskQueryService.getTasks(fixture.member(), fixture.team().id()))
+                .extracting(TaskResponse::completionBlockReason).containsExactly(CompletionBlockReason.NOT_ASSIGNEE);
         assertThat(apiCode(() -> taskCommandService.updateTask(fixture.leader(), task.id(),
                 new UpdateTaskRequest(0L, "수정", null, null, null, null, null, null, null))))
                 .isEqualTo("TASK_WORK_CLOSED");

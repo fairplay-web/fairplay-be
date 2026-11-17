@@ -52,6 +52,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -126,6 +127,30 @@ class TaskCompletionIntegrationTest extends PostgresIntegrationTest {
         describe(member, withoutLinked.id(), "공통 자료와 결과를 확인했습니다.");
         material(null);
         assertThat(current(withoutLinked.id()).completionBlockReason()).isEqualTo(CompletionBlockReason.DELIVERABLE_REQUIRED);
+    }
+
+    @Test @DisplayName("작업 보드는 각 작업의 담당자·수행 설명·연결 산출물에 따라 완료 가능 여부를 표시한다")
+    void listsCompletionReasonsForEachBoardTask() throws Exception {
+        // given
+        TaskResponse ready = ready();
+        TaskResponse missingDeliverable = create(member);
+        transition(member, missingDeliverable.id(), TaskStatus.IN_PROGRESS);
+        describe(member, missingDeliverable.id(), "작업 결과를 확인했습니다.");
+        material(null);
+        TaskResponse missingDescription = create(member, colleague);
+        transition(member, missingDescription.id(), TaskStatus.IN_PROGRESS);
+        describe(member, missingDescription.id(), "담당한 결과를 확인했습니다.");
+        TaskResponse unassigned = create(colleague);
+
+        // when
+        List<TaskResponse> board = taskQueryService.getTasks(member, teamId);
+
+        // then
+        assertThat(board).extracting(TaskResponse::id, TaskResponse::completionBlockReason).containsExactlyInAnyOrder(
+                tuple(ready.id(), null),
+                tuple(missingDeliverable.id(), CompletionBlockReason.DELIVERABLE_REQUIRED),
+                tuple(missingDescription.id(), CompletionBlockReason.CONTRIBUTION_DESCRIPTION_REQUIRED),
+                tuple(unassigned.id(), CompletionBlockReason.NOT_ASSIGNEE));
     }
 
     @Test @DisplayName("완료 후 수정은 REVISING으로 구분하고 내용과 설명을 유지하며 재완료 시각을 새로 기록한다")
