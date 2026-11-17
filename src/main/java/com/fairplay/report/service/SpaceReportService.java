@@ -45,6 +45,7 @@ public class SpaceReportService {
         List<Team> currentTeams = orderedTeams(spaceId);
         Map<Long, ContributionReport> existing = reportMap(spaceId);
         int publishedTeamCount = countPublishedReports(existing);
+        requireWholeSpaceState(currentTeams.size(), existing.size(), publishedTeamCount);
         boolean needsRoundAssessment = publishedTeamCount < currentTeams.size();
         ClosedRounds closedRounds = needsRoundAssessment ? reportInputService.loadClosedRoundsForOverview(spaceId) : null;
         ReportWeights weights = effectiveWeights(space);
@@ -56,37 +57,47 @@ public class SpaceReportService {
     public SpaceReportResponse generate(UUID managerId, Long spaceId, ReportWeights requestedWeights) {
         Space space = lockSpace(managerId, spaceId);
         List<Team> currentTeams = lockTeams(spaceId);
-        ReportWeights weights = reportWriter.confirmWeights(space, requestedWeights);
         Map<Long, ContributionReport> existing = reportMap(spaceId);
+        int publishedTeamCount = countPublishedReports(existing);
+        requireWholeSpaceState(currentTeams.size(), existing.size(), publishedTeamCount);
+        ReportWeights weights = reportWriter.confirmWeights(space, requestedWeights);
         // 한 팀의 생성이 실패하면 전체 요청과 비율 확정을 롤백한다.
-        for (Team team : currentTeams) {
-            if (!existing.containsKey(team.getId())) {
+        if (existing.isEmpty()) {
+            for (Team team : currentTeams) {
                 existing.put(team.getId(), reportWriter.create(managerId, team, weights));
             }
         }
         List<TeamReport> teamResponses = currentTeams.stream().map(team -> {
             ContributionReport report = existing.get(team.getId());
-            List<ReportBlockReason> publication = isPublished(report)
+            List<ReportBlockReason> publication = publishedTeamCount == currentTeams.size()
                     ? List.of() : reportInputService.publicationBlockReasons(team);
             return buildTeamReport(team, report, List.of(), publication);
         }).toList();
-        return buildResponse(space, weights, existing.size(), countPublishedReports(existing), teamResponses);
+        return buildResponse(space, weights, existing.size(), publishedTeamCount, teamResponses);
     }
 
     public SpaceReportResponse publish(UUID managerId, Long spaceId) {
         Space space = lockSpace(managerId, spaceId);
         List<Team> currentTeams = lockTeams(spaceId);
         Map<Long, ContributionReport> existing = reportMap(spaceId);
-        // 전체 리포트가 준비되기 전에는 어느 팀도 새로 공개하지 않는다.
-        for (Team team : currentTeams) {
-            ContributionReport report = existing.get(team.getId());
-            if (report == null) throw ReportException.reportsNotGenerated();
-            if (!isPublished(report)) reportInputService.requirePublicationReady(team);
+        int publishedTeamCount = countPublishedReports(existing);
+        requireWholeSpaceState(currentTeams.size(), existing.size(), publishedTeamCount);
+        if (existing.isEmpty()) throw ReportException.reportsNotGenerated();
+        if (publishedTeamCount == 0) {
+            // 모든 팀이 준비된 뒤 전체를 공개한다.
+            currentTeams.forEach(reportInputService::requirePublicationReady);
+            for (Team team : currentTeams) reportWriter.publish(managerId, existing.get(team.getId()));
         }
-        for (Team team : currentTeams) reportWriter.publish(managerId, existing.get(team.getId()));
         List<TeamReport> teamResponses = currentTeams.stream()
                 .map(team -> buildTeamReport(team, existing.get(team.getId()), List.of(), List.of())).toList();
-        return buildResponse(space, effectiveWeights(space), existing.size(), countPublishedReports(existing), teamResponses);
+        return buildResponse(space, effectiveWeights(space), existing.size(), currentTeams.size(), teamResponses);
+    }
+
+    private void requireWholeSpaceState(int totalTeamCount, int generatedTeamCount, int publishedTeamCount) {
+        if ((generatedTeamCount > 0 && generatedTeamCount < totalTeamCount)
+                || (publishedTeamCount > 0 && publishedTeamCount < totalTeamCount)) {
+            throw ReportException.inconsistentSpaceState();
+        }
     }
 
     private Space lockSpace(UUID managerId, Long spaceId) {

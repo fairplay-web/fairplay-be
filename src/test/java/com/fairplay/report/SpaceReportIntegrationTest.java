@@ -14,6 +14,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import tools.jackson.databind.JsonNode;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -109,6 +111,39 @@ class SpaceReportIntegrationTest extends ReportIntegrationSupport {
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM contribution_reports WHERE status='PUBLISHED'", Long.class)).isZero();
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM personal_notification_outbox WHERE type='CONTRIBUTION_REPORT_PUBLISHED'", Long.class)).isZero();
         assertThat(management(first).get("canPublish").asBoolean()).isFalse();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @DisplayName("기존 일부 생성·공개 상태에서는 일괄 요청이 리포트와 감사·알림을 변경하지 않는다")
+    void rejectsInconsistentSpaceReportState(boolean partiallyPublished) throws Exception {
+        // given
+        List<Fixture> teams = twoTeams("inconsistent-reports");
+        Fixture first = teams.getFirst();
+        for (Fixture team : teams) completeTask(team, 1, Map.of(team.leader(), 100));
+        finishSpaceRounds(teams, false);
+        bulkGenerate(first, null);
+        if (partiallyPublished) {
+            jdbcTemplate.update("UPDATE contribution_reports SET status='PUBLISHED', published_at=? WHERE team_id=?",
+                    mutableClock.now(), first.teamId());
+        } else {
+            jdbcTemplate.update("DELETE FROM contribution_reports WHERE team_id=?", teams.get(1).teamId());
+        }
+        String reportsQuery = "SELECT to_jsonb(report)::text FROM contribution_reports report ORDER BY id";
+        List<String> reportsBefore = jdbcTemplate.queryForList(reportsQuery, String.class);
+        Long auditCount = jdbcTemplate.queryForObject("SELECT count(*) FROM activity_logs", Long.class);
+
+        // when / then
+        mockMvc.perform(get(bulkPath(first)).with(as(first.manager())))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("REPORT_SPACE_STATE_INCONSISTENT"));
+        for (String path : List.of(bulkPath(first), publishPath(first))) {
+            mockMvc.perform(post(path).with(as(first.manager())).with(csrf()))
+                    .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("REPORT_SPACE_STATE_INCONSISTENT"));
+        }
+        assertThat(jdbcTemplate.queryForList(reportsQuery, String.class)).isEqualTo(reportsBefore);
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM activity_logs", Long.class)).isEqualTo(auditCount);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM personal_notification_outbox WHERE type='CONTRIBUTION_REPORT_PUBLISHED'", Long.class)).isZero();
     }
 
     @Test @DisplayName("관리 현황은 미확정 기본 비율·마감 정리 대기·인원·구성 불일치·계산 불가를 읽기 전용으로 표시한다")
