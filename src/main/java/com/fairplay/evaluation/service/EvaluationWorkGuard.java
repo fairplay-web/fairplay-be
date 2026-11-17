@@ -19,8 +19,7 @@ public class EvaluationWorkGuard {
     }
 
     public boolean isWorkClosed(Long teamId) {
-        LocalDateTime now = LocalDateTime.now(clock);
-        return evaluationRoundRepository.findClosesAtByTeamIdAndType(teamId, EvaluationRoundType.FINAL)
-                .filter(closesAt -> !now.isBefore(closesAt)).isPresent();
+        return evaluationRoundRepository.findOpensAtByTeamIdAndType(teamId, EvaluationRoundType.FINAL)
+                .filter(opensAt -> !LocalDateTime.now(clock).isBefore(opensAt)).isPresent();
     }
 }

@@ -43,6 +43,8 @@ public class EvaluationRound {
     @Column(nullable = false)
     private boolean workHistoryAvailable = true;
     private LocalDateTime workSnapshotAt;
+    @Column(nullable = false)
+    private boolean legacyReportCutoff;
     @Version
     private Long version;
 
@@ -60,6 +62,15 @@ public class EvaluationRound {
     public void reviseDraftWindow(LocalDateTime opensAt, LocalDateTime closesAt) {
         requireStatus(EvaluationRoundStatus.DRAFT);
         this.opensAt = opensAt;
+        reviseClosingTime(closesAt);
+    }
+
+    public LocalDateTime reportCutoffAt() {
+        return legacyReportCutoff ? closesAt : opensAt;
+    }
+
+    public void reviseDraftClosingTime(LocalDateTime closesAt) {
+        requireStatus(EvaluationRoundStatus.DRAFT);
         reviseClosingTime(closesAt);
     }
 

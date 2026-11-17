@@ -25,7 +25,7 @@ public class MyTaskRepository {
                         AND NOT request.cancelled
                         AND request.target_membership_version=team.membership_version) AS frozen,
                     EXISTS (SELECT 1 FROM evaluation_rounds round WHERE round.space_id=space.id
-                        AND round.type='FINAL' AND round.closes_at <= ?) AS work_closed,
+                        AND round.type='FINAL' AND round.opens_at <= ?) AS work_closed,
                     (SELECT COUNT(*) FROM team_memberships member
                         WHERE member.team_id=team.id AND member.status='APPROVED') < 2 AS too_small
                 FROM task_assignments assignment

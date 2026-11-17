@@ -30,10 +30,10 @@ public interface EvaluationRoundRepository extends JpaRepository<EvaluationRound
     @Query("select round.id from EvaluationRound round where round.status='DRAFT' and round.opensAt<=:now and round.closesAt>:now order by round.opensAt, round.id")
     List<Long> findDueDraftIds(@Param("now") LocalDateTime now);
     @Query("""
-            select round.closesAt from EvaluationRound round
+            select round.opensAt from EvaluationRound round
             where round.spaceId = (select team.spaceId from Team team where team.id = :teamId)
                 and round.type = :type
             """)
-    Optional<LocalDateTime> findClosesAtByTeamIdAndType(@Param("teamId") Long teamId,
+    Optional<LocalDateTime> findOpensAtByTeamIdAndType(@Param("teamId") Long teamId,
                                                           @Param("type") EvaluationRoundType type);
 }

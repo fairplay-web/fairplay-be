@@ -212,7 +212,10 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
     @DisplayName("작업 완료·재수정과 제한 안내를 유지하고 원본 삭제는 통합 목록에서 제거한다")
     void preservesTaskLifecycleAndRestrictions() {
         long taskId = task(fixture, "작업", now().minusHours(1));
-        seedRound(fixture, 900001L, "FINAL", "DRAFT", now().minusMinutes(1));
+        seedRound(fixture, 900001L, "FINAL", "DRAFT", now().plusHours(1));
+        jdbcTemplate.update("UPDATE evaluation_rounds SET opens_at=? WHERE id=?", now().plusSeconds(1), 900001L);
+        assertThat(myTodoService.list(member, 0, 20).items().getFirst().task().workRestrictionReasons()).isEmpty();
+        jdbcTemplate.update("UPDATE evaluation_rounds SET opens_at=? WHERE id=?", now(), 900001L);
         var item = myTodoService.list(member, 0, 20).items().getFirst();
         assertThat(item.isOverdue()).isTrue();
         assertThat(item.task().workRestrictionReasons()).containsExactly("TASK_WORK_CLOSED");

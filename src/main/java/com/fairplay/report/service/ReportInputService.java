@@ -24,7 +24,6 @@ import com.fairplay.task.repository.TaskAssignmentRepository;
 import com.fairplay.task.repository.TaskRepository;
 import com.fairplay.team.entity.Team;
 import java.math.BigInteger;
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -66,7 +65,7 @@ public class ReportInputService {
     ReportSnapshot calculateSnapshot(Team team, ReportWeights weights, ClosedRounds closedRounds) {
         CalculationInputs inputs = prepareCalculation(team, weights, closedRounds);
         requireGenerationReady(inputs.blockReasons());
-        return new ReportSnapshot(inputs.rounds().finalRound().getClosesAt(), inputs.rounds().mid().getId(),
+        return new ReportSnapshot(inputs.rounds().finalRound().reportCutoffAt(), inputs.rounds().mid().getId(),
                 inputs.rounds().finalRound().getId(), inputs.rounds().memberIds().size(), inputs.tasks(),
                 reportCalculator.calculate(inputs.members(), weights, inputs.totalWork()), weights);
     }
@@ -123,7 +122,7 @@ public class ReportInputService {
         RoundAssessment assessment = assessRounds(team, closedRounds);
         if (!assessment.blockReasons().isEmpty()) return CalculationInputs.blocked(assessment.blockReasons());
         RoundInputs rounds = assessment.inputs();
-        CompletedTasks completed = completedTasks(team.getId(), rounds.finalRound().getClosesAt(), rounds.memberIds());
+        CompletedTasks completed = completedTasks(team.getId(), rounds.finalRound(), rounds.memberIds());
         if (!completed.valid()) return CalculationInputs.blocked(List.of(ReportBlockReason.REPORT_UNCALCULABLE));
         Map<UUID, BigInteger> workTotals = zeroTotals(rounds.memberIds());
         for (CompletedTask task : completed.tasks()) {
@@ -145,8 +144,9 @@ public class ReportInputService {
         return new CalculationInputs(rounds, completed.tasks(), inputs, totalWork, List.of());
     }
 
-    private CompletedTasks completedTasks(Long teamId, LocalDateTime cutoffAt, Set<UUID> memberIds) {
-        List<Task> tasks = taskRepository.findCompletedForReport(teamId, cutoffAt);
+    private CompletedTasks completedTasks(Long teamId, EvaluationRound finalRound, Set<UUID> memberIds) {
+        List<Task> tasks = taskRepository.findCompletedForReport(
+                teamId, finalRound.reportCutoffAt(), finalRound.isLegacyReportCutoff());
         List<Long> taskIds = tasks.stream().map(Task::getId).toList();
         Map<Long, List<TaskAssignment>> assignments = taskAssignmentRepository.findByTaskIdInOrderByIdAsc(taskIds).stream()
                 .collect(Collectors.groupingBy(TaskAssignment::getTaskId));

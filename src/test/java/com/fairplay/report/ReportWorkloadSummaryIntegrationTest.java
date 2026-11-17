@@ -29,7 +29,7 @@ class ReportWorkloadSummaryIntegrationTest extends ReportIntegrationSupport {
         EvaluationRounds evaluation = finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
         JsonNode generated = generate(fixture);
         JsonNode summary = generated.get("workloadSummary");
-        assertThat(LocalDateTime.parse(generated.get("cutoffAt").asText())).isEqualTo(evaluation.finalRound().closesAt());
+        assertThat(LocalDateTime.parse(generated.get("cutoffAt").asText())).isEqualTo(evaluation.finalRound().opensAt());
         assertDecimal(summary.get("equalSharePercent"), "33.3333");
         assertDecimal(summary.get("formerMemberCompletedWorkSharePercent"), "0.0000");
         assertShare(summary, first, "61.0000", "183.0000");

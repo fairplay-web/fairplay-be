@@ -5,6 +5,7 @@ import com.fairplay.evaluation.dto.PeerScores;
 import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
 import com.fairplay.evaluation.dto.request.SavePeerResponseRequest;
 import com.fairplay.evaluation.dto.response.EvaluationRoundResponse;
+import com.fairplay.evaluation.entity.EvaluationRoundStatus;
 import com.fairplay.evaluation.entity.EvaluationRoundType;
 import com.fairplay.notification.NotificationFilter;
 import com.fairplay.notification.NotificationType;
@@ -125,7 +126,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         assertThat(generated.get("status").asText()).isEqualTo("UNPUBLISHED");
         assertThat(generated.get("publishedAt").isNull()).isTrue();
         assertThat(generated.get("evaluatedMemberCount").asInt()).isEqualTo(3);
-        assertThat(LocalDateTime.parse(generated.get("cutoffAt").asText()).toInstant(ZoneOffset.ofHours(9))).isEqualTo(evaluation.finalRound().closesAt().toInstant(ZoneOffset.ofHours(9)));
+        assertThat(LocalDateTime.parse(generated.get("cutoffAt").asText()).toInstant(ZoneOffset.ofHours(9))).isEqualTo(evaluation.finalRound().opensAt().toInstant(ZoneOffset.ofHours(9)));
         assertDecimal(member(generated, first).get("totalScore"), "98.0");
         assertDecimal(member(generated, second).get("totalScore"), "92.0");
         assertDecimal(member(generated, third).get("totalScore"), "10.0");
@@ -334,7 +335,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         expectGenerationError(fixture, "REPORT_UNCALCULABLE");
     }
 
-    @Test @DisplayName("완료 시각이 cutoff 이하인 DONE만 작업당 한 번 포함하고 진행·수정 중 작업은 제외한다")
+    @Test @DisplayName("최종 평가 시작 전에 완료되어 DONE인 작업만 집계한다")
     void limitsCompletedWorkToCutoff() throws Exception {
         Fixture fixture = fixture("cutoff", 3);
         ReadyTask before = completeTask(fixture, 1, Map.of(fixture.members().get(0), 100));
@@ -344,17 +345,35 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         taskCommandService.createTask(fixture.leader(), fixture.teamId(), new CreateTaskRequest("미착수", "설명", 240, (NOW.plusDays(5)).minusDays(1), NOW.plusDays(5),
                 List.of(new TaskAssigneeRequest(fixture.members().get(2), 100))));
         EvaluationRounds evaluation = finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
-        jdbcTemplate.update("UPDATE tasks SET completed_at=? WHERE id=?", evaluation.finalRound().closesAt().minusSeconds(1), before.taskId());
-        jdbcTemplate.update("UPDATE tasks SET completed_at=? WHERE id=?", evaluation.finalRound().closesAt(), exact.taskId());
-        jdbcTemplate.update("UPDATE tasks SET completed_at=? WHERE id=?", evaluation.finalRound().closesAt().plusNanos(1000), after.taskId());
+        jdbcTemplate.update("UPDATE tasks SET completed_at=? WHERE id=?", evaluation.finalRound().opensAt().minusSeconds(1), before.taskId());
+        jdbcTemplate.update("UPDATE tasks SET completed_at=? WHERE id=?", evaluation.finalRound().opensAt(), exact.taskId());
+        jdbcTemplate.update("UPDATE tasks SET completed_at=? WHERE id=?", evaluation.finalRound().opensAt().plusNanos(1000), after.taskId());
 
         JsonNode report = generate(fixture);
 
         assertDecimal(member(report, fixture.members().get(0)).get("totalScore"), "88.0");
-        assertDecimal(member(report, fixture.members().get(1)).get("totalScore"), "88.0");
+        assertDecimal(member(report, fixture.members().get(1)).get("totalScore"), "18.0");
         assertDecimal(member(report, fixture.members().get(2)).get("totalScore"), "18.0");
         JsonNode snapshot = jsonMapper.readTree(jdbcTemplate.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId()));
-        assertThat(snapshot.get("tasks")).hasSize(2);
+        assertThat(snapshot.get("tasks")).hasSize(1);
+    }
+
+    @Test @DisplayName("배포 이전에 시작한 최종 평가에는 기존 제출 마감까지의 완료 작업을 포함한다")
+    void preservesReportCutoffForPreviouslyStartedFinalRound() throws Exception {
+        // given
+        Fixture fixture = fixture("legacy-cutoff", 2);
+        ReadyTask completed = completeTask(fixture, 1, Map.of(fixture.leader(), 100));
+        EvaluationRoundResponse finalRound = finishRounds(fixture,
+                uniformScores(fixture, 3), uniformScores(fixture, 3)).finalRound();
+        jdbcTemplate.update("UPDATE evaluation_rounds SET legacy_report_cutoff=true WHERE id=?", finalRound.id());
+        jdbcTemplate.update("UPDATE tasks SET completed_at=? WHERE id=?", finalRound.closesAt(), completed.taskId());
+
+        // when
+        JsonNode report = generate(fixture);
+
+        // then
+        assertThat(LocalDateTime.parse(report.get("cutoffAt").asText())).isEqualTo(finalRound.closesAt());
+        assertDecimal(member(report, fixture.leader()).get("details").get("taskRatioPercent"), "100.0000");
     }
 
     @Test @DisplayName("평가자별로 다른 네 항목 점수를 같은 비중으로 합산해 MID·FINAL 절대 평점을 계산한다")
@@ -487,15 +506,15 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         } finally { executor.shutdownNow(); }
     }
 
-    @Test @DisplayName("마감 직전 완료 트랜잭션이 끝난 뒤 리포트 입력을 읽어 완료 작업을 누락하지 않는다")
-    void waitsForCompletionCommitBeforeReadingInputs() throws Exception {
+    @Test @DisplayName("최종 평가 시작 직전의 완료 트랜잭션을 기다려 개방하고 리포트에 포함한다")
+    void waitsForCompletionCommitBeforeOpeningFinal() throws Exception {
         Fixture fixture = fixture("completion-race", 2);
         completeTask(fixture, 1, Map.of(fixture.members().get(1), 100));
         ReadyTask pending = readyTask(fixture, 3, Map.of(fixture.leader(), 100));
-        EvaluationRounds evaluation = openRounds(fixture, uniformScores(fixture, 3));
-        submit(fixture, evaluation.finalRound(), uniformScores(fixture, 3), fixture.members());
-        mutableClock.set(evaluation.finalRound().closesAt().minusSeconds(1));
-        CountDownLatch completionStored = new CountDownLatch(1), commit = new CountDownLatch(1), generationStarted = new CountDownLatch(1);
+        // given
+        EvaluationRounds evaluation = closeMidAndScheduleFinal(fixture, uniformScores(fixture, 3));
+        mutableClock.set(evaluation.finalRound().opensAt().minusSeconds(1));
+        CountDownLatch completionStored = new CountDownLatch(1), commit = new CountDownLatch(1), openingStarted = new CountDownLatch(1);
         var executor = Executors.newFixedThreadPool(2);
         try {
             var completion = executor.submit(() -> new TransactionTemplate(platformTransactionManager).executeWithoutResult(transaction -> {
@@ -505,14 +524,24 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
                 catch (InterruptedException failure) { Thread.currentThread().interrupt(); throw new IllegalStateException(failure); }
             }));
             assertThat(completionStored.await(10, TimeUnit.SECONDS)).isTrue();
-            mutableClock.set(evaluation.finalRound().closesAt());
-            evaluationRoundLifecycleWorker.processScheduledRounds();
-            var generation = executor.submit(() -> { generationStarted.countDown(); return generate(fixture); });
-            assertThat(generationStarted.await(10, TimeUnit.SECONDS)).isTrue();
-            assertThatThrownBy(() -> generation.get(200, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
+            // when
+            mutableClock.set(evaluation.finalRound().opensAt());
+            var opening = executor.submit(() -> {
+                openingStarted.countDown();
+                return processSchedulesAndGetRound(fixture.manager(), evaluation.finalRound().id());
+            });
+            assertThat(openingStarted.await(10, TimeUnit.SECONDS)).isTrue();
+            assertThatThrownBy(() -> opening.get(200, TimeUnit.MILLISECONDS)).isInstanceOf(TimeoutException.class);
             commit.countDown();
             completion.get(10, TimeUnit.SECONDS);
-            JsonNode report = generation.get(10, TimeUnit.SECONDS);
+            // then
+            EvaluationRoundResponse opened = opening.get(10, TimeUnit.SECONDS);
+            assertThat(opened.status()).isEqualTo(EvaluationRoundStatus.OPEN);
+            mutableClock.set(opened.closesAt().minusSeconds(1));
+            submit(fixture, opened, uniformScores(fixture, 3), fixture.members());
+            mutableClock.set(opened.closesAt());
+            evaluationRoundLifecycleWorker.processScheduledRounds();
+            JsonNode report = generate(fixture);
             assertDecimal(member(report, fixture.leader()).get("details").get("taskRatioPercent"), "75.0000");
             assertDecimal(member(report, fixture.members().get(1)).get("details").get("taskRatioPercent"), "25.0000");
         } finally { commit.countDown(); executor.shutdownNow(); }
