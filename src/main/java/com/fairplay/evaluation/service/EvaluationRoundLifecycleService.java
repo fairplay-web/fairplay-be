@@ -12,6 +12,8 @@ import com.fairplay.evaluation.repository.MidFeedbackWorkSnapshotRepository;
 import com.fairplay.team.service.TeamLifecycleGuard;
 import com.fairplay.notification.NotificationEvents;
 import com.fairplay.space.entity.Space;
+import com.fairplay.team.entity.Team;
+import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.repository.TeamRepository;
@@ -20,6 +22,8 @@ import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -64,17 +68,19 @@ public class EvaluationRoundLifecycleService {
         Space space = spaceRepository.findByIdForUpdate(round.getSpaceId()).orElse(null);
         if (space == null) return;
         LocalDateTime now = LocalDateTime.now(clock);
-        if (now.isBefore(round.getOpensAt()) || !startBlockReasons(round, now).isEmpty()) return;
+        if (now.isBefore(round.getOpensAt()) || !now.isBefore(round.getClosesAt())) return;
 
         List<EvaluationRoundParticipant> fixedParticipants;
         if (round.getType() == EvaluationRoundType.MID) {
-            fixedParticipants = teamRepository.findBySpaceIdOrderByCreatedAtDescIdDesc(space.getId()).stream()
-                    .flatMap(team -> teamMembershipRepository.findByTeamIdAndStatus(team.getId(), TeamMembershipStatus.APPROVED)
-                            .stream().map(member -> new EvaluationRoundParticipant(roundId, member.getUserId(), team.getId())))
+            MidOpening opening = assessMidOpening(space, now);
+            if (!opening.blockReasons().isEmpty()) return;
+            fixedParticipants = opening.members().stream()
+                    .map(member -> new EvaluationRoundParticipant(roundId, member.getUserId(), member.getTeamId()))
                     .toList();
             space.lockMembership(now);
         } else {
-            EvaluationRound mid = evaluationRoundRepository.findBySpaceIdAndType(space.getId(), EvaluationRoundType.MID).orElseThrow();
+            EvaluationRound mid = findClosedMidWithParticipants(space.getId()).orElse(null);
+            if (mid == null) return;
             fixedParticipants = evaluationRoundParticipantRepository.findByRoundIdOrderByUserIdAsc(mid.getId()).stream()
                     .map(participant -> new EvaluationRoundParticipant(roundId, participant.getUserId(), participant.getTeamId()))
                     .toList();
@@ -93,18 +99,42 @@ public class EvaluationRoundLifecycleService {
         if (round.getStatus() != EvaluationRoundStatus.DRAFT || asOf.isBefore(round.getOpensAt())) return List.of();
         if (!asOf.isBefore(round.getClosesAt())) return List.of(EvaluationRoundStartBlockReason.SCHEDULE_EXPIRED);
         if (round.getType() == EvaluationRoundType.FINAL) {
-            EvaluationRound mid = evaluationRoundRepository.findBySpaceIdAndType(round.getSpaceId(), EvaluationRoundType.MID).orElse(null);
-            return mid == null || mid.getStatus() != EvaluationRoundStatus.CLOSED || evaluationRoundParticipantRepository.countByRoundId(mid.getId()) == 0
+            return findClosedMidWithParticipants(round.getSpaceId()).isEmpty()
                     ? List.of(EvaluationRoundStartBlockReason.MID_ROUND_NOT_CLOSED) : List.of();
         }
         Space space = spaceRepository.findById(round.getSpaceId()).orElseThrow();
-        if (space.getTeamBuildingClosesAt() == null) return List.of(EvaluationRoundStartBlockReason.TEAM_BUILDING_NOT_CONFIGURED);
-        if (asOf.isBefore(space.getTeamBuildingClosesAt())) return List.of(EvaluationRoundStartBlockReason.TEAM_BUILDING_OPEN);
-        var currentTeams = teamRepository.findBySpaceIdOrderByCreatedAtDescIdDesc(space.getId());
-        if (currentTeams.isEmpty()) return List.of(EvaluationRoundStartBlockReason.ROUND_PARTICIPANTS_EMPTY);
-        if (currentTeams.stream().anyMatch(team -> teamMembershipRepository.findByTeamIdAndStatus(team.getId(), TeamMembershipStatus.APPROVED).size() < 2)) {
-            return List.of(EvaluationRoundStartBlockReason.TEAM_TOO_SMALL);
+        return assessMidOpening(space, asOf).blockReasons();
+    }
+
+    private Optional<EvaluationRound> findClosedMidWithParticipants(Long spaceId) {
+        return evaluationRoundRepository.findBySpaceIdAndType(spaceId, EvaluationRoundType.MID)
+                .filter(mid -> mid.getStatus() == EvaluationRoundStatus.CLOSED
+                        && evaluationRoundParticipantRepository.countByRoundId(mid.getId()) > 0);
+    }
+
+    private MidOpening assessMidOpening(Space space, LocalDateTime asOf) {
+        if (space.getTeamBuildingClosesAt() == null) {
+            return MidOpening.blocked(EvaluationRoundStartBlockReason.TEAM_BUILDING_NOT_CONFIGURED);
         }
-        return List.of();
+        if (asOf.isBefore(space.getTeamBuildingClosesAt())) {
+            return MidOpening.blocked(EvaluationRoundStartBlockReason.TEAM_BUILDING_OPEN);
+        }
+        List<Team> currentTeams = teamRepository.findBySpaceIdOrderByCreatedAtDescIdDesc(space.getId());
+        if (currentTeams.isEmpty()) return MidOpening.blocked(EvaluationRoundStartBlockReason.ROUND_PARTICIPANTS_EMPTY);
+        Map<Long, List<TeamMembership>> approvedMembersByTeamId = teamMembershipRepository
+                .findBySpaceIdAndStatus(space.getId(), TeamMembershipStatus.APPROVED).stream()
+                .collect(Collectors.groupingBy(TeamMembership::getTeamId));
+        if (currentTeams.stream().anyMatch(team -> approvedMembersByTeamId.getOrDefault(team.getId(), List.of()).size() < 2)) {
+            return MidOpening.blocked(EvaluationRoundStartBlockReason.TEAM_TOO_SMALL);
+        }
+        List<TeamMembership> members = currentTeams.stream()
+                .flatMap(team -> approvedMembersByTeamId.get(team.getId()).stream()).toList();
+        return new MidOpening(members, List.of());
+    }
+
+    private record MidOpening(List<TeamMembership> members, List<EvaluationRoundStartBlockReason> blockReasons) {
+        private static MidOpening blocked(EvaluationRoundStartBlockReason reason) {
+            return new MidOpening(List.of(), List.of(reason));
+        }
     }
 }
