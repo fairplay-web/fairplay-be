@@ -111,7 +111,7 @@ public class TaskCommandService {
         TeamContext teamContext = locked.teamContext();
         Long teamId = previousTask.getTeamId();
         membershipAccess.requireApprovedTeamMember(teamId, userId);
-        evaluationWorkGuard.requireWorkOpen(teamId);
+        LocalDateTime now = evaluationWorkGuard.requireWorkOpen(teamId);
         List<TaskAssignment> previousAssignments = taskAssignments(taskId);
         boolean revisingWithDepartedAssignees = previousTask.getStatus() == TaskStatus.DONE
                 && request.getStatus() == TaskStatus.REVISING
@@ -124,7 +124,6 @@ public class TaskCommandService {
         LocalDateTime previousDueAt = previousTask.getDueAt();
         TaskStatus previousStatus = previousTask.getStatus();
         Map<String, Object> previousTaskSnapshot = taskSnapshot(previousTask, previousAllocationByUserId);
-        LocalDateTime now = LocalDateTime.now(clock);
         validateScheduleUpdate(previousTask, request);
         validateDelayReasonUpdate(previousTask, request, now);
         TaskUpdateValues proposedValues = TaskUpdateValues.from(previousTask, request, userId, now);

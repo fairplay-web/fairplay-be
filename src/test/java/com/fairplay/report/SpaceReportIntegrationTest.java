@@ -6,14 +6,18 @@ import com.fairplay.space.entity.SpaceMemberRole;
 import com.fairplay.space.entity.SpaceMembership;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
+import com.fairplay.team.service.TeamLifecycleGuard;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -25,6 +29,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 class SpaceReportIntegrationTest extends ReportIntegrationSupport {
+    @Autowired TeamLifecycleGuard teamLifecycleGuard;
+
     @Test @DisplayName("전체 팀 리포트를 같은 비율로 생성·공개하고 반복 요청은 결과·시각·감사·알림을 보존한다")
     void bulkReportsAreAtomicAndIdempotent() throws Exception {
         List<Fixture> allTeams = twoTeams("bulk-success");
@@ -259,6 +265,47 @@ class SpaceReportIntegrationTest extends ReportIntegrationSupport {
             assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM personal_notification_outbox WHERE type='CONTRIBUTION_REPORT_PUBLISHED'", Long.class)).isEqualTo(4);
         } finally { executor.shutdownNow(); }
     }
+
+    @Test @DisplayName("팀 작업 잠금이 유지되는 동안에도 저장된 전체 리포트를 공개한다")
+    void publishesReportsWhileTeamWorkLockIsHeld() throws Exception {
+        // given
+        List<Fixture> teams = twoTeams("bulk-publish-with-team-work");
+        Fixture first = teams.getFirst();
+        for (Fixture team : teams) completeTask(team, 1, Map.of(team.leader(), 100));
+        finishSpaceRounds(teams, false);
+        bulkGenerate(first, null);
+
+        CountDownLatch teamWorkLocked = new CountDownLatch(1);
+        CountDownLatch releaseTeamWork = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var teamWork = executor.submit(() -> new TransactionTemplate(platformTransactionManager).executeWithoutResult(transaction -> {
+                teamLifecycleGuard.acquireSharedTeamLock(first.teamId());
+                teamWorkLocked.countDown();
+                try {
+                    if (!releaseTeamWork.await(20, TimeUnit.SECONDS)) throw new IllegalStateException("팀 작업 잠금 해제 대기 시간 초과");
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(exception);
+                }
+            }));
+            try {
+                assertThat(teamWorkLocked.await(10, TimeUnit.SECONDS)).isTrue();
+
+                // when
+                var publication = executor.submit(() -> bulkPublish(first));
+                JsonNode published = publication.get(10, TimeUnit.SECONDS);
+
+                // then
+                assertThat(published.get("publishedTeamCount").asInt()).isEqualTo(teams.size());
+                assertThat(published.get("teams")).allSatisfy(team ->
+                        assertThat(team.get("reportStatus").asText()).isEqualTo("PUBLISHED"));
+            } finally {
+                releaseTeamWork.countDown();
+            }
+            teamWork.get(10, TimeUnit.SECONDS);
+        }
+    }
+
     private List<Fixture> twoTeams(String prefix) {
         Fixture first = fixture(prefix, 2);
         List<UUID> members = List.of(user(prefix + "-other0"), user(prefix + "-other1"));

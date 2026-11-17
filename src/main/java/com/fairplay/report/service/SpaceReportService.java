@@ -55,7 +55,9 @@ public class SpaceReportService {
 
     public SpaceReportResponse generate(UUID managerId, Long spaceId, ReportWeights requestedWeights) {
         Space space = lockSpace(managerId, spaceId);
-        List<Team> currentTeams = lockTeams(spaceId);
+        List<Team> currentTeams = requireTeams(spaceId);
+        // 마감 직전에 허용된 작업 변경까지 끝난 뒤 리포트 입력을 읽는다.
+        currentTeams.forEach(team -> teamLifecycleGuard.acquireExclusiveTeamLock(team.getId()));
         Map<Long, ContributionReport> existing = reportMap(spaceId);
         int publishedTeamCount = countPublishedReports(existing);
         ReportWeights weights = reportWriter.confirmWeights(space, requestedWeights);
@@ -78,7 +80,7 @@ public class SpaceReportService {
 
     public SpaceReportResponse publish(UUID managerId, Long spaceId) {
         Space space = lockSpace(managerId, spaceId);
-        List<Team> currentTeams = lockTeams(spaceId);
+        List<Team> currentTeams = requireTeams(spaceId);
         Map<Long, ContributionReport> existing = reportMap(spaceId);
         int publishedTeamCount = countPublishedReports(existing);
         if (existing.isEmpty()) throw ReportException.reportsNotGenerated();
@@ -100,11 +102,9 @@ public class SpaceReportService {
         return space;
     }
 
-    private List<Team> lockTeams(Long spaceId) {
+    private List<Team> requireTeams(Long spaceId) {
         List<Team> currentTeams = orderedTeams(spaceId);
         if (currentTeams.isEmpty()) throw ReportException.teamsEmpty();
-        // 팀 생성·삭제는 스페이스 잠금과 직렬화하고 모든 팀 게이트를 같은 순서로 획득한다.
-        currentTeams.forEach(team -> teamLifecycleGuard.acquireExclusiveTeamLock(team.getId()));
         return currentTeams;
     }
 

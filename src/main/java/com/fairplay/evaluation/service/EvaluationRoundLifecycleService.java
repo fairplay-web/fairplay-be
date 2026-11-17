@@ -84,6 +84,11 @@ public class EvaluationRoundLifecycleService {
             fixedParticipants = evaluationRoundParticipantRepository.findByRoundIdOrderByUserIdAsc(mid.getId()).stream()
                     .map(participant -> new EvaluationRoundParticipant(roundId, participant.getUserId(), participant.getTeamId()))
                     .toList();
+            // 시작 직전에 허용한 작업 쓰기가 끝난 뒤 평가를 개방한다.
+            fixedParticipants.stream().map(EvaluationRoundParticipant::getTeamId).distinct().sorted()
+                    .forEach(teamLifecycleGuard::acquireExclusiveTeamLock);
+            now = LocalDateTime.now(clock);
+            if (!now.isBefore(round.getClosesAt())) return;
         }
         evaluationRoundParticipantRepository.saveAll(fixedParticipants);
         round.open(now);

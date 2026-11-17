@@ -415,8 +415,8 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         text(reviewedTask.id(), "완료한 검토 자료");
         TaskResponse unreviewedTask = task();
         text(unreviewedTask.id(), "아직 검토하지 않은 자료");
-        EvaluationRoundResponse finalRound = openFinalRound();
-        time.set(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)).minusSeconds(1));
+        EvaluationRoundResponse finalRound = scheduleFinalRound();
+        time.set(finalRound.opensAt().toInstant(ZoneOffset.ofHours(9)).minusSeconds(1));
 
         mockMvc.perform(post(path(reviewedTask.id())).with(as(member)).with(csrf().asHeader()))
                 .andExpect(status().isAccepted()).andExpect(jsonPath("$.status").value("PENDING"));
@@ -427,7 +427,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         var storedTasks = jdbcTemplate.queryForList("SELECT * FROM tasks ORDER BY id");
         Long activityCount = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM activity_logs", Long.class);
 
-        for (Instant requestTime : List.of(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)), finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)).plusNanos(1))) {
+        for (Instant requestTime : List.of(finalRound.opensAt().toInstant(ZoneOffset.ofHours(9)), finalRound.opensAt().toInstant(ZoneOffset.ofHours(9)).plusNanos(1))) {
             time.set(requestTime);
             for (Long taskId : List.of(reviewedTask.id(), unreviewedTask.id())) {
                 mockMvc.perform(post(path(taskId)).with(as(member)).with(csrf().asHeader()))
@@ -450,13 +450,13 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     void failsQueuedReviewWhenFinalDeadlineArrives() throws Exception {
         TaskResponse task = task();
         text(task.id(), "검토할 자료");
-        EvaluationRoundResponse finalRound = openFinalRound();
-        time.set(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)).minusSeconds(60));
+        EvaluationRoundResponse finalRound = scheduleFinalRound();
+        time.set(finalRound.opensAt().toInstant(ZoneOffset.ofHours(9)).minusSeconds(60));
         mockMvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
                 .andExpect(status().isAccepted());
         doThrow(new AssertionError("마감된 대기 검토는 제공자를 호출할 수 없습니다.")).when(openAiReviewClient).review(any(), any());
 
-        time.set(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)));
+        time.set(finalRound.opensAt().toInstant(ZoneOffset.ofHours(9)));
         aiReviewWorker.processOne();
 
         mockMvc.perform(get(path(task.id())).with(as(member)))
@@ -478,8 +478,8 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     void keepsInFlightFeedbackAfterFinalDeadline() throws Exception {
         TaskResponse task = task();
         text(task.id(), "검토할 자료");
-        EvaluationRoundResponse finalRound = openFinalRound();
-        time.set(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)).minusSeconds(1));
+        EvaluationRoundResponse finalRound = scheduleFinalRound();
+        time.set(finalRound.opensAt().toInstant(ZoneOffset.ofHours(9)).minusSeconds(1));
         var submitted = aiReviewService.request(member, task.id());
         CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
         doAnswer(call -> {
@@ -491,7 +491,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
         try {
             var running = executor.submit(aiReviewWorker::processOne);
             assertThat(entered.await(10, TimeUnit.SECONDS)).isTrue();
-            time.set(finalRound.closesAt().toInstant(ZoneOffset.ofHours(9)));
+            time.set(finalRound.opensAt().toInstant(ZoneOffset.ofHours(9)));
             mockMvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
                     .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_WORK_CLOSED"));
             release.countDown();
@@ -527,26 +527,23 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("COMPLETED"));
     }
 
-    @Test @DisplayName("OPEN FINAL 마감을 늦추거나 앞당기면 AI 검토도 변경된 마감 시각을 따른다")
-    void followsRevisedFinalClosingTime() throws Exception {
+    @Test @DisplayName("최종 평가 제출 마감을 연장해도 AI 검토를 다시 요청할 수 없다")
+    void doesNotReopenReviewWhenFinalClosingTimeChanges() throws Exception {
+        // given
         TaskResponse task = task();
         text(task.id(), "검토할 자료");
-        EvaluationRoundResponse original = openFinalRound();
-        EvaluationRoundResponse extended = evaluationRoundService.update(manager, original.id(),
+        EvaluationRoundResponse scheduled = scheduleFinalRound();
+        time.set(scheduled.opensAt().toInstant(ZoneOffset.ofHours(9)));
+        EvaluationRoundResponse original = processSchedulesAndGetRound(manager, scheduled.id());
+
+        // when
+        evaluationRoundService.update(manager, original.id(),
                 new UpdateEvaluationRoundRequest(null, original.closesAt().plusMinutes(2), original.version()));
         time.set(original.closesAt().toInstant(ZoneOffset.ofHours(9)));
 
-        mockMvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
-                .andExpect(status().isAccepted());
-        aiReviewWorker.processOne();
-        assertThat(aiReviewService.get(member, task.id()).status()).isEqualTo(Status.COMPLETED);
-        LocalDateTime earlierClosingTime = original.closesAt().plusSeconds(30);
-        evaluationRoundService.update(manager, original.id(), new UpdateEvaluationRoundRequest(null, earlierClosingTime, extended.version()));
-        time.set(earlierClosingTime.toInstant(ZoneOffset.ofHours(9)));
-
+        // then
         mockMvc.perform(post(path(task.id())).with(as(member)).with(csrf().asHeader()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TASK_WORK_CLOSED"));
-        assertThat(aiReviewService.get(member, task.id()).status()).isEqualTo(Status.COMPLETED);
     }
 
     @Test @DisplayName("산출물 집합·본문·파일 교체는 무효화하고 저장 실패는 자료와 현재 결과를 함께 롤백한다")
@@ -570,7 +567,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
     }
 
     private UUID user(String subject) { return authService.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id(); }
-    private EvaluationRoundResponse openFinalRound() {
+    private EvaluationRoundResponse scheduleFinalRound() {
         LocalDateTime midOpensAt = at("2026-10-04T09:00:00");
         EvaluationRoundResponse mid = evaluationRoundService.create(manager, spaceId,
                 new CreateEvaluationRoundRequest(EvaluationRoundType.MID, midOpensAt, midOpensAt.plusMinutes(1)));
@@ -578,8 +575,7 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
                 new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusMinutes(3)));
         time.set(mid.opensAt().toInstant(ZoneOffset.ofHours(9)));
         processSchedulesAndGetRound(manager, mid.id());
-        time.set(finalRound.opensAt().toInstant(ZoneOffset.ofHours(9)));
-        return processSchedulesAndGetRound(manager, finalRound.id());
+        return finalRound;
     }
     private TaskResponse task() {
         return taskCommandService.createTask(member, teamId, new CreateTaskRequest("작업", "자료를 정리합니다", 30, (at("2026-10-10T09:00:00")).minusDays(1), at("2026-10-10T09:00:00"), List.of(new TaskAssigneeRequest(member, 100))));

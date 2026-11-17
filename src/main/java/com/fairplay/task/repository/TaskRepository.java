@@ -113,8 +113,14 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
             """)
     List<MemberOpenTaskCount> countOpenTasksByAssignee(@Param("teamId") Long teamId);
 
-    @Query("select task from Task task where task.teamId = :teamId and task.status = com.fairplay.task.entity.TaskStatus.DONE and task.completedAt <= :cutoffAt order by task.id")
-    List<Task> findCompletedForReport(@Param("teamId") Long teamId, @Param("cutoffAt") LocalDateTime cutoffAt);
+    @Query("""
+            select task from Task task
+            where task.teamId = :teamId and task.status = com.fairplay.task.entity.TaskStatus.DONE
+                and (task.completedAt < :cutoffAt or (:includeCutoff = true and task.completedAt = :cutoffAt))
+            order by task.id
+            """)
+    List<Task> findCompletedForReport(@Param("teamId") Long teamId, @Param("cutoffAt") LocalDateTime cutoffAt,
+                                      @Param("includeCutoff") boolean includeCutoff);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select t from Task t where t.id = :id")

@@ -469,7 +469,14 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
                 taskQueryService.getTask(fixture.leader(), task.id()).task().version(), null, null, null, null, null,
                 TaskStatus.IN_PROGRESS, null, null));
         EvaluationRoundResponse finalRound = scheduleFinalRound(fixture);
-        mutableClock.set(finalRound.closesAt());
+        mutableClock.set(finalRound.opensAt().minusSeconds(1));
+        TaskResponse contribution = taskQueryService.getTask(fixture.leader(), task.id()).task();
+        taskCommandService.updateContribution(fixture.leader(), task.id(), contributionUpdate(contribution.version()));
+
+        // 워커가 실행되기 전에도 예약 시작 정각부터 작업을 마감한다.
+        mutableClock.set(finalRound.opensAt());
+        assertThat(evaluationRoundService.list(fixture.manager(), fixture.space().getId()).getLast().status())
+                .isEqualTo(EvaluationRoundStatus.DRAFT);
 
         assertThat(taskQueryService.getTask(fixture.leader(), task.id()).task().completionBlockReason())
                 .isEqualTo(CompletionBlockReason.WORK_PERIOD_CLOSED);
@@ -497,6 +504,42 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         assertThat(apiCode(() -> taskCommandService.updateTask(fixture.leader(), task.id(), new UpdateTaskRequest(
                 inProgress.version(), null, null, null, null, null, TaskStatus.DONE, null, null))))
                 .isEqualTo("TASK_WORK_CLOSED");
+    }
+
+    @Test
+    @DisplayName("최종 평가 시작을 소급 지정할 수 없고 개방 대기 중에는 제출 마감만 연장할 수 있다")
+    void keepsFinalOpeningFixedOnceWorkCloses() {
+        // given
+        Fixture fixture = fixture();
+        EvaluationRoundResponse mid = openMidRound(fixture);
+        mutableClock.set(mid.closesAt().plusSeconds(1));
+        assertThat(apiCode(() -> evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), now().plusHours(1)))))
+                .isEqualTo("INVALID_ROUND_WINDOW");
+        EvaluationRoundResponse finalRound = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, now().plusMinutes(1), now().plusHours(1)));
+        assertThat(apiCode(() -> evaluationRoundService.update(fixture.manager(), finalRound.id(),
+                new UpdateEvaluationRoundRequest(mid.closesAt(), finalRound.closesAt(), finalRound.version()))))
+                .isEqualTo("INVALID_ROUND_WINDOW");
+
+        // when
+        mutableClock.set(finalRound.closesAt());
+        LocalDateTime extendedClosesAt = now().plusHours(1);
+        assertThat(apiCode(() -> evaluationRoundService.update(fixture.manager(), finalRound.id(),
+                new UpdateEvaluationRoundRequest(now().plusMinutes(15), extendedClosesAt, finalRound.version()))))
+                .isEqualTo("INVALID_REQUEST");
+        EvaluationRoundResponse extended = evaluationRoundService.update(fixture.manager(), finalRound.id(),
+                new UpdateEvaluationRoundRequest(null, extendedClosesAt, finalRound.version()));
+
+        // then
+        assertThat(extended.status()).isEqualTo(EvaluationRoundStatus.DRAFT);
+        assertThat(extended.opensAt()).isEqualTo(finalRound.opensAt());
+        assertThat(processSchedulesAndGetRound(fixture.manager(), finalRound.id()).status())
+                .isEqualTo(EvaluationRoundStatus.OPEN);
+        assertThat(peerEvaluationService.getTargets(fixture.leader(), finalRound.id())).hasSize(1);
+        assertThat(apiCode(() -> taskCommandService.createTask(fixture.leader(), fixture.team().id(),
+                new CreateTaskRequest("새 작업", "설명", 30, now(), now().plusDays(1),
+                        List.of(new TaskAssigneeRequest(fixture.leader(), 100)))))).isEqualTo("TASK_WORK_CLOSED");
     }
 
     @Test

@@ -19,7 +19,7 @@ public class TaskException extends ApiException {
     }
 
     public static TaskException workPeriodClosed() {
-        return new TaskException(HttpStatus.CONFLICT, "TASK_WORK_CLOSED", "최종 평가 마감 이후에는 작업을 변경할 수 없습니다.");
+        return new TaskException(HttpStatus.CONFLICT, "TASK_WORK_CLOSED", "최종 평가 시작 예정 시각부터 작업을 변경할 수 없습니다.");
     }
 
 

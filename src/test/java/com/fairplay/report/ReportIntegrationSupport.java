@@ -145,14 +145,21 @@ abstract class ReportIntegrationSupport extends PostgresIntegrationTest {
                 null, null, null, null, null, status, null, null));
     }
 
-    EvaluationRounds openRounds(Fixture fixture, Map<UUID, PeerScores> midScores) {
+    EvaluationRounds closeMidAndScheduleFinal(Fixture fixture, Map<UUID, PeerScores> midScores) {
         mutableClock.set(NOW.plusHours(1));
         EvaluationRoundResponse mid = evaluationRoundService.create(fixture.manager(), fixture.spaceId(), new CreateEvaluationRoundRequest(EvaluationRoundType.MID, mutableClock.now(), mutableClock.now().plusHours(1)));
-        EvaluationRoundResponse finalRound = evaluationRoundService.create(fixture.manager(), fixture.spaceId(), new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt(), mid.closesAt().plusHours(1)));
+        EvaluationRoundResponse finalRound = evaluationRoundService.create(fixture.manager(), fixture.spaceId(), new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, mid.closesAt().plusMinutes(1), mid.closesAt().plusHours(1)));
         processSchedulesAndGetRound(fixture.manager(), mid.id());
         submit(fixture, mid, midScores, fixture.members());
         mutableClock.set(mid.closesAt());
-        return new EvaluationRounds(mid, processSchedulesAndGetRound(fixture.manager(), finalRound.id()));
+        evaluationRoundLifecycleWorker.processScheduledRounds();
+        return new EvaluationRounds(mid, finalRound);
+    }
+
+    EvaluationRounds openRounds(Fixture fixture, Map<UUID, PeerScores> midScores) {
+        EvaluationRounds scheduled = closeMidAndScheduleFinal(fixture, midScores);
+        mutableClock.set(scheduled.finalRound().opensAt());
+        return new EvaluationRounds(scheduled.mid(), processSchedulesAndGetRound(fixture.manager(), scheduled.finalRound().id()));
     }
 
     EvaluationRounds finishRounds(Fixture fixture, Map<UUID, PeerScores> midScores, Map<UUID, PeerScores> finalScores) {

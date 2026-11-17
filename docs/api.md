@@ -301,6 +301,13 @@ DB에 저장된 CLOSED만 허용하고 DRAFT/OPEN은 `409 ROUND_NOT_CLOSED`로 �
 - `GET /api/teams/{teamId}/mid-feedback`는 중간 평가가 마감되고 해당 팀의 고정 평가 대상자가 모두 최종 제출하면 `roundId`, `teamId`, `asOf`, `workSnapshotAt`, `members`를 반환합니다. `asOf`는 조회 시각이고 `workSnapshotAt`은 작업 현황의 기준인 중간 평가 마감 시각(`closesAt`)입니다. 일반 팀원은 본인 결과만, 해당 스페이스 MANAGER는 팀의 고정 평가 대상자 결과를 조회합니다.
 - `members[].workSummary`에는 마감 당시의 완료·진행 중(수정 중 포함)·마감 지연 건수와 팀 완료 작업량 대비 본인의 완료 작업량 비율을 담습니다. 완료 작업량에는 담당 배분을 반영하며 팀 전체 완료 작업량이 0이면 비율은 `null`입니다. 당시 작업 현황을 복원할 수 없는 기존 회차는 동료 평가 결과를 반환하고 `workSnapshotAt`과 `workSummary`를 `null`로 반환합니다. 회차 버전은 일정 수정에 사용합니다.
 
+### 최종 평가 시작과 작업 마감
+
+- FINAL 회차의 `opensAt`은 평가 시작 예정 시각이자 작업 마감 시각입니다. 정각부터 DRAFT 상태에서도 작업·산출물 변경과 AI 검토 요청을 `409 TASK_WORK_CLOSED`로 막습니다. 작업 보드는 `WORK_PERIOD_CLOSED`를 완료 제한 사유로, `/api/me/tasks`와 `/api/me/todos`는 `TASK_WORK_CLOSED`를 업무 제한 사유로 제공할 수 있습니다. 기존 권한으로 조회할 수 있습니다.
+- FINAL을 등록하거나 예정 시작 전 일정을 수정할 때 과거의 `opensAt`은 `400 INVALID_ROUND_WINDOW`입니다. 예정 시작에 도달한 FINAL DRAFT의 PATCH는 `opensAt`을 생략하고 미래의 `closesAt`과 `expectedVersion`을 보냅니다. `opensAt`을 보내면 `400 INVALID_REQUEST`입니다.
+- 평가 작성·신규 제출은 워커가 실제 개방한 시점부터 `closesAt` 직전까지 가능합니다. `closesAt` 변경은 작업 마감을 연장하지 않습니다.
+- 신규 기준을 적용하는 리포트는 `cutoffAt`에 FINAL의 `opensAt`을 저장하고, 그 전에 완료되어 DONE 상태인 작업의 가중치와 배분만 집계합니다. V41 적용 전에 시작 예정 시각에 도달한 FINAL의 미생성 리포트에는 기존 `closesAt` 이하 기준을 유지합니다.
+
 ## 개인 알림함과 통합 내 할 일
 
 입력·응답·권한의 개발 기준은 [개인 알림·통합 내 할 일 계약](https://app.notion.com/p/4062567033ac814fbfc8c29f620e85ea)과 연결된 상세 API입니다. 작업·평가 통합 화면은 [통합 조회 명세](https://app.notion.com/p/4062567033ac812a9e06d56cd995025c)의 `/api/me/todos`를 사용합니다.
@@ -316,7 +323,7 @@ DB에 저장된 CLOSED만 허용하고 DRAFT/OPEN은 `409 ROUND_NOT_CLOSED`로 �
 
 모두 사용자 세션이 필요하고 읽음 변경에는 같은 세션의 CSRF 토큰이 필요합니다. 조회 대상은 세션 사용자로 고정합니다. 알림을 읽어도 작업 완료·평가 제출·가입 승인·팀 삭제 동의는 처리하지 않습니다.
 
-작업 전용 `/api/me/tasks`는 현재 스페이스와 APPROVED 팀 소속, 본인 담당 배분이 모두 유효한 `TODO/IN_PROGRESS/REVISING`만 `dueAt ASC,taskId ASC`로 반환합니다. DONE은 제외합니다. 시작일 전·기한 경과·FINAL 마감·팀 삭제 동결·최소 인원 미달인 미완료 작업도 표시하고 `workRestrictionReasons`로 업무 제한을 안내합니다. 실제 완료·수정은 기존 작업 상세 API의 권한·버전·조건을 다시 검사합니다. 목록은 DTO 배열 자체이며 빈 결과는 `[]`입니다. 완료 탭·summary·상태/날짜별 필터는 제공하지 않습니다.
+작업 전용 `/api/me/tasks`는 현재 스페이스와 APPROVED 팀 소속, 본인 담당 배분이 모두 유효한 `TODO/IN_PROGRESS/REVISING`만 `dueAt ASC,taskId ASC`로 반환합니다. DONE은 제외합니다. 시작일 전·기한 경과·최종 평가 시작에 따른 작업 마감·팀 삭제 동결·최소 인원 미달인 미완료 작업도 표시하고 `workRestrictionReasons`로 업무 제한을 안내합니다. 실제 완료·수정은 기존 작업 상세 API의 권한·버전·조건을 다시 검사합니다. 목록은 DTO 배열 자체이며 빈 결과는 `[]`입니다. 완료 탭·summary·상태/날짜별 필터는 제공하지 않습니다.
 
 통합 화면은 `/api/me/todos` 응답의 `items`에서 `type`으로 작업과 동료평가를 구분하고 `(type,id)`를 항목 키로 사용합니다. `totalCount`는 페이지 크기와 관계없는 동일 조건의 전체 작업·미제출 평가 수입니다. 기존 배열 응답을 사용하는 프론트는 `response.items`와 `response.totalCount`로 변경해야 합니다. 빈 페이지에서도 `totalCount`는 실제 전체 수를 유지하며 목록과 같은 시점으로 계산합니다. 기존 `/api/me/tasks`는 작업 전용 호환 경로로 유지합니다. 평가는 최종 제출하거나 마감되면 목록에서 빠지며 임시 저장·알림 읽음은 완료로 처리하지 않습니다. 기존 평가 작성 화면으로 이동해 제출합니다. 이 조회 확장에 새 마이그레이션이나 필수 환경 변수는 없습니다.
 
@@ -439,7 +446,7 @@ V43은 첨부 테이블과 삭제 시 파일 정리 큐를 등록하는 트리�
 | authorName | string 또는 null | 현재 사용자 이름. 계정 삭제 시 null |
 | updatedAt | LocalDateTime | 마지막 실제 사유 변경 시각 |
 
-동일한 사유를 다시 저장해도 작성자·사유 수정 시각은 바뀌지 않습니다. 작업 상세를 조회할 수 있는 팀원·해당 스페이스 MANAGER에게 공개합니다. 완료 후에는 수정할 수 없고 기록을 보존합니다. DONE → REVISING 이후에는 기존 사유를 유지하며 현재 담당자가 수정하거나 기존 사유로 다시 완료할 수 있습니다. FINAL 마감 이후에는 사유 입력·완료·재수정을 허용하지 않습니다.
+동일한 사유를 다시 저장해도 작성자·사유 수정 시각은 바뀌지 않습니다. 작업 상세를 조회할 수 있는 팀원·해당 스페이스 MANAGER에게 공개합니다. 완료 후에는 수정할 수 없고 기록을 보존합니다. DONE → REVISING 이후에는 기존 사유를 유지하며 현재 담당자가 수정하거나 기존 사유로 다시 완료할 수 있습니다. FINAL 시작 예정 시각부터 사유 입력·완료·재수정을 허용하지 않습니다.
 
 V39는 사유와 작성자·수정 시각 컬럼을 추가합니다. 기존 데이터에 임의의 사유를 채우지 않으며 과거 완료 작업은 그대로 유지합니다. 스키마 적용 후 새 프론트의 일정 입력 잠금·사유 입력 후 완료·상세 표시를 함께 연동합니다.
 
@@ -449,7 +456,7 @@ V39는 사유와 작성자·수정 시각 컬럼을 추가합니다. 기존 데�
 
 ## 리포트의 팀 내 작업량 요약
 
-`GET /api/teams/{teamId}/report`의 `ReportResponse.workloadSummary`에서 FINAL 마감 기준의 팀 작업량 분포를 제공합니다. 새 API 호출이나 현재 작업 목록 재집계는 필요하지 않습니다. 기존 점수 배열 `members`는 일반 팀원에게 본인 한 명만 제공하며, `workloadSummary.members`에는 고정 평가 참여자 전원의 작업량 정보만 제공합니다.
+`GET /api/teams/{teamId}/report`의 `ReportResponse.workloadSummary`에서 리포트의 `cutoffAt` 기준 팀 작업량 분포를 제공합니다. 새 API 호출이나 현재 작업 목록 재집계는 필요하지 않습니다. 기존 점수 배열 `members`는 일반 팀원에게 본인 한 명만 제공하며, `workloadSummary.members`에는 고정 평가 참여자 전원의 작업량 정보만 제공합니다.
 
 | workloadSummary 필드 | 타입 | 설명 |
 | --- | --- | --- |

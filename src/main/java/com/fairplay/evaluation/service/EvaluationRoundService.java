@@ -9,6 +9,7 @@ import com.fairplay.evaluation.dto.response.EvaluationRoundResponse;
 import com.fairplay.evaluation.dto.response.EvaluationRoundResponse.SubmissionStatus;
 import com.fairplay.evaluation.entity.EvaluationRound;
 import com.fairplay.evaluation.entity.EvaluationRoundParticipant;
+import com.fairplay.evaluation.entity.EvaluationRoundStatus;
 import com.fairplay.evaluation.entity.EvaluationRoundType;
 import com.fairplay.evaluation.exception.EvaluationException;
 import com.fairplay.evaluation.repository.EvaluationRoundParticipantRepository;
@@ -16,6 +17,8 @@ import com.fairplay.evaluation.repository.EvaluationRoundRepository;
 import com.fairplay.space.entity.Space;
 import com.fairplay.space.exception.SpaceException;
 import com.fairplay.space.repository.SpaceRepository;
+import com.fairplay.team.repository.TeamRepository;
+import com.fairplay.team.service.TeamLifecycleGuard;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -32,6 +35,8 @@ public class EvaluationRoundService {
     private final EvaluationRoundRepository evaluationRoundRepository;
     private final EvaluationRoundParticipantRepository evaluationRoundParticipantRepository;
     private final SpaceRepository spaceRepository;
+    private final TeamRepository teamRepository;
+    private final TeamLifecycleGuard teamLifecycleGuard;
     private final MembershipAccess membershipAccess;
     private final ActivityLogService activityLogService;
     private final Clock clock;
@@ -41,7 +46,7 @@ public class EvaluationRoundService {
         Space space = lockSpace(spaceId);
         membershipAccess.requireSpaceManager(spaceId, userId);
         LocalDateTime now = now();
-        validateWindow(request.opensAt(), request.closesAt(), now);
+        validateNewWindow(request.type(), request.opensAt(), request.closesAt(), now);
         validateSchedule(space, request.type(), request.opensAt(), request.closesAt());
         if (evaluationRoundRepository.findBySpaceIdAndType(spaceId, request.type()).isPresent()) {
             throw EvaluationException.roundConflict();
@@ -67,6 +72,13 @@ public class EvaluationRoundService {
         membershipAccess.requireSpaceManager(space.getId(), userId);
         LocalDateTime now = now();
         if (!round.getVersion().equals(request.expectedVersion())) throw SpaceException.versionConflict();
+        if (round.getStatus() == EvaluationRoundStatus.DRAFT && round.getType() == EvaluationRoundType.FINAL
+                && request.opensAt() != null && !request.opensAt().equals(round.getOpensAt()) && now.isBefore(round.getOpensAt())) {
+            // 작업 쓰기와 시작 시각 변경이 같은 팀에서 동시에 확정되지 않도록 한다.
+            teamRepository.findBySpaceIdOrderByIdAsc(space.getId())
+                    .forEach(team -> teamLifecycleGuard.acquireExclusiveTeamLock(team.getId()));
+            now = now();
+        }
         switch (round.getStatus()) {
             case DRAFT -> updateDraftSchedule(round, space, request, now);
             case OPEN -> updateOpenSchedule(round, space, request, now);
@@ -80,8 +92,14 @@ public class EvaluationRoundService {
 
     private void updateDraftSchedule(EvaluationRound round, Space space,
                                      UpdateEvaluationRoundRequest request, LocalDateTime now) {
+        if (round.getType() == EvaluationRoundType.FINAL && !now.isBefore(round.getOpensAt())) {
+            if (request.opensAt() != null) throw ApiException.invalidRequest();
+            validateWindow(round.getOpensAt(), request.closesAt(), now);
+            round.reviseDraftClosingTime(request.closesAt());
+            return;
+        }
         if (request.opensAt() == null) throw ApiException.invalidRequest();
-        validateWindow(request.opensAt(), request.closesAt(), now);
+        validateNewWindow(round.getType(), request.opensAt(), request.closesAt(), now);
         validateSchedule(space, round.getType(), request.opensAt(), request.closesAt());
         round.reviseDraftWindow(request.opensAt(), request.closesAt());
     }
@@ -127,6 +145,12 @@ public class EvaluationRoundService {
 
     private LocalDateTime now() {
         return LocalDateTime.now(clock);
+    }
+
+    private void validateNewWindow(EvaluationRoundType type, LocalDateTime opensAt, LocalDateTime closesAt,
+                                   LocalDateTime now) {
+        validateWindow(opensAt, closesAt, now);
+        if (type == EvaluationRoundType.FINAL && opensAt.isBefore(now)) throw EvaluationException.invalidWindow();
     }
 
     private void validateWindow(LocalDateTime opensAt, LocalDateTime closesAt, LocalDateTime now) {

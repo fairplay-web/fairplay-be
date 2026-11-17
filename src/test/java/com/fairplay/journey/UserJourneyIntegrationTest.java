@@ -190,6 +190,12 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         completePeerRound(List.of(leader, member, otherMember), midId);
         manager.error("GET", roundPath(midId) + "/teams/" + teamId + "/responses", null, 409, "ROUND_NOT_CLOSED");
         time.set(START.plusSeconds(7200));
+        assertThat(manager.get("/api/spaces/" + spaceId + "/evaluation-rounds", 200).get(1).get("status").asText()).isEqualTo("DRAFT");
+        member.error("POST", taskList(teamId), taskBody(leader, member), 409, "TASK_WORK_CLOSED");
+        leader.error("PATCH", "/api/deliverables/" + text.get("id").asLong(),
+                Map.of("expectedVersion", 1, "text", "마감 후 수정을 시도합니다."), 409, "TASK_WORK_CLOSED");
+        member.error("POST", reviewPath, null, 409, "TASK_WORK_CLOSED");
+        assertThat(member.get(reviewPath, 200).get("status").asText()).isEqualTo("COMPLETED");
         evaluationRoundLifecycleWorker.processScheduledRounds();
         JsonNode midFeedback = member.get("/api/teams/" + teamId + "/mid-feedback", 200);
         assertThat(midFeedback.get("members")).hasSize(1);
@@ -198,17 +204,13 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         assertThat(manager.get(roundPath(midId) + "/teams/" + teamId + "/responses", 200).get("responses")).hasSize(6);
         member.error("GET", roundPath(midId) + "/teams/" + teamId + "/responses", null, 403, "FORBIDDEN");
         evaluationRoundLifecycleWorker.processScheduledRounds();
+        time.set(START.plusSeconds(10799));
         completePeerRound(List.of(leader, member, otherMember), finalId);
         String reportPath = "/api/teams/" + teamId + "/report";
         String spaceReportsPath = "/api/spaces/" + spaceId + "/reports";
         manager.error("POST", spaceReportsPath, null, 409, "REPORT_INPUT_INCOMPLETE");
         time.set(START.plusSeconds(10800));
         assertThat(manager.get("/api/spaces/" + spaceId + "/evaluation-rounds", 200).get(1).get("status").asText()).isEqualTo("CLOSED");
-        member.error("POST", taskList(teamId), taskBody(leader, member), 409, "TASK_WORK_CLOSED");
-        leader.error("PATCH", "/api/deliverables/" + text.get("id").asLong(),
-                Map.of("expectedVersion", 1, "text", "마감 후 수정을 시도합니다."), 409, "TASK_WORK_CLOSED");
-        member.error("POST", reviewPath, null, 409, "TASK_WORK_CLOSED");
-        assertThat(member.get(reviewPath, 200).get("status").asText()).isEqualTo("COMPLETED");
         evaluationRoundLifecycleWorker.processScheduledRounds();
 
         assertThat(member.get(reportPath, 200).isNull()).isTrue();
@@ -216,6 +218,7 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         JsonNode generated = manager.get(reportPath, 200);
         long reportId = generated.get("id").asLong();
         assertThat(generated.get("status").asText()).isEqualTo("UNPUBLISHED");
+        assertThat(generated.get("cutoffAt").asText()).isEqualTo(koreanTime(START.plusSeconds(7200)));
         assertDecimal(reportMember(generated, leader).get("totalScore"), "94.0");
         assertDecimal(reportMember(generated, member).get("totalScore"), "94.0");
         assertDecimal(reportMember(generated, otherMember).get("totalScore"), "24.0");
