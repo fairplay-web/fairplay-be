@@ -7,7 +7,6 @@ import com.fairplay.auth.entity.User;
 import com.fairplay.auth.repository.UserRepository;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.common.api.ApiException;
-import com.fairplay.deliverable.entity.Deliverable;
 import com.fairplay.deliverable.repository.DeliverableRepository;
 import com.fairplay.deliverable.storage.FileCleanupService;
 import com.fairplay.space.entity.Space;
@@ -38,7 +37,6 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -78,8 +76,8 @@ public class TeamDeletionService {
             teamDeletionRequestRepository.flush();
         }
         List<TeamMembership> approved = approvedMemberships(teamId);
-        int taskCount = taskRepository.findByTeamIdOrderByCreatedAtDescIdDesc(teamId).size();
-        int deliverableCount = teamDeliverables(teamId).size();
+        int taskCount = taskRepository.countByTeamId(teamId);
+        int deliverableCount = deliverableRepository.countByTeamId(teamId);
         TeamDeletionRequest request = teamDeletionRequestRepository.saveAndFlush(new TeamDeletionRequest(teamId, userId,
                 LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS), team.getMembershipVersion(), taskCount, deliverableCount));
         teamDeletionConsentRepository.saveAll(approved.stream()
@@ -134,8 +132,8 @@ public class TeamDeletionService {
                 .orElseThrow(TeamException::deletionRequestNotFound);
         requireMatchingDeletionRequest(request, team, requestId, expectedVersion);
         requireAllMemberConsents(teamId, requestId);
-        for (Deliverable deliverable : teamDeliverables(teamId)) {
-            fileCleanupService.enqueueFileCleanup(deliverable.getFileKey());
+        for (String fileKey : deliverableRepository.findFileKeysByTeamId(teamId)) {
+            fileCleanupService.enqueueFileCleanup(fileKey);
         }
         notificationEvents.cancelTeam(teamId);
         teamRepository.delete(team);
@@ -187,11 +185,6 @@ public class TeamDeletionService {
         if (!isDeletionRequestCurrent) return TeamDeletionRequestStatus.INVALIDATED;
         if (consents.stream().allMatch(TeamDeletionConsent::isAgreed)) return TeamDeletionRequestStatus.READY;
         return TeamDeletionRequestStatus.PENDING;
-    }
-
-    private List<Deliverable> teamDeliverables(Long teamId) {
-        return deliverableRepository.findByTeamIdOrderByCreatedAtDescIdDesc(teamId, Pageable.unpaged()).stream()
-                .sorted(Comparator.comparing(Deliverable::getId)).toList();
     }
 
     private List<TeamMembership> approvedMemberships(Long teamId) {

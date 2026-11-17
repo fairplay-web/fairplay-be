@@ -276,11 +276,16 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         assertThat(storedFileCount()).isEqualTo(1);
         colleague.patch(taskPath(taskId), completionBody(colleague, taskId), 200);
         assertThat(colleague.get(taskPath(taskId), 200).get("task").get("status").asText()).isEqualTo("DONE");
+        successor.post("/api/teams/" + teamId + "/deliverables",
+                Map.of("title", "팀 공용 메모", "text", "팀 전원이 공유하는 작업 메모입니다."), 201);
+        successor.multipart("POST", "/api/teams/" + teamId + "/deliverables/files",
+                Map.of("title", "팀 공용 파일"), FILE_TEXT, 201);
+        assertThat(storedFileCount()).isEqualTo(2);
 
         JsonNode deletion = successor.post("/api/teams/" + teamId + "/deletion-requests", null, 201);
         long requestId = deletion.get("id").asLong();
         assertThat(deletion.get("taskCount").asInt()).isEqualTo(1);
-        assertThat(deletion.get("deliverableCount").asInt()).isEqualTo(1);
+        assertThat(deletion.get("deliverableCount").asInt()).isEqualTo(3);
         assertThat(deletion.get("workFrozen").asBoolean()).isTrue();
         colleague.error("POST", taskList(teamId), taskBody(successor, colleague), 409, "TEAM_DELETION_IN_PROGRESS");
         successor.error("DELETE", deleteTeamPath(teamId, deletion), null, 409, "TEAM_DELETION_CONSENT_INCOMPLETE");

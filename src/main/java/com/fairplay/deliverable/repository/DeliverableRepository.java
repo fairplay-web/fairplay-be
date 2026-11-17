@@ -43,4 +43,9 @@ public interface DeliverableRepository extends JpaRepository<Deliverable, Long>,
     @Query("select coalesce(sum(d.sizeBytes),0) from Deliverable d where d.teamId = :teamId")
     long sumOriginalFileBytesByTeamId(@Param("teamId") Long teamId);
     boolean existsByTaskIdAndType(Long taskId, DeliverableType type);
+
+    int countByTeamId(Long teamId);
+
+    @Query("select d.fileKey from Deliverable d where d.teamId = :teamId and d.fileKey is not null order by d.id")
+    List<String> findFileKeysByTeamId(@Param("teamId") Long teamId);
 }
