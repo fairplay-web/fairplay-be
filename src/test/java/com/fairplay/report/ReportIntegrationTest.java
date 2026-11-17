@@ -513,7 +513,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         ReadyTask pending = readyTask(fixture, 3, Map.of(fixture.leader(), 100));
         // given
         EvaluationRounds evaluation = closeMidAndScheduleFinal(fixture, uniformScores(fixture, 3));
-        mutableClock.set(evaluation.finalRound().opensAt().minusSeconds(1));
+        mutableClock.set(evaluation.finalRound().opensAt().minusNanos(1));
         CountDownLatch completionStored = new CountDownLatch(1), commit = new CountDownLatch(1), openingStarted = new CountDownLatch(1);
         var executor = Executors.newFixedThreadPool(2);
         try {
