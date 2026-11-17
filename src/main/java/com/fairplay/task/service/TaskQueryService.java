@@ -5,6 +5,7 @@ import com.fairplay.auth.repository.UserRepository;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.repository.DeliverableRepository;
+import com.fairplay.evaluation.service.EvaluationWorkGuard;
 import com.fairplay.task.dto.response.CompletionBlockReason;
 import com.fairplay.task.dto.response.TaskAssigneeResponse;
 import com.fairplay.task.dto.response.TaskDetailResponse;
@@ -27,6 +28,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
@@ -46,17 +48,22 @@ public class TaskQueryService {
     private final UserRepository userRepository;
     private final MembershipAccess membershipAccess;
     private final TaskPolicy taskPolicy;
+    private final EvaluationWorkGuard evaluationWorkGuard;
 
     public List<TaskResponse> getTasks(UUID userId, Long teamId) {
         TeamReadContext teamContext = loadTeamContext(teamId);
         membershipAccess.requireTeamReadAccess(teamContext.team(), userId);
         List<Task> boardTasks = taskRepository.findByTeamIdOrderByCreatedAtDescIdDesc(teamId);
         if (boardTasks.isEmpty()) return List.of();
-        Map<Long, List<TaskAssignment>> assignmentsByTaskId = taskAssignmentRepository.findByTaskIdInOrderByIdAsc(
-                boardTasks.stream().map(Task::getId).toList()).stream()
+        List<Long> taskIds = boardTasks.stream().map(Task::getId).toList();
+        Map<Long, List<TaskAssignment>> assignmentsByTaskId = taskAssignmentRepository.findByTaskIdInOrderByIdAsc(taskIds).stream()
                 .collect(Collectors.groupingBy(TaskAssignment::getTaskId));
+        boolean isWorkClosed = evaluationWorkGuard.isWorkClosed(teamId);
+        Set<Long> taskIdsWithDeliverables = isWorkClosed ? Set.of()
+                : Set.copyOf(deliverableRepository.findTaskIdsWithDeliverables(taskIds));
         return boardTasks.stream().map(task -> buildTaskResponse(task,
-                assignmentsByTaskId.getOrDefault(task.getId(), List.of()), userId, teamContext.approvedMemberCount())).toList();
+                assignmentsByTaskId.getOrDefault(task.getId(), List.of()), userId, teamContext.approvedMemberCount(),
+                isWorkClosed, taskIdsWithDeliverables.contains(task.getId()))).toList();
     }
 
     public TaskDetailResponse getTask(UUID userId, Long taskId) {
@@ -64,8 +71,11 @@ public class TaskQueryService {
         TeamReadContext teamContext = loadTeamContext(task.getTeamId());
         membershipAccess.requireTeamReadAccess(teamContext.team(), userId);
         List<TaskAssignment> assignments = taskAssignmentRepository.findByTaskIdOrderByIdAsc(taskId);
-        return new TaskDetailResponse(buildTaskResponse(task, assignments, userId, teamContext.approvedMemberCount()),
-                deliverableRepository.findByTaskIdOrderByIdAsc(taskId).stream().map(DeliverableSummary::from).toList(),
+        boolean isWorkClosed = evaluationWorkGuard.isWorkClosed(task.getTeamId());
+        List<DeliverableSummary> deliverables = deliverableRepository.findByTaskIdOrderByIdAsc(taskId).stream()
+                .map(DeliverableSummary::from).toList();
+        return new TaskDetailResponse(buildTaskResponse(task, assignments, userId, teamContext.approvedMemberCount(),
+                isWorkClosed, !deliverables.isEmpty()), deliverables,
                 assignments.stream().sorted(Comparator.comparing(assignment -> assignment.getUserId().toString()))
                         .map(TaskContribution::from).toList(), buildDelayReasonResponse(task));
     }
@@ -91,8 +101,10 @@ public class TaskQueryService {
         return new TeamReadContext(team, approvedMemberCount);
     }
 
-    private TaskResponse buildTaskResponse(Task task, List<TaskAssignment> assignments, UUID userId, int approvedMemberCount) {
-        CompletionBlockReason reason = taskPolicy.findCompletionBlockReason(task, assignments, userId, approvedMemberCount);
+    private TaskResponse buildTaskResponse(Task task, List<TaskAssignment> assignments, UUID userId, int approvedMemberCount,
+                                           boolean isWorkClosed, boolean hasLinkedDeliverable) {
+        CompletionBlockReason reason = taskPolicy.findCompletionBlockReason(task, assignments, userId, approvedMemberCount,
+                isWorkClosed, hasLinkedDeliverable);
         return TaskResponse.from(task, assignments.stream().map(TaskAssigneeResponse::from).toList(), reason);
     }
 
