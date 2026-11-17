@@ -63,22 +63,18 @@ public class ReportInputService {
         }
     }
 
-    public ReportSnapshot calculateSnapshot(Team team, ReportWeights weights) {
-        CalculationInputs inputs = prepareCalculation(team, weights, loadClosedRoundsForCommand(team.getSpaceId()));
+    ReportSnapshot calculateSnapshot(Team team, ReportWeights weights, ClosedRounds closedRounds) {
+        CalculationInputs inputs = prepareCalculation(team, weights, closedRounds);
         requireGenerationReady(inputs.blockReasons());
         return new ReportSnapshot(inputs.rounds().finalRound().getClosesAt(), inputs.rounds().mid().getId(),
                 inputs.rounds().finalRound().getId(), inputs.rounds().memberIds().size(), inputs.tasks(),
                 reportCalculator.calculate(inputs.members(), weights, inputs.totalWork()), weights);
     }
 
-    public void requirePublicationReady(Team team) {
-        if (!publicationBlockReasons(team).isEmpty()) {
+    void requirePublicationReady(Team team, ClosedRounds closedRounds) {
+        if (!publicationBlockReasons(team, closedRounds).isEmpty()) {
             throw ReportException.publicationBlocked();
         }
-    }
-
-    List<ReportBlockReason> publicationBlockReasons(Team team) {
-        return publicationBlockReasons(team, loadClosedRoundsForCommand(team.getSpaceId()));
     }
 
     List<ReportBlockReason> publicationBlockReasons(Team team, ClosedRounds closedRounds) {
@@ -89,19 +85,11 @@ public class ReportInputService {
         return prepareCalculation(team, weights, closedRounds).blockReasons();
     }
 
-    ClosedRounds loadClosedRoundsForOverview(Long spaceId) {
+    ClosedRounds loadClosedRounds(Long spaceId) {
         Map<EvaluationRoundType, EvaluationRound> roundsByType = evaluationRoundRepository
                 .findBySpaceIdAndStatus(spaceId, EvaluationRoundStatus.CLOSED).stream()
                 .collect(Collectors.toMap(EvaluationRound::getType, Function.identity()));
         return new ClosedRounds(roundsByType.get(EvaluationRoundType.MID), roundsByType.get(EvaluationRoundType.FINAL));
-    }
-
-    private ClosedRounds loadClosedRoundsForCommand(Long spaceId) {
-        EvaluationRound mid = evaluationRoundRepository.findBySpaceIdAndTypeAndStatus(
-                spaceId, EvaluationRoundType.MID, EvaluationRoundStatus.CLOSED).orElse(null);
-        EvaluationRound finalRound = evaluationRoundRepository.findBySpaceIdAndTypeAndStatus(
-                spaceId, EvaluationRoundType.FINAL, EvaluationRoundStatus.CLOSED).orElse(null);
-        return new ClosedRounds(mid, finalRound);
     }
 
     private void requireGenerationReady(List<ReportBlockReason> reasons) {

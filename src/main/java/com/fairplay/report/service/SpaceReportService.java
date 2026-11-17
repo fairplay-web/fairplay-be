@@ -46,7 +46,7 @@ public class SpaceReportService {
         Map<Long, ContributionReport> existing = reportMap(spaceId);
         int publishedTeamCount = countPublishedReports(existing);
         boolean needsRoundAssessment = publishedTeamCount < currentTeams.size();
-        ClosedRounds closedRounds = needsRoundAssessment ? reportInputService.loadClosedRoundsForOverview(spaceId) : null;
+        ClosedRounds closedRounds = needsRoundAssessment ? reportInputService.loadClosedRounds(spaceId) : null;
         ReportWeights weights = effectiveWeights(space);
         List<TeamReport> teamResponses = currentTeams.stream()
                 .map(team -> buildOverviewTeamReport(team, existing.get(team.getId()), weights, closedRounds)).toList();
@@ -59,16 +59,18 @@ public class SpaceReportService {
         Map<Long, ContributionReport> existing = reportMap(spaceId);
         int publishedTeamCount = countPublishedReports(existing);
         ReportWeights weights = reportWriter.confirmWeights(space, requestedWeights);
+        boolean needsRoundAssessment = publishedTeamCount != currentTeams.size();
+        ClosedRounds closedRounds = needsRoundAssessment ? reportInputService.loadClosedRounds(spaceId) : null;
         // 한 팀의 생성이 실패하면 전체 요청과 비율 확정을 롤백한다.
         if (existing.isEmpty()) {
             for (Team team : currentTeams) {
-                existing.put(team.getId(), reportWriter.create(managerId, team, weights));
+                existing.put(team.getId(), reportWriter.create(managerId, team, weights, closedRounds));
             }
         }
         List<TeamReport> teamResponses = currentTeams.stream().map(team -> {
             ContributionReport report = existing.get(team.getId());
-            List<ReportBlockReason> publication = publishedTeamCount == currentTeams.size()
-                    ? List.of() : reportInputService.publicationBlockReasons(team);
+            List<ReportBlockReason> publication = needsRoundAssessment
+                    ? reportInputService.publicationBlockReasons(team, closedRounds) : List.of();
             return buildTeamReport(team, report, List.of(), publication);
         }).toList();
         return buildResponse(space, weights, existing.size(), publishedTeamCount, teamResponses);
@@ -82,7 +84,8 @@ public class SpaceReportService {
         if (existing.isEmpty()) throw ReportException.reportsNotGenerated();
         if (publishedTeamCount == 0) {
             // 모든 팀이 준비된 뒤 전체를 공개한다.
-            currentTeams.forEach(reportInputService::requirePublicationReady);
+            ClosedRounds closedRounds = reportInputService.loadClosedRounds(spaceId);
+            currentTeams.forEach(team -> reportInputService.requirePublicationReady(team, closedRounds));
             for (Team team : currentTeams) reportWriter.publish(managerId, existing.get(team.getId()));
             publishedTeamCount = currentTeams.size();
         }
