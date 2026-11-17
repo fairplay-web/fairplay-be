@@ -187,14 +187,26 @@ abstract class ReportIntegrationSupport extends PostgresIntegrationTest {
     PeerScores score(int value) { return new PeerScores(value, value, value, value); }
     UUID user(String subject) { return authService.login(new GoogleIdentity(subject, subject + "@example.com", subject)).id(); }
     String path(Long teamId) { return "/api/teams/" + teamId + "/report"; }
-    String publishPath(Long reportId) { return "/api/reports/" + reportId + "/publish"; }
+    String bulkPath(Fixture fixture) { return "/api/spaces/" + fixture.spaceId() + "/reports"; }
+    String publishPath(Fixture fixture) { return bulkPath(fixture) + "/publish"; }
+
     JsonNode generate(Fixture fixture) throws Exception {
-        return json(mockMvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader())).andExpect(status().isCreated()).andReturn());
+        mockMvc.perform(post(bulkPath(fixture)).with(as(fixture.manager())).with(csrf().asHeader()))
+                .andExpect(status().isOk());
+        return getTeamReport(fixture);
     }
 
-    JsonNode publish(Fixture fixture, Long reportId) throws Exception {
-        return json(mockMvc.perform(post(publishPath(reportId)).with(as(fixture.manager())).with(csrf().asHeader())).andExpect(status().isOk()).andReturn());
+    JsonNode publish(Fixture fixture) throws Exception {
+        mockMvc.perform(post(publishPath(fixture)).with(as(fixture.manager())).with(csrf().asHeader()))
+                .andExpect(status().isOk());
+        return getTeamReport(fixture);
     }
+
+    JsonNode getTeamReport(Fixture fixture) throws Exception {
+        return json(mockMvc.perform(get(path(fixture.teamId())).with(as(fixture.manager())))
+                .andExpect(status().isOk()).andReturn());
+    }
+
     JsonNode json(MvcResult result) throws Exception { return jsonMapper.readTree(result.getResponse().getContentAsByteArray()); }
     JsonNode member(JsonNode report, UUID userId) {
         for (JsonNode row : report.get("members")) if (row.get("userId").asText().equals(userId.toString())) return row;

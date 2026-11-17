@@ -89,37 +89,26 @@ class SpaceReportIntegrationTest extends ReportIntegrationSupport {
         assertThat(jdbcTemplate.queryForObject("SELECT report_weights IS NULL FROM spaces WHERE id=?", Boolean.class, first.spaceId())).isTrue();
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM activity_logs WHERE action='CONTRIBUTION_REPORT_CREATED'", Long.class)).isZero();
         assertThat(management(first)).isEqualTo(before);
-        JsonNode existing = generate(first);
-        mockMvc.perform(post(bulkPath(first)).with(as(first.manager())).with(csrf()))
-                .andExpect(status().isConflict());
-        assertThat(json(mockMvc.perform(post(path(first.teamId())).with(as(first.manager())).with(csrf()))
-                .andExpect(status().isOk()).andReturn())).isEqualTo(existing);
-        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM contribution_reports", Long.class)).isEqualTo(1);
     }
 
-    @Test @DisplayName("일괄 공개는 미생성·조건 미달 팀이 있으면 새 공개를 전부 막고 기존 공개 상태는 보존한다")
+    @Test @DisplayName("일괄 공개는 미생성·조건 미달 팀이 있으면 어느 팀도 공개하지 않는다")
     void bulkPublicationRequiresEveryTeamBeforePublishingAny() throws Exception {
         List<Fixture> allTeams = twoTeams("bulk-publication");
         Fixture first = allTeams.getFirst(), second = allTeams.get(1);
         for (Fixture team : allTeams) completeTask(team, 1, Map.of(team.leader(), 100));
         finishSpaceRounds(allTeams, false);
-        JsonNode firstReport = generate(first);
-        mockMvc.perform(post(bulkPath(first) + "/publish").with(as(first.manager())).with(csrf()))
+        mockMvc.perform(post(publishPath(first)).with(as(first.manager())).with(csrf()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("REPORTS_NOT_GENERATED"));
         assertThat(management(first).get("publicationBlockReasons")).extracting(JsonNode::asText)
                 .containsExactly("REPORT_NOT_GENERATED");
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM contribution_reports WHERE status='PUBLISHED'", Long.class)).isZero();
-        generate(second);
+        bulkGenerate(first, null);
         jdbcTemplate.update("UPDATE evaluation_round_participants SET submitted_at=NULL WHERE team_id=? AND user_id=?", second.teamId(), second.leader());
-        mockMvc.perform(post(bulkPath(first) + "/publish").with(as(first.manager())).with(csrf()))
+        mockMvc.perform(post(publishPath(first)).with(as(first.manager())).with(csrf()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("REPORT_PUBLICATION_BLOCKED"));
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM contribution_reports WHERE status='PUBLISHED'", Long.class)).isZero();
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM personal_notification_outbox WHERE type='CONTRIBUTION_REPORT_PUBLISHED'", Long.class)).isZero();
         assertThat(management(first).get("canPublish").asBoolean()).isFalse();
-        JsonNode individuallyPublished = publish(first, firstReport.get("id").asLong());
-        mockMvc.perform(post(bulkPath(first) + "/publish").with(as(first.manager())).with(csrf()))
-                .andExpect(status().isConflict());
-        assertThat(publish(first, firstReport.get("id").asLong())).isEqualTo(individuallyPublished);
     }
 
     @Test @DisplayName("관리 현황은 미확정 기본 비율·마감 정리 대기·인원·구성 불일치·계산 불가를 읽기 전용으로 표시한다")
@@ -141,6 +130,51 @@ class SpaceReportIntegrationTest extends ReportIntegrationSupport {
         assertThat(mismatched.get("generationBlockReasons")).extracting(JsonNode::asText)
                 .contains("PARTICIPANTS_MISMATCH", "TEAM_TOO_SMALL");
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM contribution_reports", Long.class)).isZero();
+    }
+
+    @Test @DisplayName("일괄 생성·공개 단계별 관리 현황은 팀별 차단 사유를 표시하고 데이터를 보존한다")
+    void managementShowsBulkReportStagesWithoutModifyingData() throws Exception {
+        // given
+        List<Fixture> teams = twoTeams("bulk-management");
+        Fixture first = teams.getFirst();
+        completeTask(first, 1, Map.of(first.leader(), 100));
+        finishSpaceRounds(teams, false);
+        String roundsQuery = "SELECT to_jsonb(round)::text FROM evaluation_rounds round WHERE space_id=? ORDER BY id";
+        String reportsQuery = """
+                SELECT to_jsonb(report)::text FROM contribution_reports report
+                JOIN teams team ON team.id=report.team_id WHERE team.space_id=? ORDER BY report.id
+                """;
+        List<String> roundsBefore = jdbcTemplate.queryForList(roundsQuery, String.class, first.spaceId());
+
+        // when
+        JsonNode beforeGeneration = management(first);
+
+        // then
+        assertThat(beforeGeneration.get("generatedTeamCount").asInt()).isZero();
+        assertThat(beforeGeneration.get("canGenerate").asBoolean()).isFalse();
+        assertThat(beforeGeneration.get("generationBlockReasons")).extracting(JsonNode::asText)
+                .containsExactly("REPORT_UNCALCULABLE");
+        assertThat(beforeGeneration.get("teams").get(0).get("canGenerate").asBoolean()).isTrue();
+        assertThat(beforeGeneration.get("teams").get(1).get("generationBlockReasons")).extracting(JsonNode::asText)
+                .containsExactly("REPORT_UNCALCULABLE");
+        assertThat(beforeGeneration.get("teams")).allSatisfy(team ->
+                assertThat(team.get("publicationBlockReasons")).extracting(JsonNode::asText)
+                        .containsExactly("REPORT_NOT_GENERATED"));
+        assertThat(jdbcTemplate.queryForList(reportsQuery, String.class, first.spaceId())).isEmpty();
+
+        JsonNode generated = bulkGenerate(first, "{\"taskPercent\":0,\"midPercent\":50,\"finalPercent\":50}");
+        assertThat(generated.get("generatedTeamCount").asInt()).isEqualTo(teams.size());
+        assertThat(generated.get("publishedTeamCount").asInt()).isZero();
+        List<String> generatedReports = jdbcTemplate.queryForList(reportsQuery, String.class, first.spaceId());
+        assertThat(management(first)).isEqualTo(generated);
+        assertThat(jdbcTemplate.queryForList(reportsQuery, String.class, first.spaceId())).isEqualTo(generatedReports);
+
+        JsonNode published = bulkPublish(first);
+        assertThat(published.get("publishedTeamCount").asInt()).isEqualTo(teams.size());
+        List<String> publishedReports = jdbcTemplate.queryForList(reportsQuery, String.class, first.spaceId());
+        assertThat(management(first)).isEqualTo(published);
+        assertThat(jdbcTemplate.queryForList(reportsQuery, String.class, first.spaceId())).isEqualTo(publishedReports);
+        assertThat(jdbcTemplate.queryForList(roundsQuery, String.class, first.spaceId())).isEqualTo(roundsBefore);
     }
 
     @Test @DisplayName("관리 현황과 일괄 생성·공개는 같은 스페이스 관리자·세션·CSRF·비율 계약을 지킨다")
@@ -181,34 +215,45 @@ class SpaceReportIntegrationTest extends ReportIntegrationSupport {
         }
     }
 
-    @Test @DisplayName("일괄·팀별 생성과 공개를 동시에 요청해도 팀마다 결과·감사·알림은 한 번만 확정한다")
-    void bulkAndIndividualRequestsShareIdempotency() throws Exception {
+    @Test @DisplayName("관리자도 팀별 경로에서 리포트를 생성하거나 공개할 수 없다")
+    void rejectsIndividualReportWrites() throws Exception {
+        // given
+        Fixture fixture = fixture("individual-report-write", 2);
+        completeTask(fixture, 1, Map.of(fixture.leader(), 100));
+        finishSpaceRounds(List.of(fixture), false);
+
+        // when / then
+        mockMvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf()))
+                .andExpect(status().isMethodNotAllowed());
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM contribution_reports", Long.class)).isZero();
+
+        JsonNode generated = generate(fixture);
+        mockMvc.perform(post("/api/reports/{reportId}/publish", generated.get("id").asLong())
+                        .with(as(fixture.manager())).with(csrf()))
+                .andExpect(status().isNotFound());
+        JsonNode after = getTeamReport(fixture);
+        assertThat(after).isEqualTo(generated);
+        assertThat(after.get("status").asText()).isEqualTo("UNPUBLISHED");
+    }
+
+    @Test @DisplayName("일괄 생성과 공개를 각각 동시에 요청해도 팀마다 결과·감사·알림은 한 번만 확정한다")
+    void concurrentBulkRequestsAreIdempotent() throws Exception {
         List<Fixture> allTeams = twoTeams("bulk-concurrent");
         Fixture first = allTeams.getFirst();
         for (Fixture team : allTeams) completeTask(team, 1, Map.of(team.leader(), 100));
         finishSpaceRounds(allTeams, false);
-        var executor = Executors.newFixedThreadPool(3);
+        var executor = Executors.newFixedThreadPool(2);
         try {
-            CyclicBarrier createStart = new CyclicBarrier(3);
+            CyclicBarrier createStart = new CyclicBarrier(2);
             var all = executor.submit(() -> { createStart.await(); return bulkGenerate(first, null); });
-            var single = executor.submit(() -> {
-                createStart.await();
-                return json(mockMvc.perform(post(path(allTeams.get(1).teamId())).with(as(first.manager())).with(csrf()))
-                        .andExpect(result -> assertThat(result.getResponse().getStatus()).isIn(200, 201)).andReturn());
-            });
             var repeated = executor.submit(() -> { createStart.await(); return bulkGenerate(first, null); });
             JsonNode generated = all.get(15, TimeUnit.SECONDS);
             assertThat(repeated.get(15, TimeUnit.SECONDS)).isEqualTo(generated);
-            JsonNode individual = single.get(15, TimeUnit.SECONDS);
-            assertThat(generated.get("teams").get(1).get("reportId")).isEqualTo(individual.get("id"));
-            CyclicBarrier publishStart = new CyclicBarrier(3);
+            CyclicBarrier publishStart = new CyclicBarrier(2);
             var publishAll = executor.submit(() -> { publishStart.await(); return bulkPublish(first); });
-            var publishOne = executor.submit(() -> { publishStart.await(); return publish(first, individual.get("id").asLong()); });
             var publishAgain = executor.submit(() -> { publishStart.await(); return bulkPublish(first); });
             JsonNode published = publishAll.get(15, TimeUnit.SECONDS);
             assertThat(publishAgain.get(15, TimeUnit.SECONDS)).isEqualTo(published);
-            assertThat(publishOne.get(15, TimeUnit.SECONDS).get("publishedAt"))
-                    .isEqualTo(published.get("teams").get(1).get("publishedAt"));
             assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM contribution_reports", Long.class)).isEqualTo(2);
             assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM activity_logs WHERE action='CONTRIBUTION_REPORT_PUBLISHED'", Long.class)).isEqualTo(2);
             assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM personal_notification_outbox WHERE type='CONTRIBUTION_REPORT_PUBLISHED'", Long.class)).isEqualTo(4);
@@ -239,8 +284,6 @@ class SpaceReportIntegrationTest extends ReportIntegrationSupport {
         evaluationRoundLifecycleWorker.processScheduledRounds();
     }
 
-    private String bulkPath(Fixture fixture) { return "/api/spaces/" + fixture.spaceId() + "/reports"; }
-
     private JsonNode management(Fixture fixture) throws Exception {
         return json(mockMvc.perform(get(bulkPath(fixture)).with(as(fixture.manager()))).andExpect(status().isOk()).andReturn());
     }
@@ -252,7 +295,7 @@ class SpaceReportIntegrationTest extends ReportIntegrationSupport {
     }
 
     private JsonNode bulkPublish(Fixture fixture) throws Exception {
-        return json(mockMvc.perform(post(bulkPath(fixture) + "/publish").with(as(fixture.manager())).with(csrf()))
+        return json(mockMvc.perform(post(publishPath(fixture)).with(as(fixture.manager())).with(csrf()))
                 .andExpect(status().isOk()).andReturn());
     }
 

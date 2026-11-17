@@ -34,7 +34,7 @@ class ReportEvidenceIntegrationTest extends ReportIntegrationSupport {
         mockMvc.perform(get(evidencePath).with(as(outsider))).andExpect(status().isForbidden());
         mockMvc.perform(get(evidencePath).param("userId", owner.toString()).with(as(differentSpace.manager())))
                 .andExpect(status().isForbidden());
-        publish(fixture, report.get("id").asLong());
+        publish(fixture);
         JsonNode response = json(mockMvc.perform(get(evidencePath).with(as(owner))).andExpect(status().isOk()).andReturn());
         assertDecimal(response.get("workSummary").get("memberUnits"), "3.00");
         assertDecimal(response.get("workSummary").get("teamUnits"), "5.00");
@@ -93,8 +93,8 @@ class ReportEvidenceIntegrationTest extends ReportIntegrationSupport {
         Fixture fixture = fixture("evidence-zero", 3);
         completeTask(fixture, 3, Map.of(fixture.leader(), 100));
         finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
-        JsonNode report = generate(fixture);
-        publish(fixture, report.get("id").asLong());
+        generate(fixture);
+        publish(fixture);
         mockMvc.perform(get(path(fixture.teamId()) + "/evidence").with(as(fixture.members().get(2))))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.tasks").isEmpty())
                 .andExpect(jsonPath("$.workSummary.memberUnits").value(0))

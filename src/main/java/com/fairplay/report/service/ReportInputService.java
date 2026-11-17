@@ -30,7 +30,6 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -52,6 +51,7 @@ public class ReportInputService {
     private final UserRepository userRepository;
     private final ReportCalculator reportCalculator;
 
+    record ClosedRounds(EvaluationRound mid, EvaluationRound finalRound) { }
     private record RoundInputs(EvaluationRound mid, EvaluationRound finalRound, Set<UUID> memberIds) { }
     private record RoundAssessment(RoundInputs inputs, List<ReportBlockReason> blockReasons) { }
     private record CompletedTasks(List<CompletedTask> tasks, boolean valid) { }
@@ -64,7 +64,7 @@ public class ReportInputService {
     }
 
     public ReportSnapshot calculateSnapshot(Team team, ReportWeights weights) {
-        CalculationInputs inputs = prepareCalculation(team, weights);
+        CalculationInputs inputs = prepareCalculation(team, weights, loadClosedRoundsForCommand(team.getSpaceId()));
         requireGenerationReady(inputs.blockReasons());
         return new ReportSnapshot(inputs.rounds().finalRound().getClosesAt(), inputs.rounds().mid().getId(),
                 inputs.rounds().finalRound().getId(), inputs.rounds().memberIds().size(), inputs.tasks(),
@@ -72,15 +72,36 @@ public class ReportInputService {
     }
 
     public void requirePublicationReady(Team team) {
-        if (!publicationBlockReasons(team).isEmpty()) throw ReportException.publicationBlocked();
+        if (!publicationBlockReasons(team).isEmpty()) {
+            throw ReportException.publicationBlocked();
+        }
     }
 
-    public List<ReportBlockReason> publicationBlockReasons(Team team) {
-        return assessRounds(team).blockReasons();
+    List<ReportBlockReason> publicationBlockReasons(Team team) {
+        return publicationBlockReasons(team, loadClosedRoundsForCommand(team.getSpaceId()));
     }
 
-    public List<ReportBlockReason> generationBlockReasons(Team team, ReportWeights weights) {
-        return prepareCalculation(team, weights).blockReasons();
+    List<ReportBlockReason> publicationBlockReasons(Team team, ClosedRounds closedRounds) {
+        return assessRounds(team, closedRounds).blockReasons();
+    }
+
+    List<ReportBlockReason> generationBlockReasons(Team team, ReportWeights weights, ClosedRounds closedRounds) {
+        return prepareCalculation(team, weights, closedRounds).blockReasons();
+    }
+
+    ClosedRounds loadClosedRoundsForOverview(Long spaceId) {
+        Map<EvaluationRoundType, EvaluationRound> roundsByType = evaluationRoundRepository
+                .findBySpaceIdAndStatus(spaceId, EvaluationRoundStatus.CLOSED).stream()
+                .collect(Collectors.toMap(EvaluationRound::getType, Function.identity()));
+        return new ClosedRounds(roundsByType.get(EvaluationRoundType.MID), roundsByType.get(EvaluationRoundType.FINAL));
+    }
+
+    private ClosedRounds loadClosedRoundsForCommand(Long spaceId) {
+        EvaluationRound mid = evaluationRoundRepository.findBySpaceIdAndTypeAndStatus(
+                spaceId, EvaluationRoundType.MID, EvaluationRoundStatus.CLOSED).orElse(null);
+        EvaluationRound finalRound = evaluationRoundRepository.findBySpaceIdAndTypeAndStatus(
+                spaceId, EvaluationRoundType.FINAL, EvaluationRoundStatus.CLOSED).orElse(null);
+        return new ClosedRounds(mid, finalRound);
     }
 
     private void requireGenerationReady(List<ReportBlockReason> reasons) {
@@ -90,16 +111,14 @@ public class ReportInputService {
         throw ReportException.inputIncomplete();
     }
 
-    private RoundAssessment assessRounds(Team team) {
-        Optional<EvaluationRound> mid = evaluationRoundRepository.findBySpaceIdAndTypeAndStatus(
-                team.getSpaceId(), EvaluationRoundType.MID, EvaluationRoundStatus.CLOSED);
-        Optional<EvaluationRound> finalRound = evaluationRoundRepository.findBySpaceIdAndTypeAndStatus(
-                team.getSpaceId(), EvaluationRoundType.FINAL, EvaluationRoundStatus.CLOSED);
-        if (mid.isEmpty() || finalRound.isEmpty()) {
+    private RoundAssessment assessRounds(Team team, ClosedRounds closedRounds) {
+        EvaluationRound mid = closedRounds.mid();
+        EvaluationRound finalRound = closedRounds.finalRound();
+        if (mid == null || finalRound == null) {
             return new RoundAssessment(null, List.of(ReportBlockReason.ROUNDS_NOT_CLOSED));
         }
-        List<EvaluationRoundParticipant> midMembers = evaluationRoundParticipantRepository.findByRoundIdAndTeamIdOrderByUserIdAsc(mid.get().getId(), team.getId());
-        List<EvaluationRoundParticipant> finalMembers = evaluationRoundParticipantRepository.findByRoundIdAndTeamIdOrderByUserIdAsc(finalRound.get().getId(), team.getId());
+        List<EvaluationRoundParticipant> midMembers = evaluationRoundParticipantRepository.findByRoundIdAndTeamIdOrderByUserIdAsc(mid.getId(), team.getId());
+        List<EvaluationRoundParticipant> finalMembers = evaluationRoundParticipantRepository.findByRoundIdAndTeamIdOrderByUserIdAsc(finalRound.getId(), team.getId());
         Set<UUID> memberIds = midMembers.stream().map(EvaluationRoundParticipant::getUserId).collect(Collectors.toSet());
         Set<UUID> finalIds = finalMembers.stream().map(EvaluationRoundParticipant::getUserId).collect(Collectors.toSet());
         List<ReportBlockReason> reasons = new ArrayList<>();
@@ -109,11 +128,11 @@ public class ReportInputService {
                 || finalMembers.stream().anyMatch(member -> member.getSubmittedAt() == null)) {
             reasons.add(ReportBlockReason.PEER_EVALUATIONS_INCOMPLETE);
         }
-        return new RoundAssessment(new RoundInputs(mid.get(), finalRound.get(), memberIds), List.copyOf(reasons));
+        return new RoundAssessment(new RoundInputs(mid, finalRound, memberIds), List.copyOf(reasons));
     }
 
-    private CalculationInputs prepareCalculation(Team team, ReportWeights weights) {
-        RoundAssessment assessment = assessRounds(team);
+    private CalculationInputs prepareCalculation(Team team, ReportWeights weights, ClosedRounds closedRounds) {
+        RoundAssessment assessment = assessRounds(team, closedRounds);
         if (!assessment.blockReasons().isEmpty()) return CalculationInputs.blocked(assessment.blockReasons());
         RoundInputs rounds = assessment.inputs();
         CompletedTasks completed = completedTasks(team.getId(), rounds.finalRound().getClosesAt(), rounds.memberIds());
