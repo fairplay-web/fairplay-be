@@ -72,9 +72,13 @@ public class ReportInputService {
     }
 
     public void requirePublicationReady(Team team) {
-        if (!publicationBlockReasons(team, loadClosedRoundsForCommand(team.getSpaceId())).isEmpty()) {
+        if (!publicationBlockReasons(team).isEmpty()) {
             throw ReportException.publicationBlocked();
         }
+    }
+
+    List<ReportBlockReason> publicationBlockReasons(Team team) {
+        return publicationBlockReasons(team, loadClosedRoundsForCommand(team.getSpaceId()));
     }
 
     List<ReportBlockReason> publicationBlockReasons(Team team, ClosedRounds closedRounds) {
@@ -92,7 +96,7 @@ public class ReportInputService {
         return new ClosedRounds(roundsByType.get(EvaluationRoundType.MID), roundsByType.get(EvaluationRoundType.FINAL));
     }
 
-    ClosedRounds loadClosedRoundsForCommand(Long spaceId) {
+    private ClosedRounds loadClosedRoundsForCommand(Long spaceId) {
         EvaluationRound mid = evaluationRoundRepository.findBySpaceIdAndTypeAndStatus(
                 spaceId, EvaluationRoundType.MID, EvaluationRoundStatus.CLOSED).orElse(null);
         EvaluationRound finalRound = evaluationRoundRepository.findBySpaceIdAndTypeAndStatus(

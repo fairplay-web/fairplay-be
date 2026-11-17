@@ -20,13 +20,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
-import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.util.function.SingletonSupplier;
 
 @Service
 @RequiredArgsConstructor
@@ -44,8 +42,15 @@ public class SpaceReportService {
     public SpaceReportResponse get(UUID managerId, Long spaceId) {
         Space space = spaceRepository.findById(spaceId).orElseThrow(SpaceException::spaceNotFound);
         membershipAccess.requireSpaceManager(spaceId, managerId);
-        Supplier<ClosedRounds> closedRoundsSupplier = SingletonSupplier.of(() -> reportInputService.loadClosedRoundsForOverview(spaceId));
-        return buildResponse(space, orderedTeams(spaceId), reportMap(spaceId), closedRoundsSupplier);
+        List<Team> currentTeams = orderedTeams(spaceId);
+        Map<Long, ContributionReport> existing = reportMap(spaceId);
+        int publishedTeamCount = countPublishedReports(existing);
+        boolean needsRoundAssessment = publishedTeamCount < currentTeams.size();
+        ClosedRounds closedRounds = needsRoundAssessment ? reportInputService.loadClosedRoundsForOverview(spaceId) : null;
+        ReportWeights weights = effectiveWeights(space);
+        List<TeamReport> teamResponses = currentTeams.stream()
+                .map(team -> buildOverviewTeamReport(team, existing.get(team.getId()), weights, closedRounds)).toList();
+        return buildResponse(space, weights, existing.size(), publishedTeamCount, teamResponses);
     }
 
     public SpaceReportResponse generate(UUID managerId, Long spaceId, ReportWeights requestedWeights) {
@@ -53,13 +58,19 @@ public class SpaceReportService {
         List<Team> currentTeams = lockTeams(spaceId);
         ReportWeights weights = reportWriter.confirmWeights(space, requestedWeights);
         Map<Long, ContributionReport> existing = reportMap(spaceId);
-        // 단건과 같은 저장 로직을 사용하며 한 팀의 실패도 전체 요청과 비율 확정을 롤백한다.
+        // 한 팀의 생성이 실패하면 전체 요청과 비율 확정을 롤백한다.
         for (Team team : currentTeams) {
             if (!existing.containsKey(team.getId())) {
                 existing.put(team.getId(), reportWriter.create(managerId, team, weights));
             }
         }
-        return buildResponse(space, currentTeams, existing, () -> reportInputService.loadClosedRoundsForCommand(spaceId));
+        List<TeamReport> teamResponses = currentTeams.stream().map(team -> {
+            ContributionReport report = existing.get(team.getId());
+            List<ReportBlockReason> publication = isPublished(report)
+                    ? List.of() : reportInputService.publicationBlockReasons(team);
+            return buildTeamReport(team, report, List.of(), publication);
+        }).toList();
+        return buildResponse(space, weights, existing.size(), countPublishedReports(existing), teamResponses);
     }
 
     public SpaceReportResponse publish(UUID managerId, Long spaceId) {
@@ -70,10 +81,12 @@ public class SpaceReportService {
         for (Team team : currentTeams) {
             ContributionReport report = existing.get(team.getId());
             if (report == null) throw ReportException.reportsNotGenerated();
-            if (report.getStatus() != ReportStatus.PUBLISHED) reportInputService.requirePublicationReady(team);
+            if (!isPublished(report)) reportInputService.requirePublicationReady(team);
         }
         for (Team team : currentTeams) reportWriter.publish(managerId, existing.get(team.getId()));
-        return buildResponse(space, currentTeams, existing, () -> reportInputService.loadClosedRoundsForCommand(spaceId));
+        List<TeamReport> teamResponses = currentTeams.stream()
+                .map(team -> buildTeamReport(team, existing.get(team.getId()), List.of(), List.of())).toList();
+        return buildResponse(space, effectiveWeights(space), existing.size(), countPublishedReports(existing), teamResponses);
     }
 
     private Space lockSpace(UUID managerId, Long spaceId) {
@@ -98,35 +111,44 @@ public class SpaceReportService {
         return contributionReportRepository.findBySpaceId(spaceId).stream().collect(Collectors.toMap(ContributionReport::getTeamId, Function.identity()));
     }
 
-    private SpaceReportResponse buildResponse(Space space, List<Team> currentTeams, Map<Long, ContributionReport> existing,
-                                              Supplier<ClosedRounds> closedRoundsSupplier) {
-        ReportWeights weights = space.getReportWeights() == null ? ReportWeights.defaults() : space.getReportWeights();
-        List<TeamReport> teamResponses = currentTeams.stream()
-                .map(team -> buildTeamReport(team, existing.get(team.getId()), weights, closedRoundsSupplier)).toList();
+    private ReportWeights effectiveWeights(Space space) {
+        return space.getReportWeights() == null ? ReportWeights.defaults() : space.getReportWeights();
+    }
+
+    private boolean isPublished(ContributionReport report) {
+        return report.getStatus() == ReportStatus.PUBLISHED;
+    }
+
+    private int countPublishedReports(Map<Long, ContributionReport> existing) {
+        return (int) existing.values().stream().filter(this::isPublished).count();
+    }
+
+    private SpaceReportResponse buildResponse(Space space, ReportWeights weights,
+                                              int generatedTeamCount, int publishedTeamCount, List<TeamReport> teamResponses) {
         List<ReportBlockReason> generation = collectGenerationBlockReasons(teamResponses);
         List<ReportBlockReason> publication = collectPublicationBlockReasons(teamResponses);
-        return new SpaceReportResponse(space.getId(), currentTeams.size(), existing.size(),
-                (int) existing.values().stream().filter(report -> report.getStatus() == ReportStatus.PUBLISHED).count(),
+        return new SpaceReportResponse(space.getId(), teamResponses.size(), generatedTeamCount, publishedTeamCount,
                 weights, space.getReportWeights() != null, generation.isEmpty(), generation,
                 publication.isEmpty(), publication, teamResponses);
     }
 
-    private TeamReport buildTeamReport(Team team, ContributionReport report, ReportWeights weights,
-                                       Supplier<ClosedRounds> closedRoundsSupplier) {
-        List<ReportBlockReason> generation = report == null
-                ? reportInputService.generationBlockReasons(team, weights, closedRoundsSupplier.get()) : List.of();
-        List<ReportBlockReason> publication = publicationBlockReasons(team, report, closedRoundsSupplier);
+    private TeamReport buildOverviewTeamReport(Team team, ContributionReport report, ReportWeights weights,
+                                               ClosedRounds closedRounds) {
+        if (report == null) {
+            return buildTeamReport(team, null, reportInputService.generationBlockReasons(team, weights, closedRounds),
+                    List.of(ReportBlockReason.REPORT_NOT_GENERATED));
+        }
+        List<ReportBlockReason> publication = isPublished(report)
+                ? List.of() : reportInputService.publicationBlockReasons(team, closedRounds);
+        return buildTeamReport(team, report, List.of(), publication);
+    }
+
+    private TeamReport buildTeamReport(Team team, ContributionReport report, List<ReportBlockReason> generation,
+                                       List<ReportBlockReason> publication) {
         return new TeamReport(team.getId(), team.getName(), report == null ? null : report.getId(),
                 report == null ? null : report.getStatus(), report == null ? null : report.getCreatedAt(),
                 report == null ? null : report.getPublishedAt(), generation.isEmpty(), generation,
                 publication.isEmpty(), publication);
-    }
-
-    private List<ReportBlockReason> publicationBlockReasons(Team team, ContributionReport report,
-                                                           Supplier<ClosedRounds> closedRoundsSupplier) {
-        if (report == null) return List.of(ReportBlockReason.REPORT_NOT_GENERATED);
-        if (report.getStatus() == ReportStatus.PUBLISHED) return List.of();
-        return reportInputService.publicationBlockReasons(team, closedRoundsSupplier.get());
     }
 
     private List<ReportBlockReason> collectGenerationBlockReasons(List<TeamReport> teamResponses) {
