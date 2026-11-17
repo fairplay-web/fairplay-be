@@ -19,6 +19,8 @@ public interface TeamMembershipRepository extends JpaRepository<TeamMembership, 
 
     List<TeamMembership> findByTeamIdAndStatus(Long teamId, TeamMembershipStatus status);
 
+    List<TeamMembership> findBySpaceIdAndStatus(Long spaceId, TeamMembershipStatus status);
+
     Optional<TeamMembership> findByTeamIdAndUserId(Long teamId, UUID userId);
 
     List<TeamMembership> findBySpaceIdAndUserIdOrderByTeamIdAsc(Long spaceId, UUID userId);

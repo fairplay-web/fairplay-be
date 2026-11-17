@@ -521,6 +521,27 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
+    @DisplayName("팀이 없는 스페이스의 MID 회차는 개방을 보류하고 참여자를 확정하지 않는다")
+    void keepsMidDraftWhenSpaceHasNoTeams() {
+        // given
+        UUID manager = user("empty-space-manager");
+        Space space = spaceService.createSpace(manager, "팀 없는 공간", null, NOW.plusDays(30), NOW.plusDays(60));
+        spaceService.updateTeamBuildingPeriod(manager, space.getId(), NOW.minusDays(1), NOW.plusHours(1), space.getVersion());
+        EvaluationRoundResponse draft = evaluationRoundService.create(manager, space.getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, NOW.plusHours(1), NOW.plusHours(4)));
+        closeTeamBuilding();
+
+        // when
+        EvaluationRoundResponse blocked = processSchedulesAndGetRound(manager, draft.id());
+
+        // then
+        assertThat(blocked.status()).isEqualTo(EvaluationRoundStatus.DRAFT);
+        assertThat(blocked.startBlockReasons()).containsExactly(EvaluationRoundStartBlockReason.ROUND_PARTICIPANTS_EMPTY);
+        assertThat(blocked.participantCount()).isZero();
+        assertThat(spaceService.getSpace(manager, space.getId()).membershipLockedAt()).isNull();
+    }
+
+    @Test
     @DisplayName("1인 팀으로 시작하지 못하면 대기 사유를 제공하고 일정·팀빌딩 보완 후 자동 시작한다")
     void retriesBlockedRoundAfterTeamBuildingRecovery() {
         Fixture fixture = fixture();
