@@ -72,6 +72,8 @@ public interface TaskRepository extends JpaRepository<Task, Long> {
 
     List<Task> findByTeamIdOrderByCreatedAtDescIdDesc(Long teamId);
 
+    int countByTeamId(Long teamId);
+
     @Query("""
             select task from Task task where task.teamId = :teamId and exists (
                 select assignment.id from TaskAssignment assignment
