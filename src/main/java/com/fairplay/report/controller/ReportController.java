@@ -12,7 +12,6 @@ import jakarta.validation.constraints.Positive;
 import java.security.Principal;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -53,21 +52,9 @@ public class ReportController {
         return reportEvidenceService.get(CurrentUser.id(principal), teamId, userId);
     }
 
-    @PostMapping("/teams/{teamId}/report")
-    public ResponseEntity<ReportResponse> generate(Principal principal, @Positive @PathVariable Long teamId,
-                                                 @RequestBody(required = false) ReportWeights weights) {
-        var creation = teamReportService.generate(CurrentUser.id(principal), teamId, weights);
-        return ResponseEntity.status(creation.created() ? HttpStatus.CREATED : HttpStatus.OK).body(creation.response());
-    }
-
     @GetMapping("/teams/{teamId}/report")
     public ResponseEntity<?> get(Principal principal, @Positive @PathVariable Long teamId) {
         ReportResponse report = teamReportService.get(CurrentUser.id(principal), teamId);
         return ResponseEntity.ok(report == null ? NullNode.getInstance() : report);
-    }
-
-    @PostMapping("/reports/{reportId}/publish")
-    public ReportResponse publish(Principal principal, @Positive @PathVariable Long reportId) {
-        return teamReportService.publish(CurrentUser.id(principal), reportId);
     }
 }

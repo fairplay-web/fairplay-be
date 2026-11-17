@@ -36,7 +36,7 @@ class ReportWorkloadSummaryIntegrationTest extends ReportIntegrationSupport {
         assertShare(summary, second, "27.0000", "81.0000");
         assertShare(summary, third, "12.0000", "36.0000");
         assertDecimal(member(generated, first).get("details").get("taskScore"), "100.0000");
-        publish(fixture, generated.get("id").asLong());
+        publish(fixture);
         JsonNode viewed = report(fixture, first);
         assertThat(viewed.get("workloadSummary")).isEqualTo(summary);
         assertThat(viewed.get("members")).hasSize(1);
@@ -87,8 +87,8 @@ class ReportWorkloadSummaryIntegrationTest extends ReportIntegrationSupport {
         Fixture fixture = fixture("workload-frozen", 2);
         ReadyTask completed = completeTask(fixture, 5, Map.of(fixture.leader(), 60, fixture.members().get(1), 40));
         finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
-        JsonNode generated = generate(fixture);
-        publish(fixture, generated.get("id").asLong());
+        generate(fixture);
+        publish(fixture);
         JsonNode before = report(fixture, fixture.leader());
         String stored = jdbcTemplate.queryForObject("SELECT snapshot_json::text FROM contribution_reports WHERE team_id=?", String.class, fixture.teamId());
         jdbcTemplate.update("UPDATE tasks SET weight=100, status='REVISING', completed_at=NULL WHERE id=?", completed.taskId());
@@ -126,13 +126,13 @@ class ReportWorkloadSummaryIntegrationTest extends ReportIntegrationSupport {
         Fixture other = fixture("workload-other", 2);
         completeTask(fixture, 1, Map.of(fixture.leader(), 100));
         finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
-        JsonNode generated = generate(fixture);
+        generate(fixture);
         mockMvc.perform(get(path(fixture.teamId())).with(as(fixture.leader()))).andExpect(status().isOk()).andExpect(content().string("null"));
         assertThat(report(fixture, fixture.manager()).get("workloadSummary").get("members")).hasSize(2);
         mockMvc.perform(get(path(fixture.teamId()))).andExpect(status().isUnauthorized());
         mockMvc.perform(get(path(fixture.teamId())).with(as(other.leader()))).andExpect(status().isForbidden());
         mockMvc.perform(get(path(fixture.teamId())).with(as(other.manager()))).andExpect(status().isForbidden());
-        publish(fixture, generated.get("id").asLong());
+        publish(fixture);
         assertThat(report(fixture, fixture.leader()).get("members")).hasSize(1);
         mockMvc.perform(get(path(fixture.teamId()) + "/evidence").param("userId", fixture.members().get(1).toString()).with(as(fixture.leader())))
                 .andExpect(status().isForbidden());
@@ -145,9 +145,10 @@ class ReportWorkloadSummaryIntegrationTest extends ReportIntegrationSupport {
     }
 
     private JsonNode generateWithWeights(Fixture fixture, ReportWeights weights) throws Exception {
-        return json(mockMvc.perform(post(path(fixture.teamId())).with(as(fixture.manager())).with(csrf().asHeader())
+        mockMvc.perform(post(bulkPath(fixture)).with(as(fixture.manager())).with(csrf().asHeader())
                 .contentType(MediaType.APPLICATION_JSON).content(jsonMapper.writeValueAsString(weights)))
-                .andExpect(status().isCreated()).andReturn());
+                .andExpect(status().isOk());
+        return getTeamReport(fixture);
     }
 
     private void assertShare(JsonNode summary, UUID userId, String share, String relative) {

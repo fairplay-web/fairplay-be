@@ -12,7 +12,4 @@ public interface ContributionReportRepository extends JpaRepository<Contribution
 
     @Query("select report from ContributionReport report where report.teamId in (select team.id from Team team where team.spaceId = :spaceId)")
     List<ContributionReport> findBySpaceId(@Param("spaceId") Long spaceId);
-
-    @Query("select report.teamId from ContributionReport report where report.id = :id")
-    Optional<Long> findTeamIdById(@Param("id") Long id);
 }

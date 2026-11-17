@@ -200,7 +200,8 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         evaluationRoundLifecycleWorker.processScheduledRounds();
         completePeerRound(List.of(leader, member, otherMember), finalId);
         String reportPath = "/api/teams/" + teamId + "/report";
-        manager.error("POST", reportPath, null, 409, "REPORT_INPUT_INCOMPLETE");
+        String spaceReportsPath = "/api/spaces/" + spaceId + "/reports";
+        manager.error("POST", spaceReportsPath, null, 409, "REPORT_INPUT_INCOMPLETE");
         time.set(START.plusSeconds(10800));
         assertThat(manager.get("/api/spaces/" + spaceId + "/evaluation-rounds", 200).get(1).get("status").asText()).isEqualTo("CLOSED");
         member.error("POST", taskList(teamId), taskBody(leader, member), 409, "TASK_WORK_CLOSED");
@@ -211,18 +212,21 @@ class UserJourneyIntegrationTest extends PostgresIntegrationTest {
         evaluationRoundLifecycleWorker.processScheduledRounds();
 
         assertThat(member.get(reportPath, 200).isNull()).isTrue();
-        JsonNode generated = manager.post(reportPath, null, 201);
+        JsonNode generatedSpaceReports = manager.post(spaceReportsPath, null, 200);
+        JsonNode generated = manager.get(reportPath, 200);
         long reportId = generated.get("id").asLong();
         assertThat(generated.get("status").asText()).isEqualTo("UNPUBLISHED");
         assertDecimal(reportMember(generated, leader).get("totalScore"), "94.0");
         assertDecimal(reportMember(generated, member).get("totalScore"), "94.0");
         assertDecimal(reportMember(generated, otherMember).get("totalScore"), "24.0");
-        assertThat(manager.post(reportPath, null, 200)).isEqualTo(generated);
+        assertThat(manager.post(spaceReportsPath, null, 200)).isEqualTo(generatedSpaceReports);
         assertThat(member.get(reportPath, 200).isNull()).isTrue();
         assertThat(dashboardTeam(manager, spaceId, teamId).get("reportStatus").asText()).isEqualTo("UNPUBLISHED");
-        member.error("POST", "/api/reports/" + reportId + "/publish", null, 403, "FORBIDDEN");
-        JsonNode published = manager.post("/api/reports/" + reportId + "/publish", null, 200);
-        assertThat(manager.post("/api/reports/" + reportId + "/publish", null, 200)).isEqualTo(published);
+        String publishPath = spaceReportsPath + "/publish";
+        member.error("POST", publishPath, null, 403, "FORBIDDEN");
+        JsonNode publishedSpaceReports = manager.post(publishPath, null, 200);
+        assertThat(manager.post(publishPath, null, 200)).isEqualTo(publishedSpaceReports);
+        JsonNode published = manager.get(reportPath, 200);
         JsonNode visible = member.get(reportPath, 200);
         assertThat(visible.get("status").asText()).isEqualTo("PUBLISHED");
         assertThat(visible.get("members")).hasSize(1);

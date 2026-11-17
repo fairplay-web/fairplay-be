@@ -443,9 +443,13 @@ V43은 첨부 테이블과 삭제 시 파일 정리 큐를 등록하는 트리�
 
 V39는 사유와 작성자·수정 시각 컬럼을 추가합니다. 기존 데이터에 임의의 사유를 채우지 않으며 과거 완료 작업은 그대로 유지합니다. 스키마 적용 후 새 프론트의 일정 입력 잠금·사유 입력 후 완료·상세 표시를 함께 연동합니다.
 
+## 스페이스 리포트 생성·공개
+
+스페이스 관리자는 `POST /api/spaces/{spaceId}/reports`로 전체 팀 리포트를 생성하고, `POST /api/spaces/{spaceId}/reports/publish`로 전체를 공개합니다. 두 요청은 성공 시 `200 OK`와 스페이스 리포트 현황을 반환합니다.
+
 ## 리포트의 팀 내 작업량 요약
 
-`GET /api/teams/{teamId}/report`의 `ReportResponse.workloadSummary`에서 FINAL 마감 기준의 팀 작업량 분포를 제공합니다. 단건 생성·공개 응답도 같은 필드를 반환합니다. 새 API 호출이나 현재 작업 목록 재집계는 필요하지 않습니다. 기존 점수 배열 `members`는 일반 팀원에게 본인 한 명만 제공하며, `workloadSummary.members`에는 고정 평가 참여자 전원의 작업량 정보만 제공합니다.
+`GET /api/teams/{teamId}/report`의 `ReportResponse.workloadSummary`에서 FINAL 마감 기준의 팀 작업량 분포를 제공합니다. 새 API 호출이나 현재 작업 목록 재집계는 필요하지 않습니다. 기존 점수 배열 `members`는 일반 팀원에게 본인 한 명만 제공하며, `workloadSummary.members`에는 고정 평가 참여자 전원의 작업량 정보만 제공합니다.
 
 | workloadSummary 필드 | 타입 | 설명 |
 | --- | --- | --- |
