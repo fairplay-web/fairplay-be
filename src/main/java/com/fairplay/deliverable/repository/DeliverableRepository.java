@@ -6,7 +6,6 @@ import jakarta.persistence.LockModeType;
 import java.util.List;
 import java.util.Optional;
 import java.time.LocalDateTime;
-import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
@@ -30,8 +29,6 @@ public interface DeliverableRepository extends JpaRepository<Deliverable, Long>,
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select d from Deliverable d where d.id = :id")
     Optional<Deliverable> findByIdForUpdate(@Param("id") Long id);
-    List<Deliverable> findByTeamIdOrderByCreatedAtDescIdDesc(Long teamId, Pageable pageable);
-    List<Deliverable> findByTeamIdAndTaskIdOrderByCreatedAtDescIdDesc(Long teamId, Long taskId, Pageable pageable);
     List<Deliverable> findByTaskIdOrderByIdAsc(Long taskId);
     boolean existsByTaskId(Long taskId);
     @Query("select distinct d.taskId from Deliverable d where d.taskId in :taskIds")

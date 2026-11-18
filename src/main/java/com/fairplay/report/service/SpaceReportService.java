@@ -56,15 +56,18 @@ public class SpaceReportService {
     public SpaceReportResponse generate(UUID managerId, Long spaceId, ReportWeights requestedWeights) {
         Space space = lockSpace(managerId, spaceId);
         List<Team> currentTeams = requireTeams(spaceId);
-        // 마감 직전에 허용된 작업 변경까지 끝난 뒤 리포트 입력을 읽는다.
-        currentTeams.forEach(team -> teamLifecycleGuard.acquireExclusiveTeamLock(team.getId()));
         Map<Long, ContributionReport> existing = reportMap(spaceId);
+        boolean shouldGenerate = existing.isEmpty();
+        if (shouldGenerate) {
+            // 마감 직전에 허용된 작업 변경까지 끝난 뒤 리포트 입력을 읽는다.
+            currentTeams.forEach(team -> teamLifecycleGuard.acquireExclusiveTeamLock(team.getId()));
+        }
         int publishedTeamCount = countPublishedReports(existing);
         ReportWeights weights = reportWriter.confirmWeights(space, requestedWeights);
         boolean needsRoundAssessment = publishedTeamCount != currentTeams.size();
         ClosedRounds closedRounds = needsRoundAssessment ? reportInputService.loadClosedRounds(spaceId) : null;
         // 한 팀의 생성이 실패하면 전체 요청과 비율 확정을 롤백한다.
-        if (existing.isEmpty()) {
+        if (shouldGenerate) {
             for (Team team : currentTeams) {
                 existing.put(team.getId(), reportWriter.create(managerId, team, weights, closedRounds));
             }

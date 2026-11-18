@@ -19,7 +19,6 @@ import com.fairplay.task.exception.TaskException;
 import com.fairplay.task.repository.TaskAssignmentRepository;
 import com.fairplay.task.repository.TaskRepository;
 import com.fairplay.team.entity.Team;
-import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.exception.TeamException;
 import com.fairplay.team.repository.TeamMembershipRepository;
@@ -96,12 +95,11 @@ public class TaskQueryService {
 
     private TeamReadContext loadTeamContext(Long teamId) {
         Team team = teamRepository.findById(teamId).orElseThrow(TeamException::teamNotFound);
-        int approvedMemberCount = teamMembershipRepository.findByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED)
-                .stream().map(TeamMembership::getUserId).collect(Collectors.toSet()).size();
+        long approvedMemberCount = teamMembershipRepository.countByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED);
         return new TeamReadContext(team, approvedMemberCount);
     }
 
-    private TaskResponse buildTaskResponse(Task task, List<TaskAssignment> assignments, UUID userId, int approvedMemberCount,
+    private TaskResponse buildTaskResponse(Task task, List<TaskAssignment> assignments, UUID userId, long approvedMemberCount,
                                            boolean isWorkClosed, boolean hasLinkedDeliverable) {
         CompletionBlockReason reason = taskPolicy.findCompletionBlockReason(task, assignments, userId, approvedMemberCount,
                 isWorkClosed, hasLinkedDeliverable);
@@ -115,5 +113,5 @@ public class TaskQueryService {
         return new DelayReason(task.getDelayReason(), task.getDelayReasonAuthorId(), authorName, task.getDelayReasonUpdatedAt());
     }
 
-    private record TeamReadContext(Team team, int approvedMemberCount) {}
+    private record TeamReadContext(Team team, long approvedMemberCount) {}
 }
