@@ -156,10 +156,8 @@ public class TaskCommandService {
         if (shouldRecordWorkHistory) {
             taskWorkHistoryRepository.record(updatedTask, proposedAllocationByUserId, now);
         }
-        Map<UUID, Integer> updatedAllocationByUserId = requestedAssignees == null
-                ? previousAllocationByUserId : allocationByUserId(updatedAssignments);
         recordChanges(userId, "TASK_UPDATED", taskId, previousTaskSnapshot,
-                taskSnapshot(updatedTask, updatedAllocationByUserId), now);
+                taskSnapshot(updatedTask, proposedAllocationByUserId), now);
         notificationEvents.taskChanged(userId, teamId, taskId, previousAllocationByUserId, proposedAllocationByUserId,
                 hasDueAtChanged);
         briefingEvents.recordTaskStatusChanged(userId, updatedTask, previousStatus, now);
