@@ -107,7 +107,7 @@ class ReportWorkloadSummaryIntegrationTest extends ReportIntegrationSupport {
         Fixture original = fixture("workload-former", 3);
         UUID departing = original.members().get(2);
         completeTask(original, 5, Map.of(original.leader(), 30, departing, 70));
-        teamLeaveService.leaveTeam(departing, original.teamId(), null);
+        teamLeaveService.leaveTeam(departing, original.teamId(), null, null);
         Fixture active = new Fixture(original.prefix(), original.manager(), original.spaceId(), original.teamId(), original.members().subList(0, 2));
         finishRounds(active, uniformScores(active, 3), uniformScores(active, 3));
         JsonNode generated = generate(active);

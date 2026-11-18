@@ -90,10 +90,6 @@ public class TeamLeaveService {
                 eligibleMembers, handoffTasks, completedCount);
     }
 
-    public void leaveTeam(UUID userId, Long teamId, UUID nextLeaderId) {
-        leaveTeam(userId, teamId, nextLeaderId, null);
-    }
-
     public void leaveTeam(UUID userId, Long teamId, UUID nextLeaderId, UUID handoffToUserId) {
         leave(userId, teamId, nextLeaderId, handoffToUserId, null);
     }
@@ -117,16 +113,24 @@ public class TeamLeaveService {
         Map<Long, UUID> recipients = handoffs == null
                 ? bulkRecipients(userId, bulkRecipient, approvedMembers, handoffTasks)
                 : taskRecipients(userId, approvedMembers, handoffTasks, handoffs);
+        List<Long> completedTaskIds = assigned.stream().filter(task -> task.getStatus() == TaskStatus.DONE)
+                .map(Task::getId).toList();
+        Map<Long, TaskAssignment> completedAssignmentsByTaskId = completedTaskIds.isEmpty() ? Map.of()
+                : taskAssignmentRepository.findByTaskIdInAndUserId(completedTaskIds, userId).stream()
+                        .collect(Collectors.toMap(TaskAssignment::getTaskId, Function.identity()));
+        Map<Long, List<TaskAssignment>> handoffAssignmentsByTaskId = handoffTasks.isEmpty() ? Map.of()
+                : taskAssignmentRepository.findByTaskIdInOrderByIdAsc(handoffTasks.stream().map(Task::getId).toList())
+                        .stream().collect(Collectors.groupingBy(TaskAssignment::getTaskId));
         LocalDateTime now = LocalDateTime.now(clock);
         List<AssignmentAtLeave> assignmentsAtLeave = new ArrayList<>();
         for (Task task : assigned) {
             if (task.getStatus() == TaskStatus.DONE) {
-                TaskAssignment completed = taskAssignmentRepository.findByTaskIdAndUserId(task.getId(), userId)
-                        .orElseThrow();
+                TaskAssignment completed = completedAssignmentsByTaskId.get(task.getId());
                 completed.recordTeamDeparture(now);
                 assignmentsAtLeave.add(assignmentAtLeave(task, completed, null));
             } else {
-                assignmentsAtLeave.add(handoff(task, userId, recipients.get(task.getId()), now));
+                assignmentsAtLeave.add(handoff(task, handoffAssignmentsByTaskId.get(task.getId()),
+                        userId, recipients.get(task.getId()), now));
             }
         }
 
@@ -175,8 +179,8 @@ public class TeamLeaveService {
         }
     }
 
-    private AssignmentAtLeave handoff(Task task, UUID userId, UUID recipientId, LocalDateTime now) {
-        List<TaskAssignment> assignments = taskAssignmentRepository.findByTaskIdOrderByIdAsc(task.getId());
+    private AssignmentAtLeave handoff(Task task, List<TaskAssignment> assignments,
+                                      UUID userId, UUID recipientId, LocalDateTime now) {
         Map<UUID, TaskAssignment> byUser = assignments.stream()
                 .collect(Collectors.toMap(TaskAssignment::getUserId, Function.identity()));
         TaskAssignment departing = byUser.get(userId);

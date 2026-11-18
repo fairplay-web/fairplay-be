@@ -258,7 +258,7 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
         taskCommandService.updateTask(member, task.id(), update(Map.of("expectedVersion", task.version(), "status", "DONE")));
         notificationWorker.deliverPending();
         assertThat(notificationService.unreadCount(colleague)).isEqualTo(1);
-        teamLeaveService.leaveTeam(colleague, teamId, null);
+        teamLeaveService.leaveTeam(colleague, teamId, null, null);
         assertThat(list(colleague)).hasSize(1).allSatisfy(item -> {
             assertThat(item.accessible()).isFalse();
             assertThat(item.message()).isNull();

@@ -332,7 +332,7 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
         var request = event("single", "2026-10-21T10:00:00", "2026-10-21T11:00:00");
         var created = calendarEventService.create(member, teamId, request);
         homePreferencesService.update(member, teamId, new UpdateHomePreferencesRequest(List.of(), "탈퇴 전"));
-        teamLeaveService.leaveTeam(member, teamId, null);
+        teamLeaveService.leaveTeam(member, teamId, null, null);
         mockMvc.perform(delete("/api/calendar-events/{id}", created.id()).with(as(member)).with(csrf())
                         .param("expectedVersion", "0")).andExpect(status().isForbidden());
         assertThat(calendarEventService.update(colleague, created.id(), update(0, request)).authorId()).isEqualTo(member);
@@ -414,7 +414,7 @@ class TeamHomeIntegrationTest extends PostgresIntegrationTest {
                 homePreferencesService.update(member, teamId, new UpdateHomePreferencesRequest(null, "탈퇴 경합"));
                 return "saved";
             } catch (ApiException exception) { return exception.getCode(); }
-        }, () -> { teamLeaveService.leaveTeam(member, teamId, null); return "left"; });
+        }, () -> { teamLeaveService.leaveTeam(member, teamId, null, null); return "left"; });
         assertThat(outcomes).contains("left");
         assertThat(outcomes.stream().filter(value -> !value.equals("left"))).allMatch(value ->
                 value.equals("saved") || value.equals("FORBIDDEN"));
