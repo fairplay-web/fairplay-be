@@ -547,24 +547,6 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         } finally { commit.countDown(); executor.shutdownNow(); }
     }
 
-    @Test @DisplayName("최초 공개는 해당 팀 필수 입력을 확인하며 실패 시 상태·시각·계산 결과를 바꾸지 않는다")
-    void rejectsPublicationWithoutCompleteInputsAtomically() throws Exception {
-        Fixture fixture = fixture("publication", 2);
-        completeTask(fixture, 1, Map.of(fixture.leader(), 100));
-        EvaluationRounds evaluation = finishRounds(fixture, uniformScores(fixture, 3), uniformScores(fixture, 3));
-        JsonNode generated = generate(fixture);
-        jdbcTemplate.update("UPDATE evaluation_round_participants SET submitted_at=NULL WHERE round_id=? AND user_id=?", evaluation.finalRound().id(), fixture.leader());
-        var before = jdbcTemplate.queryForList("SELECT * FROM contribution_reports");
-        Integer activityCount = jdbcTemplate.queryForObject("SELECT COUNT(*) FROM activity_logs", Integer.class);
-
-        mockMvc.perform(post(publishPath(fixture)).with(as(fixture.manager())).with(csrf().asHeader()))
-                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("REPORT_PUBLICATION_BLOCKED"));
-
-        assertThat(jdbcTemplate.queryForList("SELECT * FROM contribution_reports")).isEqualTo(before);
-        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM activity_logs", Integer.class)).isEqualTo(activityCount);
-        assertThat(json(mockMvc.perform(get(path(fixture.teamId())).with(as(fixture.manager()))).andExpect(status().isOk()).andReturn())).isEqualTo(generated);
-    }
-
     @Test @DisplayName("관리자가 지정한 비율을 계산·공개 근거로 보존하고 생성 후에는 변경할 수 없다")
     void appliesAndPreservesSpaceReportWeights() throws Exception {
         Fixture fixture = fixture("weights", 3);

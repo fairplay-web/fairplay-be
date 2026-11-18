@@ -70,16 +70,6 @@ public class ReportInputService {
                 reportCalculator.calculate(inputs.members(), weights, inputs.totalWork()), weights);
     }
 
-    void requirePublicationReady(Team team, ClosedRounds closedRounds) {
-        if (!publicationBlockReasons(team, closedRounds).isEmpty()) {
-            throw ReportException.publicationBlocked();
-        }
-    }
-
-    List<ReportBlockReason> publicationBlockReasons(Team team, ClosedRounds closedRounds) {
-        return assessRounds(team, closedRounds).blockReasons();
-    }
-
     List<ReportBlockReason> generationBlockReasons(Team team, ReportWeights weights, ClosedRounds closedRounds) {
         return prepareCalculation(team, weights, closedRounds).blockReasons();
     }

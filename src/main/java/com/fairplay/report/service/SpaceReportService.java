@@ -44,60 +44,41 @@ public class SpaceReportService {
         membershipAccess.requireSpaceManager(spaceId, managerId);
         List<Team> currentTeams = orderedTeams(spaceId);
         Map<Long, ContributionReport> existing = reportMap(spaceId);
-        int publishedTeamCount = countPublishedReports(existing);
-        boolean needsRoundAssessment = publishedTeamCount < currentTeams.size();
-        ClosedRounds closedRounds = needsRoundAssessment ? reportInputService.loadClosedRounds(spaceId) : null;
         ReportWeights weights = effectiveWeights(space);
+        if (!existing.isEmpty()) return buildSavedReportsResponse(space, weights, currentTeams, existing);
+
+        ClosedRounds closedRounds = currentTeams.isEmpty() ? null : reportInputService.loadClosedRounds(spaceId);
         List<TeamReport> teamResponses = currentTeams.stream()
-                .map(team -> buildOverviewTeamReport(team, existing.get(team.getId()), weights, closedRounds)).toList();
-        return buildResponse(space, weights, existing.size(), publishedTeamCount, teamResponses);
+                .map(team -> buildTeamReport(team, null, reportInputService.generationBlockReasons(team, weights, closedRounds)))
+                .toList();
+        return buildResponse(space, weights, 0, 0, teamResponses);
     }
 
     public SpaceReportResponse generate(UUID managerId, Long spaceId, ReportWeights requestedWeights) {
         Space space = lockSpace(managerId, spaceId);
         List<Team> currentTeams = requireTeams(spaceId);
         Map<Long, ContributionReport> existing = reportMap(spaceId);
-        boolean shouldGenerate = existing.isEmpty();
-        if (shouldGenerate) {
+        ReportWeights weights = reportWriter.confirmWeights(space, requestedWeights);
+        if (existing.isEmpty()) {
             // 마감 직전에 허용된 작업 변경까지 끝난 뒤 리포트 입력을 읽는다.
             currentTeams.forEach(team -> teamLifecycleGuard.acquireExclusiveTeamLock(team.getId()));
-        }
-        int publishedTeamCount = countPublishedReports(existing);
-        ReportWeights weights = reportWriter.confirmWeights(space, requestedWeights);
-        boolean needsPublicationAssessment = !shouldGenerate && publishedTeamCount != currentTeams.size();
-        ClosedRounds closedRounds = shouldGenerate || needsPublicationAssessment
-                ? reportInputService.loadClosedRounds(spaceId) : null;
-        // 한 팀의 생성이 실패하면 전체 요청과 비율 확정을 롤백한다.
-        if (shouldGenerate) {
+            ClosedRounds closedRounds = reportInputService.loadClosedRounds(spaceId);
             for (Team team : currentTeams) {
                 existing.put(team.getId(), reportWriter.create(managerId, team, weights, closedRounds));
             }
         }
-        List<TeamReport> teamResponses = currentTeams.stream().map(team -> {
-            ContributionReport report = existing.get(team.getId());
-            List<ReportBlockReason> publication = needsPublicationAssessment
-                    ? reportInputService.publicationBlockReasons(team, closedRounds) : List.of();
-            return buildTeamReport(team, report, List.of(), publication);
-        }).toList();
-        return buildResponse(space, weights, existing.size(), publishedTeamCount, teamResponses);
+        return buildSavedReportsResponse(space, weights, currentTeams, existing);
     }
 
     public SpaceReportResponse publish(UUID managerId, Long spaceId) {
         Space space = lockSpace(managerId, spaceId);
         List<Team> currentTeams = requireTeams(spaceId);
         Map<Long, ContributionReport> existing = reportMap(spaceId);
-        int publishedTeamCount = countPublishedReports(existing);
         if (existing.isEmpty()) throw ReportException.reportsNotGenerated();
-        if (publishedTeamCount == 0) {
-            // 모든 팀이 준비된 뒤 전체를 공개한다.
-            ClosedRounds closedRounds = reportInputService.loadClosedRounds(spaceId);
-            currentTeams.forEach(team -> reportInputService.requirePublicationReady(team, closedRounds));
+        if (existing.values().stream().noneMatch(this::isPublished)) {
             for (Team team : currentTeams) reportWriter.publish(managerId, existing.get(team.getId()));
-            publishedTeamCount = currentTeams.size();
         }
-        List<TeamReport> teamResponses = currentTeams.stream()
-                .map(team -> buildTeamReport(team, existing.get(team.getId()), List.of(), List.of())).toList();
-        return buildResponse(space, effectiveWeights(space), existing.size(), publishedTeamCount, teamResponses);
+        return buildSavedReportsResponse(space, effectiveWeights(space), currentTeams, existing);
     }
 
     private Space lockSpace(UUID managerId, Long spaceId) {
@@ -128,8 +109,12 @@ public class SpaceReportService {
         return report.getStatus() == ReportStatus.PUBLISHED;
     }
 
-    private int countPublishedReports(Map<Long, ContributionReport> existing) {
-        return (int) existing.values().stream().filter(this::isPublished).count();
+    private SpaceReportResponse buildSavedReportsResponse(Space space, ReportWeights weights, List<Team> teams,
+                                                          Map<Long, ContributionReport> reportsByTeamId) {
+        int publishedTeamCount = (int) reportsByTeamId.values().stream().filter(this::isPublished).count();
+        List<TeamReport> teamResponses = teams.stream()
+                .map(team -> buildTeamReport(team, reportsByTeamId.get(team.getId()), List.of())).toList();
+        return buildResponse(space, weights, reportsByTeamId.size(), publishedTeamCount, teamResponses);
     }
 
     private SpaceReportResponse buildResponse(Space space, ReportWeights weights,
@@ -141,19 +126,8 @@ public class SpaceReportService {
                 publication.isEmpty(), publication, teamResponses);
     }
 
-    private TeamReport buildOverviewTeamReport(Team team, ContributionReport report, ReportWeights weights,
-                                               ClosedRounds closedRounds) {
-        if (report == null) {
-            return buildTeamReport(team, null, reportInputService.generationBlockReasons(team, weights, closedRounds),
-                    List.of(ReportBlockReason.REPORT_NOT_GENERATED));
-        }
-        List<ReportBlockReason> publication = isPublished(report)
-                ? List.of() : reportInputService.publicationBlockReasons(team, closedRounds);
-        return buildTeamReport(team, report, List.of(), publication);
-    }
-
-    private TeamReport buildTeamReport(Team team, ContributionReport report, List<ReportBlockReason> generation,
-                                       List<ReportBlockReason> publication) {
+    private TeamReport buildTeamReport(Team team, ContributionReport report, List<ReportBlockReason> generation) {
+        List<ReportBlockReason> publication = report == null ? List.of(ReportBlockReason.REPORT_NOT_GENERATED) : List.of();
         return new TeamReport(team.getId(), team.getName(), report == null ? null : report.getId(),
                 report == null ? null : report.getStatus(), report == null ? null : report.getCreatedAt(),
                 report == null ? null : report.getPublishedAt(), generation.isEmpty(), generation,

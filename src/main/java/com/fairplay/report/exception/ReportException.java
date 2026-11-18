@@ -30,10 +30,6 @@ public class ReportException extends ApiException {
         return new ReportException(HttpStatus.CONFLICT, "REPORT_WEIGHTS_LOCKED", "첫 리포트 생성 시 확정한 스페이스 공통 반영 비율은 변경할 수 없습니다.");
     }
 
-    public static ReportException publicationBlocked() {
-        return new ReportException(HttpStatus.CONFLICT, "REPORT_PUBLICATION_BLOCKED", "해당 팀의 두 회차 마감과 필수 평가 제출 후 공개할 수 있습니다.");
-    }
-
     public static ReportException reportsNotGenerated() {
         return new ReportException(HttpStatus.CONFLICT, "REPORTS_NOT_GENERATED", "모든 팀의 리포트를 생성한 후 일괄 공개할 수 있습니다.");
     }
