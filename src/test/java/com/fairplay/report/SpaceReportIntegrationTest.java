@@ -110,6 +110,10 @@ class SpaceReportIntegrationTest extends ReportIntegrationSupport {
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM contribution_reports WHERE status='PUBLISHED'", Long.class)).isZero();
         bulkGenerate(first, null);
         jdbcTemplate.update("UPDATE evaluation_round_participants SET submitted_at=NULL WHERE team_id=? AND user_id=?", second.teamId(), second.leader());
+        JsonNode repeatedGeneration = bulkGenerate(first, null);
+        assertThat(repeatedGeneration.get("canPublish").asBoolean()).isFalse();
+        assertThat(repeatedGeneration.get("publicationBlockReasons")).extracting(JsonNode::asText)
+                .containsExactly("PEER_EVALUATIONS_INCOMPLETE");
         mockMvc.perform(post(publishPath(first)).with(as(first.manager())).with(csrf()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("REPORT_PUBLICATION_BLOCKED"));
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM contribution_reports WHERE status='PUBLISHED'", Long.class)).isZero();
