@@ -213,9 +213,7 @@ public class DeliverableCommandService {
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void deleteDeliverablesForTask(Task task) {
-        teamLifecycleGuard.acquireSharedTeamLock(task.getTeamId());
-        teamLifecycleGuard.requireWorkUnlocked(task.getTeamId());
-        evaluationWorkGuard.requireWorkOpen(task.getTeamId());
+        // 작업 삭제 트랜잭션이 팀 잠금을 유지하고 마감과 동결을 검사한 상태에서 호출한다.
         if (deliverableRepository.existsByTaskIdAndType(task.getId(), DeliverableType.FILE)) {
             lockTeamFileCapacity(task.getTeamId());
         }
