@@ -1,7 +1,6 @@
 package com.fairplay.task.service;
 
 import com.fairplay.auth.security.MembershipAccess;
-import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.repository.DeliverableRepository;
 import com.fairplay.evaluation.service.EvaluationWorkGuard;
 import com.fairplay.task.dto.response.CompletionBlockReason;
@@ -64,9 +63,8 @@ public class TaskPolicy {
         return null;
     }
 
-    public void requireReadyToComplete(Task task, List<TaskAssignment> assignments,
-                                       String proposedDelayReason, LocalDateTime changedAt) {
-        if (!task.getStatus().canComplete()) throw ApiException.invalidRequest();
+    void requireReadyToComplete(Task task, List<TaskAssignment> assignments,
+                                String proposedDelayReason, LocalDateTime changedAt) {
         if (hasMissingContribution(assignments)) throw TaskException.contributionRequired();
         if (!deliverableRepository.existsByTaskId(task.getId())) throw TaskException.deliverableRequired();
         if (requiresDelayReason(task, proposedDelayReason, changedAt)) throw TaskException.delayReasonRequired();
