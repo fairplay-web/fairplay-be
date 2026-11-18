@@ -17,7 +17,6 @@ import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.repository.TeamRepository;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -103,16 +102,20 @@ public class TeamApplicationService {
     public List<TeamApplicationResponse> getApplications(UUID userId, Long teamId, TeamMembershipStatus status) {
         Team team = getTeam(teamId);
         membershipAccess.requireTeamLeader(team, userId);
-        boolean membershipUnlocked = !getSpace(team.getSpaceId()).isMembershipLocked();
         List<TeamMembership> memberships = teamMembershipRepository
                 .findByTeamIdAndStatusOrderByRequestedAtDescIdDesc(teamId, status);
+        if (memberships.isEmpty()) return List.of();
+
         Map<UUID, String> names = memberNamesByUserId(memberships);
-        Set<UUID> approvedUserIds = new HashSet<>(teamMembershipRepository
-                .findUserIdsBySpaceIdAndStatus(team.getSpaceId(), TeamMembershipStatus.APPROVED));
+        boolean canAssessApproval = status == TeamMembershipStatus.PENDING
+                && !getSpace(team.getSpaceId()).isMembershipLocked();
+        Set<UUID> approvedUserIds = canAssessApproval
+                ? teamMembershipRepository.findUserIdsBySpaceIdAndStatusAndUserIdIn(team.getSpaceId(),
+                        TeamMembershipStatus.APPROVED, memberships.stream().map(TeamMembership::getUserId).toList())
+                : Set.of();
         return memberships.stream()
                 .map(membership -> TeamApplicationResponse.from(membership, names.get(membership.getUserId()),
-                        membership.getStatus() == TeamMembershipStatus.PENDING && membershipUnlocked
-                                && !approvedUserIds.contains(membership.getUserId())))
+                        canAssessApproval && !approvedUserIds.contains(membership.getUserId())))
                 .toList();
     }
 

@@ -2,8 +2,10 @@ package com.fairplay.team.repository;
 
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -38,7 +40,10 @@ public interface TeamMembershipRepository extends JpaRepository<TeamMembership, 
     @Query("select m.spaceId from TeamMembership m where m.id = :id")
     Optional<Long> findSpaceIdById(@Param("id") Long id);
 
-    @Query("select m.userId from TeamMembership m where m.spaceId = :spaceId and m.status = :status")
-    List<UUID> findUserIdsBySpaceIdAndStatus(@Param("spaceId") Long spaceId,
-                                           @Param("status") TeamMembershipStatus status);
+    @Query("""
+            select m.userId from TeamMembership m
+            where m.spaceId = :spaceId and m.status = :status and m.userId in :userIds
+            """)
+    Set<UUID> findUserIdsBySpaceIdAndStatusAndUserIdIn(@Param("spaceId") Long spaceId,
+            @Param("status") TeamMembershipStatus status, @Param("userIds") Collection<UUID> userIds);
 }
