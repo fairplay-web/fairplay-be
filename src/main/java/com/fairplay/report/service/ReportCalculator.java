@@ -7,7 +7,6 @@ import com.fairplay.report.entity.ReportSnapshot.CriteriaTotals;
 import com.fairplay.report.entity.ReportSnapshot.EvaluationDetails;
 import com.fairplay.report.entity.ReportSnapshot.MemberResult;
 import com.fairplay.report.entity.ReportWeights;
-import com.fairplay.report.exception.ReportException;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.math.RoundingMode;
@@ -21,12 +20,11 @@ public class ReportCalculator {
     public record MemberInput(UUID userId, String name, BigInteger completedWorkUnits,
                               CriteriaTotals midCriteriaTotals, CriteriaTotals finalCriteriaTotals) { }
 
-    public boolean isCalculable(List<MemberInput> inputs, ReportWeights weights, BigInteger totalWork) {
+    boolean isCalculable(List<MemberInput> inputs, ReportWeights weights, BigInteger totalWork) {
         return inputs.size() >= 2 && (totalWork.signum() > 0 || weights.taskPercent() == 0);
     }
 
-    public List<MemberResult> calculate(List<MemberInput> inputs, ReportWeights weights, BigInteger totalWork) {
-        if (!isCalculable(inputs, weights, totalWork)) throw ReportException.uncalculable();
+    List<MemberResult> calculate(List<MemberInput> inputs, ReportWeights weights, BigInteger totalWork) {
         int memberCount = inputs.size();
         return inputs.stream().sorted(Comparator.comparing(input -> input.userId().toString()))
                 .map(input -> calculateMember(input, memberCount, totalWork, weights)).toList();
