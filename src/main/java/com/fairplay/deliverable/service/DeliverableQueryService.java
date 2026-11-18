@@ -33,10 +33,6 @@ public class DeliverableQueryService {
     private final TeamRepository teamRepository;
     private final LocalFileStore localFileStore;
 
-    public List<DeliverableResponse> getDeliverables(UUID currentUserId, Long teamId, Long taskId, int page, int size) {
-        return getDeliverables(currentUserId, teamId, taskId, page, size, DeliverableSearchRequest.defaults());
-    }
-
     public List<DeliverableResponse> getDeliverables(UUID currentUserId, Long teamId, Long taskId, int page, int size,
             DeliverableSearchRequest search) {
         Team team = getExistingTeam(teamId);
@@ -57,10 +53,6 @@ public class DeliverableQueryService {
 
     public DeliverableResponse getDeliverable(UUID currentUserId, Long deliverableId, Long expectedVersion) {
         return DeliverableResponse.from(findReadableDeliverable(currentUserId, deliverableId, expectedVersion));
-    }
-
-    public Download downloadDeliverableFile(UUID currentUserId, Long deliverableId) {
-        return downloadDeliverableFile(currentUserId, deliverableId, null);
     }
 
     public Download downloadDeliverableFile(UUID currentUserId, Long deliverableId, Long expectedVersion) {

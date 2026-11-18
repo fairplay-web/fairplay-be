@@ -556,7 +556,8 @@ class AiReviewIntegrationTest extends PostgresIntegrationTest {
             throw new IllegalStateException("저장 실패");
         })).isInstanceOf(IllegalStateException.class);
         assertThat(aiReviewService.get(member, task.id()).isCurrent()).isTrue();
-        assertThat(deliverableQueryService.getDeliverables(member, teamId, task.id(), 0, 20).get(0).text()).isEqualTo("자료");
+        assertThat(deliverableQueryService.getDeliverables(member, teamId, task.id(), 0, 20,
+                new DeliverableSearchRequest(null, null, null, null, null)).get(0).text()).isEqualTo("자료");
         deliverableCommandService.delete(member, material.id(), 0L);
         assertThat(aiReviewService.get(member, task.id()).isCurrent()).isFalse();
         var uploaded = deliverableCommandService.createFileDeliverable(member, teamId, new UploadDeliverableRequest(task.id(), "파일", null), file("원본"));

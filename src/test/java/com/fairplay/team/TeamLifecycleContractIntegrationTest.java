@@ -4,6 +4,7 @@ import com.fairplay.auth.oauth.GoogleIdentity;
 import com.fairplay.auth.service.AuthService;
 import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.dto.CreateDeliverableRequest;
+import com.fairplay.deliverable.dto.DeliverableSearchRequest;
 import com.fairplay.deliverable.dto.UpdateDeliverableRequest;
 import com.fairplay.deliverable.dto.UploadDeliverableRequest;
 import com.fairplay.deliverable.entity.DeliverableType;
@@ -73,6 +74,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
+    private static final DeliverableSearchRequest DEFAULT_SEARCH =
+            new DeliverableSearchRequest(null, null, null, null, null);
     private static final Path ROOT = tempRoot();
     @DynamicPropertySource static void storage(DynamicPropertyRegistry registry) {
         registry.add("app.deliverables.storage-root", ROOT::toString);
@@ -313,7 +316,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         assertCode(() -> teamLeaveService.leaveTeam(f.leader, f.team, UUID.randomUUID()), "INVALID_NEXT_LEADER");
         teamLeaveService.leaveTeam(f.leader, f.team, f.member);
         assertThat(jdbcTemplate.queryForObject("SELECT leader_id FROM teams WHERE id=?", UUID.class, f.team)).isEqualTo(f.member);
-        assertThat(deliverableQueryService.getDeliverables(f.member, f.team, null, 0, 20)).singleElement().satisfies(remaining -> {
+        assertThat(deliverableQueryService.getDeliverables(f.member, f.team, null, 0, 20, DEFAULT_SEARCH)).singleElement().satisfies(remaining -> {
             assertThat(remaining.id()).isEqualTo(common.id());
             assertThat(remaining.authorId()).isEqualTo(f.leader);
             assertThat(remaining.text()).isEqualTo("보존할 본문");
@@ -532,8 +535,8 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TEAM_DELETION_IN_PROGRESS"));
         assertThat(taskQueryService.getTasks(f.member, f.team)).hasSize(2);
         assertThat(taskQueryService.getTask(f.member, task).task().version()).isEqualTo(3L);
-        assertThat(deliverableQueryService.getDeliverables(f.member, f.team, null, 0, 20)).hasSize(4);
-        try (var stream = deliverableQueryService.downloadDeliverableFile(f.member, file.id()).stream()) { assertThat(stream.readAllBytes()).isNotEmpty(); }
+        assertThat(deliverableQueryService.getDeliverables(f.member, f.team, null, 0, 20, DEFAULT_SEARCH)).hasSize(4);
+        try (var stream = deliverableQueryService.downloadDeliverableFile(f.member, file.id(), null).stream()) { assertThat(stream.readAllBytes()).isNotEmpty(); }
         var partial = teamDeletionService.updateDeletionConsent(f.member, request.id(), true);
         assertThat(partial.status()).isEqualTo(TeamDeletionRequestStatus.PENDING);
         assertThat(partial.workFrozen()).isTrue();
@@ -673,7 +676,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         assertThat(teamDeletionService.getDeletionRequest(f.leader, f.team).id()).isEqualTo(request.id());
         mockMvc.perform(get("/api/teams/{id}/deliverables", f.team).with(as(f.member)))
                 .andExpect(status().isForbidden());
-        assertCode(() -> deliverableQueryService.downloadDeliverableFile(f.member, file.id()), "FORBIDDEN");
+        assertCode(() -> deliverableQueryService.downloadDeliverableFile(f.member, file.id(), null), "FORBIDDEN");
         assertCode(() -> deliverableCommandService.delete(f.member, common.id(), 0L), "FORBIDDEN");
         var update = jsonMapper.readValue("{\"expectedVersion\":0,\"text\":\"남은 팀원이 수정\"}", UpdateDeliverableRequest.class);
         var updated = deliverableCommandService.update(f.leader, common.id(), update, null);
@@ -683,13 +686,13 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         var replaced = deliverableCommandService.update(f.leader, file.id(), replacement,
                 new MockMultipartFile("file", "replacement.txt", "text/plain", "공동 교체".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         assertThat(replaced.authorId()).isEqualTo(f.member);
-        try (var stream = deliverableQueryService.downloadDeliverableFile(f.leader, file.id()).stream()) {
+        try (var stream = deliverableQueryService.downloadDeliverableFile(f.leader, file.id(), null).stream()) {
             assertThat(new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("공동 교체");
         }
         deliverableCommandService.delete(f.leader, updated.id(), updated.version());
         deliverableCommandService.delete(f.leader, replaced.id(), replaced.version());
         fileCleanupService.processDueFileCleanupJobs();
-        assertThat(deliverableQueryService.getDeliverables(f.leader, f.team, null, 0, 20)).isEmpty();
+        assertThat(deliverableQueryService.getDeliverables(f.leader, f.team, null, 0, 20, DEFAULT_SEARCH)).isEmpty();
         assertThat(localFileStore.exists(originalKey)).isFalse();
         assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM file_cleanup_jobs", Integer.class)).isZero();
     }
