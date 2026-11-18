@@ -97,24 +97,31 @@ class SpaceReportIntegrationTest extends ReportIntegrationSupport {
         assertThat(management(first)).isEqualTo(before);
     }
 
-    @Test @DisplayName("일괄 공개는 미생성·조건 미달 팀이 있으면 어느 팀도 공개하지 않는다")
-    void bulkPublicationRequiresEveryTeamBeforePublishingAny() throws Exception {
-        List<Fixture> allTeams = twoTeams("bulk-publication");
-        Fixture first = allTeams.getFirst(), second = allTeams.get(1);
-        for (Fixture team : allTeams) completeTask(team, 1, Map.of(team.leader(), 100));
-        finishSpaceRounds(allTeams, false);
+    @Test @DisplayName("일괄 생성 전 공개를 거부하고 생성된 리포트는 저장된 결과로 전체 공개한다")
+    void bulkPublicationUsesSavedReports() throws Exception {
+        // given
+        List<Fixture> teams = twoTeams("bulk-publication");
+        Fixture first = teams.getFirst();
+        Fixture second = teams.get(1);
+        for (Fixture team : teams) completeTask(team, 1, Map.of(team.leader(), 100));
+        finishSpaceRounds(teams, false);
         mockMvc.perform(post(publishPath(first)).with(as(first.manager())).with(csrf()))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("REPORTS_NOT_GENERATED"));
         assertThat(management(first).get("publicationBlockReasons")).extracting(JsonNode::asText)
                 .containsExactly("REPORT_NOT_GENERATED");
-        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM contribution_reports WHERE status='PUBLISHED'", Long.class)).isZero();
-        bulkGenerate(first, null);
-        jdbcTemplate.update("UPDATE evaluation_round_participants SET submitted_at=NULL WHERE team_id=? AND user_id=?", second.teamId(), second.leader());
-        mockMvc.perform(post(publishPath(first)).with(as(first.manager())).with(csrf()))
-                .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("REPORT_PUBLICATION_BLOCKED"));
-        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM contribution_reports WHERE status='PUBLISHED'", Long.class)).isZero();
-        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM personal_notification_outbox WHERE type='CONTRIBUTION_REPORT_PUBLISHED'", Long.class)).isZero();
-        assertThat(management(first).get("canPublish").asBoolean()).isFalse();
+        JsonNode generated = bulkGenerate(first, null);
+        // 저장된 결과를 기준으로 삼는지 확인하기 위해 생성 후 원본 제출 여부를 변경한다.
+        jdbcTemplate.update("UPDATE evaluation_round_participants SET submitted_at=NULL WHERE team_id=? AND user_id=?",
+                second.teamId(), second.leader());
+
+        // when / then
+        assertThat(management(first)).isEqualTo(generated);
+        assertThat(bulkGenerate(first, null)).isEqualTo(generated);
+        JsonNode published = bulkPublish(first);
+        assertThat(published.get("publishedTeamCount").asInt()).isEqualTo(teams.size());
+        assertThat(published.get("teams")).allSatisfy(team ->
+                assertThat(team.get("reportStatus").asText()).isEqualTo("PUBLISHED"));
+        assertThat(management(first)).isEqualTo(published);
     }
 
     @Test @DisplayName("관리 현황은 미확정 기본 비율·마감 정리 대기·인원·구성 불일치·계산 불가를 읽기 전용으로 표시한다")

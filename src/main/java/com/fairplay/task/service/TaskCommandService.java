@@ -66,16 +66,18 @@ public class TaskCommandService {
     private final TaskPolicy taskPolicy;
 
     public TaskContributionResponse updateContribution(UUID userId, Long taskId, UpdateTaskContributionRequest request) {
-        LockedTask locked = lockTask(taskId);
-        Task task = locked.task();
-        membershipAccess.requireApprovedTeamMember(task.getTeamId(), userId);
-        evaluationWorkGuard.requireWorkOpen(task.getTeamId());
-        TaskAssignment assignment = taskAssignments(taskId).stream()
-                .filter(current -> current.getUserId().equals(userId)).findFirst().orElseThrow(ApiException::forbidden);
+        Task task = lockTask(taskId);
+        Long teamId = task.getTeamId();
+        membershipAccess.requireApprovedTeamMember(teamId, userId);
+        evaluationWorkGuard.requireWorkOpen(teamId);
+        TaskAssignment assignment = taskAssignmentRepository.findByTaskIdAndUserId(taskId, userId)
+                .orElseThrow(ApiException::forbidden);
         requireVersion(task, request.getExpectedVersion());
         requireMutable(task);
-        teamLifecycleGuard.requireWorkUnlocked(task.getTeamId());
-        if (locked.teamContext().approvedMemberIds().size() < 2) throw TaskException.insufficientTeamMembers();
+        teamLifecycleGuard.requireWorkUnlocked(teamId);
+        if (teamMembershipRepository.countByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED) < 2) {
+            throw TaskException.insufficientTeamMembers();
+        }
         if (!request.isValidDescription()) throw ApiException.invalidRequest();
         LocalDateTime now = LocalDateTime.now(clock);
         boolean hasActualChange = assignment.reviseContribution(request.getContributionDescription(), now);
@@ -106,10 +108,9 @@ public class TaskCommandService {
     }
 
     public TaskResponse updateTask(UUID userId, Long taskId, UpdateTaskRequest request) {
-        LockedTask locked = lockTask(taskId);
-        Task previousTask = locked.task();
-        TeamContext teamContext = locked.teamContext();
+        Task previousTask = lockTask(taskId);
         Long teamId = previousTask.getTeamId();
+        TeamContext teamContext = loadTeamContext(teamId);
         membershipAccess.requireApprovedTeamMember(teamId, userId);
         LocalDateTime now = evaluationWorkGuard.requireWorkOpen(teamId);
         List<TaskAssignment> previousAssignments = taskAssignments(taskId);
@@ -231,14 +232,15 @@ public class TaskCommandService {
     }
 
     public void deleteTask(UUID userId, Long taskId, Long expectedVersion) {
-        LockedTask locked = lockTask(taskId);
-        Task task = locked.task();
-        membershipAccess.requireApprovedTeamMember(task.getTeamId(), userId);
-        evaluationWorkGuard.requireWorkOpen(task.getTeamId());
-        requireTeamEditor(locked.teamContext().team(), userId);
+        Task task = lockTask(taskId);
+        Long teamId = task.getTeamId();
+        Team team = getExistingTeam(teamId);
+        membershipAccess.requireApprovedTeamMember(teamId, userId);
+        evaluationWorkGuard.requireWorkOpen(teamId);
+        requireTeamEditor(team, userId);
         requireVersion(task, expectedVersion);
         requireMutable(task);
-        teamLifecycleGuard.requireWorkUnlocked(task.getTeamId());
+        teamLifecycleGuard.requireWorkUnlocked(teamId);
         taskWorkHistoryRepository.recordDeletion(task, LocalDateTime.now(clock));
         notificationEvents.cancelTask(taskId);
         deliverableCommandService.deleteDeliverablesForTask(task);
@@ -246,14 +248,13 @@ public class TaskCommandService {
         taskRepository.flush();
     }
 
-    private LockedTask lockTask(Long taskId) {
+    private Task lockTask(Long taskId) {
         teamLifecycleGuard.acquireSharedTeamLockForTask(taskId);
-        Task task = taskRepository.findByIdForUpdate(taskId).orElseThrow(TaskException::notFound);
-        return new LockedTask(task, loadTeamContext(task.getTeamId()));
+        return taskRepository.findByIdForUpdate(taskId).orElseThrow(TaskException::notFound);
     }
 
     private TeamContext loadTeamContext(Long teamId) {
-        Team team = teamRepository.findById(teamId).orElseThrow(TeamException::teamNotFound);
+        Team team = getExistingTeam(teamId);
         Set<UUID> approvedMemberIds = teamMembershipRepository.findByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED).stream()
                 .map(TeamMembership::getUserId).collect(Collectors.toSet());
         return new TeamContext(team, approvedMemberIds);
@@ -289,6 +290,10 @@ public class TaskCommandService {
 
     private Task getExistingTask(Long taskId) {
         return taskRepository.findById(taskId).orElseThrow(TaskException::notFound);
+    }
+
+    private Team getExistingTeam(Long teamId) {
+        return teamRepository.findById(teamId).orElseThrow(TeamException::teamNotFound);
     }
 
     private List<TaskAssignment> taskAssignments(Long taskId) {
@@ -361,9 +366,6 @@ public class TaskCommandService {
     }
 
     private record TeamContext(Team team, Set<UUID> approvedMemberIds) {
-    }
-
-    private record LockedTask(Task task, TeamContext teamContext) {
     }
 
     private void validateSchedule(LocalDateTime startAt, LocalDateTime dueAt) {

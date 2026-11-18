@@ -14,6 +14,7 @@ import com.fairplay.support.PostgresIntegrationTest;
 import com.fairplay.team.dto.response.TeamDetailResponse;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
+import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.service.TeamApplicationService;
 import com.fairplay.team.service.TeamService;
 import java.time.Clock;
@@ -80,6 +81,7 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
     @Autowired SpaceService spaceService;
     @Autowired TeamService teamService;
     @Autowired TeamApplicationService teamApplicationService;
+    @Autowired TeamMembershipRepository teamMembershipRepository;
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
     @Autowired SpaceRepository spaceRepository;
     @Autowired SpaceJoinCodeRepository spaceJoinCodeRepository;
@@ -518,6 +520,34 @@ class SpaceTeamBuildingIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$[1].name").value("applicant"))
                 .andExpect(jsonPath("$[0].canApprove").value(true))
                 .andExpect(jsonPath("$[0].email").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("대기 신청의 승인 가능 여부는 다른 팀 승인 상태와 스페이스 구성 잠금을 반영한다")
+    void applicationApprovalHintReflectsExistingMembershipAndSpaceLock() throws Exception {
+        // given
+        Fixture fixture = fixture();
+        UUID approvedApplicant = user("approved-applicant");
+        spaceMembershipRepository.save(new SpaceMembership(fixture.space().getId(), approvedApplicant, SpaceMemberRole.USER));
+        teamService.createTeam(approvedApplicant, fixture.space().getId(), "다른 팀");
+        teamMembershipRepository.save(new TeamMembership(fixture.team().id(), fixture.space().getId(), approvedApplicant,
+                TeamMembershipStatus.PENDING, NOW.minusMinutes(1)));
+        teamApplicationService.apply(fixture.applicant(), fixture.team().id());
+        String path = "/api/teams/" + fixture.team().id() + "/applications";
+
+        // when / then
+        mockMvc.perform(get(path).with(as(fixture.leader())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].name").value("applicant"))
+                .andExpect(jsonPath("$[0].canApprove").value(true))
+                .andExpect(jsonPath("$[1].name").value("approved-applicant"))
+                .andExpect(jsonPath("$[1].canApprove").value(false));
+
+        setBuilding(fixture.space().getId(), "LOCKED");
+        mockMvc.perform(get(path).with(as(fixture.leader())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].canApprove").value(false))
+                .andExpect(jsonPath("$[1].canApprove").value(false));
     }
 
     @Test

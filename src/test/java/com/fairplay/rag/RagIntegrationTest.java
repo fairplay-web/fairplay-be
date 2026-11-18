@@ -801,7 +801,8 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         ready();
         mockMvc.perform(get(statusPath()).with(as(leader)))
                 .andExpect(jsonPath("$.items[0].failureCode").value("DOCUMENT_LIMIT_EXCEEDED"));
-        assertThat(deliverableQueryService.getDeliverables(leader, teamId, null, 0, 20))
+        assertThat(deliverableQueryService.getDeliverables(leader, teamId, null, 0, 20,
+                new DeliverableSearchRequest(null, null, null, null, null)))
                 .extracting(DeliverableResponse::id)
                 .contains(source.id());
     }

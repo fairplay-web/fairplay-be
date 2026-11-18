@@ -9,10 +9,6 @@ public record DeliverableSearchRequest(@Size(max = 100) String q, DeliverableTyp
         UUID authorId, Boolean unlinkedOnly, Order sort) {
     public enum Order { CREATED_DESC, UPDATED_DESC, TITLE_ASC }
 
-    public static DeliverableSearchRequest defaults() {
-        return new DeliverableSearchRequest(null, null, null, false, null);
-    }
-
     public boolean isUnlinkedOnly() { return Boolean.TRUE.equals(unlinkedOnly); }
 
     public Sort sortOrder() {

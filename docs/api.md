@@ -454,6 +454,8 @@ V39는 사유와 작성자·수정 시각 컬럼을 추가합니다. 기존 데�
 
 스페이스 관리자는 `POST /api/spaces/{spaceId}/reports`로 전체 팀 리포트를 생성하고, `POST /api/spaces/{spaceId}/reports/publish`로 전체를 공개합니다. 두 요청은 성공 시 `200 OK`와 스페이스 리포트 현황을 반환합니다.
 
+최초 생성에서 두 평가 회차의 마감과 최종 제출을 확인하고 전체 팀 리포트를 한 트랜잭션으로 저장합니다. 생성 재요청은 확정 비율을 확인하고 저장된 리포트를 반환합니다. 생성 후 현황과 공개는 저장된 리포트 상태를 기준으로 처리합니다. 생성 전 공개 요청은 `409 REPORTS_NOT_GENERATED`이며, 공개가 완료되면 재요청에도 기존 공개 결과를 반환합니다.
+
 ## 리포트의 팀 내 작업량 요약
 
 `GET /api/teams/{teamId}/report`의 `ReportResponse.workloadSummary`에서 리포트의 `cutoffAt` 기준 팀 작업량 분포를 제공합니다. 새 API 호출이나 현재 작업 목록 재집계는 필요하지 않습니다. 기존 점수 배열 `members`는 일반 팀원에게 본인 한 명만 제공하며, `workloadSummary.members`에는 고정 평가 참여자 전원의 작업량 정보만 제공합니다.
