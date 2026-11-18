@@ -8,13 +8,13 @@ import com.fairplay.space.entity.SpaceMembership;
 import com.fairplay.space.exception.SpaceException;
 import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.space.repository.SpaceRepository;
+import com.fairplay.task.repository.TaskAssignmentRepository;
 import com.fairplay.team.entity.Team;
 import com.fairplay.team.entity.TeamMembership;
 import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.exception.TeamException;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.repository.TeamRepository;
-import com.fairplay.team.repository.TeamTaskAssigneeRepository;
 import com.fairplay.team.service.TeamLifecycleGuard;
 import java.time.Clock;
 import java.time.LocalDateTime;
@@ -33,7 +33,7 @@ public class SpaceMembershipRemovalService {
     private final SpaceMembershipRepository spaceMembershipRepository;
     private final MembershipAccess membershipAccess;
     private final TeamMembershipRepository teamMembershipRepository;
-    private final TeamTaskAssigneeRepository teamTaskAssigneeRepository;
+    private final TaskAssignmentRepository taskAssignmentRepository;
     private final TeamRepository teamRepository;
     private final TeamLifecycleGuard teamLifecycleGuard;
     private final ActivityLogService activityLogService;
@@ -60,8 +60,7 @@ public class SpaceMembershipRemovalService {
             }
         }
         List<Long> teamIds = List.copyOf(lockedTeamsById.keySet());
-        if (!teamIds.isEmpty() && teamTaskAssigneeRepository.findAssigneesByTeamIds(teamIds).stream()
-                .anyMatch(assignee -> assignee.getUserId().equals(targetUserId))) {
+        if (!teamIds.isEmpty() && taskAssignmentRepository.existsByTeamIdsAndUserId(teamIds, targetUserId)) {
             throw SpaceException.memberHasDependencies();
         }
 

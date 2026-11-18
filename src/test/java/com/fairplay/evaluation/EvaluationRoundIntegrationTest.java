@@ -507,6 +507,28 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
+    @DisplayName("최종 평가 시작 직전에 허용된 작업 삭제는 마감 정각이 지나도 연결 산출물까지 삭제한다")
+    void deletesTaskAndLinkedDeliverableWhenDeadlinePassesAfterAdmission() {
+        // given
+        Fixture fixture = fixture();
+        TaskResponse task = taskCommandService.createTask(fixture.leader(), fixture.team().id(), new CreateTaskRequest(
+                "작업", "설명", 90, NOW, NOW.plusDays(1), List.of(new TaskAssigneeRequest(fixture.leader(), 100))));
+        DeliverableResponse deliverable = deliverableCommandService.createTextDeliverable(fixture.leader(), fixture.team().id(),
+                new CreateDeliverableRequest(task.id(), "작업 산출물", null, "작업 산출물 본문"));
+        Long version = taskQueryService.getTask(fixture.leader(), task.id()).task().version();
+        EvaluationRoundResponse finalRound = scheduleFinalRound(fixture);
+        mutableClock.set(finalRound.opensAt());
+        mutableClock.setNextRead(finalRound.opensAt().minusNanos(1_000));
+
+        // when
+        taskCommandService.deleteTask(fixture.leader(), task.id(), version);
+
+        // then
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM tasks WHERE id=?", Long.class, task.id())).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM deliverables WHERE id=?", Long.class, deliverable.id())).isZero();
+    }
+
+    @Test
     @DisplayName("최종 평가 시작을 소급 지정할 수 없고 개방 대기 중에는 제출 마감만 연장할 수 있다")
     void keepsFinalOpeningFixedOnceWorkCloses() {
         // given
@@ -869,6 +891,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
 
     private static final class MutableClock extends Clock {
         private volatile Instant currentInstant;
+        private final ThreadLocal<Instant> nextInstant = new ThreadLocal<>();
         private final ZoneId zone;
 
         private MutableClock(Instant currentInstant, ZoneId zone) {
@@ -888,11 +911,21 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
 
         @Override
         public Instant instant() {
+            Instant nextRead = nextInstant.get();
+            if (nextRead != null) {
+                nextInstant.remove();
+                return nextRead;
+            }
             return currentInstant;
         }
 
         private void set(LocalDateTime time) {
+            nextInstant.remove();
             currentInstant = time.toInstant(ZoneOffset.ofHours(9));
+        }
+
+        private void setNextRead(LocalDateTime time) {
+            nextInstant.set(time.toInstant(ZoneOffset.ofHours(9)));
         }
     }
 }

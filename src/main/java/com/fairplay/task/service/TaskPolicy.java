@@ -26,7 +26,7 @@ public class TaskPolicy {
     private final TeamLifecycleGuard teamLifecycleGuard;
     private final Clock clock;
 
-    public void requireTaskCreationAllowed(UUID userId, Long teamId, int approvedMemberCount) {
+    public void requireTaskCreationAllowed(UUID userId, Long teamId, long approvedMemberCount) {
         membershipAccess.requireApprovedTeamMember(teamId, userId);
         evaluationWorkGuard.requireWorkOpen(teamId);
         teamLifecycleGuard.requireWorkUnlocked(teamId);
@@ -34,21 +34,21 @@ public class TaskPolicy {
     }
 
     CompletionBlockReason findCompletionBlockReason(Task task, List<TaskAssignment> assignments,
-                                                    UUID userId, int approvedMemberCount) {
+                                                    UUID userId, long approvedMemberCount) {
         return findCompletionBlockReason(task, assignments, userId, approvedMemberCount,
                 () -> evaluationWorkGuard.isWorkClosed(task.getTeamId()),
                 () -> deliverableRepository.existsByTaskId(task.getId()));
     }
 
     CompletionBlockReason findCompletionBlockReason(Task task, List<TaskAssignment> assignments,
-                                                    UUID userId, int approvedMemberCount,
+                                                    UUID userId, long approvedMemberCount,
                                                     boolean isWorkClosed, boolean hasLinkedDeliverable) {
         return findCompletionBlockReason(task, assignments, userId, approvedMemberCount,
                 () -> isWorkClosed, () -> hasLinkedDeliverable);
     }
 
     private CompletionBlockReason findCompletionBlockReason(Task task, List<TaskAssignment> assignments,
-                                                            UUID userId, int approvedMemberCount,
+                                                            UUID userId, long approvedMemberCount,
                                                             BooleanSupplier isWorkClosed, BooleanSupplier hasLinkedDeliverable) {
         if (assignments.stream().noneMatch(assignment -> assignment.getUserId().equals(userId))) {
             return CompletionBlockReason.NOT_ASSIGNEE;

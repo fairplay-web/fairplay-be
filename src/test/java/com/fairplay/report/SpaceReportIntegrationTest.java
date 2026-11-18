@@ -266,14 +266,14 @@ class SpaceReportIntegrationTest extends ReportIntegrationSupport {
         } finally { executor.shutdownNow(); }
     }
 
-    @Test @DisplayName("팀 작업 잠금이 유지되는 동안에도 저장된 전체 리포트를 공개한다")
-    void publishesReportsWhileTeamWorkLockIsHeld() throws Exception {
+    @Test @DisplayName("팀 작업 잠금이 유지되는 동안에도 생성 재요청에 응답하고 저장된 전체 리포트를 공개한다")
+    void returnsGeneratedReportsAndPublishesWhileTeamWorkLockIsHeld() throws Exception {
         // given
         List<Fixture> teams = twoTeams("bulk-publish-with-team-work");
         Fixture first = teams.getFirst();
         for (Fixture team : teams) completeTask(team, 1, Map.of(team.leader(), 100));
         finishSpaceRounds(teams, false);
-        bulkGenerate(first, null);
+        JsonNode generated = bulkGenerate(first, null);
 
         CountDownLatch teamWorkLocked = new CountDownLatch(1);
         CountDownLatch releaseTeamWork = new CountDownLatch(1);
@@ -292,10 +292,13 @@ class SpaceReportIntegrationTest extends ReportIntegrationSupport {
                 assertThat(teamWorkLocked.await(10, TimeUnit.SECONDS)).isTrue();
 
                 // when
+                var repeated = executor.submit(() -> bulkGenerate(first, null));
+                JsonNode regenerated = repeated.get(10, TimeUnit.SECONDS);
                 var publication = executor.submit(() -> bulkPublish(first));
                 JsonNode published = publication.get(10, TimeUnit.SECONDS);
 
                 // then
+                assertThat(regenerated).isEqualTo(generated);
                 assertThat(published.get("publishedTeamCount").asInt()).isEqualTo(teams.size());
                 assertThat(published.get("teams")).allSatisfy(team ->
                         assertThat(team.get("reportStatus").asText()).isEqualTo("PUBLISHED"));
