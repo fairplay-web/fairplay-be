@@ -37,33 +37,53 @@ public class AiReviewExecutionService {
 
     @Transactional
     public Execution claim() {
-        if (!aiReviewProperties.isEnabled()) return null;
-        var candidates = taskAiReviewRepository.findIdsByStatus(Status.PENDING, PageRequest.of(0, 1));
-        if (candidates.isEmpty()) return null;
-        LockedReview locked = lock(candidates.get(0));
-        if (locked == null || locked.review().getStatus() != Status.PENDING) return null;
-        if (!prepareCall(locked)) return null;
-        locked.review().start(now());
-        return new Execution(locked.review().getId(), locked.task().getId());
+        if (!aiReviewProperties.isEnabled()) {
+            return null;
+        }
+        var candidateReviewIds = taskAiReviewRepository.findIdsByStatus(Status.PENDING, PageRequest.of(0, 1));
+        if (candidateReviewIds.isEmpty()) {
+            return null;
+        }
+        LockedReview lockedReview = lockReview(candidateReviewIds.get(0));
+        if (lockedReview == null || lockedReview.review().getStatus() != Status.PENDING) {
+            return null;
+        }
+        if (!prepareCallOrFailReview(lockedReview)) {
+            return null;
+        }
+        lockedReview.review().start(now());
+        return new Execution(lockedReview.review().getId(), lockedReview.task().getId());
     }
 
     @Transactional
     public Duration authorizeCall(Execution execution) {
-        LockedReview locked = lock(execution.reviewId());
-        if (locked == null || locked.review().getStatus() != Status.PROCESSING || !prepareCall(locked)) return null;
-        Duration remaining = Duration.between(now(), locked.review().getCreatedAt().plus(aiReviewProperties.getExecutionTimeout()));
-        return remaining.compareTo(aiReviewProperties.getRequestTimeout()) < 0 ? remaining : aiReviewProperties.getRequestTimeout();
+        LockedReview lockedReview = lockReview(execution.reviewId());
+        if (lockedReview == null || lockedReview.review().getStatus() != Status.PROCESSING
+                || !prepareCallOrFailReview(lockedReview)) {
+            return null;
+        }
+        Duration remainingTimeout = Duration.between(now(),
+                lockedReview.review().getCreatedAt().plus(aiReviewProperties.getExecutionTimeout()));
+        return remainingTimeout.compareTo(aiReviewProperties.getRequestTimeout()) < 0
+                ? remainingTimeout : aiReviewProperties.getRequestTimeout();
     }
 
-    private boolean prepareCall(LockedReview locked) {
-        TaskAiReview review = locked.review();
+    private boolean prepareCallOrFailReview(LockedReview lockedReview) {
+        TaskAiReview review = lockedReview.review();
         LocalDateTime now = now();
-        if (expire(review, now)) return false;
-        if (!review.isCurrent()) { review.fail(FailureCode.REVIEW_INPUT_CHANGED, null, now); return false; }
+        if (expireIfTimedOut(review, now)) {
+            return false;
+        }
+        if (!review.isCurrent()) {
+            review.fail(FailureCode.REVIEW_INPUT_CHANGED, null, now);
+            return false;
+        }
         try {
-            if (!aiReviewProperties.isEnabled()) throw ApiException.forbidden();
-            aiReviewPolicy.requireAssignee(locked.task(), review.getRequestedBy());
-            aiReviewPolicy.requireExecutable(locked.task());
+            if (!aiReviewProperties.isEnabled()) {
+                throw ApiException.forbidden();
+            }
+            aiReviewPolicy.requireAssignee(lockedReview.task(), review.getRequestedBy());
+            aiReviewPolicy.requireExecutable(lockedReview.task());
             return true;
         } catch (ApiException noLongerExecutable) {
             review.fail(FailureCode.REVIEW_NOT_EXECUTABLE, null, now);
@@ -73,78 +93,104 @@ public class AiReviewExecutionService {
 
     @Transactional
     public void failPreparation(Execution execution, ReviewFailure failure) {
-        LockedReview locked = active(execution);
-        if (locked == null) return;
-        if (expire(locked.review(), now())) return;
-        locked.review().fail(locked.review().isCurrent() ? failure.getCode() : FailureCode.REVIEW_INPUT_CHANGED,
-                locked.review().isCurrent() ? failure.getDeliverableId() : null, now());
+        LockedReview lockedReview = lockProcessingReview(execution);
+        if (lockedReview == null) {
+            return;
+        }
+        if (expireIfTimedOut(lockedReview.review(), now())) {
+            return;
+        }
+        lockedReview.review().fail(lockedReview.review().isCurrent() ? failure.getCode() : FailureCode.REVIEW_INPUT_CHANGED,
+                lockedReview.review().isCurrent() ? failure.getDeliverableId() : null, now());
     }
 
     @Transactional
     public void finish(Execution execution, ReviewResultValidator.ValidatedResult result) {
-        LockedReview locked = active(execution);
-        if (locked == null || expire(locked.review(), now())) return;
-        if (result.status() == Status.FAILED) locked.review().fail(result.failureCode(), result.failureDeliverableId(), now());
-        else {
-            try { locked.review().complete(jsonMapper.writeValueAsString(result.feedback()), now()); }
-            catch (JacksonException failure) { throw new IllegalStateException("AI 검토 결과를 저장하지 못했습니다.", failure); }
+        LockedReview lockedReview = lockProcessingReview(execution);
+        if (lockedReview == null || expireIfTimedOut(lockedReview.review(), now())) {
+            return;
+        }
+        if (result.status() == Status.FAILED) {
+            lockedReview.review().fail(result.failureCode(), result.failureDeliverableId(), now());
+            return;
+        }
+        try {
+            lockedReview.review().complete(jsonMapper.writeValueAsString(result.feedback()), now());
+        } catch (JacksonException failure) {
+            throw new IllegalStateException("AI 검토 결과를 저장하지 못했습니다.", failure);
         }
     }
 
     @Transactional
     public void fail(Execution execution, ReviewFailure failure) {
-        LockedReview locked = active(execution);
-        if (locked == null || expire(locked.review(), now())) return;
-        locked.review().fail(failure.getCode(), failure.getDeliverableId(), now());
+        LockedReview lockedReview = lockProcessingReview(execution);
+        if (lockedReview == null || expireIfTimedOut(lockedReview.review(), now())) {
+            return;
+        }
+        lockedReview.review().fail(failure.getCode(), failure.getDeliverableId(), now());
     }
 
     @Transactional(readOnly = true)
     public List<Long> expiredIds() {
-        return taskAiReviewRepository.findExpiredIds(List.of(Status.PENDING, Status.PROCESSING), now().minus(aiReviewProperties.getExecutionTimeout()), PageRequest.of(0, 100));
+        return taskAiReviewRepository.findExpiredIds(List.of(Status.PENDING, Status.PROCESSING),
+                now().minus(aiReviewProperties.getExecutionTimeout()), PageRequest.of(0, 100));
     }
 
     @Transactional
     public void expireOne(Long reviewId) {
-        LockedReview locked = lock(reviewId);
-        if (locked != null) expire(locked.review(), now());
+        LockedReview lockedReview = lockReview(reviewId);
+        if (lockedReview != null) {
+            expireIfTimedOut(lockedReview.review(), now());
+        }
     }
 
     @Transactional
     public void recoverInterrupted() {
-        List<Long> interrupted;
+        List<Long> interruptedReviewIds;
         do {
-            interrupted = taskAiReviewRepository.findIdsByStatus(Status.PROCESSING, PageRequest.of(0, 100));
-            for (Long reviewId : interrupted) {
-                LockedReview locked = lock(reviewId);
-                if (locked != null && locked.review().getStatus() == Status.PROCESSING && !expire(locked.review(), now())) {
-                    locked.review().fail(FailureCode.REVIEW_INTERRUPTED, null, now());
+            interruptedReviewIds = taskAiReviewRepository.findIdsByStatus(Status.PROCESSING, PageRequest.of(0, 100));
+            for (Long reviewId : interruptedReviewIds) {
+                LockedReview lockedReview = lockReview(reviewId);
+                if (lockedReview != null && lockedReview.review().getStatus() == Status.PROCESSING
+                        && !expireIfTimedOut(lockedReview.review(), now())) {
+                    lockedReview.review().fail(FailureCode.REVIEW_INTERRUPTED, null, now());
                 }
             }
-        } while (!interrupted.isEmpty());
+        } while (!interruptedReviewIds.isEmpty());
     }
 
-    private LockedReview active(Execution execution) {
-        LockedReview locked = lock(execution.reviewId());
-        return locked != null && locked.review().getStatus() == Status.PROCESSING ? locked : null;
+    private LockedReview lockProcessingReview(Execution execution) {
+        LockedReview lockedReview = lockReview(execution.reviewId());
+        return lockedReview != null && lockedReview.review().getStatus() == Status.PROCESSING
+                ? lockedReview : null;
     }
 
-    private LockedReview lock(Long reviewId) {
+    private LockedReview lockReview(Long reviewId) {
         Long taskId = taskAiReviewRepository.findTaskIdById(reviewId).orElse(null);
-        if (taskId == null) return null;
+        if (taskId == null) {
+            return null;
+        }
         Long teamId = taskRepository.findTeamIdById(taskId).orElse(null);
-        if (teamId == null) return null;
+        if (teamId == null) {
+            return null;
+        }
         teamLifecycleGuard.acquireSharedTeamLock(teamId);
         Task task = taskRepository.findByIdForUpdate(taskId).orElse(null);
-        if (task == null) return null;
+        if (task == null) {
+            return null;
+        }
         return taskAiReviewRepository.findById(reviewId).map(review -> new LockedReview(task, review)).orElse(null);
     }
 
-    private boolean expire(TaskAiReview review, LocalDateTime now) {
+    private boolean expireIfTimedOut(TaskAiReview review, LocalDateTime now) {
         if (review.isActive() && !now.isBefore(review.getCreatedAt().plus(aiReviewProperties.getExecutionTimeout()))) {
             review.fail(FailureCode.REVIEW_TIMEOUT, null, now);
             return true;
         }
         return false;
     }
-    private LocalDateTime now() { return LocalDateTime.now(clock); }
+
+    private LocalDateTime now() {
+        return LocalDateTime.now(clock);
+    }
 }
