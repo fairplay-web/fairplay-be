@@ -113,7 +113,10 @@ public class TeamDeletionService {
             }
             throw TeamException.deletionRequestCancelled();
         }
-        if (consent.setAgreed(agree, LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS))) {
+        boolean hasDecisionChanged = agree
+                ? consent.agree(LocalDateTime.now(clock).truncatedTo(ChronoUnit.MICROS))
+                : consent.reject();
+        if (hasDecisionChanged) {
             request.incrementVersion();
             if (!agree) request.cancel();
             teamDeletionRequestRepository.flush();
