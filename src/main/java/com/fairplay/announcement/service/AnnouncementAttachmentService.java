@@ -29,7 +29,10 @@ import org.springframework.web.multipart.MultipartFile;
 @Service
 @RequiredArgsConstructor
 public class AnnouncementAttachmentService {
-    private final AnnouncementService announcementService;
+    private static final int MAX_ATTACHMENTS_PER_ANNOUNCEMENT = 10;
+
+    private final AnnouncementAccess announcementAccess;
+    private final AnnouncementResponseLoader announcementResponseLoader;
     private final AnnouncementAttachmentRepository announcementAttachmentRepository;
     private final FilePreparationService filePreparationService;
     private final FileCleanupService fileCleanupService;
@@ -40,74 +43,85 @@ public class AnnouncementAttachmentService {
 
     public AnnouncementResponse upload(UUID userId, Long spaceId, Long announcementId, Long expectedVersion,
             MultipartFile file) {
-        if (expectedVersion == null || expectedVersion < 0) throw ApiException.invalidRequest();
-        announcementService.requireSpaceManager(spaceId, userId);
-        announcementService.requireVersion(announcementService.findInSpace(spaceId, announcementId), expectedVersion);
-        PreparedFile prepared = prepare(file);
+        if (expectedVersion == null || expectedVersion < 0) {
+            throw ApiException.invalidRequest();
+        }
+        announcementAccess.requireSpaceManager(spaceId, userId);
+        announcementAccess.requireMatchingVersion(announcementAccess.findInSpace(spaceId, announcementId), expectedVersion);
+        PreparedFile preparedFile = prepareAttachmentFile(file);
         try {
             return new TransactionTemplate(platformTransactionManager).execute(transaction -> {
-                Announcement announcement = announcementService.lockInSpace(spaceId, announcementId);
-                announcementService.requireSpaceManager(spaceId, userId);
-                announcementService.requireVersion(announcement, expectedVersion);
-                if (announcementAttachmentRepository.countByAnnouncementId(announcementId) >= 10) {
+                Announcement announcement = announcementAccess.lockInSpace(spaceId, announcementId);
+                announcementAccess.requireSpaceManager(spaceId, userId);
+                announcementAccess.requireMatchingVersion(announcement, expectedVersion);
+                if (announcementAttachmentRepository.countByAnnouncementId(announcementId) >= MAX_ATTACHMENTS_PER_ANNOUNCEMENT) {
                     throw AnnouncementException.attachmentLimitExceeded();
                 }
-                fileCleanupService.claimPreparedFile(prepared.fileKey());
+                fileCleanupService.claimPreparedFile(preparedFile.fileKey());
                 LocalDateTime now = LocalDateTime.now(clock);
-                AnnouncementAttachment attachment = announcementAttachmentRepository.saveAndFlush(new AnnouncementAttachment(announcementId, prepared, now));
+                AnnouncementAttachment attachment = announcementAttachmentRepository.saveAndFlush(
+                        new AnnouncementAttachment(announcementId, preparedFile, now));
                 announcement.attachmentsChanged(now);
-                record(userId, "ANNOUNCEMENT_ATTACHMENT_CREATED", announcement, attachment.getId(), now);
-                return announcementService.response(announcement);
+                recordAttachmentChange(userId, "ANNOUNCEMENT_ATTACHMENT_CREATED", announcement, attachment.getId(), now);
+                return announcementResponseLoader.load(announcement);
             });
         } catch (RuntimeException exception) {
-            fileCleanupService.schedulePreparedFileCleanupNow(prepared.fileKey());
+            fileCleanupService.schedulePreparedFileCleanupNow(preparedFile.fileKey());
             throw exception;
         }
     }
 
     @Transactional
     public void delete(UUID userId, Long spaceId, Long announcementId, Long attachmentId, Long expectedVersion) {
-        announcementService.requireSpaceManager(spaceId, userId);
-        Announcement announcement = announcementService.lockInSpace(spaceId, announcementId);
-        announcementService.requireSpaceManager(spaceId, userId);
-        announcementService.requireVersion(announcement, expectedVersion);
+        announcementAccess.requireSpaceManager(spaceId, userId);
+        Announcement announcement = announcementAccess.lockInSpace(spaceId, announcementId);
+        announcementAccess.requireSpaceManager(spaceId, userId);
+        announcementAccess.requireMatchingVersion(announcement, expectedVersion);
         AnnouncementAttachment attachment = findInAnnouncement(announcementId, attachmentId);
         announcementAttachmentRepository.delete(attachment);
         announcementAttachmentRepository.flush();
         LocalDateTime now = LocalDateTime.now(clock);
         announcement.attachmentsChanged(now);
-        record(userId, "ANNOUNCEMENT_ATTACHMENT_DELETED", announcement, attachmentId, now);
+        recordAttachmentChange(userId, "ANNOUNCEMENT_ATTACHMENT_DELETED", announcement, attachmentId, now);
     }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Download download(UUID userId, Long spaceId, Long announcementId, Long attachmentId) {
-        announcementService.requireSpaceMember(spaceId, userId);
-        announcementService.findInSpace(spaceId, announcementId);
+        announcementAccess.requireSpaceMember(spaceId, userId);
+        announcementAccess.findInSpace(spaceId, announcementId);
         AnnouncementAttachment attachment = findInAnnouncement(announcementId, attachmentId);
         try {
             return new Download(localFileStore.open(attachment.getFileKey()), attachment.getOriginalFilename(),
                     attachment.getContentType(), attachment.getSizeBytes());
         } catch (DeliverableException exception) {
-            if (exception.getCode().equals("DELIVERABLE_FILE_NOT_FOUND")) throw AnnouncementException.attachmentFileNotFound();
+            if (exception.getCode().equals("DELIVERABLE_FILE_NOT_FOUND")) {
+                throw AnnouncementException.attachmentFileNotFound();
+            }
             throw exception;
         }
     }
 
     private AnnouncementAttachment findInAnnouncement(Long announcementId, Long attachmentId) {
-        AnnouncementAttachment attachment = announcementAttachmentRepository.findById(attachmentId).orElseThrow(AnnouncementException::attachmentNotFound);
-        if (!attachment.getAnnouncementId().equals(announcementId)) throw ApiException.forbidden();
+        AnnouncementAttachment attachment = announcementAttachmentRepository.findById(attachmentId)
+                .orElseThrow(AnnouncementException::attachmentNotFound);
+        if (!attachment.getAnnouncementId().equals(announcementId)) {
+            throw ApiException.forbidden();
+        }
         return attachment;
     }
 
-    private PreparedFile prepare(MultipartFile file) {
-        try { return filePreparationService.prepare(file); }
-        catch (DeliverableException exception) {
-            if (exception.getCode().equals("INVALID_DELIVERABLE_FILE")) throw AnnouncementException.invalidAttachment();
+    private PreparedFile prepareAttachmentFile(MultipartFile file) {
+        try {
+            return filePreparationService.prepare(file);
+        } catch (DeliverableException exception) {
+            if (exception.getCode().equals("INVALID_DELIVERABLE_FILE")) {
+                throw AnnouncementException.invalidAttachment();
+            }
             throw exception;
         }
     }
 
-    private void record(UUID userId, String action, Announcement announcement, Long attachmentId, LocalDateTime now) {
+    private void recordAttachmentChange(UUID userId, String action, Announcement announcement, Long attachmentId, LocalDateTime now) {
         activityLogService.record(userId, action, "ANNOUNCEMENT", announcement.getId(), Map.of(),
                 Map.of("fields", List.of("attachments"), "version", announcement.getVersion(), "attachmentId", attachmentId), now);
     }
