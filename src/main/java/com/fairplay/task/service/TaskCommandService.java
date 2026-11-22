@@ -173,10 +173,16 @@ public class TaskCommandService {
                                              List<TaskAssignment> previousAssignments,
                                              boolean revisingWithDepartedAssignees) {
         boolean isCurrentAssignee = assigneeIds(previousAssignments).contains(userId);
-        if (request.getDelayReason() != null && !isCurrentAssignee) throw ApiException.forbidden();
-        if (request.changesDetails() && !isCurrentAssignee) requireTeamEditor(team, userId);
-        if (request.getStatus() != null && !isCurrentAssignee
-                && !(revisingWithDepartedAssignees && team.getLeaderId().equals(userId))) throw ApiException.forbidden();
+        if (request.getDelayReason() != null && !isCurrentAssignee) {
+            throw ApiException.forbidden();
+        }
+        if (request.changesDetails() && !isCurrentAssignee) {
+            requireTeamEditor(team, userId);
+        }
+        boolean canReviseAsLeader = revisingWithDepartedAssignees && team.getLeaderId().equals(userId);
+        if (request.getStatus() != null && !isCurrentAssignee && !canReviseAsLeader) {
+            throw ApiException.forbidden();
+        }
     }
 
     private void validateTaskUpdate(Task task, TeamContext teamContext, UpdateTaskRequest request,
@@ -388,12 +394,8 @@ public class TaskCommandService {
 
         private boolean hasChangesFrom(Task task) {
             return !title.equals(task.getTitle()) || !description.equals(task.getDescription())
-                    || weight != task.getWeight() || !sameTime(startAt, task.getStartAt()) || !sameTime(dueAt, task.getDueAt())
+                    || weight != task.getWeight() || !startAt.equals(task.getStartAt()) || !dueAt.equals(task.getDueAt())
                     || status != task.getStatus() || !Objects.equals(delayReason, task.getDelayReason());
-        }
-
-        private boolean sameTime(LocalDateTime first, LocalDateTime second) {
-            return first.equals(second);
         }
     }
 }

@@ -258,6 +258,7 @@ public class DeliverableCommandService {
             requireTaskAssigneeWithEditableState(task, currentUserId);
         }
     }
+
     private Task lockTask(Long taskId, Long teamId) {
         if (taskId == null) return null;
         Task task = taskRepository.findByIdForUpdate(taskId).orElseThrow(TaskException::notFound);
@@ -266,6 +267,7 @@ public class DeliverableCommandService {
         }
         return task;
     }
+
     private void requireTaskDeliverableModificationPermission(Task task, UUID currentUserId) {
         requireTaskAssigneeWithEditableState(task, currentUserId);
         if (teamMembershipRepository.countByTeamIdAndStatus(task.getTeamId(), TeamMembershipStatus.APPROVED) < 2) {
@@ -282,22 +284,48 @@ public class DeliverableCommandService {
             throw TaskException.locked();
         }
     }
-    private void requireMatchingVersion(Deliverable deliverable, Long expectedVersion) { if (!Objects.equals(expectedVersion, deliverable.getVersion())) throw TaskException.versionConflict(); }
+
+    private void requireMatchingVersion(Deliverable deliverable, Long expectedVersion) {
+        if (!Objects.equals(expectedVersion, deliverable.getVersion())) {
+            throw TaskException.versionConflict();
+        }
+    }
+
     private void requireAvailableTeamFileCapacity(Long teamId, long removedFileBytes, long addedFileBytes) {
-        if (deliverableRepository.sumOriginalFileBytesByTeamId(teamId) - removedFileBytes + addedFileBytes > TEAM_MAX_BYTES) throw DeliverableException.quotaExceeded();
+        long resultingTeamFileBytes = deliverableRepository.sumOriginalFileBytesByTeamId(teamId)
+                - removedFileBytes + addedFileBytes;
+        if (resultingTeamFileBytes > TEAM_MAX_BYTES) {
+            throw DeliverableException.quotaExceeded();
+        }
     }
+
     private void updateLinkedTaskAfterDeliverableChange(Task task, boolean hasActualChanges) {
-        if (task != null) taskRepository.updateTaskVersionAndActivity(task.getId(), now(), hasActualChanges ? now() : task.getLastActivityAt());
+        if (task == null) {
+            return;
+        }
+        taskRepository.updateTaskVersionAndActivity(task.getId(), now(),
+                hasActualChanges ? now() : task.getLastActivityAt());
     }
+
     private void invalidateCurrentReview(Task task) {
-        if (task != null) aiReviewService.invalidateForTaskInputChange(task.getId(), now());
+        if (task == null) {
+            return;
+        }
+        aiReviewService.invalidateForTaskInputChange(task.getId(), now());
     }
+
     private void requireExistingTeam(Long teamId) {
         teamRepository.findById(teamId).orElseThrow(TeamException::teamNotFound);
     }
-    private LocalDateTime now() { return LocalDateTime.now(clock); }
+
+    private LocalDateTime now() {
+        return LocalDateTime.now(clock);
+    }
+
     private void validateText(String text) {
-        if (text == null || text.isBlank() || text.length() > 20000) throw DeliverableException.invalidRequest();
+        if (text == null || text.isBlank() || text.length() > 20000) {
+            throw DeliverableException.invalidRequest();
+        }
     }
 
     private record LockedDeliverable(Deliverable deliverable, Task task) {}
