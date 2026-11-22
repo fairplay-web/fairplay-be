@@ -36,12 +36,21 @@ public class TeamDeletionConsent {
         return decision == TeamDeletionConsentDecision.AGREED;
     }
 
-    public boolean setAgreed(boolean agree, LocalDateTime now) {
-        TeamDeletionConsentDecision nextDecision = agree
-                ? TeamDeletionConsentDecision.AGREED : TeamDeletionConsentDecision.REJECTED;
-        if (decision == nextDecision) return false;
-        decision = nextDecision;
-        consentedAt = agree ? now : null;
+    public boolean agree(LocalDateTime now) {
+        if (decision == TeamDeletionConsentDecision.AGREED) {
+            return false;
+        }
+        decision = TeamDeletionConsentDecision.AGREED;
+        consentedAt = now;
+        return true;
+    }
+
+    public boolean reject() {
+        if (decision == TeamDeletionConsentDecision.REJECTED) {
+            return false;
+        }
+        decision = TeamDeletionConsentDecision.REJECTED;
+        consentedAt = null;
         return true;
     }
 
