@@ -50,7 +50,13 @@ public class ReportInputService {
     private final UserRepository userRepository;
     private final ReportCalculator reportCalculator;
 
-    record ClosedRounds(EvaluationRound mid, EvaluationRound finalRound) { }
+    record ClosedRounds(EvaluationRound mid, EvaluationRound finalRound,
+                        Map<RoundTeam, List<EvaluationRoundParticipant>> participantsByRoundAndTeam) {
+        private List<EvaluationRoundParticipant> participants(Long roundId, Long teamId) {
+            return participantsByRoundAndTeam.getOrDefault(new RoundTeam(roundId, teamId), List.of());
+        }
+    }
+    private record RoundTeam(Long roundId, Long teamId) { }
     private record RoundInputs(EvaluationRound mid, EvaluationRound finalRound, Set<UUID> memberIds) { }
     private record RoundAssessment(RoundInputs inputs, List<ReportBlockReason> blockReasons) { }
     private record CompletedTasks(List<CompletedTask> tasks, boolean valid) { }
@@ -78,7 +84,14 @@ public class ReportInputService {
         Map<EvaluationRoundType, EvaluationRound> roundsByType = evaluationRoundRepository
                 .findBySpaceIdAndStatus(spaceId, EvaluationRoundStatus.CLOSED).stream()
                 .collect(Collectors.toMap(EvaluationRound::getType, Function.identity()));
-        return new ClosedRounds(roundsByType.get(EvaluationRoundType.MID), roundsByType.get(EvaluationRoundType.FINAL));
+        EvaluationRound mid = roundsByType.get(EvaluationRoundType.MID);
+        EvaluationRound finalRound = roundsByType.get(EvaluationRoundType.FINAL);
+        if (mid == null || finalRound == null) return new ClosedRounds(mid, finalRound, Map.of());
+
+        Map<RoundTeam, List<EvaluationRoundParticipant>> participantsByRoundAndTeam = evaluationRoundParticipantRepository
+                .findByRoundIdIn(List.of(mid.getId(), finalRound.getId())).stream()
+                .collect(Collectors.groupingBy(participant -> new RoundTeam(participant.getRoundId(), participant.getTeamId())));
+        return new ClosedRounds(mid, finalRound, participantsByRoundAndTeam);
     }
 
     private void requireGenerationReady(List<ReportBlockReason> reasons) {
@@ -94,8 +107,8 @@ public class ReportInputService {
         if (mid == null || finalRound == null) {
             return new RoundAssessment(null, List.of(ReportBlockReason.ROUNDS_NOT_CLOSED));
         }
-        List<EvaluationRoundParticipant> midMembers = evaluationRoundParticipantRepository.findByRoundIdAndTeamIdOrderByUserIdAsc(mid.getId(), team.getId());
-        List<EvaluationRoundParticipant> finalMembers = evaluationRoundParticipantRepository.findByRoundIdAndTeamIdOrderByUserIdAsc(finalRound.getId(), team.getId());
+        List<EvaluationRoundParticipant> midMembers = closedRounds.participants(mid.getId(), team.getId());
+        List<EvaluationRoundParticipant> finalMembers = closedRounds.participants(finalRound.getId(), team.getId());
         Set<UUID> memberIds = midMembers.stream().map(EvaluationRoundParticipant::getUserId).collect(Collectors.toSet());
         Set<UUID> finalIds = finalMembers.stream().map(EvaluationRoundParticipant::getUserId).collect(Collectors.toSet());
         List<ReportBlockReason> reasons = new ArrayList<>();

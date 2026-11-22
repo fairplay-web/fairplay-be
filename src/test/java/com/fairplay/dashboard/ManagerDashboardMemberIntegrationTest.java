@@ -212,7 +212,7 @@ class ManagerDashboardMemberIntegrationTest extends PostgresIntegrationTest {
         storedDeliverable(taskId, member);
         taskCommandService.updateTask(member, taskId,
                 new UpdateTaskRequest(saved.version(), null, null, null, null, null, TaskStatus.DONE, null, null));
-        teamLeaveService.leaveTeam(member, teamId, null);
+        teamLeaveService.leaveTeam(member, teamId, null, null);
         assertThat(find(httpMembers(), member).get("canRemove").asBoolean()).isTrue();
         var application = teamApplicationService.apply(member, teamId);
         if (status == TeamMembershipStatus.REJECTED) {

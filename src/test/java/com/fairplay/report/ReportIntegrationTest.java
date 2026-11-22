@@ -63,7 +63,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         UUID departing = original.members().get(2);
         ReadyTask task = completeTask(original, 5, Map.of(leader, 30, departing, 70));
 
-        teamLeaveService.leaveTeam(departing, original.teamId(), null);
+        teamLeaveService.leaveTeam(departing, original.teamId(), null, null);
 
         var detail = taskQueryService.getTask(leader, task.taskId());
         assertThat(detail.task().assignees()).anySatisfy(assignment -> {
@@ -95,7 +95,7 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
         UUID leader = original.leader();
         UUID departing = original.members().get(2);
         ReadyTask task = completeTask(original, 5, Map.of(departing, 100));
-        teamLeaveService.leaveTeam(departing, original.teamId(), null);
+        teamLeaveService.leaveTeam(departing, original.teamId(), null, null);
 
         var detail = taskQueryService.getTask(leader, task.taskId());
         taskCommandService.updateTask(leader, task.taskId(), new UpdateTaskRequest(detail.task().version(), null, null,

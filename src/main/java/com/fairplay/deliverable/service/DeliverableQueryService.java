@@ -46,9 +46,9 @@ public class DeliverableQueryService {
                 throw DeliverableException.invalidRequest();
             }
         }
-        var deliverablePage = deliverableRepository.findAll(DeliverableSearchSpecification.matching(teamId, taskId, search),
-                PageRequest.of(page, size, search.sortOrder()));
-        return deliverablePage.stream().map(DeliverableResponse::from).toList();
+        PageRequest pageRequest = PageRequest.of(page, size, search.sortOrder());
+        return deliverableRepository.findBy(DeliverableSearchSpecification.matching(teamId, taskId, search),
+                query -> query.slice(pageRequest)).stream().map(DeliverableResponse::from).toList();
     }
 
     public DeliverableResponse getDeliverable(UUID currentUserId, Long deliverableId, Long expectedVersion) {

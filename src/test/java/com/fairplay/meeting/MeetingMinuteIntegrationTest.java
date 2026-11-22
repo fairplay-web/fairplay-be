@@ -175,7 +175,7 @@ class MeetingMinuteIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("미승인·타 팀·탈퇴자·관리자 단독은 다섯 API 모두 접근할 수 없다")
     void rejectsEveryEndpointWithoutCurrentApproval() throws Exception {
         var minute = create(member, List.of());
-        teamLeaveService.leaveTeam(member, teamId, null);
+        teamLeaveService.leaveTeam(member, teamId, null, null);
         for (UUID user : List.of(pending, rejected, outsider, member, manager)) {
             mockMvc.perform(get(collection()).with(as(user))).andExpect(status().isForbidden());
             mockMvc.perform(get(path(minute.id())).with(as(user))).andExpect(status().isForbidden());
@@ -220,7 +220,7 @@ class MeetingMinuteIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("탈퇴한 작성자·참석자의 기록은 남고 명단 유지·제거는 가능하되 재추가는 현재 승인이 필요하다")
     void preservesDepartedAuthorsAndAttendeesWithoutBlockingEditing() throws Exception {
         var minute = create(member, List.of(member, colleague));
-        teamLeaveService.leaveTeam(member, teamId, null);
+        teamLeaveService.leaveTeam(member, teamId, null, null);
         assertThat(spaceMembershipRepository.existsBySpaceIdAndUserId(spaceId, member)).isTrue();
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM users WHERE id=?", Integer.class, member)).isOne();
         assertThat(meetingMinuteService.get(colleague, minute.id())).isEqualTo(minute);
@@ -253,12 +253,12 @@ class MeetingMinuteIntegrationTest extends PostgresIntegrationTest {
     @Test @DisplayName("리더 승계와 1인 팀에서도 공동 관리하고 마지막 팀원의 직접 탈퇴 제한은 유지한다")
     void allowsSingleRemainingMemberAfterLeaderSuccession() {
         var minute = create(leader, List.of(leader));
-        teamLeaveService.leaveTeam(leader, teamId, member);
-        teamLeaveService.leaveTeam(colleague, teamId, null);
+        teamLeaveService.leaveTeam(leader, teamId, member, null);
+        teamLeaveService.leaveTeam(colleague, teamId, null, null);
         assertThat(meetingMinuteService.update(member, minute.id(), updateRequest(Map.of("expectedVersion", 0, "content", "1인 관리")))
                 .authorId()).isEqualTo(leader);
         var additional = create(member, List.of());
-        assertCode(() -> teamLeaveService.leaveTeam(member, teamId, null), "LAST_MEMBER_MUST_DELETE_TEAM");
+        assertCode(() -> teamLeaveService.leaveTeam(member, teamId, null, null), "LAST_MEMBER_MUST_DELETE_TEAM");
         meetingMinuteService.delete(member, minute.id(), 1);
         meetingMinuteService.delete(member, additional.id(), 0);
     }
