@@ -1,6 +1,6 @@
 package com.fairplay.rag.service;
 
-import com.fairplay.rag.service.RagDocumentReader.Chunk;
+import com.fairplay.rag.service.RagTextSplitter.Chunk;
 
 final class RagEmbeddingText {
     private static final int MAX_HEADING_CHARACTERS = 200;
