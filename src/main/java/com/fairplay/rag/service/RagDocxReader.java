@@ -4,7 +4,7 @@ import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.storage.LocalFileStore;
 import com.fairplay.rag.entity.RagDocumentIndex.FailureCode;
 import com.fairplay.rag.service.RagDocumentReader.DocumentFailure;
-import com.fairplay.rag.service.RagDocumentReader.Heading;
+import com.fairplay.rag.service.RagTextSplitter.Heading;
 import lombok.RequiredArgsConstructor;
 import org.apache.poi.ooxml.POIXMLException;
 import org.apache.poi.xwpf.usermodel.XWPFDocument;

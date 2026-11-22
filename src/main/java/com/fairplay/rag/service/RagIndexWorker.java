@@ -6,7 +6,7 @@ import com.fairplay.rag.client.OpenAiRagClient;
 import com.fairplay.rag.client.RagProviderFailure;
 import com.fairplay.rag.config.RagProperties;
 import com.fairplay.rag.entity.RagDocumentIndex.FailureCode;
-import com.fairplay.rag.service.RagDocumentReader.Chunk;
+import com.fairplay.rag.service.RagTextSplitter.Chunk;
 import com.fairplay.rag.service.RagIndexService.Execution;
 
 import org.slf4j.Logger;

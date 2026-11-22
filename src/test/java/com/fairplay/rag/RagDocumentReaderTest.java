@@ -5,20 +5,58 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.fairplay.deliverable.entity.Deliverable;
 import com.fairplay.deliverable.entity.DeliverableType;
 import com.fairplay.deliverable.storage.LocalFileStore;
+import com.fairplay.deliverable.storage.PreparedFile;
 import com.fairplay.rag.service.RagDocumentReader;
 import com.fairplay.rag.service.RagDocxReader;
 import com.fairplay.rag.service.RagPdfReader;
+import com.fairplay.rag.service.RagTextSplitter;
+import com.fairplay.rag.service.RagTextSplitter.Chunk;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
 class RagDocumentReaderTest {
     @TempDir Path storageRoot;
+
+    @ParameterizedTest
+    @CsvSource({"notes.md, true", "notes.txt, false"})
+    @DisplayName("MD는 제목을 인식하고 TXT는 같은 제목 표기를 일반 본문으로 유지한다")
+    void preservesFormatSpecificHeadingRecognition(String filename, boolean recognizesHeadings) {
+        // given
+        var localFileStore = new LocalFileStore(storageRoot.toString());
+        String fileKey = "originals/" + UUID.randomUUID();
+        byte[] fileBytes = "# 정책\r\n\r\n확정된 본문입니다.".getBytes(StandardCharsets.UTF_8);
+        localFileStore.write(fileKey, fileBytes);
+        var preparedFile = new PreparedFile(fileKey, filename, "text/plain", (long) fileBytes.length);
+        var source = new Deliverable(1L, null, UUID.randomUUID(), "자료", null,
+                DeliverableType.FILE, null, preparedFile, LocalDateTime.now());
+        var ragDocumentReader = new RagDocumentReader(localFileStore, new RagPdfReader(localFileStore),
+                new RagDocxReader(localFileStore), new RagTextSplitter());
+
+        // when
+        var document = ragDocumentReader.read(source);
+
+        // then
+        assertThat(document.chunks()).singleElement().satisfies(chunk -> {
+            assertThat(chunk.content()).isEqualTo("# 정책\n\n확정된 본문입니다.");
+            assertThat(chunk.startLine()).isEqualTo(1);
+            assertThat(chunk.endLine()).isEqualTo(3);
+            assertThat(chunk.pageNumber()).isNull();
+            if (recognizesHeadings) {
+                assertThat(chunk.headingPath()).containsExactly("정책");
+            } else {
+                assertThat(chunk.headingPath()).isEmpty();
+            }
+        });
+    }
 
     @Test
     @DisplayName("긴 절은 최대700자와 최대100자 중첩을 지키며 원문·줄·문자 경계를 보존한다")
@@ -28,7 +66,7 @@ class RagDocumentReaderTest {
                 + "확인값🔎".repeat(140);
         String text = firstSection + "\n\n# 별개 정책\n\n다른 절은 겹치지 않습니다.";
         var files = new LocalFileStore(storageRoot.toString());
-        var reader = new RagDocumentReader(files, new RagPdfReader(files), new RagDocxReader(files));
+        var reader = new RagDocumentReader(files, new RagPdfReader(files), new RagDocxReader(files), new RagTextSplitter());
         var source = new Deliverable(1L, null, UUID.randomUUID(), "관찰", null, DeliverableType.TEXT, text, null, LocalDateTime.now());
 
         // when
@@ -111,14 +149,14 @@ class RagDocumentReaderTest {
         }
     }
 
-    private java.util.List<RagDocumentReader.Chunk> readText(String text) {
+    private java.util.List<Chunk> readText(String text) {
         var files = new LocalFileStore(storageRoot.toString());
-        var reader = new RagDocumentReader(files, new RagPdfReader(files), new RagDocxReader(files));
+        var reader = new RagDocumentReader(files, new RagPdfReader(files), new RagDocxReader(files), new RagTextSplitter());
         return reader.read(new Deliverable(1L, null, UUID.randomUUID(), "자료", null,
                 DeliverableType.TEXT, text, null, LocalDateTime.now())).chunks();
     }
 
-    private void assertOriginalCoverage(String text, java.util.List<RagDocumentReader.Chunk> chunks) {
+    private void assertOriginalCoverage(String text, java.util.List<Chunk> chunks) {
         int previousEnd = 0;
         for (var chunk : chunks) {
             assertThat(chunk.content()).hasSizeBetween(1, 700);

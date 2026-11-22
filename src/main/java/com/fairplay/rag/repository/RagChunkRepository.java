@@ -8,7 +8,7 @@ import com.fairplay.rag.dto.RagKeywordTokens;
 import com.fairplay.rag.dto.RagSource;
 import com.fairplay.rag.entity.RagDocumentIndex.FailureCode;
 import com.fairplay.rag.entity.RagDocumentIndex.Status;
-import com.fairplay.rag.service.RagDocumentReader.Chunk;
+import com.fairplay.rag.service.RagTextSplitter.Chunk;
 import com.fairplay.rag.service.RagDocumentReader.PageText;
 import com.fairplay.rag.service.RagKoreanKeywords;
 import com.pgvector.PGvector;

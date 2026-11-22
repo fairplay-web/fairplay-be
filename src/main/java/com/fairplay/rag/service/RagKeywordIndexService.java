@@ -3,7 +3,7 @@ package com.fairplay.rag.service;
 import com.fairplay.rag.config.RagProperties;
 import com.fairplay.rag.dto.RagKeywordTokens;
 import com.fairplay.rag.repository.RagChunkRepository;
-import com.fairplay.rag.service.RagDocumentReader.Chunk;
+import com.fairplay.rag.service.RagTextSplitter.Chunk;
 
 import lombok.RequiredArgsConstructor;
 
