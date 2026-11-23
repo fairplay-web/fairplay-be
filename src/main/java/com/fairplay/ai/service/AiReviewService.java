@@ -1,6 +1,7 @@
 package com.fairplay.ai.service;
 
 import com.fairplay.ai.config.AiReviewProperties;
+import com.fairplay.ai.dto.AiReviewResponse.FailureCode;
 import com.fairplay.ai.dto.AiReviewResponse.Feedback;
 import com.fairplay.ai.dto.AiReviewResponse.Status;
 import com.fairplay.ai.dto.AiReviewResponse;
@@ -42,21 +43,27 @@ public class AiReviewService {
         Task task = taskRepository.findByIdForUpdate(taskId).orElseThrow(TaskException::notFound);
         aiReviewPolicy.requireAssignee(task, userId);
         aiReviewPolicy.requireExecutable(task);
-        if (!aiReviewProperties.isEnabled()) throw AiReviewException.unavailable();
-        LocalDateTime now = LocalDateTime.now(clock);
-        TaskAiReview existing = taskAiReviewRepository.findByTaskId(taskId).orElse(null);
-        expire(existing, now);
-        if (existing != null && existing.isCurrent() && (existing.getStatus() == Status.COMPLETED || existing.isActive())) {
-            return new Submission(response(existing), false);
+        if (!aiReviewProperties.isEnabled()) {
+            throw AiReviewException.unavailable();
         }
-        if (existing != null && existing.isActive()) throw AiReviewException.inProgress();
+        LocalDateTime now = LocalDateTime.now(clock);
+        TaskAiReview existingReview = taskAiReviewRepository.findByTaskId(taskId).orElse(null);
+        expireIfTimedOut(existingReview, now);
+        boolean canReuseExistingReview = existingReview != null && existingReview.isCurrent()
+                && (existingReview.getStatus() == Status.COMPLETED || existingReview.isActive());
+        if (canReuseExistingReview) {
+            return new Submission(response(existingReview), false);
+        }
+        if (existingReview != null && existingReview.isActive()) {
+            throw AiReviewException.inProgress();
+        }
         reviewInputService.validateSubmission(taskId);
-        if (existing != null) {
-            taskAiReviewRepository.delete(existing);
+        if (existingReview != null) {
+            taskAiReviewRepository.delete(existingReview);
             taskAiReviewRepository.flush();
         }
-        TaskAiReview submitted = taskAiReviewRepository.saveAndFlush(new TaskAiReview(taskId, userId, now));
-        return new Submission(response(submitted), true);
+        TaskAiReview submittedReview = taskAiReviewRepository.saveAndFlush(new TaskAiReview(taskId, userId, now));
+        return new Submission(response(submittedReview), true);
     }
 
     public AiReviewResponse get(UUID userId, Long taskId) {
@@ -64,7 +71,7 @@ public class AiReviewService {
         Task task = taskRepository.findByIdForUpdate(taskId).orElseThrow(TaskException::notFound);
         aiReviewPolicy.requireAssignee(task, userId);
         TaskAiReview review = taskAiReviewRepository.findByTaskId(taskId).orElseThrow(AiReviewException::notFound);
-        expire(review, LocalDateTime.now(clock));
+        expireIfTimedOut(review, LocalDateTime.now(clock));
         return response(review);
     }
 
@@ -73,9 +80,10 @@ public class AiReviewService {
         taskAiReviewRepository.invalidateCurrentInput(taskId, changedAt);
     }
 
-    private void expire(TaskAiReview review, LocalDateTime now) {
-        if (review != null && review.isActive() && !now.isBefore(review.getCreatedAt().plus(aiReviewProperties.getExecutionTimeout()))) {
-            review.fail(AiReviewResponse.FailureCode.REVIEW_TIMEOUT, null, now);
+    private void expireIfTimedOut(TaskAiReview review, LocalDateTime now) {
+        if (review != null && review.isActive()
+                && !now.isBefore(review.getCreatedAt().plus(aiReviewProperties.getExecutionTimeout()))) {
+            review.fail(FailureCode.REVIEW_TIMEOUT, null, now);
         }
     }
 
@@ -89,7 +97,10 @@ public class AiReviewService {
     }
 
     private Feedback readFeedback(TaskAiReview review) {
-        try { return jsonMapper.readValue(review.getResultJson(), Feedback.class); }
-        catch (JacksonException failure) { throw new IllegalStateException("저장된 AI 검토 결과 형식을 확인해주세요.", failure); }
+        try {
+            return jsonMapper.readValue(review.getResultJson(), Feedback.class);
+        } catch (JacksonException failure) {
+            throw new IllegalStateException("저장된 AI 검토 결과 형식을 확인해주세요.", failure);
+        }
     }
 }
