@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 public class NotificationWorker {
     private final NotificationOutboxDeliveryService notificationOutboxDeliveryService;
     private final NotificationReminderService notificationReminderService;
+    private final TaskDeadlineNotificationService taskDeadlineNotificationService;
 
     @Scheduled(fixedDelayString = "${app.notifications.delivery-delay:1000}")
     public void deliverPending() {
@@ -31,6 +32,17 @@ public class NotificationWorker {
                 notificationReminderService.enqueue(roundId);
             } catch (RuntimeException exception) {
                 log.warn("평가 알림 예약 실패: roundId={}", roundId, exception);
+            }
+        }
+    }
+
+    @Scheduled(fixedDelayString = "${app.notifications.task-deadline-delay:30000}")
+    public void enqueueTaskDeadlineReminders() {
+        for (var candidate : taskDeadlineNotificationService.candidates()) {
+            try {
+                taskDeadlineNotificationService.enqueue(candidate);
+            } catch (RuntimeException exception) {
+                log.warn("작업 마감 알림 예약 실패: taskId={}", candidate.taskId(), exception);
             }
         }
     }
