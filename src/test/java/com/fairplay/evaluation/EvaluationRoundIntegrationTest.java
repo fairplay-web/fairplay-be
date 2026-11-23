@@ -12,6 +12,7 @@ import com.fairplay.evaluation.dto.request.CreateEvaluationRoundRequest;
 import com.fairplay.evaluation.dto.request.SavePeerResponseRequest;
 import com.fairplay.evaluation.dto.request.UpdateEvaluationRoundRequest;
 import com.fairplay.evaluation.dto.response.EvaluationRoundResponse;
+import com.fairplay.evaluation.dto.response.EvaluationRoundResponse.SubmissionStatus;
 import com.fairplay.evaluation.dto.response.EvaluationRoundStartBlockReason;
 import com.fairplay.evaluation.dto.response.MidFeedbackResponse;
 import com.fairplay.evaluation.entity.EvaluationRoundStatus;
@@ -798,6 +799,31 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         assertThat(current.openedAt()).isNull();
         assertThat(current.startBlockReasons()).isEmpty();
         assertThat(processSchedulesAndGetRound(fixture.manager(), opened.id()).openedAt()).isNull();
+    }
+
+    @Test
+    @DisplayName("회차 목록은 비참여 관리자와 참여자의 제출 전후 상태를 구분한다")
+    void distinguishesParticipationAndSubmissionStatus() {
+        // given
+        Fixture fixture = fixture();
+        EvaluationRoundResponse opened = openedRound(fixture, EvaluationRoundType.MID);
+
+        // when
+        EvaluationRoundResponse managerView = evaluationRoundService.list(fixture.manager(), fixture.space().getId())
+                .getFirst();
+        EvaluationRoundResponse beforeSubmission = evaluationRoundService.list(fixture.leader(), fixture.space().getId())
+                .getFirst();
+        peerEvaluationService.saveResponse(fixture.leader(), opened.id(), fixture.member(),
+                new SavePeerResponseRequest(new PeerScores(4, 4, 4, 4), null));
+        peerEvaluationService.submit(fixture.leader(), opened.id());
+        EvaluationRoundResponse afterSubmission = evaluationRoundService.list(fixture.leader(), fixture.space().getId())
+                .getFirst();
+
+        // then
+        assertThat(managerView.mySubmissionStatus()).isEqualTo(SubmissionStatus.NOT_PARTICIPATING);
+        assertThat(beforeSubmission.mySubmissionStatus()).isEqualTo(SubmissionStatus.NOT_SUBMITTED);
+        assertThat(afterSubmission.mySubmissionStatus()).isEqualTo(SubmissionStatus.SUBMITTED);
+        assertThat(afterSubmission.participantCount()).isEqualTo(2);
     }
 
     private Fixture fixture() {
