@@ -15,6 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class NotificationOutboxDeliveryService {
     private final JdbcTemplate jdbcTemplate;
     private final TeamLifecycleGuard teamLifecycleGuard;
+    private final TaskDeadlineNotificationRepository taskDeadlineNotificationRepository;
     private final Clock clock;
 
     public record Candidate(long id, long teamId, NotificationType type, long targetId, Long taskId) { }
@@ -68,6 +69,11 @@ public class NotificationOutboxDeliveryService {
     }
 
     private boolean reminderStillDue(Candidate candidate) {
+        var taskDeadlineStage = TaskDeadlineStage.forType(candidate.type());
+        if (taskDeadlineStage.isPresent()) {
+            return taskDeadlineNotificationRepository.isDeliveryCurrent(candidate.id(), taskDeadlineStage.get(),
+                    LocalDateTime.now(clock).toLocalDate());
+        }
         if (candidate.type() != NotificationType.EVALUATION_DEADLINE_APPROACHING) return true;
         LocalDateTime now = LocalDateTime.now(clock);
         return Boolean.TRUE.equals(jdbcTemplate.queryForObject("""
