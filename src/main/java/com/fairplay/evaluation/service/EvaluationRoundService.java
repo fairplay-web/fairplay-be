@@ -71,9 +71,10 @@ public class EvaluationRoundService {
         Space space = lockSpace(round.getSpaceId());
         membershipAccess.requireSpaceManager(space.getId(), userId);
         LocalDateTime now = now();
-        if (!round.getVersion().equals(request.expectedVersion())) throw SpaceException.versionConflict();
-        if (round.getStatus() == EvaluationRoundStatus.DRAFT && round.getType() == EvaluationRoundType.FINAL
-                && request.opensAt() != null && !request.opensAt().equals(round.getOpensAt()) && now.isBefore(round.getOpensAt())) {
+        if (!round.getVersion().equals(request.expectedVersion())) {
+            throw SpaceException.versionConflict();
+        }
+        if (requiresTeamLocksForFinalStartChange(round, request, now)) {
             // 작업 쓰기와 시작 시각 변경이 같은 팀에서 동시에 확정되지 않도록 한다.
             teamRepository.findBySpaceIdOrderByIdAsc(space.getId())
                     .forEach(team -> teamLifecycleGuard.acquireExclusiveTeamLock(team.getId()));
@@ -92,13 +93,17 @@ public class EvaluationRoundService {
 
     private void updateDraftSchedule(EvaluationRound round, Space space,
                                      UpdateEvaluationRoundRequest request, LocalDateTime now) {
-        if (round.getType() == EvaluationRoundType.FINAL && !now.isBefore(round.getOpensAt())) {
-            if (request.opensAt() != null) throw ApiException.invalidRequest();
+        if (hasReachedFinalWorkCutoff(round, now)) {
+            if (request.opensAt() != null) {
+                throw ApiException.invalidRequest();
+            }
             validateWindow(round.getOpensAt(), request.closesAt(), now);
             round.reviseDraftClosingTime(request.closesAt());
             return;
         }
-        if (request.opensAt() == null) throw ApiException.invalidRequest();
+        if (request.opensAt() == null) {
+            throw ApiException.invalidRequest();
+        }
         validateNewWindow(round.getType(), request.opensAt(), request.closesAt(), now);
         validateSchedule(space, round.getType(), request.opensAt(), request.closesAt());
         round.reviseDraftWindow(request.opensAt(), request.closesAt());
@@ -106,33 +111,63 @@ public class EvaluationRoundService {
 
     private void updateOpenSchedule(EvaluationRound round, Space space,
                                     UpdateEvaluationRoundRequest request, LocalDateTime now) {
-        if (request.opensAt() != null || !request.closesAt().isAfter(now)) throw ApiException.invalidRequest();
+        if (request.opensAt() != null || !request.closesAt().isAfter(now)) {
+            throw ApiException.invalidRequest();
+        }
         round.reviseOpenClosingTime(request.closesAt(), now);
-        if (!round.getOpensAt().isBefore(request.closesAt())) throw EvaluationException.invalidWindow();
+        if (!round.getOpensAt().isBefore(request.closesAt())) {
+            throw EvaluationException.invalidWindow();
+        }
         validateSchedule(space, round.getType(), round.getOpensAt(), request.closesAt());
     }
 
     private void validateSchedule(Space space, EvaluationRoundType type, LocalDateTime opensAt, LocalDateTime closesAt) {
         if (type == EvaluationRoundType.MID) {
-            if (space.getTeamBuildingClosesAt() == null) throw SpaceException.teamBuildingNotConfigured();
-            if (opensAt.isBefore(space.getTeamBuildingClosesAt())) throw EvaluationException.scheduleConflict();
+            if (space.getTeamBuildingClosesAt() == null) {
+                throw SpaceException.teamBuildingNotConfigured();
+            }
+            if (opensAt.isBefore(space.getTeamBuildingClosesAt())) {
+                throw EvaluationException.scheduleConflict();
+            }
             evaluationRoundRepository.findBySpaceIdAndType(space.getId(), EvaluationRoundType.FINAL).ifPresent(finalRound -> {
-                if (finalRound.getOpensAt().isBefore(closesAt)) throw EvaluationException.scheduleConflict();
+                if (finalRound.getOpensAt().isBefore(closesAt)) {
+                    throw EvaluationException.scheduleConflict();
+                }
             });
         } else {
             EvaluationRound mid = evaluationRoundRepository.findBySpaceIdAndType(space.getId(), EvaluationRoundType.MID)
                     .orElseThrow(EvaluationException::scheduleConflict);
-            if (opensAt.isBefore(mid.getClosesAt())) throw EvaluationException.scheduleConflict();
+            if (opensAt.isBefore(mid.getClosesAt())) {
+                throw EvaluationException.scheduleConflict();
+            }
         }
     }
 
     private EvaluationRoundResponse loadRoundResponse(EvaluationRound round, UUID userId, LocalDateTime asOf) {
         EvaluationRoundParticipant participant = evaluationRoundParticipantRepository
                 .findByRoundIdAndUserId(round.getId(), userId).orElse(null);
-        SubmissionStatus status = participant == null ? SubmissionStatus.NOT_PARTICIPATING
-                : participant.getSubmittedAt() == null ? SubmissionStatus.NOT_SUBMITTED : SubmissionStatus.SUBMITTED;
-        return EvaluationRoundResponse.from(round, (int) evaluationRoundParticipantRepository.countByRoundId(round.getId()), status, asOf,
+        SubmissionStatus submissionStatus;
+        if (participant == null) {
+            submissionStatus = SubmissionStatus.NOT_PARTICIPATING;
+        } else if (participant.getSubmittedAt() == null) {
+            submissionStatus = SubmissionStatus.NOT_SUBMITTED;
+        } else {
+            submissionStatus = SubmissionStatus.SUBMITTED;
+        }
+        int participantCount = (int) evaluationRoundParticipantRepository.countByRoundId(round.getId());
+        return EvaluationRoundResponse.from(round, participantCount, submissionStatus, asOf,
                 evaluationRoundLifecycleService.startBlockReasons(round, asOf));
+    }
+
+    private boolean requiresTeamLocksForFinalStartChange(EvaluationRound round,
+                                                        UpdateEvaluationRoundRequest request, LocalDateTime asOf) {
+        return round.getStatus() == EvaluationRoundStatus.DRAFT && round.getType() == EvaluationRoundType.FINAL
+                && request.opensAt() != null && !request.opensAt().equals(round.getOpensAt())
+                && asOf.isBefore(round.getOpensAt());
+    }
+
+    private boolean hasReachedFinalWorkCutoff(EvaluationRound round, LocalDateTime asOf) {
+        return round.getType() == EvaluationRoundType.FINAL && !asOf.isBefore(round.getOpensAt());
     }
 
     private Space lockSpace(Long spaceId) {
@@ -150,10 +185,14 @@ public class EvaluationRoundService {
     private void validateNewWindow(EvaluationRoundType type, LocalDateTime opensAt, LocalDateTime closesAt,
                                    LocalDateTime now) {
         validateWindow(opensAt, closesAt, now);
-        if (type == EvaluationRoundType.FINAL && opensAt.isBefore(now)) throw EvaluationException.invalidWindow();
+        if (type == EvaluationRoundType.FINAL && opensAt.isBefore(now)) {
+            throw EvaluationException.invalidWindow();
+        }
     }
 
     private void validateWindow(LocalDateTime opensAt, LocalDateTime closesAt, LocalDateTime now) {
-        if (!opensAt.isBefore(closesAt) || !closesAt.isAfter(now)) throw EvaluationException.invalidWindow();
+        if (!opensAt.isBefore(closesAt) || !closesAt.isAfter(now)) {
+            throw EvaluationException.invalidWindow();
+        }
     }
 }
