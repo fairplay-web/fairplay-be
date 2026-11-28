@@ -501,4 +501,55 @@ V39는 사유와 작성자·수정 시각 컬럼을 추가합니다. 기존 데�
 
 권한은 기존 조회 계약을 따릅니다. 일반 팀원은 공개 후 자신의 팀 리포트에서 조회하고 관리자는 해당 스페이스의 미공개 리포트도 조회합니다. 일반 팀원에게 추가로 공개하는 범위는 팀원별 ID·이름·작업량 비중·해당 작업량의 평균 대비 값입니다. 타인의 종합점수·동료 평가 점수·사유 원문은 이 요약에 포함하지 않습니다. 미생성·미공개 일반 조회의 null, 비소속·다른 스페이스의 403, 미인증 401 계약은 유지합니다.
 
-프론트 연동 기준은 [팀 작업량 요약 전달 문서](report-workload-summary.md)를 따릅니다.
+### 화면 연동
+
+| 화면 표시 | 사용할 응답 값 |
+| --- | --- |
+| 내 완료 작업량 비중 | `workloadSummary.members`에서 본인 `userId`의 `completedWorkSharePercent` |
+| 팀 평균 대비 내 완료 작업량 | 같은 항목의 `relativeToTeamAveragePercent` |
+| 팀원별 완료 작업량 비중 | `workloadSummary.members` 전체 |
+| 균등 기준선 | `workloadSummary.equalSharePercent` |
+| 기준 시각 | 리포트의 `cutoffAt` |
+
+개인 화면은 본인 `userId`로, 관리자 화면은 선택한 팀원의 `userId`로 작업량 요약 항목을 찾습니다. 일반 팀원에게 본인 점수만 제공하는 기존 `report.members` 배열로 팀 분포를 그리지 않습니다.
+
+평균 대비 값은 서버가 반환한 `relativeToTeamAveragePercent`를 그대로 사용하고 `completedWorkSharePercent × evaluatedMemberCount`로 다시 계산하지 않습니다. 동일 작업량인 3명은 비중이 33.3333%여도 평균 대비 값은 정확히 100.0000%입니다. 평균 비교의 인원과 균등 기준은 현재 팀원 수로 대체하지 않습니다.
+
+작업량이 0인 팀의 null은 ‘산정 대상 없음’ 등으로 표시하고 0%로 바꾸지 않습니다. 팀 작업량은 있지만 본인 완료 작업량이 없는 경우의 0%는 유효한 값입니다. `formerMemberCompletedWorkSharePercent > 0`이면 ‘탈퇴한 팀원 몫’을 별도로 표시하며 탈퇴자별 이름·ID를 추정하지 않습니다.
+
+이름과 수치는 저장된 리포트 응답을 사용하고 현재 팀·작업 API로 대체하지 않습니다. 실제 API 응답을 화면에 연결하며, API 실패나 요약 누락을 예시 데이터로 대체하지 않습니다. 미생성·비공개·권한 처리는 기존 리포트 조회 계약을 따릅니다.
+
+### 응답 예시
+
+아래는 설명용 응답 일부이며 실제 사용자 데이터가 아닙니다. 소수 넷째 자리까지 반환합니다.
+
+```json
+{
+  "cutoffAt": "2026-11-10T18:00:00",
+  "evaluatedMemberCount": 3,
+  "workloadSummary": {
+    "equalSharePercent": 33.3333,
+    "formerMemberCompletedWorkSharePercent": 0.0000,
+    "members": [
+      {
+        "userId": "00000000-0000-0000-0000-000000000001",
+        "name": "팀원 A",
+        "completedWorkSharePercent": 61.0000,
+        "relativeToTeamAveragePercent": 183.0000
+      },
+      {
+        "userId": "00000000-0000-0000-0000-000000000002",
+        "name": "팀원 B",
+        "completedWorkSharePercent": 27.0000,
+        "relativeToTeamAveragePercent": 81.0000
+      },
+      {
+        "userId": "00000000-0000-0000-0000-000000000003",
+        "name": "팀원 C",
+        "completedWorkSharePercent": 12.0000,
+        "relativeToTeamAveragePercent": 36.0000
+      }
+    ]
+  }
+}
+```

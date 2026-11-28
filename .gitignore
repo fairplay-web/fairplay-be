@@ -44,18 +44,5 @@ Thumbs.db
 *.swp
 *~
 
-.env
-
-# Local research and evaluation artifacts
-/docs/*
-!/docs/ai-review.md
-!/docs/api.md
-!/docs/architecture.md
-!/docs/auth.md
-!/docs/domain.md
-!/docs/report-workload-summary.md
-!/docs/operations.md
-!/docs/rag.md
-!/docs/testing.md
 # Private local deliverable storage
 /var/

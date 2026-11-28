@@ -18,18 +18,6 @@ repositories {
     mavenCentral()
 }
 
-sourceSets {
-    ragVerification {
-        java.srcDir 'verification/spring-ai/src/main/java'
-        resources.srcDir 'verification/spring-ai/src/main/resources'
-    }
-}
-
-configurations {
-    ragVerificationImplementation.extendsFrom implementation
-    ragVerificationRuntimeOnly.extendsFrom runtimeOnly
-}
-
 dependencies {
     implementation platform('org.springframework.ai:spring-ai-bom:2.0.1')
     implementation 'org.springframework.ai:spring-ai-openai'
@@ -60,27 +48,8 @@ dependencies {
     testCompileOnly 'org.projectlombok:lombok'
     testAnnotationProcessor 'org.projectlombok:lombok'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-
-    ragVerificationImplementation 'org.springframework.ai:spring-ai-pgvector-store'
 }
 
 tasks.named('test') {
     useJUnitPlatform()
-}
-
-tasks.register('verifySpringAi', JavaExec) {
-    group = 'verification'
-    description = '격리된 로컬 PostgreSQL과 대체 HTTP 서버로 RAG 연동 계약을 검증한다.'
-    classpath = sourceSets.ragVerification.runtimeClasspath
-    mainClass = 'com.fairplay.verification.SpringAiVerification'
-    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
-}
-
-tasks.register('verifySpringAiLive', JavaExec) {
-    group = 'verification'
-    description = '합성 자료로 OpenAI를 실제 호출한다. 별도 실행 시에만 비용이 발생한다.'
-    classpath = sourceSets.ragVerification.runtimeClasspath
-    mainClass = 'com.fairplay.verification.SpringAiVerification'
-    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
-    args '--live'
 }
