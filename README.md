@@ -1,29 +1,31 @@
 # Fairplay Backend
 
-Fairplay는 팀 프로젝트의 작업·산출물·동료 평가를 연결해 개인별 기여 점수와 산정 근거를 제공하는 협업 플랫폼입니다. 백엔드는 팀 소속과 역할에 따라 작업 변경·평가 제출·리포트 공개를 제어하며, 선택형 AI 피드백과 팀 자료 검색을 제공합니다.
+Fairplay의 인증·권한과 스페이스·팀·작업·평가·리포트, AI 피드백·자료 검색 API를 제공하는 Spring Boot 백엔드입니다.
 
-[프론트엔드 저장소](https://github.com/isjuny0/fairplay-fe) · [서비스 미리보기](https://fairplay-fe.vercel.app/preview/main)
+프로젝트 소개, 주요 화면, 사용 흐름과 전체 시스템 구성은 [Fairplay 조직 README](https://github.com/fairplay-web)에서 관리합니다.
 
-## 시스템 아키텍처
+[프론트엔드 저장소](https://github.com/fairplay-web/fairplay-fe) · [API 계약](docs/api.md) · [도메인 규칙](docs/domain.md)
 
-```mermaid
-flowchart LR
-    Web["React 웹 앱"] -->|"REST · 세션 쿠키 · CSRF"| API
-    Web -->|"로그인 팝업"| GIS["Google Identity Services"]
-    subgraph Backend["Spring Boot 애플리케이션"]
-        API["REST API"]
-        Workers["AI 검토 · 자료 색인 워커"]
-    end
-    API -->|"인증 코드 교환 · ID 토큰 검증"| Google["Google OAuth"]
-    API -->|"업무 데이터 · 세션 · 검토 접수"| DB[("PostgreSQL · pgvector")]
-    API -->|"원본 저장 · 다운로드"| Files["비공개 파일 저장소"]
-    API -->|"질문 임베딩 · 재순위화 · 답변"| Model["OpenAI API"]
-    Workers -->|"원본 읽기"| Files
-    Workers -->|"검토 · 자료 임베딩"| Model
-    Workers <-->|"대기 작업 조회 · 결과 저장"| DB
+## 로컬 실행
+
+1. Java 21을 준비하고 PostgreSQL에 애플리케이션 전용 DB와 사용자를 만듭니다. PostgreSQL에 pgvector를 설치한 뒤 DB 관리자 권한으로 대상 DB에서 `CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;`을 실행합니다.
+2. [`.env.example`](.env.example)을 `.env`로 복사하고 DB 접속 정보와 Google OAuth 설정을 채웁니다. 로컬 HTTP에서는 `SESSION_COOKIE_SECURE=false`를 사용합니다.
+3. `./gradlew bootRun`을 실행합니다. 기본 주소는 `http://localhost:8080`입니다.
+
+AI 검토와 RAG 모델 호출은 기본적으로 비활성화되어 있습니다. [환경 변수와 마이그레이션](docs/operations.md) · [Google Console 설정](docs/auth.md#google-console-설정)
+
+## 테스트와 검증
+
+- 단위 테스트는 모델 응답 구조와 인용 검증 등 개별 규칙을 확인합니다. 통합 테스트는 PostgreSQL과 Flyway를 사용해 권한, 상태 전이, 동시 요청과 리포트 공개를 확인합니다.
+- [전체 사용자 흐름 테스트](src/test/java/com/fairplay/journey/UserJourneyIntegrationTest.java)는 실제 HTTP 서버에서 세션과 CSRF를 사용해 팀 참여부터 작업 완료, 동료 평가, 리포트 공개까지 검증합니다. Google 인증과 AI 모델 호출에는 모의 클라이언트를 사용합니다.
+- 일반 테스트는 외부 모델을 호출하지 않습니다. 실제 모델의 답변 품질과 운영 동작은 별도로 확인해야 합니다. [테스트 DB 설정과 실행 방법](docs/testing.md)
+
+전용 테스트 DB를 준비한 뒤 다음 명령으로 검증합니다.
+
+```bash
+./gradlew test
+./gradlew --no-daemon --console=plain build
 ```
-
-AI 검토는 DB에 접수한 뒤 워커가 처리합니다. 팀 자료 검색은 색인 워커가 준비한 자료를 사용해 질문에 답합니다. [구성 요소와 데이터 흐름](docs/architecture.md)
 
 ## 기술 스택
 
@@ -34,16 +36,9 @@ AI 검토는 DB에 접수한 뒤 워커가 처리합니다. 팀 자료 검색은
 | 검색과 모델 연동 | pgvector, Lucene Nori, PDFBox, Apache POI, Spring AI, OpenAI API |
 | 인프라 | AWS EC2, EBS |
 
-## 핵심 도메인
+## 시스템 아키텍처
 
-| 도메인 | 처리 기준 |
-| --- | --- |
-| 스페이스와 팀 | 스페이스 생성자에게 관리자 권한을 부여합니다. 기존 팀에는 중간 평가 대상이 확정될 때까지 가입할 수 있고, 한 스페이스에서 승인된 팀 소속은 하나로 제한합니다. |
-| 작업과 산출물 | 담당자별 수행 설명과 연결 산출물을 확인한 뒤 완료를 허용합니다. 완료 후 수정은 `DONE → REVISING → DONE`으로 처리하며, 최종 평가 마감 시각과 버전을 검사합니다. |
-| 동료 평가 | 중간·최종 회차를 일정에 맞춰 자동으로 개방·마감합니다. 고정된 평가 참여자의 임시 저장과 최종 제출을 구분합니다. |
-| 기여도 리포트 | 완료 작업량으로 환산한 작업 점수와 중간·최종 동료 평가 점수를 가중 합산해 개인별 100점 만점 종합점수를 저장합니다. 관리자는 생성된 결과를 검토하고, 팀원은 공개 후 본인 점수와 산정 근거를 조회합니다. |
-
-[상태 전이·산출물·평가 상세](docs/domain.md) · [API 계약](docs/api.md)
+백엔드 API와 내부 워커, 데이터·파일 저장 및 모델 호출의 전체 연결은 [조직 시스템 아키텍처](https://github.com/fairplay-web#시스템-아키텍처)에서 확인할 수 있습니다. 백엔드 구성 요소와 책임은 [백엔드 아키텍처 문서](docs/architecture.md)에 정리합니다.
 
 ## 핵심 기술 구현
 
@@ -68,20 +63,6 @@ AI 검토는 DB에 접수한 뒤 워커가 처리합니다. 팀 자료 검색은
 
 - **문제와 선택** · 모델 응답을 기다리는 동안 담당자가 자료를 수정하거나 실행 시간이 초과될 수 있습니다. 요청은 DB에 먼저 저장하고 워커는 작업 행 잠금 밖에서 모델을 호출합니다. 응답을 저장할 때 실행 식별자와 상태를 확인해 시간 초과나 교체된 실행의 응답을 걸러냅니다.
 - **검증과 범위** · 통합 테스트에서 요청 재사용과 입력 변경을 확인합니다. 단일 인스턴스에서 서버를 재시작하면 처리 중이던 요청은 중단 실패로 처리하고 아직 시작하지 않은 요청은 전체 제한 시간 안에서 이어서 처리합니다. [AI 검토 통합 테스트](src/test/java/com/fairplay/ai/AiReviewIntegrationTest.java) · [재시작 테스트](src/test/java/com/fairplay/ai/AiReviewRestartTest.java)
-
-## 테스트와 검증
-
-- 단위 테스트는 모델 응답 구조와 인용 검증 등 개별 규칙을 확인합니다. 통합 테스트는 PostgreSQL과 Flyway를 사용해 권한, 상태 전이, 동시 요청과 리포트 공개를 확인합니다.
-- [전체 사용자 흐름 테스트](src/test/java/com/fairplay/journey/UserJourneyIntegrationTest.java)는 실제 HTTP 서버에서 세션과 CSRF를 사용해 팀 참여부터 작업 완료, 동료 평가, 리포트 공개까지 검증합니다. Google 인증과 AI 모델 호출에는 모의 클라이언트를 사용합니다.
-- 일반 테스트는 외부 모델을 호출하지 않습니다. 실제 모델의 답변 품질과 운영 동작은 별도로 확인해야 합니다. [테스트 DB 설정과 실행 방법](docs/testing.md)
-
-## 로컬 실행
-
-1. Java 21을 준비하고 PostgreSQL에 애플리케이션 전용 DB와 사용자를 만듭니다. PostgreSQL에 pgvector를 설치한 뒤 DB 관리자 권한으로 대상 DB에서 `CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;`을 실행합니다.
-2. [`.env.example`](.env.example)을 `.env`로 복사하고 DB 접속 정보와 Google OAuth 설정을 채웁니다. 로컬 HTTP에서는 `SESSION_COOKIE_SECURE=false`를 사용합니다.
-3. `./gradlew bootRun`을 실행합니다. 기본 주소는 `http://localhost:8080`입니다.
-
-AI 검토와 RAG 모델 호출은 기본적으로 비활성화되어 있습니다. [환경 변수와 마이그레이션](docs/operations.md) · [Google Console 설정](docs/auth.md#google-console-설정)
 
 ## 관련 기술 문서
 
