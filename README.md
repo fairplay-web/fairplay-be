@@ -65,7 +65,7 @@ AI 검토는 DB 접수 후 워커가 원본 자료를 읽어 처리합니다. RA
 | 파일·AI | 파일 원본은 인증 API로만 제공합니다. AI 검토는 선택 기능이며, 입력 변경 시 같은 트랜잭션에서 이전 결과로 표시합니다. AI 품질 점수는 기여도 계산에 사용하지 않습니다. |
 | 팀 자료 검색 | 팀 권한·현재 원문 버전·색인 준비 상태로 검색 범위를 제한하고, 모델 응답의 출처와 인용을 확인합니다. |
 
-필드·오류·상태 전이의 상세 기준은 [API 계약](docs/api.md)과 [도메인 규칙](docs/domain.md)을 따릅니다. 프론트엔드의 날짜·시간은 KST 기준 오프셋 없는 `LocalDateTime` 문자열로 연동합니다.
+필드·오류·상태 전이의 상세 기준은 [API 계약](docs/api.md)과 [도메인 규칙](docs/domain.md)을 따릅니다. API 일시는 한국 시간(KST) 기준이며 `2026-11-29T15:00:00`처럼 오프셋 없는 일시 문자열로 전달합니다. 날짜 전용 값은 `YYYY-MM-DD` 형식입니다.
 
 ## 로컬 실행
 
@@ -96,16 +96,17 @@ cp .env.example .env
 
 ## 테스트
 
-Java 21과 pgvector가 설치된 별도 PostgreSQL 테스트 DB를 사용합니다. 테스트가 데이터를 정리하므로 개발·운영 DB를 지정하지 않습니다.
+Java 21과 pgvector가 설치된 별도 PostgreSQL 테스트 DB를 사용합니다. 테스트가 DB의 데이터를 삭제하므로 개발·운영 DB를 지정하지 않습니다. 접속값은 준비한 테스트 DB에 맞춰 설정합니다.
 
 ```bash
-FAIRPLAY_TEST_DB_URL=jdbc:postgresql://localhost:5432/fairplay_test \
-FAIRPLAY_TEST_DB_USERNAME=fairplay_test \
-FAIRPLAY_TEST_DB_PASSWORD=test-password \
+export FAIRPLAY_TEST_DB_URL=jdbc:postgresql://localhost:5432/fairplay_test
+export FAIRPLAY_TEST_DB_USERNAME=fairplay_test
+export FAIRPLAY_TEST_DB_PASSWORD=test-password
+
 ./gradlew test
 ```
 
-CI와 같은 전체 빌드는 위 테스트 환경변수를 설정한 상태에서 `./gradlew --no-daemon --console=plain build`로 실행합니다. Google 인증 응답과 모델 응답은 테스트 대역을 사용하며, 일반 테스트는 유료 모델을 호출하지 않습니다. 실제 Google 로그인·모델 품질·운영 동작은 별도 확인 범위입니다.
+CI와 같은 전체 빌드는 위 환경변수를 설정한 같은 터미널에서 `./gradlew --no-daemon --console=plain build`로 실행합니다. Google 인증 응답과 모델 응답은 테스트 대역을 사용하며, 일반 테스트는 유료 모델을 호출하지 않습니다. 실제 Google 로그인·모델 품질·운영 동작은 별도 확인 범위입니다.
 
 [전체 사용자 흐름 테스트](src/test/java/com/fairplay/journey/UserJourneyIntegrationTest.java) · [테스트 DB 준비와 CI 안내](docs/testing.md)
 
