@@ -1,9 +1,0 @@
-<configuration>
-    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
-        <encoder><pattern>%level %logger - %msg%n</pattern></encoder>
-    </appender>
-    <!-- 빈 choices 응답의 Spring AI 경고에는 prompt가 포함되므로 출력하지 않는다. -->
-    <logger name="org.springframework.ai" level="ERROR"/>
-    <logger name="com.openai" level="ERROR"/>
-    <root level="WARN"><appender-ref ref="CONSOLE"/></root>
-</configuration>
