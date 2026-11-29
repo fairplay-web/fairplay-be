@@ -16,6 +16,12 @@ AI 검토는 요청을 DB에 접수한 뒤 워커가 실행합니다. 팀 자료
 
 팀 작업 목록·상세와 담당자 추천은 읽기 전용 `TaskQueryService`가 담당합니다. `TaskCommandService`는 작업 생성·수정·삭제와 개인 수행 설명 변경을 처리합니다. `TaskPolicy`는 작업 생성과 추천에 공통으로 적용하는 생성 가능 조건, 조회와 완료 요청에 공통으로 적용하는 완료 조건을 관리합니다. 완료 불가 사유는 저장된 지연 사유를 기준으로 표시하고, 완료 요청은 요청 반영 후 지연 사유를 기준으로 검증합니다.
 
+`TaskUpdatePolicy`는 작업 수정 권한·상태 전이·일정·지연 사유를 검증하고 반영할 값을 계산합니다. 담당 배분·버전·수정 가능 상태·일정의 공통 검증은 `TaskPolicy`를 사용합니다. 잠금 획득, 버전 조건부 저장, 담당 배분 교체와 감사·알림·브리핑 기록은 `TaskCommandService`의 기존 트랜잭션 안에서 처리합니다.
+
+산출물의 생성·수정·삭제 권한은 `DeliverablePolicy`가 담당합니다. 작업에 연결한 산출물의 생성·수정에는 최소 인원 조건을 적용하고 삭제에는 적용하지 않는 기존 차이를 유지합니다. 파일 준비는 DB 잠금 전에 수행하고, 용량 검사·파일 참조 확정·AI 무효화·색인 예약은 `DeliverableCommandService`가 조율합니다.
+
+알림 사건과 수신자 판단은 `NotificationEvents`, 전달 잠금 순서와 현재 조건 재검사는 `NotificationOutboxDeliveryService`가 담당합니다. 아웃박스 SQL과 수신자 조회는 `NotificationOutboxRepository`, 평가 마감 알림 조회는 `NotificationReminderRepository`에 둡니다. 업무 변경과 알림 접수, 알림 저장과 아웃박스 전달 완료는 각각 같은 트랜잭션을 사용합니다.
+
 ## 기술 구성
 
 - Java 21

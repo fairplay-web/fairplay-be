@@ -1,20 +1,26 @@
 package com.fairplay.task.service;
 
 import com.fairplay.auth.security.MembershipAccess;
+import com.fairplay.common.api.ApiException;
 import com.fairplay.deliverable.repository.DeliverableRepository;
 import com.fairplay.evaluation.service.EvaluationWorkGuard;
+import com.fairplay.task.dto.request.TaskAssigneeRequest;
 import com.fairplay.task.dto.response.CompletionBlockReason;
 import com.fairplay.task.entity.Task;
 import com.fairplay.task.entity.TaskAssignment;
 import com.fairplay.task.exception.TaskException;
 import com.fairplay.team.service.TeamLifecycleGuard;
-import java.time.Clock;
-import java.time.LocalDateTime;
-import java.util.List;
-import java.util.UUID;
-import java.util.function.BooleanSupplier;
+
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
+
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.BooleanSupplier;
 
 @Component
 @RequiredArgsConstructor
@@ -76,5 +82,28 @@ public class TaskPolicy {
 
     private boolean requiresDelayReason(Task task, String delayReason, LocalDateTime asOf) {
         return task.getDueAt().isBefore(asOf) && delayReason == null;
+    }
+
+    void requireMatchingVersion(Task task, Long expectedVersion) {
+        if (!task.getVersion().equals(expectedVersion)) throw TaskException.versionConflict();
+    }
+
+    void requireMutableTask(Task task) {
+        if (!task.getStatus().isEditable()) throw TaskException.locked();
+    }
+
+    void requireValidAssignees(Set<UUID> approvedMemberIds, List<TaskAssigneeRequest> requested) {
+        Set<UUID> uniqueAssigneeIds = new HashSet<>();
+        int totalAllocationPercent = 0;
+        for (TaskAssigneeRequest assignee : requested) {
+            if (!uniqueAssigneeIds.add(assignee.userId()) || assignee.allocationPercent() < 1 || assignee.allocationPercent() > 100
+                    || !approvedMemberIds.contains(assignee.userId())) throw TaskException.invalidAssignees();
+            totalAllocationPercent += assignee.allocationPercent();
+        }
+        if (totalAllocationPercent != 100) throw TaskException.invalidAssignees();
+    }
+
+    void requireValidSchedule(LocalDateTime startAt, LocalDateTime dueAt) {
+        if (startAt.isAfter(dueAt)) throw ApiException.invalidRequest();
     }
 }

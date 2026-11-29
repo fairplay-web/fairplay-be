@@ -8,7 +8,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,13 +16,13 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @Transactional(propagation = Propagation.MANDATORY)
 public class NotificationEvents {
-    private final JdbcTemplate jdbcTemplate;
+    private final NotificationOutboxRepository notificationOutboxRepository;
     private final Clock clock;
 
     public void taskChanged(UUID actorId, long teamId, long taskId, Map<UUID, Integer> before,
             Map<UUID, Integer> after, boolean deadlineChanged) {
         UUID eventId = UUID.randomUUID();
-        long spaceId = spaceId(teamId);
+        long spaceId = notificationOutboxRepository.findSpaceId(teamId);
         for (UUID recipient : after.keySet()) {
             if (!before.containsKey(recipient)) {
                 enqueue(eventId.toString(), recipient, actorId, NotificationType.TASK_ASSIGNED, spaceId, teamId, taskId, taskId, null);
@@ -46,7 +45,7 @@ public class NotificationEvents {
         else if (after == TaskStatus.REVISING) type = NotificationType.TASK_REVISING;
         else return;
         String event = UUID.randomUUID().toString();
-        long spaceId = spaceId(teamId);
+        long spaceId = notificationOutboxRepository.findSpaceId(teamId);
         for (UUID recipient : assignees) {
             enqueue(event, recipient, actorId, type, spaceId, teamId, taskId, taskId, null);
         }
@@ -54,8 +53,8 @@ public class NotificationEvents {
 
     public void commentCreated(UUID actorId, long teamId, long taskId, long commentId) {
         String event = UUID.randomUUID().toString();
-        long spaceId = spaceId(teamId);
-        for (UUID recipient : jdbcTemplate.queryForList("SELECT user_id FROM task_assignments WHERE task_id=?", UUID.class, taskId)) {
+        long spaceId = notificationOutboxRepository.findSpaceId(teamId);
+        for (UUID recipient : notificationOutboxRepository.findTaskAssigneeIds(taskId)) {
             enqueue(event, recipient, actorId, NotificationType.TASK_COMMENT_CREATED, spaceId, teamId, commentId, taskId, null);
         }
     }
@@ -63,22 +62,21 @@ public class NotificationEvents {
     public void applicationDecided(UUID actorId, UUID recipient, long teamId, long applicationId, boolean approved) {
         enqueue(UUID.randomUUID().toString(), recipient, actorId, approved
                 ? NotificationType.TEAM_APPLICATION_APPROVED : NotificationType.TEAM_APPLICATION_REJECTED,
-                spaceId(teamId), teamId, applicationId, null, null);
+                notificationOutboxRepository.findSpaceId(teamId), teamId, applicationId, null, null);
     }
 
     public void roundOpened(long roundId, long spaceId) {
         String event = "round-opened:" + roundId;
-        jdbcTemplate.query("SELECT user_id,team_id FROM evaluation_round_participants WHERE round_id=?", row -> {
-            enqueue(event, row.getObject("user_id", UUID.class), null, NotificationType.EVALUATION_ROUND_OPENED,
-                    spaceId, row.getLong("team_id"), roundId, null, null);
-        }, roundId);
+        for (var recipient : notificationOutboxRepository.findRoundRecipients(roundId)) {
+            enqueue(event, recipient.userId(), null, NotificationType.EVALUATION_ROUND_OPENED,
+                    spaceId, recipient.teamId(), roundId, null, null);
+        }
     }
 
     public void reportPublished(UUID actorId, long teamId, long reportId) {
         String event = UUID.randomUUID().toString();
-        long spaceId = spaceId(teamId);
-        for (UUID recipient : jdbcTemplate.queryForList(
-                "SELECT user_id FROM team_memberships WHERE team_id=? AND status='APPROVED'", UUID.class, teamId)) {
+        long spaceId = notificationOutboxRepository.findSpaceId(teamId);
+        for (UUID recipient : notificationOutboxRepository.findApprovedMemberIds(teamId)) {
             enqueue(event, recipient, actorId, NotificationType.CONTRIBUTION_REPORT_PUBLISHED,
                     spaceId, teamId, reportId, null, null);
         }
@@ -90,29 +88,22 @@ public class NotificationEvents {
     }
 
     public void cancelTask(long taskId) {
-        jdbcTemplate.update("UPDATE personal_notification_outbox SET state='CANCELLED' WHERE task_id=? AND state='PENDING'", taskId);
+        notificationOutboxRepository.cancelTask(taskId);
     }
 
     public void cancelComment(long commentId) {
-        jdbcTemplate.update("UPDATE personal_notification_outbox SET state='CANCELLED' WHERE type='TASK_COMMENT_CREATED' AND target_id=? AND state='PENDING'", commentId);
+        notificationOutboxRepository.cancelComment(commentId);
     }
 
     public void cancelTeam(long teamId) {
-        jdbcTemplate.update("UPDATE personal_notification_outbox SET state='CANCELLED' WHERE team_id=? AND state='PENDING'", teamId);
-    }
-
-    private long spaceId(long teamId) {
-        return jdbcTemplate.queryForObject("SELECT space_id FROM teams WHERE id=?", Long.class, teamId);
+        notificationOutboxRepository.cancelTeam(teamId);
     }
 
     private void enqueue(String event, UUID recipient, UUID actor, NotificationType type, long spaceId,
             long teamId, long targetId, Long taskId, UUID scheduleId) {
         if (recipient.equals(actor)) return;
         LocalDateTime now = LocalDateTime.now(clock);
-        jdbcTemplate.update("""
-                INSERT INTO personal_notification_outbox
-                    (recipient_id,actor_id,type,space_id,team_id,target_id,task_id,dedup_key,reminder_schedule_id,created_at,available_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(recipient_id,dedup_key) DO NOTHING
-                """, recipient, actor, type.name(), spaceId, teamId, targetId, taskId, event, scheduleId, now, now);
+        notificationOutboxRepository.enqueue(event, recipient, actor, type, spaceId, teamId, targetId,
+                taskId, scheduleId, now);
     }
 }
