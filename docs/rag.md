@@ -58,7 +58,7 @@ CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
 
 검증은 PostgreSQL14.18·pgvector0.8.7에서 수행했습니다. 스키마는 Flyway가 관리하며 Spring AI 자동 스키마 생성은 사용하지 않습니다. Spring AI의 본문 포함 경고·상세 로그는 제한하고 자체 로그에는 단계·건수·실패 유형·사용량만 기록합니다.
 
-일반 테스트는 외부 모델을 호출하지 않습니다. 현재 서비스의 모델 요청·응답 계약은 [모델 HTTP 계약 테스트](../src/test/java/com/fairplay/rag/OpenAiRagContractTest.java), 실제 DB 검색과 권한·상태·출처 규칙은 [RAG 통합 테스트](../src/test/java/com/fairplay/rag/RagIntegrationTest.java)와 [원문 조회 통합 테스트](../src/test/java/com/fairplay/rag/RagSourceIntegrationTest.java)로 확인합니다. 실행 환경은 [테스트와 검증](testing.md)을 따르며, 실제 모델의 답변 품질·운영 동작을 검증한 것으로 설명하지 않습니다.
+일반 테스트는 외부 모델을 호출하지 않습니다. 현재 서비스의 모델 요청·응답 계약은 [모델 HTTP 계약 테스트](../src/test/java/com/fairplay/rag/OpenAiRagContractTest.java)로 확인합니다. DB와 연결한 업무 계약은 [색인·복구](../src/test/java/com/fairplay/rag/RagIndexIntegrationTest.java), [검색·후보 선정](../src/test/java/com/fairplay/rag/RagSearchIntegrationTest.java), [질문·답변·출처](../src/test/java/com/fairplay/rag/RagQuestionIntegrationTest.java), [원문 조회](../src/test/java/com/fairplay/rag/RagSourceIntegrationTest.java) 통합 테스트로 나누어 확인합니다. 실행 환경은 [테스트와 검증](testing.md)을 따르며, 실제 모델의 답변 품질·운영 동작을 검증한 것으로 설명하지 않습니다.
 
 
 ## 과거 검색 개선 비교와 한계
