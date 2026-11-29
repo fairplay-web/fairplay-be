@@ -36,6 +36,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -292,6 +293,15 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                 null, null, null, null, List.of(new TaskAssigneeRequest(f.member, 60),
                         new TaskAssigneeRequest(f.leader, 40)), null));
         var secondTask = taskQueryService.getTask(f.member, second).task();
+        jdbcTemplate.update("""
+                UPDATE task_assignments SET contribution_description=?, contribution_updated_at=?
+                WHERE task_id IN (?,?)
+                """, "완료 작업에 기여한 수행 설명", LocalDateTime.now(ZoneOffset.ofHours(9)), firstCompleted, secondCompleted);
+        var completedAssignmentsBefore = jdbcTemplate.queryForList("""
+                SELECT id, task_id, user_id, allocation_percent, contribution_description, contribution_updated_at
+                FROM task_assignments WHERE task_id IN (?,?) ORDER BY id
+                """, firstCompleted, secondCompleted);
+        var stateBeforeStalePlan = teamLeaveState();
         String path = "/api/teams/" + f.team + "/members/me/leave";
 
         var firstHandoff = Map.of("taskId", first, "recipientId", f.leader, "expectedVersion", firstTask.version());
@@ -300,10 +310,7 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
         mockMvc.perform(post(path).with(as(f.member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
                         .content(jsonMapper.writeValueAsString(Map.of("handoffs", List.of(firstHandoff, staleHandoff)))))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("TEAM_LEAVE_HANDOFF_CHANGED"));
-        assertThat(taskQueryService.getTask(f.member, first).task().assignees()).isEqualTo(firstTask.assignees());
-        assertThat(jdbcTemplate.queryForObject(
-                "SELECT count(*) FROM task_assignments WHERE task_id IN (?,?) AND left_team_at IS NOT NULL",
-                Integer.class, firstCompleted, secondCompleted)).isZero();
+        assertThat(teamLeaveState()).isEqualTo(stateBeforeStalePlan);
 
         var secondHandoff = Map.of("taskId", second, "recipientId", colleague, "expectedVersion", secondTask.version());
         mockMvc.perform(post(path).with(as(f.member)).with(csrf()).contentType(MediaType.APPLICATION_JSON)
@@ -320,7 +327,75 @@ class TeamLifecycleContractIntegrationTest extends PostgresIntegrationTest {
                 SELECT count(*) FROM task_assignments
                 WHERE task_id IN (?,?) AND user_id=? AND allocation_percent=100 AND left_team_at IS NOT NULL
                 """, Integer.class, firstCompleted, secondCompleted, f.member)).isEqualTo(2);
+        assertThat(jdbcTemplate.queryForList("""
+                SELECT id, task_id, user_id, allocation_percent, contribution_description, contribution_updated_at
+                FROM task_assignments WHERE task_id IN (?,?) ORDER BY id
+                """, firstCompleted, secondCompleted)).isEqualTo(completedAssignmentsBefore);
+        assertThat(taskQueryService.getTask(f.leader, first).task().version()).isEqualTo(firstTask.version() + 1);
+        assertThat(taskQueryService.getTask(colleague, second).task().version()).isEqualTo(secondTask.version() + 1);
+        var audit = jsonMapper.readTree(jdbcTemplate.queryForObject("""
+                SELECT before_json::text FROM activity_logs WHERE action='TEAM_LEFT' AND target_id=?
+                """, String.class, f.team));
+        assertThat(audit.path("assignments").size()).isEqualTo(4);
+        for (var assignment : audit.path("assignments")) {
+            if (assignment.path("taskId").asLong() == first) {
+                assertThat(assignment.path("allocationPercent").asInt()).isEqualTo(60);
+                assertThat(assignment.path("handedOffToUserId").asString()).isEqualTo(f.leader.toString());
+            } else if (assignment.path("status").asString().equals("DONE")) {
+                assertThat(assignment.path("contributionDescription").asString()).isEqualTo("완료 작업에 기여한 수행 설명");
+                assertThat(assignment.path("handedOffToUserId").isNull()).isTrue();
+            }
+        }
         assertThat(teamService.getTeamDetail(f.leader, f.team).approvedMemberCount()).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("작업 인계와 리더 승계 후 실패하면 완료 배정·이력·알림·멤버십을 모두 롤백한다")
+    void rollsBackTaskHandoffsAndMembershipWhenLeaveTransactionFails() {
+        // given
+        Fixture f = fixture();
+        long openTaskId = createTask(f);
+        long completedTaskId = createTask(f);
+        for (long taskId : List.of(openTaskId, completedTaskId)) {
+            taskCommandService.updateTask(f.member, taskId, new UpdateTaskRequest(0L, null, null,
+                    null, null, null, null, List.of(new TaskAssigneeRequest(f.leader, 60),
+                            new TaskAssigneeRequest(f.member, 40)), null));
+        }
+        jdbcTemplate.update("UPDATE tasks SET status='DONE', completed_at=now() WHERE id=?", completedTaskId);
+        var stateBeforeLeave = teamLeaveState();
+
+        // when
+        assertThatThrownBy(() -> new TransactionTemplate(platformTransactionManager).executeWithoutResult(status -> {
+            teamLeaveService.leaveTeam(f.leader, f.team, f.member, f.member);
+            assertThat(jdbcTemplate.queryForObject("SELECT leader_id FROM teams WHERE id=?", UUID.class, f.team))
+                    .isEqualTo(f.member);
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT count(*) FROM team_memberships WHERE team_id=? AND user_id=?
+                    """, Integer.class, f.team, f.leader)).isZero();
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT allocation_percent FROM task_assignments WHERE task_id=? AND user_id=?
+                    """, Integer.class, openTaskId, f.member)).isEqualTo(100);
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT left_team_at FROM task_assignments WHERE task_id=? AND user_id=?
+                    """, LocalDateTime.class, completedTaskId, f.leader)).isNotNull();
+            for (String table : List.of("task_work_history", "personal_notification_outbox", "team_briefing_events", "activity_logs")) {
+                assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM " + table, Integer.class))
+                        .isGreaterThan(stateBeforeLeave.get(table).size());
+            }
+            throw new IllegalStateException("탈퇴 트랜잭션 실패");
+        })).isInstanceOf(IllegalStateException.class).hasMessage("탈퇴 트랜잭션 실패");
+
+        // then
+        assertThat(teamLeaveState()).isEqualTo(stateBeforeLeave);
+    }
+
+    private Map<String, List<Map<String, Object>>> teamLeaveState() {
+        Map<String, List<Map<String, Object>>> stateByTable = new HashMap<>();
+        for (String table : List.of("teams", "team_memberships", "tasks", "task_assignments", "task_work_history",
+                "personal_notification_outbox", "team_briefing_events", "activity_logs")) {
+            stateByTable.put(table, jdbcTemplate.queryForList("SELECT * FROM " + table + " ORDER BY id"));
+        }
+        return stateByTable;
     }
 
     @Test
