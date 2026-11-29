@@ -454,10 +454,15 @@ class RagSourceIntegrationTest extends PostgresIntegrationTest {
         doAnswer(
                         call ->
                                 new FilterInputStream((InputStream) call.callRealMethod()) {
+                                    private boolean hasChanged;
+
                                     @Override
-                                    public byte[] readNBytes(int length) throws IOException {
-                                        change.run();
-                                        return super.readNBytes(length);
+                                    public int read(byte[] bytes, int offset, int length) throws IOException {
+                                        if (!hasChanged) {
+                                            hasChanged = true;
+                                            change.run();
+                                        }
+                                        return super.read(bytes, offset, length);
                                     }
                                 })
                 .when(localFileStore)
