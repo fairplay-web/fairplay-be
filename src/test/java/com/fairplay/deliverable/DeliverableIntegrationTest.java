@@ -34,6 +34,7 @@ import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.repository.TeamMembershipRepository;
 import com.fairplay.team.repository.TeamRepository;
 import com.fairplay.team.service.TeamService;
+import com.fairplay.team.service.TeamLeaveService;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
@@ -93,6 +94,7 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
     @Autowired AuthService authService;
     @Autowired SpaceService spaceService;
     @Autowired TeamService teamService;
+    @Autowired TeamLeaveService teamLeaveService;
     @Autowired SpaceMembershipRepository spaceMembershipRepository;
     @Autowired TeamMembershipRepository teamMembershipRepository;
     @Autowired TaskCommandService taskCommandService;
@@ -271,6 +273,32 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         deliverableCommandService.delete(f.leader, updated.id(), updated.version());
         deliverableCommandService.delete(f.leader, created.id(), created.version());
         assertThat(deliverableRepository.count()).isZero();
+    }
+
+    @Test
+    @DisplayName("1인 팀의 연결 자료는 생성·수정을 거절하지만 기존 담당자의 삭제는 허용한다")
+    void singleRemainingAssigneeCanDeleteButCannotCreateOrUpdateLinkedDeliverable() {
+        // given
+        var task = task(f.leader);
+        var linked = create(f.leader, task.id(), "연결 자료", "원본");
+        teamLeaveService.leaveTeam(f.member, f.team, null, null);
+        teamLeaveService.leaveTeam(f.other, f.team, null, null);
+        var taskBeforeDelete = taskQueryService.getTask(f.leader, task.id()).task();
+
+        // when
+        code(() -> create(f.leader, task.id(), "추가 자료", "내용"), "INSUFFICIENT_TEAM_MEMBERS");
+        code(() -> deliverableCommandService.update(f.leader, linked.id(),
+                patchDto("{\"expectedVersion\":0,\"text\":\"변경\"}"), null), "INSUFFICIENT_TEAM_MEMBERS");
+        var preserved = deliverableRepository.findById(linked.id()).orElseThrow();
+        assertThat(preserved.getText()).isEqualTo("원본");
+        assertThat(preserved.getVersion()).isEqualTo(linked.version());
+        deliverableCommandService.delete(f.leader, linked.id(), linked.version());
+
+        // then
+        assertThat(deliverableRepository.findById(linked.id())).isEmpty();
+        var taskAfterDelete = taskQueryService.getTask(f.leader, task.id());
+        assertThat(taskAfterDelete.deliverableSummary()).isEmpty();
+        assertThat(taskAfterDelete.task().version()).isEqualTo(taskBeforeDelete.version() + 1);
     }
 
     @Test @DisplayName("공용 TEXT·FILE 등록자를 관리자가 제거해도 자료를 보존하고 남은 일반 팀원이 관리한다")
