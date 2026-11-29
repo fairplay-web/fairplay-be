@@ -41,6 +41,7 @@ public class RagTextSplitter {
         String activeFence = null;
         int blockStart = -1;
         for (int lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+            RagIndexCancellation.checkInterrupted();
             String line = lines[lineIndex];
             Heading heading = recognizeMarkdownStructure && activeFence == null
                     ? parseHeading(lines, lineIndex) : documentHeadings.get(lineIndex);
@@ -125,6 +126,7 @@ public class RagTextSplitter {
             structuralLines = new boolean[lines.length];
             String activeFence = null;
             for (int index = 0; index < lines.length; index++) {
+                RagIndexCancellation.checkInterrupted();
                 String line = lines[index];
                 var fence = CODE_FENCE.matcher(line);
                 structuralLines[index] = activeFence != null || fence.matches()
@@ -136,6 +138,7 @@ public class RagTextSplitter {
             sentences.setText(text);
             for (int boundary = sentences.first(); boundary != BreakIterator.DONE;
                     boundary = sentences.next()) {
+                RagIndexCancellation.checkInterrupted();
                 int next = boundary;
                 while (next < text.length() && Character.isWhitespace(text.charAt(next))) next++;
                 sentenceStarts[next] = true;
@@ -185,6 +188,7 @@ public class RagTextSplitter {
             // 같은 논리 절 안에서만 겹치며, 인용 위치는 원문의 연속 구간으로 유지한다.
             int rangeStart = startOffset;
             while (rangeStart < endOffset) {
+                RagIndexCancellation.checkInterrupted();
                 while (rangeStart < endOffset && text.charAt(rangeStart) == '\n') rangeStart++;
                 if (rangeStart == endOffset) break;
                 int hardEnd = Math.min(endOffset, rangeStart + MAX_CHUNK_CHARACTERS);

@@ -35,15 +35,16 @@ public class RagDocxReader {
     private final LocalFileStore localFileStore;
 
     ExtractedText read(String fileKey, int maxCharacters) {
-        try (var input = localFileStore.open(fileKey)) {
+        try (var input = RagIndexCancellation.interruptible(localFileStore.open(fileKey))) {
             byte[] bytes = input.readNBytes(MAX_FILE_BYTES + 1);
             if (bytes.length > MAX_FILE_BYTES) throw limitExceeded();
             validatePackageSize(bytes);
-            try (var document = new XWPFDocument(new ByteArrayInputStream(bytes))) {
+            try (var document = new XWPFDocument(RagIndexCancellation.interruptible(new ByteArrayInputStream(bytes)))) {
                 if (!XWPFRelation.DOCUMENT.getContentType().equals(document.getPackagePart().getContentType()))
                     throw new DocumentFailure(FailureCode.INVALID_TEXT);
                 var extracted = new DocumentText(maxCharacters);
                 for (var element : document.getBodyElements()) {
+                    RagIndexCancellation.checkInterrupted();
                     if (element instanceof XWPFParagraph paragraph) {
                         extracted.append(paragraphText(paragraph), headingLevel(document, paragraph));
                     } else if (element instanceof XWPFTable table) {
@@ -63,11 +64,13 @@ public class RagDocxReader {
             int entryCount = 0;
             int expandedBytes = 0;
             for (var entry = archive.getNextEntry(); entry != null; entry = archive.getNextEntry()) {
+                RagIndexCancellation.checkInterrupted();
                 if (++entryCount > MAX_PACKAGE_ENTRIES) throw limitExceeded();
                 String name = entry.getName().toLowerCase(Locale.ROOT);
                 boolean xml = name.endsWith(".xml") || name.endsWith(".rels");
                 int entryBytes = 0;
                 for (int count; (count = archive.read(buffer)) != -1;) {
+                    RagIndexCancellation.checkInterrupted();
                     entryBytes += count;
                     expandedBytes += count;
                     if (expandedBytes > MAX_EXPANDED_BYTES || (xml && entryBytes > MAX_XML_BYTES))
@@ -79,6 +82,7 @@ public class RagDocxReader {
 
     private void appendTable(XWPFTable table, DocumentText extracted) {
         for (var row : table.getRows()) {
+            RagIndexCancellation.checkInterrupted();
             var cells = row.getTableCells().stream()
                     .map(cell -> cell.getParagraphs().stream().map(this::paragraphText)
                             .collect(Collectors.joining(" ")).replace('\n', ' ').strip())
@@ -90,6 +94,7 @@ public class RagDocxReader {
     }
 
     private String paragraphText(XWPFParagraph paragraph) {
+        RagIndexCancellation.checkInterrupted();
         return paragraph.getRuns().stream()
                 .filter(run -> run.getCTR().sizeOfDelTextArray() == 0)
                 .map(XWPFRun::text)

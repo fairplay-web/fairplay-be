@@ -7,6 +7,8 @@ import com.fairplay.rag.service.RagDocumentReader.DocumentFailure;
 import com.fairplay.rag.service.RagDocumentReader.PageText;
 import lombok.RequiredArgsConstructor;
 import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.contentstream.operator.Operator;
+import org.apache.pdfbox.cos.COSBase;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.springframework.stereotype.Component;
 
@@ -23,7 +25,7 @@ public class RagPdfReader {
     private final LocalFileStore localFileStore;
 
     List<PageText> readPages(String fileKey, int maxCharacters) {
-        try (var input = localFileStore.open(fileKey)) {
+        try (var input = RagIndexCancellation.interruptible(localFileStore.open(fileKey))) {
             byte[] bytes = input.readNBytes(MAX_PDF_BYTES + 1);
             if (bytes.length > MAX_PDF_BYTES) throw new DocumentFailure(FailureCode.DOCUMENT_LIMIT_EXCEEDED);
             try (var document = Loader.loadPDF(bytes)) {
@@ -33,7 +35,14 @@ public class RagPdfReader {
                 var writer = new PageTextWriter(maxCharacters);
                 var stripper = new PDFTextStripper() {
                     @Override
+                    protected void processOperator(Operator operator, List<COSBase> operands) throws IOException {
+                        RagIndexCancellation.checkInterrupted();
+                        super.processOperator(operator, operands);
+                    }
+
+                    @Override
                     protected void writePage() throws IOException {
+                        RagIndexCancellation.checkInterrupted();
                         super.writePage();
                         writer.finishPage(getCurrentPageNo());
                     }
@@ -61,6 +70,7 @@ public class RagPdfReader {
 
         @Override
         public void write(char[] characters, int offset, int length) {
+            RagIndexCancellation.checkInterrupted();
             if (length > remainingCharacters) throw new DocumentFailure(FailureCode.DOCUMENT_LIMIT_EXCEEDED);
             remainingCharacters -= length;
             currentPage.append(characters, offset, length);

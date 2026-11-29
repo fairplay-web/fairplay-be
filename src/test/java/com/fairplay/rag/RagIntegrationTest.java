@@ -16,6 +16,8 @@ import com.fairplay.rag.client.OpenAiRagClient;
 import com.fairplay.rag.client.RagProviderFailure;
 import com.fairplay.rag.config.RagProperties;
 import com.fairplay.rag.service.RagIndexService;
+import com.fairplay.rag.service.RagDocumentReader;
+import com.fairplay.rag.repository.RagChunkRepository;
 import com.fairplay.rag.service.RagIndexWorker;
 import com.fairplay.rag.service.RagKeywordIndexService;
 import com.fairplay.rag.service.RagKoreanKeywords;
@@ -48,7 +50,12 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.dao.CannotAcquireLockException;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -97,7 +104,11 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @Autowired JdbcTemplate jdbcTemplate;
     @Autowired RagProperties ragProperties;
     @Autowired TeamDeletionService teamDeletionService;
+    @Autowired PlatformTransactionManager platformTransactionManager;
     @MockitoBean OpenAiRagClient openAiRagClient;
+    @MockitoSpyBean RagChunkRepository ragChunkRepository;
+    @MockitoSpyBean RagDocumentReader ragDocumentReader;
+    @MockitoSpyBean(name = "ragIndexTimeoutScheduler") ThreadPoolTaskScheduler ragIndexTimeoutScheduler;
     @MockitoSpyBean RagKoreanKeywords ragKoreanKeywords;
     @MockitoBean Clock clock;
     AtomicReference<Instant> instant = new AtomicReference<>(Instant.parse("2026-10-23T03:00:00Z"));
@@ -756,6 +767,220 @@ class RagIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(jsonPath("$.items[0].failureCode").value("UPSTREAM_UNAVAILABLE"));
         advance(600);
         assertThat(ragIndexWorker.processOne()).isFalse();
+    }
+
+    @Test
+    @DisplayName("일시적인 DB 저장 실패는 최대 세 번 시도한 뒤 저장 오류로 종료한다")
+    void transientStorageRetriesAreBounded() throws Exception {
+        // given
+        var source = text(TEXT);
+        doThrow(new CannotAcquireLockException("테스트용 잠금 충돌"))
+                .when(ragChunkRepository).saveVersionChunks(eq(source.id()), anyLong(), anyList(), anyList(), anyList());
+
+        // when
+        ragIndexWorker.processOne();
+        advance(9);
+        assertThat(ragIndexWorker.processOne()).isFalse();
+        advance(1);
+        ragIndexWorker.processOne();
+        advance(59);
+        assertThat(ragIndexWorker.processOne()).isFalse();
+        advance(1);
+        ragIndexWorker.processOne();
+
+        // then
+        mockMvc.perform(get(statusPath()).with(as(leader)))
+                .andExpect(jsonPath("$.items[0].status").value("FAILED"))
+                .andExpect(jsonPath("$.items[0].failureCode").value("INDEX_STORAGE_ERROR"));
+        advance(600);
+        assertThat(ragIndexWorker.processOne()).isFalse();
+    }
+
+    @Test
+    @DisplayName("DB 제약조건 위반은 자동 재시도하지 않고 저장 오류로 종료한다")
+    void permanentStorageFailureIsNotRetried() throws Exception {
+        // given
+        var source = text(TEXT);
+        doThrow(new DataIntegrityViolationException("테스트용 제약조건 위반"))
+                .when(ragChunkRepository).saveVersionChunks(eq(source.id()), anyLong(), anyList(), anyList(), anyList());
+
+        // when
+        ragIndexWorker.processOne();
+
+        // then
+        mockMvc.perform(get(statusPath()).with(as(leader)))
+                .andExpect(jsonPath("$.items[0].status").value("FAILED"))
+                .andExpect(jsonPath("$.items[0].failureCode").value("INDEX_STORAGE_ERROR"));
+        advance(600);
+        assertThat(ragIndexWorker.processOne()).isFalse();
+    }
+
+    @Test
+    @DisplayName("청크 저장 후 원문 저장이 실패하면 전부 롤백하고 재시도로 검색 준비를 완료한다")
+    void partialPublicationRollsBackAndRetries() throws Exception {
+        // given
+        var source = uploadDocx(TEXT.repeat(50));
+        doThrow(new CannotAcquireLockException("테스트용 원문 저장 충돌"))
+                .doCallRealMethod().when(ragChunkRepository).saveDocxText(eq(source.id()), anyLong(), anyString());
+
+        // when
+        ragIndexWorker.processOne();
+
+        // then
+        assertThat(indexedChunkCount(source.id())).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM rag_docx_texts WHERE deliverable_id=?",
+                Long.class, source.id())).isZero();
+        mockMvc.perform(get(statusPath()).with(as(leader)))
+                .andExpect(jsonPath("$.items[0].status").value("PREPARING"));
+        advance(10);
+        ragIndexWorker.processOne();
+        assertThat(indexedChunkCount(source.id())).isGreaterThan(1);
+        mockMvc.perform(get(statusPath()).with(as(leader)))
+                .andExpect(jsonPath("$.items[0].status").value("READY"));
+        assertThat(ragChunkRepository.findDocxText(source.id(), 0)).contains(TEXT.repeat(50));
+    }
+
+    @Test
+    @DisplayName("문서 읽기가 기한을 넘으면 실행을 중단하고 다음 자료를 준비할 수 있다")
+    void timedOutReadReleasesWorker() throws Exception {
+        // given
+        var source = text(TEXT);
+        var reading = new CountDownLatch(1);
+        var interrupted = new CountDownLatch(1);
+        // 실제 120초를 기다리지 않고 문서 읽기가 시작된 뒤 만료 타이머를 실행한다.
+        doAnswer(call -> ragIndexTimeoutScheduler.getScheduledThreadPoolExecutor().schedule(() -> {
+            try {
+                if (!reading.await(5, TimeUnit.SECONDS))
+                    throw new AssertionError("문서 읽기가 시작되지 않았습니다.");
+            } catch (InterruptedException cancelled) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(cancelled);
+            }
+            advance(120);
+            call.<Runnable>getArgument(0).run();
+        }, 0, TimeUnit.MILLISECONDS)).when(ragIndexTimeoutScheduler).schedule(any(Runnable.class), any(Instant.class));
+        doAnswer(call -> {
+            reading.countDown();
+            try {
+                if (!new CountDownLatch(1).await(10, TimeUnit.SECONDS))
+                    throw new AssertionError("시간 초과된 읽기가 중단되지 않았습니다.");
+            } catch (InterruptedException cancelled) {
+                interrupted.countDown();
+                Thread.currentThread().interrupt();
+            }
+            return call.callRealMethod();
+        }).when(ragDocumentReader).read(argThat(deliverable -> deliverable.getId().equals(source.id())));
+
+        // when
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var processing = executor.submit(ragIndexWorker::processOne);
+            assertThat(reading.await(5, TimeUnit.SECONDS)).isTrue();
+
+            // then
+            assertThat(interrupted.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(processing.get(5, TimeUnit.SECONDS)).isTrue();
+        }
+        assertTimedOutWithoutChunks(source.id());
+        doCallRealMethod().when(ragIndexTimeoutScheduler).schedule(any(Runnable.class), any(Instant.class));
+        var nextSource = text("다음 자료의 본문입니다.");
+        ready();
+        assertThat(indexedChunkCount(nextSource.id())).isPositive();
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM rag_document_indexes WHERE deliverable_id=?",
+                String.class, nextSource.id())).isEqualTo("READY");
+    }
+
+    @Test
+    @DisplayName("결과 저장 중 시간 초과가 발생하면 부분 청크를 롤백하고 실행을 종료한다")
+    void timedOutPublicationRollsBack() throws Exception {
+        // given
+        var source = uploadDocx(TEXT.repeat(50));
+        var saving = new CountDownLatch(1);
+        doAnswer(call -> {
+            saving.countDown();
+            try {
+                if (!new CountDownLatch(1).await(10, TimeUnit.SECONDS))
+                    throw new AssertionError("시간 초과된 저장이 중단되지 않았습니다.");
+            } catch (InterruptedException cancelled) {
+                Thread.currentThread().interrupt();
+            }
+            return call.callRealMethod();
+        }).when(ragChunkRepository).saveDocxText(eq(source.id()), anyLong(), anyString());
+
+        // when
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var processing = executor.submit(ragIndexWorker::processOne);
+            assertThat(saving.await(5, TimeUnit.SECONDS)).isTrue();
+            advance(120);
+            ragIndexWorker.dispatch();
+
+            // then
+            assertThat(processing.get(5, TimeUnit.SECONDS)).isTrue();
+        }
+        assertTimedOutWithoutChunks(source.id());
+        assertThat(ragChunkRepository.findDocxText(source.id(), 0)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("원문 행 잠금이 유지되어도 제한 시간 안에 저장을 중단하고 잠금 해제 후 재시도한다")
+    void publicationLockWaitIsBounded() throws Exception {
+        // given
+        var source = text(TEXT);
+        var locked = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var locking = executor.submit(() -> new TransactionTemplate(platformTransactionManager)
+                    .executeWithoutResult(status -> {
+                        jdbcTemplate.queryForObject("SELECT id FROM deliverables WHERE id=? FOR UPDATE", Long.class, source.id());
+                        locked.countDown();
+                        try {
+                            if (!release.await(15, TimeUnit.SECONDS))
+                                throw new AssertionError("테스트 잠금 해제가 지연되었습니다.");
+                        } catch (InterruptedException cancelled) {
+                            Thread.currentThread().interrupt();
+                            throw new IllegalStateException(cancelled);
+                        }
+                    }));
+            try {
+                assertThat(locked.await(5, TimeUnit.SECONDS)).isTrue();
+
+                // when
+                assertThat(executor.submit(ragIndexWorker::processOne).get(10, TimeUnit.SECONDS)).isTrue();
+
+                // then
+                assertThat(indexedChunkCount(source.id())).isZero();
+                mockMvc.perform(get(statusPath()).with(as(leader)))
+                        .andExpect(jsonPath("$.items[0].status").value("PREPARING"));
+            } finally {
+                release.countDown();
+                locking.get(5, TimeUnit.SECONDS);
+            }
+        }
+        advance(10);
+        ready();
+        mockMvc.perform(get(statusPath()).with(as(leader)))
+                .andExpect(jsonPath("$.items[0].status").value("READY"));
+    }
+
+    private DeliverableResponse uploadDocx(String content) throws Exception {
+        try (var document = new XWPFDocument(); var bytes = new ByteArrayOutputStream()) {
+            document.createParagraph().createRun().setText(content);
+            document.write(bytes);
+            return deliverableCommandService.createFileDeliverable(leader, teamId,
+                    new UploadDeliverableRequest(null, "Word 자료", null),
+                    new MockMultipartFile("file", "notes.docx", "application/octet-stream", bytes.toByteArray()));
+        }
+    }
+
+    private long indexedChunkCount(long deliverableId) {
+        return jdbcTemplate.queryForObject("SELECT count(*) FROM rag_chunks WHERE deliverable_id=?", Long.class, deliverableId);
+    }
+
+    private void assertTimedOutWithoutChunks(long deliverableId) {
+        assertThat(indexedChunkCount(deliverableId)).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT failure_code FROM rag_document_indexes WHERE deliverable_id=?",
+                String.class, deliverableId)).isEqualTo("INDEX_TIMEOUT");
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM rag_document_indexes WHERE deliverable_id=?",
+                String.class, deliverableId)).isEqualTo("FAILED");
     }
 
     @Test

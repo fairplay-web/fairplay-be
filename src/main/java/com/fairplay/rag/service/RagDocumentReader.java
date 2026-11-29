@@ -40,6 +40,7 @@ public class RagDocumentReader {
     }
 
     public Document read(Deliverable source) {
+        RagIndexCancellation.checkInterrupted();
         if (isPdf(source)) return readPdf(source);
         if (isDocx(source)) return readDocx(source);
         String text = readNormalizedText(source);
@@ -55,6 +56,7 @@ public class RagDocumentReader {
         var pages = new ArrayList<PageText>();
         List<Chunk> chunks = new ArrayList<>();
         for (var page : ragPdfReader.readPages(source.getFileKey(), MAX_DOCUMENT_CHARACTERS)) {
+            RagIndexCancellation.checkInterrupted();
             String content = normalizeText(page.content());
             validateText(content);
             pages.add(new PageText(page.number(), content));
@@ -96,7 +98,7 @@ public class RagDocumentReader {
     }
 
     private String readUtf8File(String fileKey) {
-        try (var input = localFileStore.open(fileKey)) {
+        try (var input = RagIndexCancellation.interruptible(localFileStore.open(fileKey))) {
             byte[] bytes = input.readNBytes(MAX_DOCUMENT_BYTES + 1);
             if (bytes.length > MAX_DOCUMENT_BYTES)
                 throw new DocumentFailure(FailureCode.DOCUMENT_LIMIT_EXCEEDED);

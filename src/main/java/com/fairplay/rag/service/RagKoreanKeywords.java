@@ -53,6 +53,7 @@ public class RagKoreanKeywords {
             var offset = tokenizer.addAttribute(OffsetAttribute.class);
             tokenizer.reset();
             while (tokenizer.incrementToken()) {
+                RagIndexCancellation.checkInterrupted();
                 String word = term.toString();
                 if (!isNoun(partOfSpeech.getLeftPOS()) || !isSearchWord(word)) continue;
                 var morphemes = partOfSpeech.getMorphemes();

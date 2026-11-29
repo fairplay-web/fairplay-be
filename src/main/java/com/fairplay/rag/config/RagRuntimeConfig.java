@@ -20,6 +20,14 @@ public class RagRuntimeConfig {
     }
 
     @Bean
+    ThreadPoolTaskScheduler ragIndexTimeoutScheduler() {
+        var scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setPoolSize(1);
+        scheduler.setThreadNamePrefix("rag-index-timeout-");
+        return scheduler;
+    }
+
+    @Bean
     ThreadPoolTaskExecutor ragIndexExecutor() {
         return createExecutor(1, "rag-index-");
     }
