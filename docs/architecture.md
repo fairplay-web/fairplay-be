@@ -20,6 +20,8 @@ AI 검토는 요청을 DB에 접수한 뒤 워커가 실행합니다. 팀 자료
 
 산출물의 생성·수정·삭제 권한은 `DeliverablePolicy`가 담당합니다. 작업에 연결한 산출물의 생성·수정에는 최소 인원 조건을 적용하고 삭제에는 적용하지 않는 기존 차이를 유지합니다. 파일 준비는 DB 잠금 전에 수행하고, 용량 검사·파일 참조 확정·AI 무효화·색인 예약은 `DeliverableCommandService`가 조율합니다.
 
+파일 정리 큐의 저장·조회·행 잠금과 산출물·공지 첨부의 원본 참조 조회는 `FileCleanupRepository`가 담당합니다. `FileCleanupService`는 준비 파일 예약·확정, 참조된 파일 보호, 실제 파일 삭제와 재시도 흐름을 조율하며 기존 트랜잭션 전파와 정리 주기를 유지합니다.
+
 알림 사건과 수신자 판단은 `NotificationEvents`, 전달 잠금 순서와 현재 조건 재검사는 `NotificationOutboxDeliveryService`가 담당합니다. 아웃박스 SQL과 수신자 조회는 `NotificationOutboxRepository`, 평가 마감 알림 조회는 `NotificationReminderRepository`에 둡니다. 업무 변경과 알림 접수, 알림 저장과 아웃박스 전달 완료는 각각 같은 트랜잭션을 사용합니다.
 
 ## 기술 구성
