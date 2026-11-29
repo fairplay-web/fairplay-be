@@ -15,6 +15,8 @@ import com.fairplay.deliverable.service.DeliverableQueryService;
 import com.fairplay.rag.client.OpenAiRagClient;
 import com.fairplay.rag.client.RagProviderFailure;
 import com.fairplay.rag.config.RagProperties;
+import com.fairplay.rag.dto.RagContentGroup;
+import com.fairplay.rag.repository.RagSearchRepository;
 import com.fairplay.rag.service.RagIndexService;
 import com.fairplay.rag.service.RagDocumentReader;
 import com.fairplay.rag.repository.RagChunkRepository;
@@ -99,6 +101,7 @@ class RagIntegrationTest extends PostgresIntegrationTest {
     @Autowired RagIndexWorker ragIndexWorker;
     @Autowired RagIndexService ragIndexService;
     @Autowired RagQuestionService ragQuestionService;
+    @Autowired RagSearchRepository ragSearchRepository;
     @Autowired RagPrompt ragPrompt;
     @Autowired RagKeywordIndexService ragKeywordIndexService;
     @Autowired JdbcTemplate jdbcTemplate;
@@ -1124,6 +1127,100 @@ class RagIntegrationTest extends PostgresIntegrationTest {
         ask(leader)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.references[0].deliverableId").value(own.id()));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    @DisplayName("두 검색 경로 모두 후보 제한 전에 팀·권한·현재 청크와 색인 버전·준비 상태를 적용한다")
+    void searchCandidatesRequireAccessibleCurrentReadySources(boolean keywordOnly) {
+        // given
+        UUID otherLeader = user();
+        spaceMembershipRepository.save(new SpaceMembership(spaceId, otherLeader, SpaceMemberRole.USER));
+        long otherTeamId = teamService.createTeam(otherLeader, spaceId, "다른 검색 팀").id();
+        for (int index = 0; index < 21; index++) {
+            deliverableCommandService.createTextDeliverable(otherLeader, otherTeamId,
+                    new CreateDeliverableRequest(null, "다른 팀 자료", null, "policy_code 비공개 " + index));
+        }
+        var staleChunk = text("policy_code 과거 청크");
+        var staleIndex = text("policy_code 과거 색인");
+        var preparing = text("policy_code 준비 중");
+        var missingIndex = text("policy_code 색인 없음");
+        var current = text("policy_code 현재 자료");
+        if (keywordOnly) {
+            doAnswer(call -> {
+                List<String> texts = call.getArgument(0);
+                return texts.stream().map(text -> vector(-1)).toList();
+            }).when(openAiRagClient).embed(anyList(), any());
+        }
+        ready();
+        // 수정 과정의 정리 동작과 독립적으로 검색 SQL의 버전·상태 조건을 검증한다.
+        jdbcTemplate.update("UPDATE deliverables SET version=1 WHERE id IN (?, ?)", staleChunk.id(), staleIndex.id());
+        jdbcTemplate.update("UPDATE rag_document_indexes SET source_version=1 WHERE deliverable_id=?", staleChunk.id());
+        jdbcTemplate.update("UPDATE rag_chunks SET source_version=1 WHERE deliverable_id=?", staleIndex.id());
+        jdbcTemplate.update("UPDATE rag_document_indexes SET status='PREPARING' WHERE deliverable_id=?", preparing.id());
+        jdbcTemplate.update("DELETE FROM rag_document_indexes WHERE deliverable_id=?", missingIndex.id());
+        String question = keywordOnly ? "policy_code" : "안내";
+
+        // when
+        var memberGroups = ragSearchRepository.searchCurrentSources(teamId, member, question, vector(1));
+        var managerGroups = ragSearchRepository.searchCurrentSources(teamId, manager, question, vector(1));
+        var pendingGroups = ragSearchRepository.searchCurrentSources(teamId, pending, question, vector(1));
+        var otherTeamGroups = ragSearchRepository.searchCurrentSources(otherTeamId, member, question, vector(1));
+
+        // then
+        assertThat(memberGroups).hasSize(1);
+        assertThat(memberGroups.getFirst().sources()).singleElement().satisfies(source -> {
+            assertThat(source.deliverableId()).isEqualTo(current.id());
+            assertThat(source.deliverableVersion()).isZero();
+        });
+        assertThat(managerGroups).isEqualTo(memberGroups);
+        assertThat(pendingGroups).isEmpty();
+        assertThat(otherTeamGroups).isEmpty();
+    }
+
+    @Test
+    @DisplayName("키워드 일치 수와 벡터 거리의 경로별 순위를 번갈아 보존하고 동일 본문 출처 수를 유지한다")
+    void searchCandidatesPreserveRouteRanksAndGroupedSourceCounts() {
+        // given
+        String keywordBest = "policy_code refund_rule 모두 일치";
+        for (int index = 0; index < 7; index++) text(keywordBest);
+        doAnswer(call -> {
+            List<String> texts = call.getArgument(0);
+            return texts.stream().map(text -> vector(-1)).toList();
+        }).when(openAiRagClient).embed(anyList(), any());
+        ready();
+        String keywordOther = "policy_code 하나 일치";
+        text(keywordOther);
+        float[] fartherEmbedding = vector(1);
+        fartherEmbedding[1] = 1;
+        doReturn(List.of(fartherEmbedding)).when(openAiRagClient).embed(anyList(), any());
+        ready();
+        String vectorBest = "가장 가까운 의미 근거";
+        text(vectorBest);
+        doAnswer(call -> vectors(call.getArgument(0))).when(openAiRagClient).embed(anyList(), any());
+        ready();
+        String vectorOther = "다음 의미 근거";
+        text(vectorOther);
+        float[] nearerEmbedding = vector(1);
+        nearerEmbedding[1] = 0.5f;
+        doReturn(List.of(nearerEmbedding)).when(openAiRagClient).embed(anyList(), any());
+        ready();
+
+        // when
+        var groups = ragSearchRepository.searchCurrentSources(teamId, member, "policy_code refund_rule", vector(1));
+
+        // then
+        assertThat(groups).extracting(RagContentGroup::content)
+                .containsExactly(keywordBest, vectorBest, keywordOther, vectorOther);
+        assertThat(groups.getFirst().totalSourceCount()).isEqualTo(7);
+        assertThat(groups.getFirst().sources()).hasSize(5);
+        assertThat(groups.getFirst().sources()).allSatisfy(source -> {
+            assertThat(source.content()).isEqualTo(keywordBest);
+            assertThat(source.startLine()).isEqualTo(1);
+            assertThat(source.endLine()).isEqualTo(1);
+            assertThat(source.headingPath()).isEmpty();
+            assertThat(source.pageNumber()).isNull();
+        });
     }
 
     @Test
