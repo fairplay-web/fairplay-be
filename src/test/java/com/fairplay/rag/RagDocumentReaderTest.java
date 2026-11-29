@@ -1,6 +1,7 @@
 package com.fairplay.rag;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.fairplay.deliverable.entity.Deliverable;
 import com.fairplay.deliverable.entity.DeliverableType;
@@ -17,14 +18,45 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 
 class RagDocumentReaderTest {
     @TempDir Path storageRoot;
+
+    @ParameterizedTest
+    @ValueSource(strings = {"notes.txt", "notes.md", "notes.pdf", "notes.docx"})
+    @DisplayName("파일을 읽는 중 중단된 문서 준비는 청크를 반환하지 않는다")
+    void interruptedDocumentReadStops(String filename) {
+        // given
+        var localFileStore = new LocalFileStore(storageRoot.toString()) {
+            @Override
+            public InputStream open(String fileKey) {
+                Thread.currentThread().interrupt();
+                return new ByteArrayInputStream(new byte[0]);
+            }
+        };
+        var preparedFile = new PreparedFile("originals/unused", filename, "application/octet-stream", 0L);
+        var source = new Deliverable(1L, null, UUID.randomUUID(), "자료", null,
+                DeliverableType.FILE, null, preparedFile, LocalDateTime.now());
+        var ragDocumentReader = new RagDocumentReader(localFileStore, new RagPdfReader(localFileStore),
+                new RagDocxReader(localFileStore), new RagTextSplitter());
+
+        // when
+        try {
+            // then
+            assertThatThrownBy(() -> ragDocumentReader.read(source)).isInstanceOf(CancellationException.class);
+        } finally {
+            Thread.interrupted();
+        }
+    }
 
     @ParameterizedTest
     @CsvSource({"notes.md, true", "notes.txt, false"})

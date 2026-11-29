@@ -34,6 +34,8 @@ public class RagDocumentIndex {
         INVALID_TEXT,
         EMPTY_TEXT,
         UPSTREAM_UNAVAILABLE,
+        INDEX_STORAGE_ERROR,
+        INDEX_INTERNAL_ERROR,
         INDEX_TIMEOUT,
         INDEX_INTERRUPTED,
         INVALID_EMBEDDING_RESPONSE
