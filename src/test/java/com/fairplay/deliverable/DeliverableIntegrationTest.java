@@ -550,6 +550,37 @@ class DeliverableIntegrationTest extends PostgresIntegrationTest {
         code(() -> deliverableQueryService.downloadDeliverableFile(f.member, d.id(), null), "DELIVERABLE_NOT_FOUND");
     }
 
+    @Test
+    @DisplayName("파일 확정 중인 정리 작업은 건너뛰고 확정이 롤백되면 다음 정리에서 회수한다")
+    void skipsClaimedCleanupJobUntilClaimRollsBack() {
+        // given
+        var claimedFile = filePreparationService.prepare(text("claimed.txt", "확정 중인 파일"));
+        var otherPreparedFile = filePreparationService.prepare(text("abandoned.txt", "미확정 파일"));
+        when(clock.instant()).thenReturn(NOW.plusSeconds(3601));
+        var executor = Executors.newSingleThreadExecutor();
+
+        // when
+        try {
+            new TransactionTemplate(platformTransactionManager).executeWithoutResult(transaction -> {
+                fileCleanupService.claimPreparedFile(claimedFile.fileKey());
+                var cleanupFuture = executor.submit(fileCleanupService::processDueFileCleanupJobs);
+                assertThatCode(() -> cleanupFuture.get(10, TimeUnit.SECONDS)).doesNotThrowAnyException();
+                assertThat(localFileStore.exists(claimedFile.fileKey())).isTrue();
+                assertThat(localFileStore.exists(otherPreparedFile.fileKey())).isFalse();
+                transaction.setRollbackOnly();
+            });
+        } finally {
+            executor.shutdownNow();
+        }
+
+        // then
+        assertThat(jobCount()).isEqualTo(1);
+        assertThat(localFileStore.exists(claimedFile.fileKey())).isTrue();
+        fileCleanupService.processDueFileCleanupJobs();
+        assertThat(jobCount()).isZero();
+        assertThat(localFileStore.exists(claimedFile.fileKey())).isFalse();
+    }
+
     @Test @DisplayName("원본 등록 전 재시작에 남은 준비 파일을 영속 예약 만료 후 회수한다")
     void recoversAbandonedPreparation() {
         var prepared = filePreparationService.prepare(text("abandoned.txt", "미확정"));
