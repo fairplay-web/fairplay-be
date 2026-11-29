@@ -9,6 +9,7 @@ import com.fairplay.rag.dto.RagIndexStatusResponse;
 import com.fairplay.rag.dto.RagQuestionResponse;
 import com.fairplay.rag.exception.RagException;
 import com.fairplay.rag.repository.RagChunkRepository;
+import com.fairplay.rag.repository.RagSearchRepository;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -33,6 +34,7 @@ public class RagQuestionService {
     private final RagAccess ragAccess;
     private final RagProperties ragProperties;
     private final RagChunkRepository ragChunkRepository;
+    private final RagSearchRepository ragSearchRepository;
     private final RagRequestLimiter ragRequestLimiter;
     private final OpenAiRagClient openAiRagClient;
     private final RagPrompt ragPrompt;
@@ -44,6 +46,7 @@ public class RagQuestionService {
             RagAccess ragAccess,
             RagProperties ragProperties,
             RagChunkRepository ragChunkRepository,
+            RagSearchRepository ragSearchRepository,
             RagRequestLimiter ragRequestLimiter,
             OpenAiRagClient openAiRagClient,
             RagPrompt ragPrompt,
@@ -53,6 +56,7 @@ public class RagQuestionService {
         this.ragAccess = ragAccess;
         this.ragProperties = ragProperties;
         this.ragChunkRepository = ragChunkRepository;
+        this.ragSearchRepository = ragSearchRepository;
         this.ragRequestLimiter = ragRequestLimiter;
         this.openAiRagClient = openAiRagClient;
         this.ragPrompt = ragPrompt;
@@ -114,7 +118,7 @@ public class RagQuestionService {
                                     remainingTimeout(deadline, OpenAiRagClient.EMBEDDING_TIMEOUT))
                             .getFirst();
             long embeddedAt = System.nanoTime();
-            var sourceGroups = ragChunkRepository.searchCurrentSources(teamId, userId, question, questionEmbedding);
+            var sourceGroups = ragSearchRepository.searchCurrentSources(teamId, userId, question, questionEmbedding);
             long searchedAt = System.nanoTime();
             if (sourceGroups.isEmpty()) {
                 ragAccess.requireReadAccess(userId, teamId);
