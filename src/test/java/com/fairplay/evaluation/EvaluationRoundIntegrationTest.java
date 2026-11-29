@@ -41,6 +41,7 @@ import com.fairplay.team.entity.TeamMembershipStatus;
 import com.fairplay.team.service.TeamApplicationService;
 import com.fairplay.team.service.TeamService;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -51,6 +52,7 @@ import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -68,10 +70,13 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -105,6 +110,7 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     @Autowired JsonMapper jsonMapper;
     @Autowired JdbcTemplate jdbcTemplate;
     @Autowired MockMvc mockMvc;
+    @Autowired PlatformTransactionManager platformTransactionManager;
 
     @BeforeEach
     void resetClock() {
@@ -290,6 +296,59 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
+    @DisplayName("평가 대상 조회는 진행 중인 저장·제출을 기다리지 않고 커밋된 저장·제출 상태를 함께 반환한다")
+    void readsCommittedTargetsWithoutWaitingForSubmission() throws Exception {
+        // given
+        Fixture fixture = fixture();
+        EvaluationRoundResponse mid = openedRound(fixture, EvaluationRoundType.MID);
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            // when
+            var submitted = new TransactionTemplate(platformTransactionManager).execute(transaction -> {
+                peerEvaluationService.saveResponse(fixture.leader(), mid.id(), fixture.member(),
+                        new SavePeerResponseRequest(new PeerScores(5, 5, 5, 5), null));
+                var submission = peerEvaluationService.submit(fixture.leader(), mid.id());
+                var reading = executor.submit(() -> peerEvaluationService.getTargets(fixture.leader(), mid.id()));
+                try {
+                    // then: 미커밋 저장·제출과 경합해도 이전의 일관된 결과를 즉시 읽는다.
+                    assertThat(reading.get(5, TimeUnit.SECONDS)).singleElement().satisfies(target -> {
+                        assertThat(target.targetId()).isEqualTo(fixture.member());
+                        assertThat(target.hasSavedResponse()).isFalse();
+                        assertThat(target.submittedAt()).isNull();
+                    });
+                } catch (Exception failure) {
+                    throw new IllegalStateException("저장·제출 중 평가 대상 조회 실패", failure);
+                }
+                return submission;
+            });
+            assertThat(peerEvaluationService.getTargets(fixture.leader(), mid.id())).singleElement().satisfies(target -> {
+                assertThat(target.targetId()).isEqualTo(fixture.member());
+                assertThat(target.hasSavedResponse()).isTrue();
+                assertThat(target.submittedAt()).isEqualTo(submitted.submittedAt());
+            });
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("평가 대상 조회는 없는 회차·비참여자·마감 요청을 기존 오류로 거절한다")
+    void preservesTargetAccessAndDeadlineErrors() {
+        // given
+        Fixture fixture = fixture();
+        EvaluationRoundResponse mid = openedRound(fixture, EvaluationRoundType.MID);
+
+        // when / then
+        assertThat(apiCode(() -> peerEvaluationService.getTargets(fixture.leader(), Long.MAX_VALUE)))
+                .isEqualTo("ROUND_NOT_FOUND");
+        assertThat(apiCode(() -> peerEvaluationService.getTargets(fixture.manager(), mid.id())))
+                .isEqualTo("FORBIDDEN");
+        mutableClock.set(mid.closesAt());
+        assertThat(apiCode(() -> peerEvaluationService.getTargets(fixture.leader(), mid.id())))
+                .isEqualTo("ROUND_CLOSED");
+    }
+
+    @Test
     @DisplayName("FINAL 개방은 마감된 MID 참여자 스냅샷을 그대로 복사한다")
     void finalRoundCopiesClosedMidParticipants() {
         Fixture fixture = fixture();
@@ -454,6 +513,85 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
 
         assertThat(apiCode(() -> midFeedbackService.getFeedback(fixture.manager(), fixture.team().id())))
                 .isEqualTo("MID_FEEDBACK_NOT_READY");
+    }
+
+    @Test
+    @DisplayName("FINAL 생성이 미커밋이면 마감 이후 작업 요청은 기다린 뒤 쓰기를 거절한다")
+    void blocksWorkUntilFinalCreationCommits() throws Exception {
+        // given
+        Fixture fixture = fixture();
+        EvaluationRoundResponse mid = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, NOW.plusHours(1), NOW.plusHours(2)));
+        LocalDateTime finalOpensAt = mid.closesAt().plusHours(1);
+        AtomicInteger writingBackend = new AtomicInteger();
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            // when
+            var writing = new TransactionTemplate(platformTransactionManager).execute(transaction -> {
+                evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
+                        new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL, finalOpensAt, finalOpensAt.plusHours(1)));
+                mutableClock.set(finalOpensAt);
+                var future = executor.submit(() -> apiCode(() ->
+                        new TransactionTemplate(platformTransactionManager).executeWithoutResult(writingTransaction -> {
+                            writingBackend.set(jdbcTemplate.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                            taskCommandService.createTask(fixture.leader(), fixture.team().id(), new CreateTaskRequest(
+                                    "마감 이후 작업", "설명", 30, NOW, NOW.plusDays(1),
+                                    List.of(new TaskAssigneeRequest(fixture.leader(), 100))));
+                        })));
+                awaitDatabaseLock(writingBackend);
+                return future;
+            });
+
+            // then
+            assertThat(writing.get(10, TimeUnit.SECONDS)).isEqualTo("TASK_WORK_CLOSED");
+            assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM tasks WHERE team_id=?", Integer.class,
+                    fixture.team().id())).isZero();
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("업무 쓰기를 기다린 FINAL 생성은 지난 시작 시각을 거절하고 회차·감사 기록을 남기지 않는다")
+    void rechecksFinalOpeningTimeAfterWaitingForWork() throws Exception {
+        // given
+        Fixture fixture = fixture();
+        EvaluationRoundResponse mid = evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
+                new CreateEvaluationRoundRequest(EvaluationRoundType.MID, NOW.plusHours(1), NOW.plusHours(2)));
+        LocalDateTime finalOpensAt = mid.closesAt().plusHours(1);
+        AtomicInteger creationBackend = new AtomicInteger();
+        var executor = Executors.newSingleThreadExecutor();
+        try {
+            // when
+            var creation = new TransactionTemplate(platformTransactionManager).execute(transaction -> {
+                taskCommandService.createTask(fixture.leader(), fixture.team().id(), new CreateTaskRequest(
+                        "먼저 허용된 작업", "설명", 30, NOW, NOW.plusDays(1),
+                        List.of(new TaskAssigneeRequest(fixture.leader(), 100))));
+                var future = executor.submit(() -> apiCode(() ->
+                        new TransactionTemplate(platformTransactionManager).executeWithoutResult(creationTransaction -> {
+                            creationBackend.set(jdbcTemplate.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                            evaluationRoundService.create(fixture.manager(), fixture.space().getId(),
+                                    new CreateEvaluationRoundRequest(EvaluationRoundType.FINAL,
+                                            finalOpensAt, finalOpensAt.plusHours(1)));
+                        })));
+                awaitDatabaseLock(creationBackend);
+                mutableClock.set(finalOpensAt.plusSeconds(1));
+                return future;
+            });
+
+            // then
+            assertThat(creation.get(10, TimeUnit.SECONDS)).isEqualTo("INVALID_ROUND_WINDOW");
+            assertThat(evaluationRoundService.list(fixture.manager(), fixture.space().getId()))
+                    .extracting(EvaluationRoundResponse::type).containsExactly(EvaluationRoundType.MID);
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT count(*) FROM activity_logs
+                    WHERE action='EVALUATION_ROUND_CREATED' AND target_type='EVALUATION_ROUND'
+                    """, Integer.class)).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM tasks WHERE team_id=?", Integer.class,
+                    fixture.team().id())).isEqualTo(1);
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     @Test
@@ -824,6 +962,12 @@ class EvaluationRoundIntegrationTest extends PostgresIntegrationTest {
         assertThat(beforeSubmission.mySubmissionStatus()).isEqualTo(SubmissionStatus.NOT_SUBMITTED);
         assertThat(afterSubmission.mySubmissionStatus()).isEqualTo(SubmissionStatus.SUBMITTED);
         assertThat(afterSubmission.participantCount()).isEqualTo(2);
+    }
+
+    private void awaitDatabaseLock(AtomicInteger backendPid) {
+        await().atMost(Duration.ofSeconds(5)).until(() -> backendPid.get() > 0
+                && Boolean.TRUE.equals(jdbcTemplate.queryForObject(
+                        "SELECT cardinality(pg_blocking_pids(?)) > 0", Boolean.class, backendPid.get())));
     }
 
     private Fixture fixture() {

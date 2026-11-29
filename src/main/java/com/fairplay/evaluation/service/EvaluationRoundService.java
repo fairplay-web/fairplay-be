@@ -45,6 +45,10 @@ public class EvaluationRoundService {
     public EvaluationRoundResponse create(UUID userId, Long spaceId, CreateEvaluationRoundRequest request) {
         Space space = lockSpace(spaceId);
         membershipAccess.requireSpaceManager(spaceId, userId);
+        if (request.type() == EvaluationRoundType.FINAL) {
+            // 새 마감 일정이 커밋되기 전에도 업무 쓰기가 마감 검사를 우회하지 않도록 한다.
+            acquireExclusiveTeamLocksInSpace(spaceId);
+        }
         LocalDateTime now = now();
         validateNewWindow(request.type(), request.opensAt(), request.closesAt(), now);
         validateSchedule(space, request.type(), request.opensAt(), request.closesAt());
@@ -76,8 +80,7 @@ public class EvaluationRoundService {
         }
         if (requiresTeamLocksForFinalStartChange(round, request, now)) {
             // 작업 쓰기와 시작 시각 변경이 같은 팀에서 동시에 확정되지 않도록 한다.
-            teamRepository.findBySpaceIdOrderByIdAsc(space.getId())
-                    .forEach(team -> teamLifecycleGuard.acquireExclusiveTeamLock(team.getId()));
+            acquireExclusiveTeamLocksInSpace(space.getId());
             now = now();
         }
         switch (round.getStatus()) {
@@ -172,6 +175,11 @@ public class EvaluationRoundService {
 
     private Space lockSpace(Long spaceId) {
         return spaceRepository.findByIdForUpdate(spaceId).orElseThrow(SpaceException::spaceNotFound);
+    }
+
+    private void acquireExclusiveTeamLocksInSpace(Long spaceId) {
+        teamRepository.findBySpaceIdOrderByIdAsc(spaceId)
+                .forEach(team -> teamLifecycleGuard.acquireExclusiveTeamLock(team.getId()));
     }
 
     private EvaluationRound lockRound(Long roundId) {

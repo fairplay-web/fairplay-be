@@ -24,6 +24,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -36,8 +37,9 @@ public class PeerEvaluationService {
     private final UserRepository userRepository;
     private final Clock clock;
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<PeerTargetResponse> getTargets(UUID userId, Long roundId) {
-        EvaluationRound round = lockRound(roundId);
+        EvaluationRound round = evaluationRoundRepository.findById(roundId).orElseThrow(EvaluationException::roundNotFound);
         round.requireOpenBeforeClosingTime(LocalDateTime.now(clock));
         EvaluationRoundParticipant evaluator = requireParticipant(roundId, userId);
         Map<UUID, PeerEvaluation> evaluationsByTargetId = peerEvaluationRepository
