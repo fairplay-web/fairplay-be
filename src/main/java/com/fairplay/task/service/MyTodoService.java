@@ -34,15 +34,15 @@ public class MyTodoService {
     }
 
     private MyTodoResponse toResponse(TodoRow row, LocalDateTime asOf) {
-        MyTodoType type = row.getItemType();
-        Long id = row.getId();
-        LocalDateTime dueAt = row.getDueAt();
-        var task = type == MyTodoType.TASK ? MyTaskSummaryMapper.toResponse(row, asOf) : null;
+        MyTodoType type = row.type();
+        Long id = row.id();
+        LocalDateTime dueAt = row.dueAt();
+        var task = type == MyTodoType.TASK ? MyTaskSummaryMapper.toResponse(row.task(), asOf) : null;
         var evaluation = type == MyTodoType.PEER_EVALUATION
-                ? new MyPeerEvaluationSummaryResponse(id, row.getRoundType(), row.getOpensAt(), dueAt)
+                ? new MyPeerEvaluationSummaryResponse(id, row.roundType(), row.opensAt(), dueAt)
                 : null;
-        return new MyTodoResponse(type, id, row.getSpaceId(), row.getSpaceName(),
-                row.getTeamId(), row.getTeamName(), row.getTitle(),
+        return new MyTodoResponse(type, id, row.spaceId(), row.spaceName(),
+                row.teamId(), row.teamName(), row.title(),
                 dueAt, dueAt.isBefore(asOf), task, evaluation);
     }
 }

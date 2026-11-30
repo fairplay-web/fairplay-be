@@ -11,13 +11,13 @@ final class MyTaskSummaryMapper {
 
     static MyTaskSummaryResponse toResponse(TaskRow row, LocalDateTime asOf) {
         var reasons = new ArrayList<String>();
-        if (row.getFrozen()) reasons.add("TEAM_DELETION_IN_PROGRESS");
-        if (row.getWorkClosed()) reasons.add("TASK_WORK_CLOSED");
-        if (row.getTooSmall()) reasons.add("INSUFFICIENT_TEAM_MEMBERS");
-        LocalDateTime dueAt = row.getDueAt();
-        return new MyTaskSummaryResponse(row.getId(), row.getSpaceId(),
-                row.getSpaceName(), row.getTeamId(), row.getTeamName(),
-                row.getTitle(), row.getStatus(), row.getStartAt(), dueAt, dueAt.isBefore(asOf),
-                row.getAllocationPercent(), List.copyOf(reasons));
+        if (row.frozen()) reasons.add("TEAM_DELETION_IN_PROGRESS");
+        if (row.workClosed()) reasons.add("TASK_WORK_CLOSED");
+        if (row.tooSmall()) reasons.add("INSUFFICIENT_TEAM_MEMBERS");
+        LocalDateTime dueAt = row.dueAt();
+        return new MyTaskSummaryResponse(row.id(), row.spaceId(),
+                row.spaceName(), row.teamId(), row.teamName(),
+                row.title(), row.status(), row.startAt(), dueAt, dueAt.isBefore(asOf),
+                row.allocationPercent(), List.copyOf(reasons));
     }
 }
