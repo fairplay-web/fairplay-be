@@ -1,7 +1,5 @@
 package com.fairplay.rag.repository;
 
-import com.fairplay.rag.dto.RagIndexStatusResponse;
-import com.fairplay.rag.dto.RagIndexStatusResponse.Item;
 import com.fairplay.rag.dto.RagKeywordTokens;
 import com.fairplay.rag.entity.RagDocumentIndex.FailureCode;
 import com.fairplay.rag.entity.RagDocumentIndex.Status;
@@ -149,8 +147,13 @@ public class RagChunkRepository {
                 teamId);
     }
 
-    public RagIndexStatusResponse summarizeIndexStatus(
-            long teamId, boolean enabled, int page, int size) {
+    public record IndexStatusSummary(long readyCount, long preparingCount, long failedCount, long unsupportedCount,
+            List<IndexStatusItem> items) {}
+
+    public record IndexStatusItem(long deliverableId, long sourceVersion, String title, Status status,
+            FailureCode failureCode) {}
+
+    public IndexStatusSummary findIndexStatus(long teamId, int page, int size) {
         String countsQuery =
                 """
                 SELECT %s AS index_status,count(*) AS document_count
@@ -180,11 +183,11 @@ public class RagChunkRepository {
                 ORDER BY d.id DESC LIMIT ? OFFSET ?
                 """
                         .formatted(CURRENT_INDEX_STATUS, TEAM_DELIVERABLES_JOIN);
-        List<Item> items =
+        List<IndexStatusItem> items =
                 jdbcTemplate.query(
                         itemsQuery,
                         (row, rowNumber) ->
-                                new Item(
+                                new IndexStatusItem(
                                         row.getLong("deliverable_id"),
                                         row.getLong("source_version"),
                                         row.getString("title"),
@@ -196,17 +199,7 @@ public class RagChunkRepository {
                         teamId,
                         size,
                         (long) page * size);
-        return new RagIndexStatusResponse(
-                teamId,
-                enabled,
-                readyCount,
-                preparingCount,
-                failedCount,
-                unsupportedCount,
-                page,
-                size,
-                readyCount + preparingCount + failedCount + unsupportedCount,
-                items);
+        return new IndexStatusSummary(readyCount, preparingCount, failedCount, unsupportedCount, items);
     }
 
     private long count(List<StatusCount> counts, Status status) {
