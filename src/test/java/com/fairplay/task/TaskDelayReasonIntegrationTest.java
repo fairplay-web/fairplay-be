@@ -121,6 +121,7 @@ class TaskDelayReasonIntegrationTest extends PostgresIntegrationTest {
         var detail = taskQueryService.getTask(member, task.id());
         assertThat(detail.delayReason().text()).isEqualTo("추가 자료 확인으로 늦어졌습니다.");
         assertThat(detail.delayReason().authorId()).isEqualTo(member);
+        assertThat(detail.delayReason().authorName()).isNotBlank();
         assertThat(detail.delayReason().updatedAt()).isEqualTo(now());
         assertThat(detail.task().version()).isEqualTo(version + 1);
         assertThat(taskQueryService.getTask(manager, task.id()).delayReason()).isEqualTo(detail.delayReason());

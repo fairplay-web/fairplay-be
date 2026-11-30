@@ -84,6 +84,10 @@ class ReportEvidenceIntegrationTest extends ReportIntegrationSupport {
         mockMvc.perform(get(path(fixture.teamId()) + "/evidence").param("userId", fixture.leader().toString()).with(as(fixture.manager())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.tasks[0].taskId").value(completed.taskId()))
                 .andExpect(jsonPath("$.tasks[0].current.availability").value("MISSING"))
+                .andExpect(jsonPath("$.tasks[0].current.title").isEmpty())
+                .andExpect(jsonPath("$.tasks[0].current.contributionDescription").isEmpty())
+                .andExpect(jsonPath("$.tasks[0].current.version").isEmpty())
+                .andExpect(jsonPath("$.tasks[0].current.updatedAt").isEmpty())
                 .andExpect(jsonPath("$.tasks[0].current.materials").isEmpty())
                 .andExpect(jsonPath("$.workSummary.memberUnits").value(3));
     }

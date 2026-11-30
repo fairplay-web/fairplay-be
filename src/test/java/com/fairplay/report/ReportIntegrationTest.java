@@ -238,10 +238,14 @@ class ReportIntegrationTest extends ReportIntegrationSupport {
 
         assertThat(published.get("id")).isEqualTo(generated.get("id"));
         assertThat(published.get("status").asText()).isEqualTo("PUBLISHED");
-        JsonNode viewed = json(mockMvc.perform(get(path(fixture.teamId()) + query).with(as(fixture.leader())).content(body))
-                .andExpect(status().isOk()).andReturn());
-        assertThat(viewed.get("members")).hasSize(1);
-        assertThat(viewed.get("members").get(0)).isEqualTo(member(published, fixture.leader()));
+        assertThat(published.get("members")).isEqualTo(generated.get("members"));
+        for (UUID viewerId : fixture.members()) {
+            JsonNode viewed = json(mockMvc.perform(get(path(fixture.teamId()) + query).with(as(viewerId)).content(body))
+                    .andExpect(status().isOk()).andReturn());
+            assertThat(viewed.get("members")).hasSize(1);
+            assertThat(viewed.get("members").get(0)).isEqualTo(member(published, viewerId));
+            assertThat(viewed.get("evaluatedMemberCount").asInt()).isEqualTo(fixture.members().size());
+        }
     }
 
     @Test @DisplayName("세션·CSRF·식별자를 검사하고 팀원·다른 팀·다른 스페이스 관리자의 변경을 차단한다")
