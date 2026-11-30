@@ -121,17 +121,13 @@ public class SpaceReportService {
                                               int generatedTeamCount, int publishedTeamCount, List<TeamReport> teamResponses) {
         List<ReportBlockReason> generation = collectGenerationBlockReasons(teamResponses);
         List<ReportBlockReason> publication = collectPublicationBlockReasons(teamResponses);
-        return new SpaceReportResponse(space.getId(), teamResponses.size(), generatedTeamCount, publishedTeamCount,
-                weights, space.getReportWeights() != null, generation.isEmpty(), generation,
-                publication.isEmpty(), publication, teamResponses);
+        return SpaceReportResponse.from(space, weights, generatedTeamCount, publishedTeamCount, teamResponses,
+                generation.isEmpty(), generation, publication.isEmpty(), publication);
     }
 
     private TeamReport buildTeamReport(Team team, ContributionReport report, List<ReportBlockReason> generation) {
         List<ReportBlockReason> publication = report == null ? List.of(ReportBlockReason.REPORT_NOT_GENERATED) : List.of();
-        return new TeamReport(team.getId(), team.getName(), report == null ? null : report.getId(),
-                report == null ? null : report.getStatus(), report == null ? null : report.getCreatedAt(),
-                report == null ? null : report.getPublishedAt(), generation.isEmpty(), generation,
-                publication.isEmpty(), publication);
+        return TeamReport.from(team, report, generation.isEmpty(), generation, publication.isEmpty(), publication);
     }
 
     private List<ReportBlockReason> collectGenerationBlockReasons(List<TeamReport> teamResponses) {

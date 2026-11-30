@@ -60,8 +60,7 @@ public class TeamLeaveService {
                 .filter(member -> !member.getUserId().equals(userId)).toList();
         var assignedTasks = taskRepository.findAssignedForHandoff(teamId, userId);
         List<HandoffTask> handoffTasks = assignedTasks.stream().filter(task -> task.getStatus() != TaskStatus.DONE)
-                .map(task -> new HandoffTask(task.getId(), task.getTitle(), task.getStatus(), task.getDueAt(),
-                        task.getAllocationPercent(), task.getVersion())).toList();
+                .map(HandoffTask::from).toList();
         int completedTaskCount = assignedTasks.size() - handoffTasks.size();
         BlockReason blockReason = null;
         if (space.isMembershipLocked()) blockReason = BlockReason.MEMBERSHIP_LOCKED;
@@ -72,8 +71,7 @@ public class TeamLeaveService {
                 .collect(Collectors.toMap(MemberOpenTaskCount::getUserId, MemberOpenTaskCount::getOpenTaskCount));
         List<EligibleMember> eligibleMembers = remainingMembers.stream().map(membership -> {
             var member = TeamMemberResponse.from(team, membership, namesByUserId.get(membership.getUserId()));
-            return new EligibleMember(member.userId(), member.name(), member.role(),
-                    openTaskCountsByUserId.getOrDefault(member.userId(), 0L));
+            return EligibleMember.from(member, openTaskCountsByUserId.getOrDefault(member.userId(), 0L));
         }).toList();
         return new TeamLeavePreviewResponse(blockReason, team.getLeaderId().equals(userId),
                 eligibleMembers, handoffTasks, completedTaskCount);

@@ -79,11 +79,9 @@ public class TeamService {
                 && !hasApprovedTeam(space.getId(), userId)
                 && !hasPendingApplication(space.getId(), userId);
         long approvedMemberCount = teamMembershipRepository.countByTeamIdAndStatus(teamId, TeamMembershipStatus.APPROVED);
-        return new TeamDetailResponse(team.getId(), team.getSpaceId(), team.getName(), team.getLeaderId(),
-                team.getCreatedAt(), membershipStatus,
-                approvedMemberCount, teamBuildingStatus, canApply,
-                membershipStatus == TeamMembershipStatus.APPROVED && approvedMemberCount >= 2
-                        && !evaluationWorkGuard.isWorkClosed(teamId));
+        boolean canCreateTask = membershipStatus == TeamMembershipStatus.APPROVED && approvedMemberCount >= 2
+                && !evaluationWorkGuard.isWorkClosed(teamId);
+        return TeamDetailResponse.from(team, membershipStatus, approvedMemberCount, teamBuildingStatus, canApply, canCreateTask);
     }
 
     @Transactional(readOnly = true)

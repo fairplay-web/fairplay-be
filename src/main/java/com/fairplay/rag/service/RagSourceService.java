@@ -62,13 +62,6 @@ public class RagSourceService {
             throw failure;
         }
         ragAccess.recheckSource(userId, teamId, deliverableId, expectedVersion);
-        return new RagSourceResponse(
-                teamId,
-                deliverableId,
-                expectedVersion,
-                source.getTitle(),
-                source.getType(),
-                content,
-                responsePage);
+        return RagSourceResponse.from(teamId, deliverableId, expectedVersion, source, content, responsePage);
     }
 }
