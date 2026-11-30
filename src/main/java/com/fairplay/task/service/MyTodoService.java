@@ -2,9 +2,11 @@ package com.fairplay.task.service;
 
 import com.fairplay.common.api.ApiException;
 import com.fairplay.task.dto.response.MyTodoPageResponse;
+import com.fairplay.task.dto.response.MyTodoResponse;
 import com.fairplay.task.repository.MyTodoRepository;
 import java.time.Clock;
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -22,6 +24,9 @@ public class MyTodoService {
         if (page < 0 || size < 1 || size > 100) throw ApiException.invalidRequest();
         LocalDateTime asOf = LocalDateTime.now(clock);
         long totalCount = myTodoRepository.count(userId, asOf);
-        return new MyTodoPageResponse(myTodoRepository.find(userId, asOf, size, (long) page * size), totalCount);
+        List<MyTodoResponse> items = myTodoRepository.findRows(userId, asOf, size, (long) page * size).stream()
+                .map(row -> MyTodoResponse.from(row, asOf))
+                .toList();
+        return new MyTodoPageResponse(items, totalCount);
     }
 }

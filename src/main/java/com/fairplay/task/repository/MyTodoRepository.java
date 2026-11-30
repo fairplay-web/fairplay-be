@@ -1,9 +1,8 @@
 package com.fairplay.task.repository;
 
-import com.fairplay.evaluation.dto.response.MyPeerEvaluationSummaryResponse;
 import com.fairplay.evaluation.entity.EvaluationRoundType;
-import com.fairplay.task.dto.response.MyTodoResponse;
 import com.fairplay.task.dto.response.MyTodoType;
+import com.fairplay.task.repository.MyTaskRepository.TaskRow;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -37,29 +36,29 @@ public class MyTodoRepository {
                 )
                 """;
 
+    public record TodoRow(MyTodoType type, Long id, Long spaceId, String spaceName, Long teamId,
+            String teamName, String title, LocalDateTime dueAt, TaskRow task,
+            EvaluationRoundType roundType, LocalDateTime opensAt) {}
+
     public long count(UUID userId, LocalDateTime asOf) {
         return jdbcTemplate.queryForObject(CURRENT_ITEMS + "SELECT COUNT(*) FROM current_items", Long.class,
                 asOf, userId, userId, asOf);
     }
 
-    public List<MyTodoResponse> find(UUID userId, LocalDateTime asOf, int size, long offset) {
+    public List<TodoRow> findRows(UUID userId, LocalDateTime asOf, int size, long offset) {
         return jdbcTemplate.query(CURRENT_ITEMS + """
                 SELECT * FROM current_items
                 ORDER BY due_at, CASE item_type WHEN 'TASK' THEN 0 ELSE 1 END, id
                 LIMIT ? OFFSET ?
                 """, (row, index) -> {
                     MyTodoType type = MyTodoType.valueOf(row.getString("item_type"));
-                    Long id = row.getLong("id");
-                    LocalDateTime dueAt = row.getObject("due_at", LocalDateTime.class);
-                    var task = type == MyTodoType.TASK ? MyTaskRepository.summary(row, asOf) : null;
-                    var evaluation = type == MyTodoType.PEER_EVALUATION
-                            ? new MyPeerEvaluationSummaryResponse(id,
-                                    EvaluationRoundType.valueOf(row.getString("round_type")),
-                                    row.getObject("opens_at", LocalDateTime.class), dueAt)
-                            : null;
-                    return new MyTodoResponse(type, id, row.getLong("space_id"), row.getString("space_name"),
+                    TaskRow task = type == MyTodoType.TASK ? TaskRow.from(row) : null;
+                    EvaluationRoundType roundType = type == MyTodoType.PEER_EVALUATION
+                            ? EvaluationRoundType.valueOf(row.getString("round_type")) : null;
+                    return new TodoRow(type, row.getLong("id"), row.getLong("space_id"), row.getString("space_name"),
                             row.getLong("team_id"), row.getString("team_name"), row.getString("title"),
-                            dueAt, dueAt.isBefore(asOf), task, evaluation);
+                            row.getObject("due_at", LocalDateTime.class), task, roundType,
+                            row.getObject("opens_at", LocalDateTime.class));
                 }, asOf, userId, userId, asOf, size, offset);
     }
 }
