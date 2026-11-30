@@ -1,12 +1,9 @@
 package com.fairplay.task.service;
 
 import com.fairplay.common.api.ApiException;
-import com.fairplay.evaluation.dto.response.MyPeerEvaluationSummaryResponse;
 import com.fairplay.task.dto.response.MyTodoPageResponse;
 import com.fairplay.task.dto.response.MyTodoResponse;
-import com.fairplay.task.dto.response.MyTodoType;
 import com.fairplay.task.repository.MyTodoRepository;
-import com.fairplay.task.repository.MyTodoRepository.TodoRow;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -28,21 +25,8 @@ public class MyTodoService {
         LocalDateTime asOf = LocalDateTime.now(clock);
         long totalCount = myTodoRepository.count(userId, asOf);
         List<MyTodoResponse> items = myTodoRepository.findRows(userId, asOf, size, (long) page * size).stream()
-                .map(row -> toResponse(row, asOf))
+                .map(row -> MyTodoResponse.from(row, asOf))
                 .toList();
         return new MyTodoPageResponse(items, totalCount);
-    }
-
-    private MyTodoResponse toResponse(TodoRow row, LocalDateTime asOf) {
-        MyTodoType type = row.type();
-        Long id = row.id();
-        LocalDateTime dueAt = row.dueAt();
-        var task = type == MyTodoType.TASK ? MyTaskSummaryMapper.toResponse(row.task(), asOf) : null;
-        var evaluation = type == MyTodoType.PEER_EVALUATION
-                ? new MyPeerEvaluationSummaryResponse(id, row.roundType(), row.opensAt(), dueAt)
-                : null;
-        return new MyTodoResponse(type, id, row.spaceId(), row.spaceName(),
-                row.teamId(), row.teamName(), row.title(),
-                dueAt, dueAt.isBefore(asOf), task, evaluation);
     }
 }

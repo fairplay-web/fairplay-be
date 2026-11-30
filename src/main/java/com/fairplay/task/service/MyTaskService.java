@@ -23,7 +23,7 @@ public class MyTaskService {
         if (page < 0 || size < 1 || size > 100) throw ApiException.invalidRequest();
         LocalDateTime asOf = LocalDateTime.now(clock);
         return myTaskRepository.findRows(userId, asOf, size, (long) page * size).stream()
-                .map(row -> MyTaskSummaryMapper.toResponse(row, asOf))
+                .map(row -> MyTaskSummaryResponse.from(row, asOf))
                 .toList();
     }
 }
