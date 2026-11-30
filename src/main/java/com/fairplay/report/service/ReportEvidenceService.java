@@ -98,7 +98,7 @@ public class ReportEvidenceService {
 
     private CurrentTask buildCurrentTask(Long taskId, CurrentEvidence current) {
         Task task = current.tasksById().get(taskId);
-        if (task == null) return CurrentTask.from(null, null, List.of());
+        if (task == null) return CurrentTask.missing();
         TaskAssignment assignment = current.assignmentsByTaskId().get(taskId);
         List<Material> materials = current.materialsByTaskId().getOrDefault(taskId, List.of()).stream()
                 .map(Material::from).toList();

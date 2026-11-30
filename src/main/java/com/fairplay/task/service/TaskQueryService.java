@@ -110,7 +110,7 @@ public class TaskQueryService {
         if (task.getDelayReason() == null) return null;
         String authorName = task.getDelayReasonAuthorId() == null ? null : userRepository.findById(task.getDelayReasonAuthorId())
                 .map(User::getName).orElse(null);
-        return new DelayReason(task.getDelayReason(), task.getDelayReasonAuthorId(), authorName, task.getDelayReasonUpdatedAt());
+        return DelayReason.from(task, authorName);
     }
 
     private record TeamReadContext(Team team, long approvedMemberCount) {}

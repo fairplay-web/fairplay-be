@@ -38,8 +38,11 @@ public record ReportEvidenceResponse(Long reportId, Long teamId, UUID userId, St
     }
     public record CurrentTask(String availability, String title, String contributionDescription,
                               Long version, LocalDateTime updatedAt, List<Material> materials) {
+        public static CurrentTask missing() {
+            return new CurrentTask("MISSING", null, null, null, null, List.of());
+        }
+
         public static CurrentTask from(Task task, TaskAssignment assignment, List<Material> materials) {
-            if (task == null) return new CurrentTask("MISSING", null, null, null, null, List.of());
             return new CurrentTask("AVAILABLE", task.getTitle(), assignment == null ? null : assignment.getContributionDescription(),
                     task.getVersion(), task.getUpdatedAt(), materials);
         }
