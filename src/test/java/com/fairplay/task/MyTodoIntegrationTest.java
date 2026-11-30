@@ -18,8 +18,10 @@ import com.fairplay.space.service.SpaceService;
 import com.fairplay.support.PostgresIntegrationTest;
 import com.fairplay.task.dto.request.CreateTaskRequest;
 import com.fairplay.task.dto.request.TaskAssigneeRequest;
+import com.fairplay.task.dto.response.MyTaskSummaryResponse;
 import com.fairplay.task.dto.response.MyTodoResponse;
 import com.fairplay.task.dto.response.MyTodoType;
+import com.fairplay.task.entity.TaskStatus;
 import com.fairplay.task.service.MyTaskService;
 import com.fairplay.task.service.MyTodoService;
 import com.fairplay.task.service.TaskCommandService;
@@ -118,7 +120,13 @@ class MyTodoIntegrationTest extends PostgresIntegrationTest {
                 .containsExactly(firstTask, secondTask, mid, finalRound, revising);
         assertThat(result).extracting(MyTodoResponse::spaceId)
                 .containsExactly(fixture.spaceId(), another.spaceId(), fixture.spaceId(), another.spaceId(), third.spaceId());
+        assertThat(result.getFirst().task()).isEqualTo(new MyTaskSummaryResponse(
+                firstTask, fixture.spaceId(), "첫 공간", fixture.teamId(), "첫 공간 팀", "첫 작업",
+                TaskStatus.TODO, deadline.minusDays(1), deadline, false, 100, List.of()));
+        assertThat(result.get(1).task().status()).isEqualTo(TaskStatus.IN_PROGRESS);
+        assertThat(result.getLast().task().status()).isEqualTo(TaskStatus.REVISING);
         assertThat(result.get(2).evaluation().roundType()).isEqualTo(EvaluationRoundType.MID);
+        assertThat(result.get(2).evaluation().opensAt()).isEqualTo(now().minusDays(2));
         assertThat(result.get(3).evaluation().roundType()).isEqualTo(EvaluationRoundType.FINAL);
         assertThat(myTodoService.list(member, 1, 2).items()).containsExactlyElementsOf(result.subList(2, 4));
         assertThat(myTodoService.list(member, 2, 2).items()).containsExactly(result.getLast());
