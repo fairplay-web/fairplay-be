@@ -1,8 +1,6 @@
 package com.fairplay.task.repository;
 
-import com.fairplay.evaluation.dto.response.MyPeerEvaluationSummaryResponse;
 import com.fairplay.evaluation.entity.EvaluationRoundType;
-import com.fairplay.task.dto.response.MyTodoResponse;
 import com.fairplay.task.dto.response.MyTodoType;
 import com.fairplay.task.entity.Task;
 import java.time.LocalDateTime;
@@ -51,18 +49,4 @@ public interface MyTodoRepository extends Repository<Task, Long> {
     List<TodoRow> findRows(@Param("userId") UUID userId, @Param("asOf") LocalDateTime asOf,
                           @Param("size") int size, @Param("offset") long offset);
 
-    default List<MyTodoResponse> find(UUID userId, LocalDateTime asOf, int size, long offset) {
-        return findRows(userId, asOf, size, offset).stream().map(row -> {
-            MyTodoType type = row.getItemType();
-            Long id = row.getId();
-            LocalDateTime dueAt = row.getDueAt();
-            var task = type == MyTodoType.TASK ? MyTaskRepository.summary(row, asOf) : null;
-            var evaluation = type == MyTodoType.PEER_EVALUATION
-                    ? new MyPeerEvaluationSummaryResponse(id, row.getRoundType(), row.getOpensAt(), dueAt)
-                    : null;
-            return new MyTodoResponse(type, id, row.getSpaceId(), row.getSpaceName(),
-                    row.getTeamId(), row.getTeamName(), row.getTitle(),
-                    dueAt, dueAt.isBefore(asOf), task, evaluation);
-        }).toList();
-    }
 }

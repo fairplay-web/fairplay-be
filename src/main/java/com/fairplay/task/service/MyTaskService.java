@@ -21,6 +21,9 @@ public class MyTaskService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<MyTaskSummaryResponse> list(UUID userId, int page, int size) {
         if (page < 0 || size < 1 || size > 100) throw ApiException.invalidRequest();
-        return myTaskRepository.find(userId, LocalDateTime.now(clock), size, (long) page * size);
+        LocalDateTime asOf = LocalDateTime.now(clock);
+        return myTaskRepository.findRows(userId, asOf, size, (long) page * size).stream()
+                .map(row -> MyTaskSummaryMapper.toResponse(row, asOf))
+                .toList();
     }
 }

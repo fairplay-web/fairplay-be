@@ -1,10 +1,8 @@
 package com.fairplay.task.repository;
 
-import com.fairplay.task.dto.response.MyTaskSummaryResponse;
 import com.fairplay.task.entity.Task;
 import com.fairplay.task.entity.TaskStatus;
 import java.time.LocalDateTime;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.data.jpa.repository.Query;
@@ -55,19 +53,4 @@ public interface MyTaskRepository extends Repository<Task, Long> {
     List<TaskRow> findRows(@Param("userId") UUID userId, @Param("asOf") LocalDateTime asOf,
                           @Param("size") int size, @Param("offset") long offset);
 
-    default List<MyTaskSummaryResponse> find(UUID userId, LocalDateTime asOf, int size, long offset) {
-        return findRows(userId, asOf, size, offset).stream().map(row -> summary(row, asOf)).toList();
-    }
-
-    static MyTaskSummaryResponse summary(TaskRow row, LocalDateTime asOf) {
-        var reasons = new ArrayList<String>();
-        if (row.getFrozen()) reasons.add("TEAM_DELETION_IN_PROGRESS");
-        if (row.getWorkClosed()) reasons.add("TASK_WORK_CLOSED");
-        if (row.getTooSmall()) reasons.add("INSUFFICIENT_TEAM_MEMBERS");
-        LocalDateTime dueAt = row.getDueAt();
-        return new MyTaskSummaryResponse(row.getId(), row.getSpaceId(),
-                row.getSpaceName(), row.getTeamId(), row.getTeamName(),
-                row.getTitle(), row.getStatus(), row.getStartAt(), dueAt, dueAt.isBefore(asOf),
-                row.getAllocationPercent(), List.copyOf(reasons));
-    }
 }
