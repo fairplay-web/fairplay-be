@@ -176,6 +176,7 @@ public class RagQuestionService {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public RagIndexStatusResponse status(UUID userId, long teamId, int page, int size) {
         ragAccess.requireReadAccess(userId, teamId);
-        return ragChunkRepository.summarizeIndexStatus(teamId, ragProperties.isAvailable(), page, size);
+        return RagIndexStatusResponse.from(teamId, ragProperties.isAvailable(), page, size,
+                ragChunkRepository.findIndexStatus(teamId, page, size));
     }
 }

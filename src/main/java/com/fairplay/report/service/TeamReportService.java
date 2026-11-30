@@ -3,6 +3,7 @@ package com.fairplay.report.service;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.report.dto.ReportResponse;
 import com.fairplay.report.entity.ContributionReport;
+import com.fairplay.report.entity.ReportSnapshot.MemberResult;
 import com.fairplay.report.entity.ReportStatus;
 import com.fairplay.report.repository.ContributionReportRepository;
 import com.fairplay.space.entity.SpaceMemberRole;
@@ -10,6 +11,7 @@ import com.fairplay.space.repository.SpaceMembershipRepository;
 import com.fairplay.team.entity.Team;
 import com.fairplay.team.exception.TeamException;
 import com.fairplay.team.repository.TeamRepository;
+import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -35,7 +37,10 @@ public class TeamReportService {
     }
 
     private ReportResponse buildResponse(ContributionReport report, UUID viewerId, boolean isManager) {
-        return ReportResponse.from(report, viewerId, isManager, reportCalculator.summarizeWorkload(report.getSnapshot()));
+        List<MemberResult> visibleMembers = report.getSnapshot().members().stream()
+                .filter(member -> isManager || member.userId().equals(viewerId))
+                .toList();
+        return ReportResponse.from(report, visibleMembers, reportCalculator.summarizeWorkload(report.getSnapshot()));
     }
 
     private Team requireTeam(Long teamId) { return teamRepository.findById(teamId).orElseThrow(TeamException::teamNotFound); }

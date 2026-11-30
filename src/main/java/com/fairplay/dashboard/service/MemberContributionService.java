@@ -41,12 +41,9 @@ public class MemberContributionService {
         Map<Long, List<DeliverableSummary>> summariesByTaskId = memberContributionRepository
                 .findLinkedDeliverables(teamId, tasks.stream().map(AssignedTask::getTaskId).toList()).stream()
                 .collect(Collectors.groupingBy(LinkedDeliverable::getTaskId,
-                        Collectors.mapping(deliverable -> new DeliverableSummary(deliverable.getId(), deliverable.getTitle(),
-                                deliverable.getType().name(), deliverable.getVersion()), Collectors.toList())));
-        return tasks.stream().map(task -> new MemberTaskContributionResponse(task.getTaskId(), task.getTitle(),
-                task.getStatus(), task.getWeight(), Task.estimatedMinutesFromWeight(task.getWeight()),
-                task.getStartAt(), task.getDueAt(), task.getAllocationPercent(), task.getContributionDescription(),
-                task.getContributionUpdatedAt(), task.getTaskVersion(), summariesByTaskId.getOrDefault(task.getTaskId(), List.of())))
+                        Collectors.mapping(DeliverableSummary::from, Collectors.toList())));
+        return tasks.stream().map(task -> MemberTaskContributionResponse.from(task,
+                Task.estimatedMinutesFromWeight(task.getWeight()), summariesByTaskId.getOrDefault(task.getTaskId(), List.of())))
                 .toList();
     }
 }

@@ -60,9 +60,7 @@ public class ReportEvidenceService {
                 .anyMatch(assignment -> assignment.userId().equals(targetId))).toList();
         CurrentEvidence current = loadCurrentEvidence(teamId, targetId, includedTasks);
         List<TaskEvidence> evidence = includedTasks.stream().map(task -> buildTaskEvidence(task, targetId, current)).toList();
-        return new ReportEvidenceResponse(report.getId(), teamId, targetId, member.name(), report.getStatus(),
-                snapshot.cutoffAt(), report.getCreatedAt(), report.getPublishedAt(), snapshot.weights(), snapshot.evaluatedMemberCount(), member.totalScore(), member.details(),
-                buildWorkSummary(snapshot, member), evidence);
+        return ReportEvidenceResponse.from(report, teamId, targetId, member, buildWorkSummary(snapshot, member), evidence);
     }
 
     private ContributionReport requireVisibleReport(UUID viewerId, Long teamId, UUID targetId) {
@@ -94,19 +92,17 @@ public class ReportEvidenceService {
         int allocation = task.assignments().stream().filter(assignment -> targetId.equals(assignment.userId()))
                 .findFirst().orElseThrow().allocationPercent();
         BigInteger assignedUnits = BigInteger.valueOf(task.weight()).multiply(BigInteger.valueOf(allocation));
-        return new TaskEvidence(task.taskId(), task.weight(), allocation, workUnits(assignedUnits), task.completedAt(),
+        return TaskEvidence.from(task, allocation, workUnits(assignedUnits),
                 buildCurrentTask(task.taskId(), current));
     }
 
     private CurrentTask buildCurrentTask(Long taskId, CurrentEvidence current) {
         Task task = current.tasksById().get(taskId);
-        if (task == null) return new CurrentTask("MISSING", null, null, null, null, List.of());
+        if (task == null) return CurrentTask.missing();
         TaskAssignment assignment = current.assignmentsByTaskId().get(taskId);
         List<Material> materials = current.materialsByTaskId().getOrDefault(taskId, List.of()).stream()
-                .map(material -> new Material(material.getId(), material.getTitle(), material.getType(),
-                        material.getVersion(), material.getUpdatedAt())).toList();
-        return new CurrentTask("AVAILABLE", task.getTitle(), assignment == null ? null : assignment.getContributionDescription(),
-                task.getVersion(), task.getUpdatedAt(), materials);
+                .map(Material::from).toList();
+        return CurrentTask.from(task, assignment, materials);
     }
 
     private WorkSummary buildWorkSummary(ReportSnapshot snapshot, MemberResult member) {

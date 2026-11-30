@@ -14,7 +14,6 @@ import com.fairplay.task.repository.TaskRepository;
 import com.fairplay.team.service.TeamLifecycleGuard;
 import java.time.Clock;
 import java.time.LocalDateTime;
-import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -89,11 +88,7 @@ public class AiReviewService {
 
     private AiReviewResponse response(TaskAiReview review) {
         Feedback feedback = review.getStatus() == Status.COMPLETED ? readFeedback(review) : null;
-        return new AiReviewResponse(review.getId(), review.getTaskId(), review.getStatus(), review.isCurrent(),
-                feedback == null ? null : feedback.summary(), feedback == null ? List.of() : feedback.strengths(),
-                feedback == null ? List.of() : feedback.findings(), feedback == null ? List.of() : feedback.limitations(),
-                feedback == null ? List.of() : feedback.reviewedSources(), review.getCompletedAt(),
-                review.getFailureCode(), review.getFailureDeliverableId(), review.getCreatedAt(), review.getUpdatedAt());
+        return AiReviewResponse.from(review, feedback);
     }
 
     private Feedback readFeedback(TaskAiReview review) {

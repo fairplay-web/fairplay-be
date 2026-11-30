@@ -22,9 +22,10 @@ public class NotificationService {
         if (size < 1 || size > 100 || filter == null) throw ApiException.invalidRequest();
         boolean effectiveAccessibleOnly = accessibleOnly || filter == NotificationFilter.UNREAD;
         var position = notificationCursor.decode(cursor, userId, filter, effectiveAccessibleOnly);
-        var found = notificationRepository.find(userId, filter, effectiveAccessibleOnly, position, size + 1);
+        var found = notificationRepository.findRows(userId, filter, effectiveAccessibleOnly, position, size + 1);
         boolean hasNextPage = found.size() > size;
-        List<NotificationResponse> items = List.copyOf(found.subList(0, Math.min(found.size(), size)));
+        List<NotificationResponse> items = found.subList(0, Math.min(found.size(), size)).stream()
+                .map(NotificationResponse::from).toList();
         return new NotificationPageResponse(items, hasNextPage
                 ? notificationCursor.encode(userId, filter, effectiveAccessibleOnly, items.getLast()) : null);
     }

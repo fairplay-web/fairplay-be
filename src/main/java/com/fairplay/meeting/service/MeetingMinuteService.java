@@ -139,8 +139,6 @@ public class MeetingMinuteService {
         List<MeetingMinuteAttendeeResponse> attendees = minute.getAttendeeIds().stream()
                 .sorted(Comparator.comparing(UUID::toString))
                 .map(id -> new MeetingMinuteAttendeeResponse(id, names.get(id))).toList();
-        return new MeetingMinuteResponse(minute.getId(), minute.getTeamId(), minute.getAuthorId(), names.get(minute.getAuthorId()),
-                minute.getTitle(), minute.getMeetingAt(), minute.getAgenda(), minute.getContent(), minute.getDecisions(),
-                attendees, minute.getVersion(), minute.getCreatedAt(), minute.getUpdatedAt());
+        return MeetingMinuteResponse.from(minute, names.get(minute.getAuthorId()), attendees);
     }
 }

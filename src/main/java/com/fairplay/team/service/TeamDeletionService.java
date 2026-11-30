@@ -171,15 +171,12 @@ public class TeamDeletionService {
                 .collect(Collectors.toMap(User::getId, User::getName));
         List<TeamDeletionConsentSummaryResponse> members = consents.stream()
                 .sorted(Comparator.comparing(consent -> consent.getUserId().toString()))
-                .map(consent -> new TeamDeletionConsentSummaryResponse(consent.getUserId(), names.get(consent.getUserId()),
-                        consent.getConsentedAt(), consent.getDecision())).toList();
+                .map(consent -> TeamDeletionConsentSummaryResponse.from(consent, names.get(consent.getUserId()))).toList();
         boolean isDeletionRequestCurrent = request.isCurrentFor(team.getMembershipVersion());
         TeamDeletionRequestStatus status = deletionStatus(request, isDeletionRequestCurrent, consents);
         boolean canDelete = status == TeamDeletionRequestStatus.READY && team.getLeaderId().equals(callerId)
                 && canDeleteFromSpace(getSpace(team.getSpaceId()));
-        return new TeamDeletionRequestResponse(request.getId(), request.getTeamId(), status, request.getVersion(),
-                request.getRequestedBy(), request.getRequestedAt(), canDelete, request.getTaskCount(),
-                request.getDeliverableCount(), members, isDeletionRequestCurrent);
+        return TeamDeletionRequestResponse.from(request, status, canDelete, members, isDeletionRequestCurrent);
     }
 
     private TeamDeletionRequestStatus deletionStatus(TeamDeletionRequest request, boolean isDeletionRequestCurrent,

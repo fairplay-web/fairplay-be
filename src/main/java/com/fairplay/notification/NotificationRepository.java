@@ -16,7 +16,10 @@ public class NotificationRepository {
     private static final String PROJECTION = NotificationQuery.projection("personal_notifications");
     private final JdbcTemplate jdbcTemplate;
 
-    public List<NotificationResponse> find(UUID userId, NotificationFilter filter, boolean accessibleOnly,
+    public record NotificationRow(long id, NotificationType type, String message, Long spaceId, Long teamId,
+            long targetId, Long taskId, boolean accessible, LocalDateTime createdAt, LocalDateTime readAt) {}
+
+    public List<NotificationRow> findRows(UUID userId, NotificationFilter filter, boolean accessibleOnly,
             NotificationCursor.Position cursor, int limit) {
         StringBuilder sql = new StringBuilder("SELECT * FROM (" + PROJECTION + ") item WHERE recipient_id=?");
         List<Object> arguments = new ArrayList<>(List.of(userId));
@@ -29,7 +32,7 @@ public class NotificationRepository {
         }
         sql.append(" ORDER BY created_at DESC,id DESC LIMIT ?");
         arguments.add(limit);
-        return jdbcTemplate.query(sql.toString(), NotificationRepository::response, arguments.toArray());
+        return jdbcTemplate.query(sql.toString(), NotificationRepository::mapRow, arguments.toArray());
     }
 
     public long unreadCount(UUID userId) {
@@ -54,16 +57,10 @@ public class NotificationRepository {
                 """, userId, now, userId);
     }
 
-    private static NotificationResponse response(ResultSet row, int index) throws SQLException {
-        boolean accessible = row.getBoolean("accessible");
-        NotificationType type = NotificationType.valueOf(row.getString("type"));
-        return new NotificationResponse(row.getLong("id"), accessible ? type : null,
-                accessible ? type.title() : "더 이상 접근할 수 없는 항목입니다",
-                accessible ? row.getString("message") : null,
-                accessible ? row.getObject("space_id", Long.class) : null,
-                accessible ? row.getObject("team_id", Long.class) : null,
-                accessible ? new NotificationResponse.Target(type.targetType(), row.getLong("target_id"),
-                        type == NotificationType.TASK_COMMENT_CREATED ? row.getObject("task_id", Long.class) : null) : null,
-                accessible, row.getObject("created_at", LocalDateTime.class), row.getObject("read_at", LocalDateTime.class));
+    private static NotificationRow mapRow(ResultSet row, int index) throws SQLException {
+        return new NotificationRow(row.getLong("id"), NotificationType.valueOf(row.getString("type")),
+                row.getString("message"), row.getObject("space_id", Long.class), row.getObject("team_id", Long.class),
+                row.getLong("target_id"), row.getObject("task_id", Long.class), row.getBoolean("accessible"),
+                row.getObject("created_at", LocalDateTime.class), row.getObject("read_at", LocalDateTime.class));
     }
 }

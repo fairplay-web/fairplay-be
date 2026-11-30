@@ -316,8 +316,12 @@ class PersonalWorkspaceIntegrationTest extends PostgresIntegrationTest {
     void redactsRevokedAndDeletedSourcesBeforePagination() throws Exception {
         var task=task("보호된 제목",Map.of(member,100),now());
         notificationWorker.deliverPending();
+        var original=list(member).getFirst();
         jdbcTemplate.update("DELETE FROM team_memberships WHERE team_id=? AND user_id=?",teamId,member);
         var redacted=list(member).getFirst();
+        assertThat(redacted.id()).isEqualTo(original.id());
+        assertThat(redacted.createdAt()).isEqualTo(original.createdAt());
+        assertThat(redacted.readAt()).isEqualTo(original.readAt());
         assertThat(redacted.accessible()).isFalse();
         assertThat(redacted.title()).isEqualTo("더 이상 접근할 수 없는 항목입니다");
         assertThat(redacted.type()).isNull(); assertThat(redacted.target()).isNull();

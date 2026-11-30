@@ -24,6 +24,8 @@ AI 검토는 요청을 DB에 접수한 뒤 워커가 실행합니다. 팀 자료
 
 알림 사건과 수신자 판단은 `NotificationEvents`, 전달 잠금 순서와 현재 조건 재검사는 `NotificationOutboxDeliveryService`가 담당합니다. 아웃박스 SQL과 수신자 조회는 `NotificationOutboxRepository`, 평가 마감 알림 조회는 `NotificationReminderRepository`에 둡니다. 업무 변경과 알림 접수, 알림 저장과 아웃박스 전달 완료는 각각 같은 트랜잭션을 사용합니다.
 
+조회 응답의 필드 변환은 DTO의 `from()` 또는 생성자에서 처리합니다. 서비스는 조회·권한·트랜잭션·기준 시각과 업무 계산을 담당하고, DTO에는 준비된 데이터와 판단 결과를 전달합니다. 추가 조회와 AI 결과 JSON 파싱, 파일 읽기 및 권한·버전 재검사는 서비스에 둡니다. 알림과 RAG 색인 상태의 JDBC 저장소는 내부 조회 결과 record를 반환하고, DTO가 접근 불가 항목의 표시와 응답 필드를 구성합니다.
+
 ## 기술 구성
 
 - Java 21

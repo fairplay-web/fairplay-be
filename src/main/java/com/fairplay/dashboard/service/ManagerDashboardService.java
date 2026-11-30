@@ -8,7 +8,6 @@ import com.fairplay.dashboard.dto.ManagerTeamOverview;
 import com.fairplay.dashboard.dto.RoundSubmissionAggregate;
 import com.fairplay.dashboard.dto.RoundSubmissionAggregate.TeamSubmissionAggregate;
 import com.fairplay.dashboard.repository.ManagerDashboardRepository;
-import com.fairplay.dashboard.repository.ManagerDashboardRepository.MemberTotals;
 import com.fairplay.dashboard.repository.ManagerDashboardRepository.RoundTeamTotals;
 import com.fairplay.dashboard.repository.ManagerDashboardRepository.SpaceTotals;
 import com.fairplay.dashboard.repository.ManagerDashboardRepository.TeamTotals;
@@ -52,7 +51,7 @@ public class ManagerDashboardService {
 
         SpaceTotals spaceTotals = managerDashboardRepository.summarizeSpace(spaceId);
         List<ManagerMemberOverview> members = selectedTeamId == null ? null
-                : managerDashboardRepository.summarizeMembers(selectedTeamId, asOf).stream().map(this::memberOverview).toList();
+                : managerDashboardRepository.summarizeMembers(selectedTeamId, asOf).stream().map(ManagerMemberOverview::from).toList();
         List<ManagerTeamOverview> teams = managerDashboardRepository.summarizeTeams(spaceId, selectedTeamId, asOf,
                 asOf.minusHours(48)).stream().map(totals -> teamOverview(totals, members)).toList();
         return new ManagerDashboardResponse(spaceId, space.getName(), selectedTeamId, asOf,
@@ -68,20 +67,7 @@ public class ManagerDashboardService {
         BigDecimal completionRate = totals.getTotalWeight().signum() == 0 ? null
                 : totals.getDoneWeight().multiply(BigDecimal.valueOf(100))
                     .divide(totals.getTotalWeight(), 2, RoundingMode.HALF_UP);
-        return new ManagerTeamOverview(totals.getTeamId(), totals.getTeamName(), totals.getLeaderId(),
-                totals.getLeaderName(), totals.getApprovedMemberCount(), totals.getApprovedMemberCount() >= 2,
-                totals.getPendingApplications(), totals.getTotalTaskCount(), totals.getTodoTaskCount(),
-                totals.getInProgressTaskCount(), totals.getRevisingTaskCount(), totals.getDoneTaskCount(),
-                completionRate, totals.getOverdueTaskCount(), totals.getStaleTaskCount(), totals.getDeliverableCount(),
-                totals.getReportId(), totals.getReportStatus(), members);
-    }
-
-    private ManagerMemberOverview memberOverview(MemberTotals totals) {
-        return new ManagerMemberOverview(totals.getUserId(), totals.getName(), totals.getAssignedTaskCount(),
-                totals.getTodoTaskCount(), totals.getInProgressTaskCount(), totals.getRevisingTaskCount(),
-                totals.getDoneTaskCount(), totals.getOverdueTaskCount(),
-                totals.getCompletedWorkWeight().setScale(2, RoundingMode.HALF_UP),
-                totals.getMissingContributionDescriptionCount());
+        return ManagerTeamOverview.from(totals, completionRate, totals.getApprovedMemberCount() >= 2, members);
     }
 
     private List<RoundSubmissionAggregate> roundSubmissions(Long spaceId, Long selectedTeamId, LocalDateTime asOf) {
@@ -95,11 +81,9 @@ public class ManagerDashboardService {
     private RoundSubmissionAggregate roundSubmission(List<RoundTeamTotals> totals) {
         RoundTeamTotals round = totals.get(0);
         List<TeamSubmissionAggregate> teams = totals.stream().filter(team -> team.getTeamId() != null)
-                .map(team -> new TeamSubmissionAggregate(team.getTeamId(), team.getRequiredCount(),
-                        team.getSubmittedCount(), team.getRequiredCount() - team.getSubmittedCount())).toList();
+                .map(TeamSubmissionAggregate::from).toList();
         int requiredCount = teams.stream().mapToInt(TeamSubmissionAggregate::requiredCount).sum();
         int submittedCount = teams.stream().mapToInt(TeamSubmissionAggregate::submittedCount).sum();
-        return new RoundSubmissionAggregate(round.getRoundId(), round.getType(), round.getStatus(),
-                requiredCount, submittedCount, requiredCount - submittedCount, teams);
+        return RoundSubmissionAggregate.from(round, requiredCount, submittedCount, teams);
     }
 }

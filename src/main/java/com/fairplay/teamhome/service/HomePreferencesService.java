@@ -32,7 +32,7 @@ public class HomePreferencesService {
         TeamMembership membership = teamMembershipRepository.findByTeamIdAndUserId(teamId, userId)
                 .orElseThrow(ApiException::forbidden);
         requireApproved(membership);
-        return response(teamId, homePreferencesRepository.findById(membership.getId())
+        return HomePreferencesResponse.from(teamId, homePreferencesRepository.findById(membership.getId())
                 .orElseGet(() -> new HomePreferences(membership.getId())));
     }
 
@@ -46,7 +46,7 @@ public class HomePreferencesService {
         HomePreferences current = homePreferencesRepository.findById(membership.getId())
                 .orElseGet(() -> new HomePreferences(membership.getId()));
         current.revise(request);
-        return response(teamId, homePreferencesRepository.save(current));
+        return HomePreferencesResponse.from(teamId, homePreferencesRepository.save(current));
     }
 
     private void requireTeam(Long teamId) {
@@ -57,7 +57,4 @@ public class HomePreferencesService {
         if (membership.getStatus() != TeamMembershipStatus.APPROVED) throw ApiException.forbidden();
     }
 
-    private HomePreferencesResponse response(Long teamId, HomePreferences current) {
-        return new HomePreferencesResponse(teamId, current.getWidgets(), current.getMemo());
-    }
 }

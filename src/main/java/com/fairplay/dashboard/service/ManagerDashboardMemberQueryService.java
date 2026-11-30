@@ -35,13 +35,12 @@ public class ManagerDashboardMemberQueryService {
 
     private ManagerDashboardMemberResponse memberResponse(Participant participant, UUID managerId, Space space) {
         ManagerDashboardMemberTeamResponse team = participant.getTeamId() == null ? null
-                : new ManagerDashboardMemberTeamResponse(participant.getTeamId(), participant.getTeamName(),
+                : ManagerDashboardMemberTeamResponse.from(participant,
                     participant.getUserId().equals(participant.getLeaderId()) ? Role.LEADER : Role.MEMBER);
         boolean canRemove = participant.getRole() == SpaceMemberRole.USER
                 && !managerId.equals(participant.getUserId()) && space.getMembershipLockedAt() == null
                 && (team == null || team.role() != Role.LEADER)
                 && !participant.getHasTaskAssignments();
-        return new ManagerDashboardMemberResponse(participant.getUserId(), participant.getName(), participant.getRole(),
-                participant.getJoinedAt(), team, canRemove);
+        return ManagerDashboardMemberResponse.from(participant, team, canRemove);
     }
 }

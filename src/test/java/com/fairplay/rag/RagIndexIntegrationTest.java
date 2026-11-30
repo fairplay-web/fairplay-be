@@ -59,12 +59,26 @@ class RagIndexIntegrationTest extends RagIntegrationTestSupport {
         ragIndexWorker.processOne();
         mockMvc.perform(get(statusPath()).with(as(member)).param("size", "1"))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.teamId").value(teamId))
+                .andExpect(jsonPath("$.enabled").value(true))
+                .andExpect(jsonPath("$.page").value(0))
+                .andExpect(jsonPath("$.size").value(1))
                 .andExpect(jsonPath("$.readyCount").value(1))
                 .andExpect(jsonPath("$.preparingCount").value(1))
+                .andExpect(jsonPath("$.failedCount").value(0))
                 .andExpect(jsonPath("$.unsupportedCount").value(1))
                 .andExpect(jsonPath("$.totalElements").value(3))
                 .andExpect(jsonPath("$.items.length()").value(1))
-                .andExpect(jsonPath("$.items[0].status").value("UNSUPPORTED"));
+                .andExpect(jsonPath("$.items[0].status").value("UNSUPPORTED"))
+                .andExpect(jsonPath("$.items[0].deliverableVersion").value(0))
+                .andExpect(jsonPath("$.items[0].failureCode").isEmpty());
+        mockMvc.perform(get(statusPath()).with(as(member)).param("page", "2147483647").param("size", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty())
+                .andExpect(jsonPath("$.totalElements").value(3))
+                .andExpect(jsonPath("$.readyCount").value(1))
+                .andExpect(jsonPath("$.preparingCount").value(1))
+                .andExpect(jsonPath("$.unsupportedCount").value(1));
     }
 
     @Test
