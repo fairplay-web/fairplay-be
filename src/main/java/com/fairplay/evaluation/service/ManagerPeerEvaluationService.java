@@ -4,7 +4,6 @@ import com.fairplay.auth.entity.User;
 import com.fairplay.auth.repository.UserRepository;
 import com.fairplay.auth.security.MembershipAccess;
 import com.fairplay.common.api.ApiException;
-import com.fairplay.evaluation.dto.PeerScores;
 import com.fairplay.evaluation.dto.response.ManagerPeerEvaluationResponse;
 import com.fairplay.evaluation.dto.response.ManagerPeerEvaluationResponse.Response;
 import com.fairplay.evaluation.entity.EvaluationRound;
@@ -56,9 +55,8 @@ public class ManagerPeerEvaluationService {
         List<Response> responses = peerEvaluationRepository.findSubmittedByRoundIdAndTeamId(roundId, teamId).stream()
                 .sorted(Comparator.comparing((PeerEvaluation response) -> response.getEvaluatorId().toString())
                         .thenComparing(response -> response.getTargetId().toString()))
-                .map(response -> new Response(response.getEvaluatorId(), names.get(response.getEvaluatorId()),
-                        response.getTargetId(), names.get(response.getTargetId()), PeerScores.from(response.getScores()),
-                        response.getReason(), submissions.get(response.getEvaluatorId())))
+                .map(response -> Response.from(response, names.get(response.getEvaluatorId()),
+                        names.get(response.getTargetId()), submissions.get(response.getEvaluatorId())))
                 .toList();
         return new ManagerPeerEvaluationResponse(roundId, round.getType(), teamId, participants.size(), submissions.size(),
                 participants.size() - submissions.size(), responses);

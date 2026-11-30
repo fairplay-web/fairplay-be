@@ -1,5 +1,6 @@
 package com.fairplay.ai.dto;
 
+import com.fairplay.ai.entity.TaskAiReview;
 import com.fairplay.deliverable.entity.DeliverableType;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -8,6 +9,14 @@ public record AiReviewResponse(Long id, Long taskId, Status status, boolean isCu
         List<Strength> strengths, List<Finding> findings, List<String> limitations,
         List<ReviewedSource> reviewedSources, LocalDateTime completedAt,
         FailureCode failureCode, Long failureDeliverableId, LocalDateTime createdAt, LocalDateTime updatedAt) {
+    public static AiReviewResponse from(TaskAiReview review, Feedback feedback) {
+        return new AiReviewResponse(review.getId(), review.getTaskId(), review.getStatus(), review.isCurrent(),
+                feedback == null ? null : feedback.summary(), feedback == null ? List.of() : feedback.strengths(),
+                feedback == null ? List.of() : feedback.findings(), feedback == null ? List.of() : feedback.limitations(),
+                feedback == null ? List.of() : feedback.reviewedSources(), review.getCompletedAt(),
+                review.getFailureCode(), review.getFailureDeliverableId(), review.getCreatedAt(), review.getUpdatedAt());
+    }
+
     public enum Status { PENDING, PROCESSING, COMPLETED, FAILED }
     public enum FailureCode {
         REVIEW_INPUT_CHANGED, REVIEW_NOT_EXECUTABLE, UNSUPPORTED_REVIEW_FORMAT, DOCUMENT_UNREADABLE,

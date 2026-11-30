@@ -50,8 +50,7 @@ public class PeerEvaluationService {
         Map<UUID, String> namesByUserId = participantNames(teamParticipants);
         return teamParticipants.stream()
                 .filter(participant -> !participant.getUserId().equals(userId))
-                .map(participant -> new PeerTargetResponse(participant.getUserId(),
-                        namesByUserId.get(participant.getUserId()), participant.getTeamId(),
+                .map(participant -> PeerTargetResponse.from(participant, namesByUserId.get(participant.getUserId()),
                         evaluationsByTargetId.containsKey(participant.getUserId()), evaluator.getSubmittedAt()))
                 .toList();
     }
